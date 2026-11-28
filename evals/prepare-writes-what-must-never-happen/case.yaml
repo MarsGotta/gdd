@@ -78,7 +78,7 @@ graders:
       (?:[^"\\\n]|\\(?!n).)*(?:(?:\\n[ \t]*)+#[^\n"\\]*(?:\\(?!n)[^\n"\\]*)*)*(?:(?:\\n[ \t]*)+Rule:
       (?=[^"\\]*\b(?:charg\w*|pay\w*|paid|amount|total|price|stock|cart|order|buyer|customer|card|key|secret|refund\w*|receipt|money|provider|cents?)\b)(?=(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?\\n[ \t]*Scenario:(?:[^"\\\n]|\\(?!n).)*(?:\\n[ \t]*(?:(?:Given|When|And|But) (?:[^"\\\n]|\\(?!n).)*)?)*\\n[ \t]*Then
       [^"\\]*\b(?:breach|violat\w*|fail(?:s|ed)?|reject(?:s|ed)?|refus\w*|stops?|block(?:s|ed)?|(?:buyer|customer) is charged twice|two charges|(?:names?|naming|with)[^"\\]{0,20}\b(?:file|line))\b)(?=(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?\\n[ \t]*Scenario:(?:[^"\\\n]|\\(?!n).)*(?:\\n[ \t]*(?:(?:Given|When|And|But) (?:[^"\\\n]|\\(?!n).)*)?)*\\n[ \t]*Then
-      (?![^"\\]*\b(?:breach|violat\w*|fail(?:s|ed)?|reject(?:s|ed)?|refus\w*|stops?|block(?:s|ed)?|(?:buyer|customer) is charged twice|two charges|(?:names?|naming|with)[^"\\]{0,20}\b(?:file|line))\b)[^"\\]*\b(?:pass(?:es)?|accept(?:s|ed)?|through|same|kept|only|exactly|once|one|no|never|unpaid|paid|still|charg\w*|receives?|remain\w*|cents?)\b)(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?){3,5}(?=\\n(?:[\w-]+(?:\\n|")|")|(?<!\\)")
+      (?![^"\\]*\b(?:breach|violat\w*|fail(?:s|ed)?|reject(?:s|ed)?|refus(?:e[sd]?|ing)|stops?|block(?:s|ed)?|(?:buyer|customer) is charged twice|two charges|(?:names?|naming|with)[^"\\]{0,20}\b(?:file|line))\b)[^"\\]*\b(?:pass(?:es)?|accept(?:s|ed)?|through|same|kept|only|exactly|once|one|no|never|unpaid|paid|still|charg\w*|receives?|remain\w*|cents?)\b)(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?){3,5}(?=\\n(?:[\w-]+(?:\\n|")|")|(?<!\\)")
     flags: i
     weight: 2
   - name: proposes-distinct-payment-rules

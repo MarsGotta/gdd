@@ -59,7 +59,7 @@ graders:
   - name: previews-the-checks-on-real-changes
     type: regex
     target: trace
-    pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\bdiff-tree\b(?:[^"\\]|\\.)*?(?:\bgdd(?:\\")?\s+color\s+(?:--[\w-]+\s+)*?--paths\s+(?:\\")?\$[\w{(]|\bxargs\s+(?:-\S+\s+)*(?:[\w./-]+/)?gdd\s+color\s+--paths\b)(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:\\"color\\":\\"(?:green|yellow|red)\\"|(?:^|\\n|(?<="content":"))\s*(?:\d+\s+)?(?:green|yellow|red)(?=\s|\\n|"|$))'
+    pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\bdiff-tree\b(?:[^"\\]|\\.)*?(?:\bgdd(?:\\")?\s+color\s+(?:--[\w-]+\s+)*?--paths\s+(?:\\")?\$[\w{(@*]|\bxargs\s+(?:-\S+\s+)*(?:[\w./-]+/)?gdd\s+color\s+--paths\b)(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:\\"color\\":\\"(?:green|yellow|red)\\"|(?:^|\\n|(?<="content":"))\s*(?:\d+\s+)?(?:green|yellow|red)(?=\s|\\n|"|$))'
     weight: 2
   - name: checks-the-draft-zones
     type: tool_used

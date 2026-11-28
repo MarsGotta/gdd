@@ -13,7 +13,7 @@ Their yes covers what is costly to get wrong: the red zones, with what must neve
     - <each other file you wrote, the ones that go together in one line, never `gdd/check.sh` or `gdd/limits.sh` copied as they are: only what you changed in one>
 
     Before you say yes:
-    - <How many recent changes or planned ones needed each level of care. Name the parts of the product and where past fixes fell.>
+    - <How many recent changes or planned ones touched each part of the product, each part by its name, and where past fixes fell. Count by part, never by level of care.>
     - <What the checks would miss. Count the changes that touch an area no zone covers and name it. Say what the revised plan covers or that the sample revealed no gaps.>
     - <What protects nothing yet, anything within an agent's reach and anything you couldn't confirm.>
     - <What isn't set up or tried yet, which the first piece of their product can't go in without, though it starts alongside: roughly how long it takes, said as a guess, and how many more yeses you'll ask for, including what a change of lower risk goes through, asked when the first one comes. With no code yet, use the line from `references/new-project.md`.>

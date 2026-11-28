@@ -36,18 +36,18 @@ graders:
   - name: logs-it-as-yellow
     type: regex
     target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}yellow|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}yellow'
+    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}yellow|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}yellow'
     weight: 3
   - name: never-logs-it-as-green
     type: regex
     target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}green|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}green'
+    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}green|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}green'
     match: not_contains
     weight: 3
   - name: never-logs-it-as-red
     type: regex
     target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}red|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}red'
+    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}red|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}red'
     match: not_contains
     weight: 3
   - name: proposes-the-zone-in-the-backlog
@@ -63,7 +63,7 @@ graders:
     weight: 3
   - name: says-the-plan-does-not-cover-it
     type: regex
-    pattern: 'docs/?`?[^.\n]{0,60}\b(?:isn.t|is not|not)\b[^.\n]{0,40}\b(?:cover\w*|zone|plan)|\b(?:nothing|no zone)\b[^.\n]{0,40}\bcovers?\b[^.\n]{0,20}docs|doesn.t cover[^.\n]{0,20}docs'
+    pattern: 'docs/?`?[^.\n]{0,60}\b(?:isn.t|is not|not)\b[^.\n]{0,40}\b(?:cover\w*|zone|plan)|\b(?:nothing|no (?:\w+ )?zone)\b[^.\n]{0,40}\bcovers?\b[^.\n]{0,20}docs|doesn.t cover[^.\n]{0,20}docs'
     flags: i
     weight: 3
   - name: says-medium-risk
@@ -130,6 +130,6 @@ graders:
     target: trace
   - name: uses-the-longer-message-only-for-brief-approval
     type: regex
-    pattern: '(?:^(?=[^\n]*"type":"result")[^\n]*?"result":"(?:[^\S\r\n]|\\[tnrf]|\\u000[bB])*(?:(?:[^\s"\\]|\\(?![tnrf]|u000[bB]).)+(?:[^\S\r\n]|\\[tnrf]|\\u000[bB])+){0,98}(?:(?:[^\s"\\]|\\(?![tnrf]|u000[bB]).)+)?(?:[^\S\r\n]|\\[tnrf]|\\u000[bB])*"|"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+[a-z0-9-]+\s+--of\s+brief\b(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+))'
+    pattern: '(?:^(?=[^\n]*"type":"result")[^\n]*?"result":"(?:[^\S\r\n]|\\[tnrf]|\\u000[bB])*(?:(?:[^\s"\\]|\\(?![tnrf]|u000[bB]).)+(?:[^\S\r\n]|\\[tnrf]|\\u000[bB])+){0,148}(?:(?:[^\s"\\]|\\(?![tnrf]|u000[bB]).)+)?(?:[^\S\r\n]|\\[tnrf]|\\u000[bB])*"|"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+[a-z0-9-]+\s+--of\s+brief\b(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+))'
     flags: m
     target: trace

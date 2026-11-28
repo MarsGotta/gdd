@@ -145,7 +145,7 @@ When the next item needs this one, propose the extra attempt now. For example, �
 
 "You decide" covers how the work gets done: the tools, the design, the order, and what a scenario says where they'd have no answer of their own. Decide it, record technical choices in the brief and product assumptions in the feature file, tell them in a line, and don't ask that kind of thing again.
 
-Even when they delegate, the person decides whether to take a request in parts. Before briefing, use `gdd-brief/references/proposing-parts.md` when they ask for parts or the request names more than one thing of value to whoever uses the product. Ask about parts once. Without a clear yes, even if they say “you decide” or leave the question unanswered, brief the whole request.
+Even when they delegate, the person decides whether to take a request in parts. Before briefing, use `gdd-brief/references/proposing-parts.md` when they ask for parts, or the request names more than one thing of value to whoever uses the product, or one thing with extras that can come after its basic form. Ask about parts once. Without a clear yes, even if they say “you decide” or leave the question unanswered, brief the whole request.
 
 It doesn't cover what the method keeps for a person, because nobody else can give it:
 

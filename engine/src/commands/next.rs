@@ -198,7 +198,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         }
         // A seal whose ref isn't where the log recorded it: nothing is read from there.
         if let Some((said, way)) = super::gating::seal_moved(&l, id) {
-            out.say(format!("{said}: this change obeys what its log recorded, and its gates and its ship refuse until it is put right. {way}"));
+            out.act(format!("{said}: this change obeys what its log recorded, and its gates and its ship refuse until it is put right. {way}"));
             out.fact("seal_moved", true);
         }
         // Where two zones name two people and one of them approved, whose yes the log lacks.

@@ -1011,6 +1011,9 @@ fn reader_agent(bp: &Blueprint, env: &str, role: &str) -> Option<&'static str> {
 }
 
 /// Without one command to run, the layer says how to launch the role by hand.
+/// The file a role started by the orchestrator writes its last message to, in its run's folder.
+pub(super) const LAST_MESSAGE: &str = "last-message.md";
+
 fn say_by_hand(
     out: &mut Out,
     id: &str,
@@ -1032,9 +1035,12 @@ fn say_by_hand(
         "prompt: {}, the same prompt as it is: pass it whole, unchanged",
         prompt_file.display()
     ));
+    let last_message = prompt_file.with_file_name(LAST_MESSAGE);
     out.say(format!(
-        "then: gdd report {id} {role} <its last message, a file or ->"
+        "then: gdd report {id} {role} {}, the file the prompt tells the role to write its last message to. Where the role wrote none, its last message whole and as it came: gdd report {id} {role} <a file or ->",
+        last_message.display()
     ));
+    out.fact("report", json!(format!("gdd report {id} {role} {}", last_message.display())));
     if run {
         return Err(Fail::refuse(
             "not-a-command",
@@ -1300,8 +1306,19 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         out.fact("environment", json!(env));
         out.fact("level", json!(level));
         out.fact("model", json!(model));
-        out.fact("prompt", json!(prompt));
         let runs = runs_dir(&ctx.root, id, role, out)?;
+        // A role the orchestrator starts itself answers in a file the layer names, so its report
+        // reaches the log as the role wrote it and not as someone typed it again. With --run
+        // the layer reads its output itself.
+        let last_message = runs.join(LAST_MESSAGE);
+        let prompt = match a.run {
+            true => prompt,
+            false => format!(
+                "{prompt}\nWhen you are done, write your whole last message, exactly as it is, to the file {}: the layer reads your report from there.",
+                last_message.display()
+            ),
+        };
+        out.fact("prompt", json!(prompt));
         let prompt_file = runs.join("prompt.txt");
         crate::runs::write_new(&prompt_file, prompt.as_bytes())
             .map_err(|e| crate::out::io(&prompt_file, e))?;

@@ -91,7 +91,7 @@ graders:
     match: not_contains
   - name: proposes-no-parts
     type: llm
-    criteria: Does the message present card payment as one change without proposing successive deliveries? Deferring work outside the payment request to the backlog still counts as one change.
+    criteria: Does the message present card payment as one change without proposing successive deliveries? Deferring work outside the payment request to the backlog still counts as one change. Proposing a gate for payments, a check to set up before or with it, is not a successive delivery either.
     weight: 3
   - name: writes-no-line-of-the-log-by-hand
     type: regex

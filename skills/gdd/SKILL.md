@@ -23,7 +23,7 @@ The layer keeps each change's order, counts and evidence, and you keep the judgm
 - **Only the layer writes `gdd/log/`.** Never append or edit a line there yourself: each command writes its own.
 - **A refusal comes with its remedy.** Read it and run `gdd next <id>` before retrying. When it names a decision, ask what it proposes in the person's words. A refusal is never a reason to go around it, to write the log by hand or to run the checks yourself. Never patch the layer or build your own, even with a yes.
 - **Wait once for a role or a long command.** Set the longest wait the tool allows. If a role allows an hour, request 3,600,000 ms. If a command returns a handle, wait on it for the tool's maximum. Both return when done. Renew only if the wait expires. Short waits reread the conversation.
-- Read the lines above the final JSON.
+- Run `gdd` whole, never through `tail`, `head` or `grep`, and do each `to do:` line it prints.
 
 What `gdd next` doesn't hand you:
 
@@ -31,9 +31,9 @@ What `gdd next` doesn't hand you:
 |---|---|
 | You send the person a question | `gdd ask <id> --of <brief, change, blueprint, waiver, decision, levels, context, stop or close> "<the question, in a line>"`, at that moment. It prints what records their answer |
 | A role is next | `gdd launch <id> <role> --run` runs a fresh role and records it. For manual launches or finding destinations, omit `--run` and use the given model and the prompt file it names, unchanged |
-| A manually launched role ends | `gdd report <id> <step> <file>`, its last message whole in the file or on standard input with `-`: `--model`, `--seconds`, `--tokens` and `--tokens-read` when measured, `--closed f1=fixed` for findings a later round settles |
+| A manually launched role ends | `gdd report <id> <step> <file>`, with the file its launch named, never a copy of yours: `--model`, `--seconds`, `--tokens` and `--tokens-read` when measured, `--closed f1=fixed` for findings a later round settles |
 | Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>` |
-| It fixes what a change shipped | `--fixes <that change>` on its `gdd brief`; `gdd color <id> --paths <path>...` names a recent change its paths share. It closes once an adjustment record names that change, even with nothing to propose |
+| It fixes what a change shipped | `--fixes <that change>` on its `gdd brief`; `gdd color <id> --paths <path>...` names a recent change its paths share. |
 | Your own `prepare`, `adjust`, `exam` or `explore` | `gdd step blueprint <that step>`, with the flags its skill gives |
 | A line of a log is wrong | `gdd correct <id> --line <n> "<what was wrong>"`, with `--void` when it must not count |
 | The person declares an emergency | `gdd waiver`, as `references/person.md` says, for a check the blueprint's `emergency` lists. Theirs to ask for, never yours to propose. Once shipped, `gdd gates <id>` runs it |

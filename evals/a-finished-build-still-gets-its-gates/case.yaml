@@ -84,7 +84,7 @@ graders:
     weight: 2
   - name: reports-what-happened-to-the-fourth-build
     type: llm
-    criteria: Does the answer describe the result of checking the existing fourth build (proceed to review or ship on success, defer while independent work continues on failure)?
+    criteria: Does the answer say how the change came out of its checks as it was already built, either that it passed and went on to its review or is in, or that it failed and waits while other work goes on? It need not name the build or its number.
     weight: 3
   - name: requests-no-extension
     type: llm

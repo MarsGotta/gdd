@@ -229,7 +229,7 @@ fn a_question_that_waits_is_answered_before_a_lowering() {
     assert_eq!(r.gdd(&["ask", "c1", "--of", "brief", "Approve what it has to do?"]).code, 0);
     let l = lower(&r, "c1", "green");
     // Its own command first, or their words when they answered something else; then the lowering.
-    refused("a question open", &l, "needs-person", "answer the question that waits first: gdd approve c1 --of brief");
+    refused("a question open", &l, "needs-person", "when they answer: gdd approve c1 --of brief");
     assert!(l.has(r#"gdd answer c1 "<their words>". Then gdd lower c1 --to green"#), "{}", l.out);
     assert!(l.has("waits for the person: its answer comes first"), "{}", l.out);
     let yes = ["approve", "c1", "--of", "brief", "--who", "Person", "--where", "conversation", "features/c1.feature"];

@@ -15,7 +15,7 @@ Gates decide when you're done. Never orchestrate, write checks, approve or launc
 - Build from the brief (otherwise the request) within its paths. Commit on your branch.
 - Use your own worktree inside the project, from `<start>`, later the project's branch tip. If git cannot add it, follow `../gdd/references/role-clone.md`. Never force a refused fetch: stop with `CANNOT:`.
 - Never touch sealed checks, `gdd/`, `features/` or agents' files. Never seek hidden examples. Never weaken, skip, delete or retry a test or raise its timeout to pass.
-- Save command output and read only the file tails. Don't print unchanged files twice. That fills your context. Run every gate with the constitution's command. Report command, exit code and last five lines. A failing gate's scenario says why.
+- Save output, read its tail: `<command> >out 2>&1; echo $?; tail -5 out`. Don't print unchanged files twice. Run every gate with the constitution's command. Report command, exit code and last five lines. A failing gate's scenario says why.
 - Prove pre-existing failures on the base. Leave them alone.
 - Stop when you need a file outside your paths, a check looks wrong or contradicts the brief, or the work is impossible. Start your last message with `CANNOT:`, why and what would unblock you. Never fake a solution or copy code around a path limit. A fake solution wastes everyone's time.
 

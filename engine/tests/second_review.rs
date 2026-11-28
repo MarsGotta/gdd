@@ -377,7 +377,9 @@ fn a_setup_log_reads_the_committed_blueprint_and_not_the_copys() {
     let asked = |r: &Repo| {
         let l = r.gdd(&["launch", "gates-pay", "checks"]);
         assert_eq!(l.code, 0, "{}", l.out);
-        (l.facts["prompt"].clone(), l.facts["level"].clone(), r.gdd(&["color", "gates-pay"]).facts["color"].clone())
+        // Without its last line, which names the file of this launch for the role's last message.
+        let prompt = l.facts["prompt"].as_str().unwrap().rsplit_once('\n').unwrap().0.to_string();
+        (prompt, l.facts["level"].clone(), r.gdd(&["color", "gates-pay"]).facts["color"].clone())
     };
     let committed = asked(&r);
     let greener = BLUEPRINT
@@ -419,4 +421,78 @@ fn the_overview_reads_the_main_branchs_blueprint_where_the_copys_does_not_parse(
     assert_eq!(n.code, 0, "{}", n.out);
     assert!(n.has("the copy's gdd/blueprint.md has a problem, and this reads the one the main branch holds"), "{}", n.out);
     assert_eq!(n.facts["backlog_next"], "g1", "{}", n.out);
+}
+
+/// What asks the orchestrator for an action survives an output cut with `tail`: it is printed
+/// last, and kept in the final JSON.
+#[test]
+fn what_asks_for_an_action_is_in_the_last_lines_and_in_the_final_json() {
+    let r = Repo::new();
+    yellow_brief(&r, "y1", "docs/notes.txt");
+    let b = r.gdd(&["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "docs/notes.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let hint = "no zone covers docs/notes.txt: never green; propose its zone in the backlog";
+    let last: Vec<&str> = b.out.lines().rev().take(6).collect();
+    assert!(last.iter().any(|line| line.contains(hint)), "{}", b.out);
+    assert!(b.facts["to_do"].as_array().unwrap().iter().any(|asked| asked == hint), "{}", b.out);
+    // A command that asks for nothing says nothing of it.
+    assert!(r.gdd(&["next"]).facts["to_do"].is_null());
+}
+
+/// A role the orchestrator starts itself writes its last message to a file the layer names, so
+/// its report reaches the log as the role wrote it.
+#[test]
+fn a_role_started_by_hand_is_told_where_to_write_its_last_message() {
+    let r = Repo::new();
+    green_built(&r, "g1");
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    let l = r.gdd(&["launch", "g1", "review"]);
+    let command = l.facts["report"].as_str().unwrap().to_string();
+    let file = command.strip_prefix("gdd report g1 review ").unwrap().to_string();
+    assert!(std::path::Path::new(&file).is_absolute() && file.ends_with("last-message.md"), "{command}");
+    let prompt = l.facts["prompt"].as_str().unwrap();
+    assert!(prompt.ends_with(&format!("write your whole last message, exactly as it is, to the file {file}: the layer reads your report from there.")), "{prompt}");
+    assert!(l.has(&format!("then: {command}")), "{}", l.out);
+    // Where the role wrote none, the report says so, and the orchestrator's own file is taken.
+    let none = r.gdd(&["report", "g1", "review", &file]);
+    assert_eq!(none.code, 2, "{}", none.out);
+    assert!(none.has("the role wrote no last message there") || none.has("No such file"), "{}", none.out);
+    assert!(none.has("Report its last message from a file of your own, whole and as it came: gdd report g1 review <a file or ->"), "{}", none.out);
+    // Written there by the role, it is the report.
+    std::fs::write(&file, l.with_reviewed(&review_text("pass", "green", ""))).unwrap();
+    let taken = r.gdd(&["report", "g1", "review", &file]);
+    assert_eq!(taken.code, 0, "{}", taken.out);
+}
+
+/// A finding of a reading that cites the constitution goes into the brief: a rule that holds
+/// everywhere is not one to dispute at the approval.
+#[test]
+fn a_finding_that_cites_the_constitution_goes_into_the_brief() {
+    let r = Repo::new();
+    r.write("gdd/briefs/y1.md", "---\nversion: 1\n---\n\n# Pay\n");
+    r.write("features/y1.feature", "Feature: Pay\n");
+    assert_eq!(r.gdd(&["seal", "y1", "gdd/briefs/y1.md", "features/y1.feature"]).code, 0);
+    let b = r.gdd(&["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "src/pay/pay.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    r.gdd(&["launch", "y1", "reading"]);
+    let reading = review_text("fix", "red", "f1 it says nothing of dates | constitution: every date is shown in the reader's zone");
+    for elsewhere in ["f1=person", "f1=dropped"] {
+        let went = r.report("y1", "reading", &reading, &["--went", elsewhere]);
+        assert_eq!(went.facts["refused"], "constitution-cited", "{elsewhere}: {}", went.out);
+        assert!(went.has("f1 cites a rule of the constitution, which holds for every change: it goes into the brief") && went.has("--went f1=brief"), "{}", went.out);
+    }
+    let brief = r.report("y1", "reading", &reading, &["--went", "f1=brief"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+}
+
+/// Asking again for a brief's approval is a question too: the command that records it comes first.
+#[test]
+fn asking_again_for_a_briefs_approval_names_the_ask_that_records_it() {
+    let r = Repo::new();
+    yellow_brief(&r, "y1", "src/core/app.txt");
+    assert_eq!(r.gdd(&["ask", "y1", "--of", "brief", "Approve what it has to do?"]).code, 0);
+    let n = r.gdd(&["next", "y1"]);
+    let command = n.facts["state"]["next"]["command"].as_str().unwrap();
+    assert!(command.starts_with("gdd ask y1 --of brief \"<the question, in a line>\"; then, when they answer: gdd approve y1 --of brief"), "{}", n.out);
+    assert!(n.has("To ask again, record the question with the first command"), "{}", n.out);
 }

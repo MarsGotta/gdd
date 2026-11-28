@@ -650,7 +650,7 @@ fn write_ship(
             0 => String::new(),
             n => format!(" and {n} more"),
         };
-        out.say(format!(
+        out.act(format!(
             "it shipped behind {main}, which had changed {first}{rest} since {id} last took it in: its gates never ran with that, and what {main} holds is a tree no gate judged. It is in the ship step, and gdd next {id} and gdd verify say it from here on: tell the person"
         ));
     }
@@ -713,6 +713,8 @@ fn write_ship(
         for choice in decisions {
             out.say(format!("- {choice}"));
         }
+        // What asks for an action is said last too: the list is in `decisions`.
+        out.act("Tell the person which product choices the builder made, as listed above and in decisions");
         out.fact("decisions", json!(decisions));
     }
     // Once it shipped, what is in use and what Adjust is owed read the project's own blueprint.

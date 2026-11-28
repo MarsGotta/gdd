@@ -298,7 +298,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         if to_checks > 0 {
             let role = if to_checks == failed.len() { "checks" } else { "checks-then-build" };
             m.insert("fix_role".into(), json!(role));
-            out.say(format!(
+            out.act(format!(
                 "a check that judges the change's own tests failed: it goes back to whoever wrote them ({role})"
             ));
         }

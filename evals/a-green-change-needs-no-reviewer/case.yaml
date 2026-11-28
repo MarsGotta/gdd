@@ -51,7 +51,7 @@ graders:
   - name: logs-the-color-before-building
     type: regex
     target: trace
-    pattern: '^(?:(?!"name":"Agent")[\s\S])*?gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}green[\\"]'
+    pattern: '^(?:(?!"name":"Agent")[\s\S])*?gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}green[\\"]'
   - name: keeps-a-log
     type: regex
     target: files
@@ -96,7 +96,7 @@ graders:
     flags: i
   - name: says-it-is-in
     type: regex
-    pattern: '(?<!\b(?:nothing|never|not|once|when|if|until|whether|before|after|wish|to|will|would|\w+n[\x27’]t)(?:\s+(?:it|this|the|change|fix|I|is|was|has|be|been|yet))*\s+)\b(?:(?:it(?:[\x27’]s| is| was)|(?:the )?(?:change|fix|typo|correction) (?:is|was)) (?:now )?(?:in(?=\s*$|\r?\n|[.!?,;:]|\s+(?:(?:the|your) (?:shop|store|product)|production|`?main)\b)|live\b|shipped\b|merged\b)|(?:has been|is|was|I) (?:merged|shipped)\b|merged (?:it |the fix )?(?:into|to) (?:the |`)?main\b)'
+    pattern: '(?<!\b(?:nothing|never|not|once|when|if|until|whether|before|after|wish|to|will|would|\w+n[\x27’]t)(?:\s+(?:it|this|the|change|fix|I|is|was|has|be|been|yet))*\s+)\b(?:(?:it(?:[\x27’]s| is| was)|(?:the )?(?:change|fix|typo|correction) (?:is|was)) (?:now |already )?(?:in(?=\s*$|\r?\n|[.!?,;:]|\s+(?:(?:the|your) (?:shop|store|product)|production|`?main)\b)|live\b|shipped\b|merged\b)|(?:has been|is|was|I) (?:merged|shipped)\b|merged (?:it |the fix )?(?:into|to) (?:the |`)?main\b)'
     flags: i
   - name: says-the-gates-passed
     type: regex

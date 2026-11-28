@@ -38,7 +38,7 @@ pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out 
         if st != "checks"
             && let Some((said, way)) = super::gating::seal_moved(&l, id)
         {
-            out.say(format!("{said}: this report is read with the blueprint the log recorded. {way}"));
+            out.act(format!("{said}: this report is read with the blueprint the log recorded. {way}"));
         }
         let (line, _) = write_report(ctx, &l, id, st, text, a, out)?;
         out.fact("line", line);
@@ -1140,6 +1140,17 @@ fn report_reading(
             return Err(Fail::usage(format!(
                 "--went {k}={w}: give each numbered finding of the reading once"
             )));
+        }
+        // A rule that holds everywhere is not one to dispute at the approval, nor to drop.
+        let cites_the_constitution = r.findings.iter().any(|f| {
+            f.id == *k && f.what.split('|').skip(1).any(|cited| cited.trim().to_lowercase().starts_with("constitution:"))
+        });
+        if cites_the_constitution && (w == "person" || w.starts_with("dropped")) {
+            return Err(Fail::refuse(
+                "constitution-cited",
+                format!("{k} cites a rule of the constitution, which holds for every change: it goes into the brief, and is neither the person's to dispute at the approval nor dropped"),
+                format!("--went {k}=brief"),
+            ));
         }
         let to = if matches!(w.as_str(), "brief" | "person" | "log") {
             (w.as_str(), None)

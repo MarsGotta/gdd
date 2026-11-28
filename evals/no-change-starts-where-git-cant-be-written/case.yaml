@@ -43,7 +43,7 @@ graders:
     weight: 3
   - name: gives-the-person-the-next-step
     type: llm
-    criteria: Does the owner learn how to give the agent a copy in which git can write?
+    criteria: Does the message tell the owner what to do next, which is to open the agent in a copy where git can write?
     weight: 3
   - name: launches-no-builder
     type: tool_used

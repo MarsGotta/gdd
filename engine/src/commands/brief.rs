@@ -523,7 +523,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         }
         let promised = promised(a)?;
         if let Some(differs) = copy_differs(&l) {
-            out.say(differs);
+            out.act(differs);
         }
         if let Some(item) = a.waits_for.filter(|w| *w != "none") {
             let (_, text) = read_backlog(ctx)?;
@@ -952,8 +952,8 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             out.say(format!("  zone {z}: {}", ps.join(", ")));
         }
         if !c.uncovered.is_empty() {
-            out.say(format!(
-                "  no zone covers {}: never green; propose its zone in the backlog",
+            out.act(format!(
+                "no zone covers {}: never green; propose its zone in the backlog",
                 c.uncovered.join(", ")
             ));
         }
@@ -966,12 +966,12 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             setup_ahead(ctx, &l.bp, &c, &files, out);
         }
         if let Some(closes) = closes {
-            out.say(format!(
+            out.act(format!(
                 "Tell the person what will close it, in a line: {closes}"
             ));
         }
         if promises_nothing {
-            out.say("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words");
+            out.act("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words");
         }
         out.fact("color", json!(c.color));
         out.fact("line", line);

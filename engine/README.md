@@ -136,6 +136,8 @@ A program that uses the library calls `commands::finish` after it journals a cal
 
 Every command that writes to a log reads it, checks that its event may come next and appends under a lock on that log: of two at once the second is refused (`log-moved`) when the log is no longer the one it read, or reads what the first wrote. A check that only reported, as one in quarantine does, is left out of `silent_runs` while it does.
 
+What asks whoever runs the layer to do or to tell something is printed last, as `to do:` lines right before `next:`, and kept in the final JSON as `to_do`: an output cut with `tail` still has it. That covers a path no zone covers, what will close a change, a change that promises nothing, a copy's blueprint that differs, a seal that moved and a failure that goes back to whoever wrote the checks. A launch that isn't `--run` ends its prompt telling the role to write its whole last message to `last-message.md` in the run's folder, an absolute path under the layer's runs, and names `gdd report <id> <step> <that file>` (fact `report`); where the role wrote none, `gdd report` says so and takes the orchestrator's own file, as before. The runs are kept under the system's temporary folder, or where `GDD_RUNS_DIR` says, so a role that works in a clone in its temporary folder can write there; one confined to its own folder can't, and its orchestrator reports its message. In a reading's `--went`, a finding that cites the constitution goes into the brief: `person` and `dropped` are refused for it (`constitution-cited`).
+
 ## Events it may write beyond the contract's template
 
 - `answer`: the person's words, the kind of question and the line of the `ask` it answers.

@@ -78,6 +78,9 @@ fn offered(command: &str, choice: &str) {
 }
 
 fn answer_question(r: &Repo, state: &Value, command: &str) {
+    // Where a brief waits, the command that asks again comes first, and then the one that
+    // records their yes: the person of this walk answered.
+    let command = command.rsplit("; then, when they answer: ").next().unwrap_or(command);
     if command.starts_with("gdd approve ") {
         follow(
             r,

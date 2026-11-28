@@ -36,6 +36,17 @@ impl Out {
         self.lines.push(line.into());
     }
 
+    /// A line that asks whoever runs the layer to do or to tell something. Agents cut the output
+    /// with `tail`, `head` or `grep`, and lose what was printed above: it is printed last, right
+    /// before the next step, and kept in the final JSON as `to_do`.
+    pub fn act(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        let listed = self.facts.entry("to_do").or_insert_with(|| json!([]));
+        if let Some(list) = listed.as_array_mut() {
+            list.push(json!(line.trim()));
+        }
+    }
+
     pub fn fact(&mut self, key: &str, value: impl Into<Value>) {
         self.facts.insert(key.into(), value.into());
     }
@@ -55,6 +66,9 @@ impl Out {
         for l in &self.lines {
             s.push_str(l);
             s.push('\n');
+        }
+        for asked in self.facts.get("to_do").and_then(Value::as_array).into_iter().flatten() {
+            s.push_str(&format!("to do: {}\n", asked.as_str().unwrap_or_default()));
         }
         if let Some(next) = &self.next {
             s.push_str(&format!("next: {}\n", next.say));

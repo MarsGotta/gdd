@@ -520,7 +520,15 @@ fn main() {
                 let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s);
                 Ok(s)
             } else {
-                std::fs::read_to_string(file)
+                // As bytes: a last message with a stray byte is read, with a mark for it.
+                std::fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            };
+            // The file the layer named for the role's last message, when the role wrote none.
+            let named = std::path::Path::new(file).file_name().is_some_and(|name| name == "last-message.md");
+            let none_written = named && text.as_ref().map_or(true, |t| t.trim().is_empty());
+            let text = match none_written {
+                true => Err(std::io::Error::other("the role wrote no last message there")),
+                false => text,
             };
             let out = match text {
                 Ok(t) => c::report(
@@ -543,6 +551,10 @@ fn main() {
                         launch_part: None,
                     },
                 ),
+                Err(e) if named => gdd::Out::new("report").with_fail(gdd::Fail::missing(
+                    file.clone(),
+                    format!("{file}: {e}. Report its last message from a file of your own, whole and as it came: gdd report {id} {step} <a file or ->"),
+                )),
                 Err(e) => gdd::Out::new("report").with_fail(gdd::Fail::missing(
                     file.clone(),
                     format!("{file}: the role's last message can't be read: {e}"),

@@ -187,7 +187,7 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
     };
     let delegated = if log_kind(id) == LogKind::Change {
         format!(
-            "If they delegated and other work can go on, defer it: say what works and what is left and end the message there, with no question, no offer of another attempt and no word on who could allow one. Other work can go on when gdd next, run without an id, names a backlog item that doesn't need this one. To defer, keep or add the item in the backlog and use gdd brief {id} --stop \"<what is left>\". Otherwise use the waiver question below. "
+            "If they delegated and other work can go on, defer it, in one sentence of this shape and nothing after it: \"<what works>; <what is left> is left for later, and I went on with <the next item>.\" Other work can go on when gdd next, run without an id, names a backlog item that doesn't need this one. To defer, keep or add the item in the backlog and use gdd brief {id} --stop \"<what is left>\". Otherwise use the waiver question below. "
         )
     } else {
         String::new()
@@ -324,12 +324,18 @@ pub(crate) fn next_step(
             a.ts.map(|t| crate::time::waited(now - t))
                 .unwrap_or_default();
         let reminder = match a.of.as_str() {
-            "brief" => ". To ask again, load gdd-brief and send its approval message again, with every line the layer prints for it".into(),
+            "brief" => ". To ask again, record the question with the first command and send gdd-brief's approval message again, with every line the layer prints for it; their yes is recorded with the second".into(),
             "change" => evidence_for_the_person(p),
             _ => String::new(),
         };
         let then = if a.spent_limit {
             limit_reply(id)
+        } else if a.of == "brief" {
+            // Asking again is a question too: the command that records it comes first.
+            format!(
+                "gdd ask {id} --of brief \"<the question, in a line>\"; then, when they answer: {}",
+                follow_up(id, &a.of, p.version.unwrap_or(1), a.line)
+            )
         } else {
             follow_up(id, &a.of, p.version.unwrap_or(1), a.line)
         };
