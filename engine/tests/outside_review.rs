@@ -275,3 +275,32 @@ fn a_check_stops_with_the_layer_when_the_layer_is_told_to_stop() {
         assert!(r.log_lines("g1").iter().all(|e| e["step"] != "gates"), "nothing was judged");
     }
 }
+
+/// A launched role is stopped when the layer is told to stop, as a check is.
+#[test]
+fn a_launched_role_stops_with_the_layer_when_the_layer_is_told_to_stop() {
+    use std::process::{Command, Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let pid = dir.path().join("pid");
+    let role = format!("sh -c 'echo started; sleep 60 & echo $! > {}; wait'", pid.display());
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let mut launch = Command::new(BIN);
+    launch.arg("--root").arg(&r.root).args(["launch", "g1", "build", "--run", "--command", &role]);
+    launch.env("GDD_RUNS_DIR", r.runs.path()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut launch = own_config(&mut launch).spawn().unwrap();
+    let within = |seconds: u64, what: &str, done: &dyn Fn() -> bool| {
+        let started = std::time::Instant::now();
+        while !done() {
+            assert!(started.elapsed().as_secs() < seconds, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    within(30, "the role never started", &|| std::fs::read_to_string(&pid).is_ok_and(|p| !p.trim().is_empty()));
+    let child = std::fs::read_to_string(&pid).unwrap().trim().to_string();
+    let alive = |process: &str| Command::new("kill").args(["-0", process]).output().unwrap().status.success();
+    assert!(alive(&child), "the role's own process runs");
+    assert!(Command::new("kill").args(["-TERM", &launch.id().to_string()]).status().unwrap().success());
+    assert!(!launch.wait().unwrap().success(), "the layer went on");
+    within(5, "the role's own process still runs", &|| !alive(&child));
+}

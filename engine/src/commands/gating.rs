@@ -59,6 +59,34 @@ fn remote_seal(root: &Path, id: &str) -> Option<(String, String)> {
 }
 
 /// The `<start>` gates judge against, from git and not from the log: the tip of `gdd-seal/<id>`
+/// What is said of a seal whose ref isn't where the log recorded it, and the way on.
+fn seal_moved_said(id: &str, name: &str, tip: &str, logged: &str) -> (String, String) {
+    (
+        format!(
+            "{name} is at {}, and the log's <start> is {}: the seal moved where the layer didn't record it",
+            git::short(tip),
+            git::short(logged)
+        ),
+        format!(
+            "the seal moves only through gdd seal {id} and the checks role's report (gdd report {id} checks); if nobody you launched moved it, tell the person"
+        ),
+    )
+}
+
+/// The local seal of a log, where its ref isn't the commit the log recorded for it and the checks
+/// role isn't the next to work on it, which moves it before its report records it. On `rule`
+/// nothing stops a builder from moving that ref: nothing reads the blueprint from there, and the
+/// commands that would go on say so, or refuse as the gates do.
+pub(super) fn seal_moved(l: &Loaded, id: &str) -> Option<(String, String)> {
+    let tip = l.state.git.seal_tip.as_deref()?;
+    let logged = l.state.progress.start.as_deref()?;
+    // A log that sets up checks has its seal for a branch: the ship's bookkeeping goes on it.
+    let of_a_change = l.state.progress.kind == Some(LogKind::Change);
+    let recorded = l.state.progress.sealed_any || !l.state.progress.sealed.is_empty();
+    (of_a_change && recorded && tip != logged && l.state.next.step != "checks")
+        .then(|| seal_moved_said(id, &format!("gdd-seal/{id}"), tip, logged))
+}
+
 /// (a remote's, when there is no local one), or, with nothing sealed, the commit of the main
 /// branch the head was last brought up to (the
 /// base, or a later one). The log's `<start>` must agree with it, else nothing is judged: a log
@@ -82,17 +110,8 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
         .or_else(|| remote_seal(&ctx.root, id));
     if let Some((tip, name)) = &seal {
         if tip != &logged {
-            return Err(Fail::refuse(
-                "seal-moved",
-                format!(
-                    "{name} is at {}, and the log's <start> is {}: the seal moved where the layer didn't record it, so nothing judges from it",
-                    git::short(tip),
-                    git::short(&logged)
-                ),
-                format!(
-                    "the seal moves only through gdd seal {id} and the checks role's report (gdd report {id} checks); if nobody you launched moved it, tell the person"
-                ),
-            ));
+            let (said, way) = seal_moved_said(id, name, tip, &logged);
+            return Err(Fail::refuse("seal-moved", format!("{said}, so nothing judges from it"), way));
         }
         return Ok(tip.clone());
     }

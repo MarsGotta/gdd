@@ -361,6 +361,9 @@ fn a_release_and_the_orchestrators_own_steps_end_no_question_of_the_blueprints_l
     let explore = ["step", "blueprint", "explore", "--zone", "ui", "--charter", "Explore the pages to discover what loads slowly", "--found", "0"];
     assert_eq!(r.gdd(&explore).code, 0);
     assert_eq!(waits(&r), 1, "nor does a session of exploring");
+    let prepare = r.gdd(&["step", "blueprint", "prepare", "--result", "proposed"]);
+    assert_eq!(prepare.code, 0, "{}", prepare.out);
+    assert_eq!(waits(&r), 1, "nor a step of preparing");
     // Their approval does.
     let yes = ["approve", "blueprint", "--of", "blueprint", "--version", "1", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
     assert_eq!(r.gdd(&yes).code, 0);

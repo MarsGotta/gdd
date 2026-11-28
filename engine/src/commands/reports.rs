@@ -34,6 +34,12 @@ fn json_file(path: &str) -> R<Vec<Value>> {
 pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out {
     run_change(ctx, id, "report", |out| {
         let l = load_attempt(ctx, id, st, out)?;
+        // A checks report is how a seal moves; any other one says when it moved without one.
+        if st != "checks"
+            && let Some((said, way)) = super::gating::seal_moved(&l, id)
+        {
+            out.say(format!("{said}: this report is read with the blueprint the log recorded. {way}"));
+        }
         let (line, _) = write_report(ctx, &l, id, st, text, a, out)?;
         out.fact("line", line);
         Ok(())

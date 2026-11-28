@@ -401,6 +401,13 @@ fn next_in_setup(
             "launch gdd-review to try each check",
             format!("gdd launch {id} review"),
         ),
+        // Its seal took the main branch in after its trial: what would ship is no longer what
+        // was tried, so the trial is the next step again.
+        Some(r) if r.verdict == "pass" && p.seal_line.is_some_and(|moved| moved > r.line) => n(
+            "review",
+            "its seal took the main branch in after its trial: launch gdd-review to try each check again on what the seal holds now",
+            format!("gdd launch {id} review"),
+        ),
         Some(r) if r.verdict == "pass" => {
             if person_reviews && !p.person_reviewed() {
                 return waiting_or_ask(

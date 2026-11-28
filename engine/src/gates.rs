@@ -310,7 +310,7 @@ pub const PAST_AN_INSTALL: &str = "the blueprint's install gets the time of a ch
 /// them reaches, so while one runs the layer holds them: it stops the check and what it started,
 /// and then goes as the signal asked.
 #[cfg(unix)]
-mod stop {
+pub(crate) mod stop {
     use std::sync::atomic::{AtomicI32, Ordering};
 
     const SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
@@ -355,7 +355,7 @@ mod stop {
 }
 
 #[cfg(not(unix))]
-mod stop {
+pub(crate) mod stop {
     pub fn hold() {}
     pub fn told() -> bool {
         false

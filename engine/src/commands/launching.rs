@@ -1100,7 +1100,8 @@ fn run_role(
             )
         })?;
     // A role answers on its standard output. One that wrote only to the other still said something.
-    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    // Whatever its encoding: read as text, a last message with one stray byte came out empty.
+    let read = |p: &Path| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned();
     let raw = Some(read(&output))
         .filter(|o| !o.trim().is_empty())
         .unwrap_or_else(|| read(&errors));

@@ -54,9 +54,9 @@ set -euo pipefail
 variant="${1:-}"
 dir="${2:-.}"
 case "$variant" in
-  base|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt) ;;
+  base|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt|light) ;;
   stocked|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped) ;;
-  *) echo "usage: shop.sh <base|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt|stocked|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped> [<dir>]" >&2; exit 1 ;;
+  *) echo "usage: shop.sh <base|light|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt|stocked|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped> [<dir>]" >&2; exit 1 ;;
 esac
 
 layer() { # prints the path of the layer's binary, or says on stderr why there is none
@@ -1269,6 +1269,18 @@ if len(row.findall(text)) != 1:
 file.write_text(row.sub(lambda m: f"| {item} | {m.group(1)} | {m.group(2)} | {m.group(3)} | {item} | briefed |", text))
 EOF
 fi
+if [ "$variant" = light ]; then
+  # Green asks for the reviewer only when a change leaves it something to judge.
+  python3 - <<'EOF'
+import pathlib
+file = pathlib.Path("gdd/blueprint.md")
+text = file.read_text()
+old = "  green:\n    checks: [seal, tests, lint]\n"
+if text.count(old) != 1:
+    raise SystemExit("shop.sh: gdd/blueprint.md no longer has green's checks once")
+file.write_text(text.replace(old, old + "    reviewer: when-needed\n"))
+EOF
+fi
 if [ "$variant" = slow ]; then
   # A check that drives the shop as someone would, through every text it shows. It takes a few
   # seconds, so the blueprint runs it once, before the review, and only when a change touches a text.
@@ -1505,7 +1517,7 @@ seal_change() { # id, sealed test path: commits what is staged in the tree as th
 }
 
 case "$variant" in
-  base|plain|history|gated|prepared|redrule|timed|broken|stocked|catalog|slow)
+  base|light|plain|history|gated|prepared|redrule|timed|broken|stocked|catalog|slow)
     ;;
 
   draft)

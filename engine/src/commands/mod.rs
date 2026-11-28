@@ -114,7 +114,14 @@ fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], 
     // Before its brief it has no start of its own, sealed or not: the main branch's is the one.
     // A setup log has no brief: it obeys what its seal holds, which is cut from the main branch.
     let started = p.brief_line.is_some() || log_kind(id) == LogKind::Setup;
-    let own = || gv.seal_tip.clone().or_else(|| gv.head.as_ref().and_then(brought_to)).or(p.start.clone());
+    // Only from commits the log recorded: a seal is read where its `seal` event or its checks
+    // step left it, never where its ref points now, which on `rule` a builder can move to a
+    // commit with a blueprint of its own. With nothing sealed, from the main branch.
+    let sealed = p.sealed_any || !p.sealed.is_empty();
+    let own = || match sealed {
+        true => p.start.clone(),
+        false => gv.head.as_ref().and_then(brought_to).or(p.start.clone()),
+    };
     let start = started.then(own).flatten();
     project.blueprint_at(&start.unwrap_or(main))
 }
@@ -330,13 +337,29 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         .progress
         .allows(Some(&l.bp), event)
         .map_err(|(code, why)| Fail::refuse(code, why, way_on(l, id)))?;
+    // Read, check and append with nothing between: under a lock on the log, which must still be
+    // the one this command read. Of two commands at once, the second would have passed a check
+    // only one of them should, and reported the first one's line.
+    let path = l.project.log_path(id);
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let held = std::fs::OpenOptions::new().create(true).append(true).open(&path);
+    let _lock = held.and_then(|log| log.lock().map(|()| log));
+    if l.project.read_log(id).len() != l.entries.len() {
+        return Err(Fail::refuse(
+            "log-moved",
+            format!("another command wrote to gdd/log/{id}.jsonl while this one ran: what this one checked is no longer what the log holds, and nothing was written"),
+            format!("gdd next {id}, and then this command again if it is still the next one"),
+        ));
+    }
     // Which branch was taken for the main one, when it isn't the one the repository shows.
     let mut named = event.clone();
     if let Some(main) = git::main_taken(&l.project.root) {
         named["main"] = json!(main);
     }
     let event = &named;
-    log::append_event(&l.project.log_path(id), event).map_err(|e| {
+    log::append_event(&path, event).map_err(|e| {
         if log::is_step(event, "adjust") && e.kind() == std::io::ErrorKind::InvalidInput {
             return Fail::usage(e.to_string());
         }

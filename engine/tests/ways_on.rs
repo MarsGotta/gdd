@@ -1268,3 +1268,23 @@ fn a_backlog_that_lost_the_standing_checks_row_holds_no_gates_of_a_change_briefe
     assert_eq!(g.code, 0, "{}", g.out);
     assert!(!r.gdd(&["next"]).has("alongside the standing checks"));
 }
+
+/// A setup log whose seal took the main branch in after its trial was told to ship and refused
+/// as unjudged, with no step that tried the checks again.
+#[test]
+fn a_setup_log_whose_seal_took_the_main_branch_in_after_its_trial_is_tried_again() {
+    let r = Repo::new();
+    set_up(&r, "standing-checks", "tests/standing.sh", "true\n");
+    let ran = "```json\n[{\"command\":\"sh tests/standing.sh\",\"exit\":0,\"tail\":\"ok\"}]\n```";
+    let launch = r.gdd(&["launch", "standing-checks", "review"]);
+    let trial = r.report("standing-checks", "review", &launch.with_reviewed(&review_text("pass", "red", ran)), &[]);
+    assert_eq!(trial.code, 0, "{}", trial.out);
+    assert_ne!(r.gdd(&["next", "standing-checks"]).facts["state"]["next"]["step"], "review");
+    r.write("src/core/other.txt", "the main branch moves\n");
+    r.commit("Main moves");
+    assert_eq!(r.gdd(&["seal", "standing-checks", "--merge-main"]).code, 0);
+    let n = r.gdd(&["next", "standing-checks"]);
+    assert_eq!(n.facts["state"]["next"]["step"], "review", "{}", n.out);
+    assert!(n.has("its seal took the main branch in after its trial"), "{}", n.out);
+    assert_eq!(r.gdd(&["launch", "standing-checks", "review"]).code, 0);
+}

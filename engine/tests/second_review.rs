@@ -387,3 +387,36 @@ fn a_setup_log_reads_the_committed_blueprint_and_not_the_copys() {
     r.write("gdd/blueprint.md", &greener);
     assert_eq!(asked(&r), committed);
 }
+
+/// Two commands at once on one log each read it, checked and appended, with nothing between:
+/// both could pass a check only one should. One question waits at a time, whoever asks.
+#[test]
+fn two_commands_at_once_on_one_log_write_one_after_the_other() {
+    use std::process::{Command, Stdio};
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", PAGE]).code, 0);
+    let before = r.log_lines("g1").len();
+    let asking: Vec<_> = (0..12)
+        .map(|n| {
+            let mut ask = Command::new(BIN);
+            ask.arg("--root").arg(&r.root).args(["ask", "g1", "--of", "decision"]).arg(format!("Question {n}?"));
+            ask.env("GDD_RUNS_DIR", r.runs.path()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            own_config(&mut ask).spawn().unwrap()
+        })
+        .collect();
+    let taken = asking.into_iter().map(|mut ask| ask.wait().unwrap().success()).filter(|ok| *ok).count();
+    let asks = r.log_lines("g1").len() - before;
+    assert_eq!((taken, asks), (1, 1), "one question was written, and the others were refused");
+}
+
+/// The overview needed the copy's blueprint to parse: where it doesn't, it reads the main
+/// branch's and says that the copy's has a problem.
+#[test]
+fn the_overview_reads_the_main_branchs_blueprint_where_the_copys_does_not_parse() {
+    let r = Repo::new();
+    r.write("gdd/blueprint.md", "---\ncontract: gdd/1\nchecks: [half\n");
+    let n = r.gdd(&["next"]);
+    assert_eq!(n.code, 0, "{}", n.out);
+    assert!(n.has("the copy's gdd/blueprint.md has a problem, and this reads the one the main branch holds"), "{}", n.out);
+    assert_eq!(n.facts["backlog_next"], "g1", "{}", n.out);
+}

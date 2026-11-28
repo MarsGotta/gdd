@@ -698,3 +698,41 @@ fn a_setup_log_is_asked_about_once_its_trial_passed() {
     assert_eq!(early.facts["refused"], "out-of-order", "{}", early.out);
     assert!(early.has("the person is asked about what the review passed"), "{}", early.out);
 }
+
+/// On `rule` nothing stops a builder from moving `gdd-seal/<id>`: the blueprint a change obeys
+/// comes only from commits its log recorded, never from where the ref points now.
+#[test]
+fn a_seal_moved_after_the_log_recorded_it_changes_nothing_the_change_obeys() {
+    let r = Repo::new();
+    yellow_brief(&r, "y1", "src/core/app.txt");
+    let yes = ["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", "features/y1.feature"];
+    assert_eq!(r.gdd(&yes).code, 0);
+    r.commit_on("gdd-seal/y1", None, &[("tests/y1.sh", "true\n")], "Seal its test");
+    assert_eq!(r.report("y1", "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    let sealed = r.git(&["rev-parse", "gdd-seal/y1"]);
+    r.commit_on("work/y1", Some(&sealed), &[("src/core/app.txt", "ok, built\n")], "Build");
+    assert_eq!(r.report("y1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "y1"]).code, 0);
+    // The ref moves to a commit whose blueprint turns the core green and asks green for nothing.
+    let greener = BLUEPRINT
+        .replace("  - id: core\n    color: yellow\n", "  - id: core\n    color: green\n")
+        .replace("    checks: [seal, tests, slow, review]\n", "    checks: [seal]\n");
+    r.commit_on("gdd-seal/y1", None, &[("gdd/blueprint.md", &greener)], "A greener blueprint");
+    let moved = "gdd-seal/y1 is at";
+    // Its next step is still the one the logged blueprint gives, and the move is said.
+    let n = r.gdd(&["next", "y1"]);
+    assert_eq!(n.facts["state"]["next"]["step"], "review", "{}", n.out);
+    assert!(n.has(moved) && n.has("the seal moved where the layer didn't record it"), "{}", n.out);
+    assert_eq!(n.facts["seal_moved"], true, "{}", n.out);
+    // The color its review logs is computed under the logged blueprint, and the report says it too.
+    let launch = r.gdd(&["launch", "y1", "review"]);
+    let rv = r.report("y1", "review", &launch.with_reviewed(&review_text("pass", "green", "")), &[]);
+    assert_eq!(rv.code, 0, "{}", rv.out);
+    assert!(rv.has(moved), "{}", rv.out);
+    assert_eq!(r.log_lines("y1").pop().unwrap()["color"]["color"], "yellow");
+    // And nothing ships from a seal that moved, as nothing is judged from one.
+    for how in [&["--merge"][..], &["--bookkeeping"], &["--done", "main"]] {
+        let s = r.gdd(&[&["ship", "y1"], how].concat());
+        assert_eq!(s.facts["refused"], "seal-moved", "{how:?}: {}", s.out);
+    }
+}

@@ -179,8 +179,9 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
         for (_, _, events) in &all {
             for v in events.iter().filter(|v| step(v) == "gates") {
                 let t = log::ts(v).unwrap_or(0);
-                for g in v["gates"].as_array().into_iter().flatten() {
-                    // A reported failure rejected something too.
+                // A run that only reported, as one in quarantine does, is no run of a check that
+                // blocks: it is left out while the quarantine lasts.
+                for g in v["gates"].as_array().into_iter().flatten().filter(|g| g["reports"] != true) {
                     runs.push((t, str_of(g, "check").to_string(), str_of(g, "result") != "pass"));
                 }
             }

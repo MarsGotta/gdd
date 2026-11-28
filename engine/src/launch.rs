@@ -451,8 +451,16 @@ pub fn run(
     let mut seen = Seen::default();
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let wrote = || size(out) + size(err) > 0;
+    // A role is stopped when the layer is told to stop, as a check is: a tool that ends `gdd`
+    // leaves no role behind. The signal is held while the role runs, and taken once it is gone.
+    crate::gates::stop::hold();
     loop {
         let elapsed = started_at.elapsed();
+        if crate::gates::stop::told() {
+            kill_group(pid);
+            let _ = child.wait();
+            break;
+        }
         if seen.first_output.is_none() && wrote() {
             seen.first_output = Some(elapsed.as_secs_f64());
             seen.started = true;
@@ -467,7 +475,10 @@ pub fn run(
                 break;
             }
             Ok(None) => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => {
+                crate::gates::stop::release();
+                return Err(e.to_string());
+            }
         }
         if !seen.started && elapsed >= start_wait {
             kill_group(pid);
@@ -482,6 +493,7 @@ pub fn run(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    crate::gates::stop::release();
     seen.seconds = (started_at.elapsed().as_secs_f64() * 100.0).round() / 100.0;
     if let Some(f) = seen.first_output {
         seen.first_output = Some((f * 100.0).round() / 100.0);

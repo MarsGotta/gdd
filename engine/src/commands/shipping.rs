@@ -103,6 +103,10 @@ pub(super) fn way_back_or_decision(l: &Loaded, id: &str) -> String {
 /// for the state being ready, so a head nobody judged never goes in.
 fn ready_to_ship(l: &Loaded, id: &str) -> R<()> {
     allowed(l, id, "ship", None)?;
+    // Nothing ships from a seal that moved where the layer didn't record it, as nothing is judged.
+    if let Some((said, way)) = super::gating::seal_moved(l, id) {
+        return Err(Fail::refuse("seal-moved", format!("{said}, so nothing ships from it"), way));
+    }
     if let Some(why) = no_way_back(l, id) {
         // A brief the layer has still to read is the agent's to write; a decision is the person's.
         let code = if l.state.progress.undoing.is_some() { "needs-person" } else { "undoing-form" };

@@ -271,6 +271,9 @@ pub struct Progress {
     /// The seal's moves the log records with a `seal` event.
     /// Whether the log knows a seal: a `seal` event, a brief step with its seal, or checks sealed.
     pub sealed_any: bool,
+    /// The line of the last `seal` event: a setup log whose seal took the main branch in after
+    /// its trial is tried again on what it holds now.
+    pub seal_line: Option<usize>,
     /// Whether the person was told (an `ask --of stop`) that the last gates found the seal touched.
     pub seal_told: bool,
     /// Whether the seal moved since the last gates: a merge of the main branch into it, which the
@@ -614,7 +617,7 @@ impl Progress {
         // What a change owed, run once it shipped, answers no question: one about its verdict
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
-        let own_record = k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore");
+        let own_record = k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare");
         if k != "ask"
             && k != "correction"
             && v["owed"] != true
@@ -735,6 +738,7 @@ impl Progress {
             "seal" => {
                 self.sealed.extend(hashes(&v["files"]));
                 self.sealed_any = true;
+                self.seal_line = Some(line);
                 self.seal_since_gates = true;
                 if let Some(to) = v["to"].as_str() {
                     if let (Some(from), Some(start)) = (v["from"].as_str(), self.start.as_deref())

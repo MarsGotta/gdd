@@ -196,6 +196,11 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             out.say(said);
             out.fact("answers", fact);
         }
+        // A seal whose ref isn't where the log recorded it: nothing is read from there.
+        if let Some((said, way)) = super::gating::seal_moved(&l, id) {
+            out.say(format!("{said}: this change obeys what its log recorded, and its gates and its ship refuse until it is put right. {way}"));
+            out.fact("seal_moved", true);
+        }
         // Where two zones name two people and one of them approved, whose yes the log lacks.
         for of in ["brief", "change"] {
             if let Some((said, fact)) = approvals_missing(&l, of, None) {
@@ -224,7 +229,22 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         out.fact("blueprint", "missing");
         return Ok(());
     }
-    let bp = project.blueprint()?;
+    // A copy that doesn't parse stops no overview where the main branch holds one that does.
+    let bp = match project.blueprint() {
+        Ok(bp) => bp,
+        Err(fail) => {
+            let main = git::branch_ref(&git::main_branch(&ctx.root));
+            let Some(held) = project.blueprint_at(&main) else {
+                return Err(fail);
+            };
+            out.say(format!(
+                "the copy's gdd/blueprint.md has a problem, and this reads the one the main branch holds: {}",
+                fail.lines.join(" ")
+            ));
+            out.fact("blueprint", "copy-unreadable");
+            held
+        }
+    };
     for p in bp.problems() {
         out.say(format!("the blueprint: {p}"));
     }
