@@ -229,11 +229,15 @@ fn a_zones_own_gate_with_the_persons_review_by_pull_request() {
         .code,
         0
     );
+    // Their yes names the question it answers: the last line of the log, here.
+    let asked = r.log_lines(id).len().to_string();
     let a = r.gdd(&[
         "approve",
         id,
         "--of",
         "change",
+        "--ask",
+        &asked,
         "--who",
         "Person",
         "--where",
@@ -405,7 +409,7 @@ fn a_refusal_names_what_is_missing() {
         "approve",
         "g1",
         "--of",
-        "change",
+        "brief",
         "--who",
         "P",
         "--where",

@@ -26,6 +26,9 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
         };
         let use_git = git::is_repo(&ctx.root);
         let reverts = use_git.then(|| git::Reverts::read(&ctx.root)).flatten();
+        let blueprint_log = project.read_log("blueprint");
+        // Without git, the first release written after a ship is taken to hold it.
+        let holds = |commit: &str, head: &str| !use_git || git::is_ancestor(&ctx.root, commit, head);
         let mut stash = vec![];
         for id in &ids {
             check_id(id)?;
@@ -46,7 +49,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
                         files: Some(f),
                         added: Some(ad),
                         deleted: Some(de),
-                        reverted: None,
+                        ..Default::default()
                     };
                 }
             }
@@ -55,12 +58,20 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             {
                 cg.reverted = Some(crate::closing::undone(reverts, &entries));
             }
+            if bp.closes_from_release() {
+                let withdrawn = reverts.as_ref().and_then(|r| crate::closing::withdrawn(r, &entries));
+                // Without git nothing says which release holds what: only one written after its
+                // ship is taken to.
+                let after_ship = |e: &&Entry| use_git || e.event().and_then(log::ts) >= p.shipped_at;
+                let releases: Vec<Entry> = blueprint_log.iter().filter(after_ship).cloned().collect();
+                cg.released = crate::closing::released(&releases, &entries, withdrawn.as_ref(), holds);
+            }
             let scenarios = p
                 .scenario_count(id, |file| std::fs::read_to_string(project.path(file)).ok())
                 .map(|n| n as i64);
             stash.push((id.clone(), entries, journal, cg, scenarios));
         }
-        let named = crate::closing::named(&project.read_log("blueprint"));
+        let named = crate::closing::named(&blueprint_log);
         let inputs: Vec<metrics::Input> = stash
             .iter()
             .map(|(id, e, j, g, s)| metrics::Input {

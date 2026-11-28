@@ -487,19 +487,26 @@ pub fn branch_ref(name: &str) -> String {
 }
 
 /// The main branch: `GDD_MAIN` when set (a branch's name, or a full ref such as
-/// `refs/remotes/origin/main`), else `main`, else `master`.
+/// `refs/remotes/origin/main`), else the one the repository shows.
 pub fn main_branch(root: &Path) -> String {
-    if let Ok(m) = std::env::var("GDD_MAIN")
-        && !m.is_empty()
-    {
-        return m;
-    }
-    for name in ["main", "master"] {
-        if commit_of(root, &format!("refs/heads/{name}")).is_some() {
-            return name.into();
-        }
-    }
-    "main".into()
+    named_main().unwrap_or_else(|| shown_main(root))
+}
+
+fn named_main() -> Option<String> {
+    std::env::var("GDD_MAIN").ok().filter(|m| !m.is_empty())
+}
+
+/// The main branch as the repository shows it: `main`, else `master`.
+fn shown_main(root: &Path) -> String {
+    let there = |name: &&str| commit_of(root, &format!("refs/heads/{name}")).is_some();
+    ["main", "master"].into_iter().find(there).unwrap_or("main").to_string()
+}
+
+/// The branch `GDD_MAIN` has the layer take for the main one, when it isn't the one the
+/// repository shows, as in CI or where the trunk has another name. Whoever runs the layer can say
+/// so, and the log keeps it: `gdd verify` tells when it reads the log somewhere else.
+pub fn main_taken(root: &Path) -> Option<String> {
+    named_main().filter(|named| branch_ref(named) != branch_ref(&shown_main(root)))
 }
 
 /// The commit of the main branch that undid another one, and when.

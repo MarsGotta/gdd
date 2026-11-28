@@ -39,7 +39,7 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             let layer = crate::journal::lines_written(&journal, &entries);
             found.extend(verify::check_log(id, bp.as_ref(), &entries, &layer));
             if use_git {
-                found.extend(verify::check_git(&ctx.root, id, &entries, &main));
+                found.extend(verify::check_git(&ctx.root, id, bp.as_ref(), &entries, &main));
             }
         }
         // The same event written in two logs.
@@ -81,6 +81,14 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
                 f.level, f.log, f.line, f.what, f.code
             ));
         }
+        // What the blueprint itself is warned about, when the whole project is verified: it
+        // stops nothing, and no log is wrong for it.
+        let whole = all || ids.len() == project.log_ids().len();
+        let about_blueprint = bp.as_ref().filter(|_| whole).map_or(vec![], Blueprint::warnings);
+        for w in &about_blueprint {
+            out.say(format!("warning gdd/blueprint.md: {w} (blueprint)"));
+        }
+        out.fact("blueprint_warnings", json!(about_blueprint));
         out.say(format!(
             "{} logs, {errors} errors, {warnings} warnings{}",
             ids.len(),

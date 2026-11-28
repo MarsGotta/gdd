@@ -1,13 +1,13 @@
-//! The orchestrator's own steps in the blueprint's log: prepare, harden, exam and explore.
+//! The orchestrator's own steps in the blueprint's log: prepare, adjust, exam and explore.
 
 use super::*;
 
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct StepArgs {
-    /// prepare: proposed or approved; harden: proposed (the default).
+    /// prepare: proposed or approved; adjust: proposed (the default).
     #[arg(long)]
     pub result: Option<String>,
-    /// What it caught that others missed (prepare, harden), or how many questions (exam).
+    /// What it caught that others missed (prepare, adjust), or how many questions (exam).
     #[arg(long)]
     pub caught: Option<String>,
     /// The level it ran at (the reviewer's, for an exam); deep by default.
@@ -31,31 +31,31 @@ pub struct StepArgs {
     /// prepare: the levels tried, a JSON list of {"environment","level","launch","model"}.
     #[arg(long)]
     pub levels: Option<String>,
-    /// harden: the change that let it through, or none.
+    /// adjust: the change that let it through, or none.
     #[arg(long)]
     pub change: Option<String>,
-    /// harden: where it got through, or what no longer adds anything.
+    /// adjust: where it got through, or what no longer adds anything.
     #[arg(long)]
     pub crack: Option<String>,
-    /// harden: strengthen, relax or retire a check.
+    /// adjust: strengthen, relax or retire a check.
     #[arg(long, value_parser = ["strengthen", "relax", "retire"])]
     pub action: Option<String>,
-    /// harden: the check that should catch the defect, or the check under consideration.
+    /// adjust: the check that should catch the defect, or the check under consideration.
     #[arg(long)]
     pub expected_check: Option<String>,
-    /// harden: who or what found the defect (none if there was no defect).
+    /// adjust: who or what found the defect (none if there was no defect).
     #[arg(long)]
     pub caught_by: Option<String>,
-    /// harden: what the check caught over the period reviewed.
+    /// adjust: what the check caught over the period reviewed.
     #[arg(long)]
     pub catches: Option<String>,
-    /// harden: what the check cost over that period, including missing measurements.
+    /// adjust: what the check cost over that period, including missing measurements.
     #[arg(long)]
     pub cost: Option<String>,
-    /// harden: the file and Rule of its scenario, or none.
+    /// adjust: the file and Rule of its scenario, or none.
     #[arg(long)]
     pub scenario: Option<String>,
-    /// harden: the blueprint change it proposes.
+    /// adjust: the blueprint change it proposes.
     #[arg(long)]
     pub proposal: Option<String>,
     /// exam: how many questions it was asked.
@@ -114,9 +114,9 @@ fn prepare_fields(ctx: &Ctx, a: &StepArgs, ev: &mut Value) -> R<()> {
     Ok(())
 }
 
-fn harden_fields(a: &StepArgs, ev: &mut Value) -> R<()> {
+fn adjust_fields(a: &StepArgs, ev: &mut Value) -> R<()> {
     let (Some(crack), Some(proposal)) = (&a.crack, &a.proposal) else {
-        return Err(Fail::usage("a harden step takes --crack and --proposal"));
+        return Err(Fail::usage("an adjust step takes --crack and --proposal"));
     };
     let change = a.change.as_deref().filter(|c| *c != "none");
     if let Some(id) = change {
@@ -180,13 +180,15 @@ fn explore_fields(bp: &Blueprint, a: &StepArgs, ev: &mut Value) -> R<()> {
     Ok(())
 }
 
-/// The orchestrator's own steps, `prepare`, `harden`, `exam` and `explore`, in the shapes of the contract,
-/// so nobody composes a whole report by hand. They go to the blueprint's log.
+/// The orchestrator's own steps, `prepare`, `adjust`, `exam` and `explore`, in the shapes of the contract,
+/// so nobody composes a whole report by hand. They go to the blueprint's log. The name older
+/// layers gave `adjust` is still taken, and written as `adjust`.
 pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
+    let st = log::step_name(st);
     run_change(ctx, id, "step", |out| {
         if id != "blueprint" {
             return Err(Fail::usage(format!(
-                "a {st} step goes to the blueprint's log: gdd step blueprint {st} ..."
+                "the {st} step goes to the blueprint's log: gdd step blueprint {st} ..."
             )));
         }
         let l = load(ctx, id)?;
@@ -207,10 +209,10 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
                 super::events::context_asked(&l)?;
                 prepare_fields(ctx, a, &mut ev)?
             }
-            "harden" => harden_fields(a, &mut ev)?,
+            "adjust" => adjust_fields(a, &mut ev)?,
             "exam" => exam_fields(a, &mut ev)?,
             "explore" => explore_fields(&l.bp, a, &mut ev)?,
-            _ => return Err(Fail::usage("the step is prepare, harden, exam or explore")),
+            _ => return Err(Fail::usage("the step is prepare, adjust, exam or explore")),
         }
         if st != "exam" {
             let skill = if st == "explore" { "gdd-review".to_string() } else { format!("gdd-{st}") };

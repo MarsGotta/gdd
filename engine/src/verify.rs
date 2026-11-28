@@ -45,6 +45,16 @@ pub fn check_log(
     voids(&mut f, entries);
     let p = order_and_caps(&mut f, id, bp, entries, layer);
     open_asks(&mut f, &p, entries);
+    // What an emergency left is in sight until its gates run it.
+    let owes = p.owes();
+    if let (Some((line, _)), false) = (&p.shipped, owes.is_empty()) {
+        f.push(
+            *line,
+            "warning",
+            "owes",
+            format!("it shipped owing {}: gdd gates {id} runs it", p.left_said(&owes)),
+        );
+    }
     f.list
 }
 
@@ -109,15 +119,15 @@ fn voids(f: &mut Findings, entries: &[Entry]) {
         let Some(target) = entries.iter().find(|x| x.line == n).and_then(|x| x.event()) else {
             continue;
         };
-        if let Some(why) = log::never_voided(target) {
+        if let Some(why) = log::never_voided_in(entries, n, target) {
             f.push(e.line, "error", "void", format!("it voids line {n}, {why}"));
-        } else if log::is_step(target, "harden") && target["change"].is_string() {
+        } else if log::is_step(target, "adjust") && target["change"].is_string() {
             f.push(
                 e.line,
                 "warning",
                 "void",
                 format!(
-                    "it voids line {n}, a hardening record that names {}: a change of it that promised nothing may close by itself now",
+                    "it voids line {n}, an adjustment record that names {}: a change of it that promised nothing may close by itself now",
                     str_of(target, "change")
                 ),
             );
@@ -229,7 +239,24 @@ fn order_and_caps(
                 }
             }
         }
+        // A ship behind the main branch stays in sight: what went in is a tree no gate ran on.
+        if st == "ship" && v["behind"].as_array().is_some_and(|b| !b.is_empty()) {
+            let mut shipped = p.clone();
+            shipped.apply(line, v);
+            let said = shipped.behind_said().unwrap_or_default();
+            f.push(line, "warning", "behind-main", format!("it shipped {said}"));
+        }
         if st == "gates" {
+            // A check is left only by the emergency gate, which a person opens with a waiver.
+            // Whether the blueprint listed it then is git's to say, in `check_git`.
+            for check in left_of(v).filter(|c| p.left_by(c).is_none()) {
+                f.push(
+                    line,
+                    "error",
+                    "left",
+                    format!("its gates left {check}, and no waiver of it comes before: only a person opens the emergency gate"),
+                );
+            }
             let start = str_of(v, "start");
             if let Some(expected) = &p.start
                 && !start.is_empty()
@@ -246,7 +273,7 @@ fn order_and_caps(
         }
         match kind(v) {
             "approval" => {
-                let key = format!("{}|{}|{}", str_of(v, "of"), v["version"], v["files"]);
+                let key = format!("{}|{}|{}|{}", str_of(v, "of"), v["version"], v["files"], v["head"]);
                 if let Some((first, _)) = approvals.iter().find(|(_, k)| *k == key) {
                     f.push(
                         line,
@@ -338,11 +365,24 @@ fn open_asks(f: &mut Findings, p: &Progress, entries: &[Entry]) {
     }
 }
 
-/// What git says against a log: sealed blobs, the commit that shipped, the commits gates judged.
-pub fn check_git(root: &Path, id: &str, entries: &[Entry], main: &str) -> Vec<Finding> {
+/// The checks a gates step says it left for afterwards.
+fn left_of(v: &Value) -> impl Iterator<Item = &str> {
+    v["left"].as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
+/// What git says against a log: sealed blobs, the commit that shipped, the commits gates judged,
+/// and what the blueprint let an urgent change leave at each of them. `bp` is today's blueprint.
+pub fn check_git(
+    root: &Path,
+    id: &str,
+    bp: Option<&Blueprint>,
+    entries: &[Entry],
+    main: &str,
+) -> Vec<Finding> {
     let mut c = GitCheck {
         root,
         id,
+        bp,
         main,
         found: Findings {
             log: id,
@@ -352,6 +392,11 @@ pub fn check_git(root: &Path, id: &str, entries: &[Entry], main: &str) -> Vec<Fi
     let main_tip = crate::git::commit_of(root, &crate::git::branch_ref(main));
     let mut p = Progress::new(id);
     for (line, v) in log::events(entries) {
+        // A line written where another branch was taken for the main one, by `GDD_MAIN`.
+        if let Some(taken) = v["main"].as_str().filter(|taken| *taken != main) {
+            let what = format!("it was written with {taken} taken for the main branch, and here it is {main}");
+            c.found.push(line, "warning", "main", what);
+        }
         match step(v) {
             "brief" => {
                 if let Some(s) = v["seal"].as_str() {
@@ -373,11 +418,16 @@ pub fn check_git(root: &Path, id: &str, entries: &[Entry], main: &str) -> Vec<Fi
                     c.sealed(line, commit, &v["seal"]["checks"]);
                 }
             }
-            "gates" => c.gates(line, v, &p),
+            "gates" => {
+                c.gates(line, v, &p);
+                c.left(line, v);
+                c.owed(line, v, &p);
+            }
             "ship" => {
                 c.shipped_in_main(line, v, &p, main_tip.as_deref());
                 c.shipped_what_was_judged(line, v, &p);
             }
+            "release" => c.release(line, v, main_tip.as_deref()),
             _ => {}
         }
         p.apply(line, v);
@@ -389,6 +439,7 @@ pub fn check_git(root: &Path, id: &str, entries: &[Entry], main: &str) -> Vec<Fi
 struct GitCheck<'a> {
     root: &'a Path,
     id: &'a str,
+    bp: Option<&'a Blueprint>,
     main: &'a str,
     found: Findings<'a>,
 }
@@ -475,6 +526,58 @@ impl GitCheck<'_> {
         }
     }
 
+    /// What the gates left was on the blueprint's list when they ran: the list as the commit they
+    /// judged holds it, which the gates read too, so a list shortened later leaves older logs
+    /// right. Today's list is read only when the repository doesn't hold that commit.
+    fn left(&mut self, line: usize, v: &Value) {
+        use crate::git;
+        let judged = v["head"].as_str().filter(|h| git::commit_of(self.root, h).is_some());
+        let (listed, when) = match (judged, self.bp) {
+            (Some(head), _) => (
+                crate::project::Project::open(self.root)
+                    .blueprint_at(head)
+                    .map_or(vec![], |then| then.may_leave()),
+                "didn't list at the commit they judged",
+            ),
+            (None, Some(now)) => (
+                now.may_leave(),
+                "doesn't list today, and the repository doesn't hold the commit they judged",
+            ),
+            (None, None) => return,
+        };
+        for check in left_of(v).filter(|c| !listed.iter().any(|l| l == c)) {
+            self.found.push(
+                line,
+                "error",
+                "left",
+                format!("its gates left {check}, which the blueprint's emergency.may_leave {when}"),
+            );
+        }
+    }
+
+    /// What a change owes runs on the commit its gates judged: on the one it shipped in only
+    /// once the repository no longer holds that one.
+    fn owed(&mut self, line: usize, v: &Value, p: &Progress) {
+        use crate::git;
+        let judged = p.last_gates.as_ref().and_then(|g| g.head.as_deref());
+        let head = v["head"].as_str();
+        if v["owed"] == true
+            && head != judged
+            && head == p.shipped_in.as_deref()
+            && let Some(judged) = judged.filter(|j| git::commit_of(self.root, j).is_some())
+        {
+            self.found.push(
+                line,
+                "error",
+                "owed",
+                format!(
+                    "it ran what the change owes on the commit it shipped in, and the repository holds {}, the commit its gates judged: what it owes runs there",
+                    git::short(judged)
+                ),
+            );
+        }
+    }
+
     /// The commit a `ship` step names is in the main branch, or the main branch holds what it held.
     fn shipped_in_main(&mut self, line: usize, v: &Value, p: &Progress, main_tip: Option<&str>) {
         use crate::git;
@@ -504,8 +607,15 @@ impl GitCheck<'_> {
                 .map(|_| ())
                 .map_err(|n| n.why)
         };
+        // Squashed, and its branch gone with the commits only it held: what the log can still be
+        // held to is that the main branch holds the commit it landed in.
+        let landed = |m: &str| {
+            let at = v["in"].as_str().and_then(|at| git::commit_of(root, at));
+            v["matched"] == "content" && at.is_some_and(|at| git::is_ancestor(root, &at, m))
+        };
         match (head, main_tip) {
             (Some(h), Some(m)) => match git::commit_of(root, &h) {
+                None if landed(m) => {}
                 None => self.found.push(
                     line,
                     "error",
@@ -544,6 +654,26 @@ impl GitCheck<'_> {
                 "ship-unknown",
                 format!("there is no {main} branch to check the ship against"),
             ),
+        }
+    }
+
+    /// The head a `release` step names is a commit of the main branch: what that branch held
+    /// there is what the step says is in use.
+    fn release(&mut self, line: usize, v: &Value, main_tip: Option<&str>) {
+        use crate::git;
+        let (root, main) = (self.root, self.main);
+        let head = str_of(v, "head");
+        let Some(tip) = main_tip else {
+            let what = format!("there is no {main} branch to check the release against");
+            return self.found.push(line, "warning", "release-unknown", what);
+        };
+        if !git::commit_of(root, head).is_some_and(|c| git::is_ancestor(root, &c, tip)) {
+            self.found.push(
+                line,
+                "error",
+                "release",
+                format!("its head {head} is no commit of {main}: a release says that what {main} holds at a commit is in use"),
+            );
         }
     }
 

@@ -53,11 +53,61 @@ pub(super) fn judged_commit(l: &Loaded) -> Option<(String, String)> {
     }
 }
 
+/// What the waiver of a person names when they decide a red change ships with no way to undo it
+/// written: no check of the blueprint, so nothing of the gates is left for it.
+pub(super) const UNDOING: &str = "undoing-it";
+
+/// Why a red change doesn't ship yet: its brief says there is no way back and no person decided
+/// it ships knowing that, or its brief step is from before the layer read how it is undone.
+pub(super) fn no_way_back(l: &Loaded, id: &str) -> Option<String> {
+    let p = &l.state.progress;
+    let red = p.kind == Some(LogKind::Change) && p.color_now() == Some("red");
+    if !red || p.shipped.is_some() {
+        return None;
+    }
+    // A person's decision is for the brief as it stood: a later version asks for it again.
+    let path = format!("gdd/briefs/{id}.md");
+    let same_brief = |w: &state::Left| w.files.contains_key(&path) && w.files.get(&path) == p.brief_files.get(&path);
+    let decided = p.left_by(UNDOING).is_some_and(|w| w.version == p.version && same_brief(w));
+    // What the brief step read of it decides: a way to undo it, or that there is none, which
+    // waits for the person's decision. A step from before the layer read it has neither: on red
+    // nothing ships until the layer has read one of the two lines, in a new version of the brief.
+    match &p.undoing {
+        Some(read) if decided || read["undo"].is_string() => None,
+        Some(read) => Some(format!(
+            "{id} is red and its brief says there is no way back ({}): it ships only with the person's decision for this brief",
+            str_of(read, "no_way_back")
+        )),
+        None => Some(format!(
+            "{id} is red and its brief step doesn't hold how it is undone, which the layer reads from one of two lines: nothing red ships before it has"
+        )),
+    }
+}
+
+/// What moves it. Where the brief writes no way back, that is writing one: shipping with none is
+/// never the agent's to bring up, so it is told how a person's decision is recorded only for when
+/// they ask for it themselves. Where the brief itself says there is none, which the person
+/// approved, the ship waits for their decision, and theirs alone.
+pub(super) fn way_back_or_decision(l: &Loaded, id: &str) -> String {
+    let waiver = format!("gdd waiver {id} --who <person> --check {UNDOING} --why \"<their words>\" --backlog <item>");
+    if l.state.progress.undoing.is_some() {
+        return format!("it waits for the person's decision that it ships knowing that, for this brief and no other: once they say so, {waiver}");
+    }
+    format!(
+        "log a new version of its brief with one of the two lines under `## Undoing it` (load gdd-brief): `Undo: <how>`, or `No way back: <why>`, which then waits for the person's decision. gdd brief {id} <files> --paths <path>..."
+    )
+}
+
 /// What the state must allow before anything ships: the ship step itself, and a next step that
 /// is shipping, derived on the head that ships. `--head` only names that head: it never stands in
 /// for the state being ready, so a head nobody judged never goes in.
 fn ready_to_ship(l: &Loaded, id: &str) -> R<()> {
     allowed(l, id, "ship", None)?;
+    if let Some(why) = no_way_back(l, id) {
+        // A brief the layer has still to read is the agent's to write; a decision is the person's.
+        let code = if l.state.progress.undoing.is_some() { "needs-person" } else { "undoing-form" };
+        return Err(Fail::refuse(code, why, way_back_or_decision(l, id)));
+    }
     if l.state.next.step != "ship" {
         return Err(Fail::refuse(
             "out-of-order",
@@ -548,7 +598,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
             git::short(&tip),
             git::short(&main_tip)
         ));
-        let line = write_ship(&l, id, &main_tip, &tip, None, out)?;
+        let line = write_ship(&l, id, &main_tip, &tip, (None, &[]), out)?;
         out.fact("line", line);
         out.fact("head", json!(tip));
         out.fact("merge", json!(main_tip));
@@ -566,7 +616,7 @@ fn write_ship(
     id: &str,
     place: &str,
     head: &str,
-    matched_in: Option<&str>,
+    (matched_in, behind): (Option<&str>, &[String]),
     out: &mut Out,
 ) -> R<usize> {
     let main = git::main_branch(&l.project.root);
@@ -581,36 +631,57 @@ fn write_ship(
         m.insert("matched".into(), json!("content"));
         m.insert("in".into(), json!(at));
     }
+    if !behind.is_empty() {
+        m.insert("behind".into(), json!(behind));
+    }
     let ev = new_event(id, "step", &time::now_string(), m);
     let line = write(l, id, &ev)?;
     out.say(format!(
         "{} is in {main}: wrote the ship step, line {line}",
         git::short(head)
     ));
-    let path = l.project.path("gdd/backlog.md");
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        let items = backlog::items(&text);
+    // The merge is made, so nothing is refused: it is written, and the person hears it.
+    if let Some(first) = behind.first() {
+        let rest = match behind.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        out.say(format!(
+            "it shipped behind {main}, which had changed {first}{rest} since {id} last took it in: its gates never ran with that, and what {main} holds is a tree no gate judged. It is in the ship step, and gdd next {id} and gdd verify say it from here on: tell the person"
+        ));
+    }
+    if l.project.path("gdd/backlog.md").is_file() {
         let named = l
             .project
             .brief(id)
             .and_then(|(f, _)| f["backlog"].as_str().map(str::to_string));
-        let item = items
-            .iter()
-            .find(|i| Some(&i.id) == named.as_ref())
-            .or_else(|| items.iter().find(|i| i.brief == id))
-            .or_else(|| items.iter().find(|i| i.id == id));
-        match item {
-            Some(i) if i.state != "done" => {
-                let t = backlog::set(&text, &i.id, "state", "done")
-                    .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
-                std::fs::write(&path, t).map_err(|e| crate::out::io(&path, e))?;
-                out.say(format!(
-                    "set {} to done in the backlog: say so only once what it builds is in use",
-                    i.id
-                ));
-                out.fact("backlog", json!(i.id));
+        // Its item, and whether this call set it to done.
+        let mut item = None;
+        change_backlog(&l.project.root, |text| {
+            let items = backlog::items(text);
+            let Some(i) = items
+                .iter()
+                .find(|i| Some(&i.id) == named.as_ref())
+                .or_else(|| items.iter().find(|i| i.brief == id))
+                .or_else(|| items.iter().find(|i| i.id == id))
+            else {
+                return Ok(None);
+            };
+            item = Some((i.id.clone(), i.state != "done"));
+            if i.state == "done" {
+                return Ok(None);
             }
-            Some(i) => out.say(format!("{} was already done in the backlog", i.id)),
+            let set = backlog::set(text, &i.id, "state", "done");
+            set.map(Some).map_err(|e| Fail::missing("gdd/backlog.md", e))
+        })?;
+        match item {
+            Some((item, true)) => {
+                out.say(format!(
+                    "set {item} to done in the backlog: say so only once what it builds is in use"
+                ));
+                out.fact("backlog", json!(item));
+            }
+            Some((item, false)) => out.say(format!("{item} was already done in the backlog")),
             None => out.say(format!("no backlog item names {id}")),
         }
     }
@@ -640,8 +711,11 @@ fn write_ship(
         }
         out.fact("decisions", json!(decisions));
     }
-    super::next::say_in_use(&l.project, &l.bp, time::now(), out);
-    super::thresholds::open(&l.project.root, &l.bp, out);
+    // Once it shipped, what is in use and what Adjust is owed read the project's own blueprint.
+    let own = l.project.blueprint();
+    let own = own.as_ref().unwrap_or(&l.bp);
+    super::next::say_in_use(&l.project, own, time::now(), out);
+    super::thresholds::open(&l.project.root, own, out);
     Ok(line)
 }
 
@@ -709,21 +783,22 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
             };
             Fail::refuse(n.code, n.why, instead)
         })?;
-        let (shipped, matched_in) = match went {
+        // Where it landed in the main branch, next to what went in.
+        let (shipped, matched_in, landed) = match went {
             crate::ship::WentIn::Merged { tip, merge } => {
                 out.say(format!(
                     "{main} took {} by the merge {}",
                     git::short(&tip),
                     git::short(&merge)
                 ));
-                (tip, None)
+                (tip, None, merge)
             }
             crate::ship::WentIn::FastForward { tip } => {
                 out.say(format!(
                     "{main} took {} by a fast-forward",
                     git::short(&tip)
                 ));
-                (tip, None)
+                (tip.clone(), None, tip)
             }
             crate::ship::WentIn::Content { files, at } => {
                 out.say(format!(
@@ -732,10 +807,14 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                     git::short(&judged)
                 ));
                 out.fact("matched", "content");
-                (judged.clone(), Some(at))
+                (judged.clone(), Some(at.clone()), at)
             }
         };
-        let line = write_ship(&l, id, place, &shipped, matched_in.as_deref(), out)?;
+        // What the main branch held there that the change didn't: `--merge` refuses a change
+        // behind the main branch, and here the merge is already made.
+        let mut behind = git::diff_names(&ctx.root, &shipped, &landed).unwrap_or_default();
+        behind.retain(|p| !crate::judged::is_bookkeeping(p));
+        let line = write_ship(&l, id, place, &shipped, (matched_in.as_deref(), &behind), out)?;
         out.say(
             "the ship line stays in this copy and travels with the next change's bookkeeping: it is not something to report to the person",
         );

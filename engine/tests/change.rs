@@ -606,7 +606,9 @@ fn a_finished_build_with_its_rounds_spent_is_still_judged() {
         "2",
     ]);
     assert_eq!(w.code, 0, "{}", w.out);
-    assert!(r.read("gdd/backlog.md").contains("| y2-rounds |"));
+    // Nobody skips a gate: what a waiver leaves is left for afterwards, and the item says so.
+    assert!(w.has("so the change goes through what it left afterwards"), "{}", w.out);
+    assert!(r.read("gdd/backlog.md").contains("| y2-rounds | Go through what y2 left for afterwards: rounds_per_change |"));
     assert_eq!(
         r.gdd(&["ask", "y2", "--of", "brief", "Approve it again?"])
             .facts["refused"],
@@ -3044,7 +3046,7 @@ fn a_question_that_waits_in_another_log_is_named_and_holds_nothing_back() {
     }
     assert_eq!(r.gdd(&["ask", "o1", "--of", "decision", "Two decimals?"]).code, 0);
     // A new request doesn't wait for an old question, but the person hears one at a time.
-    let other = r.gdd(&["ask", "o2", "--of", "change", "Does it go in?"]);
+    let other = r.gdd(&["ask", "o2", "--of", "decision", "Does it go in?"]);
     assert_eq!(other.code, 0, "{}", other.out);
     assert!(
         other.has("another question still waits for the person, in o1 (decision): Two decimals?"),
@@ -3451,7 +3453,9 @@ fn a_reporting_check_stops_nothing_and_a_flaky_one_goes_into_quarantine() {
     assert!(again.has("slow passed and failed on the same commit"), "{}", again.out);
     assert!(again.has("for the next 2 changes"), "{}", again.out);
     assert_eq!(r.log_lines("g1").last().unwrap()["flaky"], serde_json::json!(["slow"]));
-    assert!(r.read("gdd/backlog.md").contains("| harden-flaky-slow |"));
+    assert!(r.read("gdd/backlog.md").contains("| adjust-flaky-slow |"));
+    // Red doesn't ask for slow here, so retiring it is proposed with no reserve.
+    assert!(r.read("gdd/backlog.md").contains("or propose retiring it | "));
     // The change whose gates found it gets no quarantine of its own: slow still blocks it.
     let third = r.gdd(&["gates", "g1"]);
     assert_eq!(third.facts["passed"], false, "{}", third.out);
@@ -3467,6 +3471,32 @@ fn a_reporting_check_stops_nothing_and_a_flaky_one_goes_into_quarantine() {
     // Nobody counts it as a failure: the gates passed at the first try and no round was spent.
     let limits = r.gdd(&["limits", "g2"]);
     assert_eq!(limits.code, 0, "{}", limits.out);
+}
+
+/// A flaky check red asks for still gets its item, and what it proposes is never a weaker red.
+#[test]
+fn a_flaky_check_red_asks_for_is_never_proposed_for_retiring_on_red() {
+    let place = tempfile::tempdir().unwrap();
+    let counter = place.path().join("count");
+    let flips = format!(
+        "sh -c 'n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}; [ $((n % 2)) -eq 0 ]'",
+        c = counter.display()
+    );
+    let bp = BLUEPRINT
+        .replace("    command: sh -c 'echo the slow check ran'\n", &format!("    command: \"{}\"\n", flips.replace('"', "\\\"")))
+        .replace("checks: [brief-approval, seal, tests, review, person-review]", "checks: [brief-approval, seal, tests, slow, review, person-review]")
+        .replace("      runs_before_review: 1\n", "      runs_before_review: 3\n");
+    let r = Repo::with(&bp);
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/g1", Some("main"), &[("src/ui/page.txt", "a new page\n")], "Build");
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["passed"], false);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["passed"], true);
+    let backlog = r.read("gdd/backlog.md");
+    assert!(
+        backlog.contains("Find why its answer changes, or propose retiring it on the colors below red, never on red | "),
+        "{backlog}"
+    );
 }
 
 #[test]

@@ -92,7 +92,7 @@ fn a_setup_log_gets_a_fix_round_after_its_trials_stop() {
         "{}",
         n.out
     );
-    // A stop is never waived: a waiver changes nothing.
+    // A stop is never waived: a waiver of the review is refused, and nothing changes.
     let w = r.gdd(&[
         "waiver",
         id,
@@ -105,7 +105,7 @@ fn a_setup_log_gets_a_fix_round_after_its_trials_stop() {
         "--backlog",
         id,
     ]);
-    assert_eq!(w.code, 0, "{}", w.out);
+    assert_eq!(w.facts["refused"], "out-of-order", "{}", w.out);
     assert_eq!(blocked_of(&next_of(&r, id)), "review-stop");
     // Told, and answered: a fix round, within the room the caps give.
     r.gdd(&[
@@ -803,7 +803,7 @@ fn a_command_with_a_placeholder_the_layer_does_not_fill_is_refused() {
             "\"<lint and type check command from the constitution>\"",
             "<lint and type check command from the constitution>",
         ),
-        ("\"git diff --quiet <start> <head>\"", "<head>"),
+        ("\"git diff --quiet <start> <the head commit>\"", "<the head commit>"),
         (
             "\"<secret scan command from the constitution, from <start> to the head: the file, the line and the kind>\"",
             "<secret scan command from the constitution",
@@ -870,29 +870,37 @@ fn the_standing_checks_of_a_project_with_no_code_are_the_seal_and_the_secret_sca
 #[test]
 fn a_change_is_approved_with_the_files_of_its_branch() {
     let r = Repo::new();
-    r.gdd(&["brief", "a7", "--paths", "src/pay/new.txt"]);
+    assert_eq!(r.gdd(&["brief", "a7", "--paths", "src/ui/new.txt"]).code, 0);
     let base = r.git(&["rev-parse", "main"]);
     r.commit_on(
         "work/a7",
         Some(&base),
-        &[("src/pay/new.txt", "a new way to pay\n")],
+        &[("src/ui/new.txt", "a new page\n")],
         "Build",
     );
     r.report("a7", "build", &report_block("gdd-build", "done"), &[]);
+    // A person reviews what the review passed: once it did, with the files as the branch has them.
+    assert_eq!(r.gdd(&["gates", "a7"]).code, 0);
+    assert_eq!(r.report("a7", "review", &r.review_pass("a7", "green", ""), &[]).code, 0);
+    let asked = r.gdd(&["ask", "a7", "--of", "change", "Here it is: do you approve it?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let question = asked.facts["line"].to_string();
     let a = r.gdd(&[
         "approve",
         "a7",
         "--of",
         "change",
+        "--ask",
+        &question,
         "--who",
         "Person",
         "--where",
         "pull request",
-        "src/pay/new.txt",
+        "src/ui/new.txt",
     ]);
     assert_eq!(a.code, 0, "{}", a.out);
-    let blob = r.git(&["rev-parse", "work/a7:src/pay/new.txt"]);
-    assert_eq!(a.facts["files"]["src/pay/new.txt"], blob.as_str());
+    let blob = r.git(&["rev-parse", "work/a7:src/ui/new.txt"]);
+    assert_eq!(a.facts["files"]["src/ui/new.txt"], blob.as_str());
 }
 
 // ----- 8. a setup log's fix round never loops -----
@@ -1081,6 +1089,8 @@ fn a_fresh_copy_without_dependencies_is_the_environment_not_the_change() {
         ),
     );
     r.commit("The blueprint says how a fresh copy gets its dependencies");
+    // The gates read the blueprint the change holds: it takes the main branch in first.
+    r.merge_into("work/g1", &["main"]);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.code, 0, "{}", g.out);
     let lines = r.log_lines("g1");

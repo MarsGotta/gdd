@@ -45,21 +45,13 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str) ->
         if crate::color_rank(color).is_none() {
             return Err(Fail::usage("--color is green, yellow or red"));
         }
-        let (path, text) = read_backlog(ctx)?;
-        // The trial of a check that waits for what it watches comes after the first item that
-        // brings it something to judge. The backlog's order is the order of the work: added before
-        // any item of the product, the trial would be next, with nothing to try the check on.
-        if id.starts_with("standing-checks-")
-            && !backlog::items(&text)
-                .iter()
-                .any(|i| log_kind(&i.id) == LogKind::Change)
-        {
+        // What the layer proposes itself it adds itself, when a figure is crossed: added by hand
+        // and then dropped, it would never be proposed.
+        if ["adjust-", "explore-"].iter().any(|own| id.starts_with(own)) {
             return Err(Fail::refuse(
                 "out-of-order",
-                format!(
-                    "{id} is the trial of a check that waits for what it watches, and the backlog holds no item of the product yet: it would come next, with nothing to try the check on"
-                ),
-                "add first the item that brings it something to judge, then this one: gdd backlog add <that item> --what \"<what the person gets>\" --color <color>",
+                format!("{id} is an item the layer proposes itself, and adds when it does: nobody adds it by hand"),
+                "gdd next, which says what the layer proposed; another item takes an id of its own: gdd backlog add <item> --what \"<what the person gets>\" --color <color>",
             ));
         }
         let item = backlog::Item {
@@ -70,24 +62,165 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str) ->
             state: "todo".into(),
             ..backlog::Item::default()
         };
-        let t = backlog::add(&text, &item)
-            .map_err(|e| Fail::refuse("exists", e, "pick another id, or gdd backlog list"))?;
-        std::fs::write(&path, t).map_err(|e| crate::out::io(&path, e))?;
+        change_backlog(&ctx.root, |text| {
+            // The trial of a check that waits for what it watches comes after the first item that
+            // brings it something to judge. The backlog's order is the order of the work: added
+            // before any item of the product, the trial would be next, with nothing to try the
+            // check on.
+            if id.starts_with("standing-checks-")
+                && !backlog::items(text)
+                    .iter()
+                    .any(|i| log_kind(&i.id) == LogKind::Change)
+            {
+                return Err(Fail::refuse(
+                    "out-of-order",
+                    format!(
+                        "{id} is the trial of a check that waits for what it watches, and the backlog holds no item of the product yet: it would come next, with nothing to try the check on"
+                    ),
+                    "add first the item that brings it something to judge, then this one: gdd backlog add <that item> --what \"<what the person gets>\" --color <color>",
+                ));
+            }
+            let added = backlog::add(text, &item)
+                .map_err(|e| Fail::refuse("exists", e, "pick another id, or gdd backlog list"))?;
+            Ok(Some(added))
+        })?;
+        // Said once it is written, never before.
         out.say(format!("added {id} to the backlog, {color}, todo"));
+        Ok(())
+    })
+}
+
+/// The open change that builds an item, when there is one: the change of its id, the one its
+/// `Brief` names, or one whose brief names the item as its `backlog`.
+fn under_way(ctx: &Ctx, item: &backlog::Item) -> Option<String> {
+    let project = Project::open(&ctx.root);
+    let builds = |change: &str| {
+        let named = project.brief(change).map(|(front, _)| front["backlog"] == item.id.as_str());
+        change == item.id || change == item.brief || named == Some(true)
+    };
+    let open = super::alongside::open_changes(ctx, None);
+    open.into_iter().map(|o| o.id).find(|change| builds(change))
+}
+
+/// Why a person dropped the item of this id, in their words, when they did. Asking for it by its
+/// id is no change of mind: nothing takes it up again but a new item.
+pub(super) fn dropped(ctx: &Ctx, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(ctx.root.join("gdd/backlog.md")).ok()?;
+    let item = backlog::items(&text).into_iter().find(|i| i.id == id && i.state == "dropped")?;
+    Some(match backlog::dropped(&item.what) {
+        Some((_, Some(who), why)) => format!("by {who}, in their words: {why}"),
+        Some((_, None, why)) => format!("in the person's words: {why}"),
+        None => format!("as its item says: {}", item.what.trim()),
+    })
+}
+
+/// What `gdd next` and a refused brief say of a dropped item, and the one way to take it up again.
+pub(super) fn dropped_said(id: &str, why: &str) -> (String, String) {
+    (
+        format!("{id} was dropped, {why}. Nothing takes it for work to do"),
+        "if the person takes it up again, it is a new item, with an id of its own: gdd backlog add <new item> --what \"<what the person gets>\" --color <color>".into(),
+    )
+}
+
+/// A person decided not to build an item: its state becomes `dropped`, and its `What` keeps why,
+/// in their words. One that was never in the backlog is added as dropped, with what it was.
+/// Nothing takes a dropped item for work to do.
+pub fn backlog_drop(ctx: &Ctx, id: &str, who: &str, why: &str, what: Option<&str>) -> Out {
+    run("backlog", |out| {
+        check_id(id)?;
+        let Some(why) = super::closing::one_line("--why", Some(why))? else {
+            return Err(Fail::usage("--why is the person's reason, in their words"));
+        };
+        let Some(who) = super::closing::one_line("--who", Some(who))? else {
+            return Err(Fail::usage("--who is the person who dropped it"));
+        };
+        let what = super::closing::one_line("--what", what)?;
+        let again = format!("gdd backlog drop {id} --who <person> --why \"<their words>\"");
+        let out_of_order = |said: String, way: String| Fail::refuse("out-of-order", said, way);
+        let mut added = false;
+        let mut kept = String::new();
+        change_backlog(&ctx.root, |text| {
+            // What it was, without the reason of an earlier drop, and then why it was dropped.
+            let dropped = |was: &str| {
+                let was = backlog::dropped(was).map_or(was, |(was, ..)| was);
+                format!("{}{} by {who}: {why}", was.trim().trim_end_matches('.'), backlog::DROPPED)
+            };
+            let Some(item) = backlog::items(text).into_iter().find(|i| i.id == id) else {
+                // What the layer proposes or holds itself is in the backlog once it is made.
+                if log_kind(id) == LogKind::Setup || ["adjust-", "explore-"].iter().any(|own| id.starts_with(own)) {
+                    return Err(out_of_order(
+                        format!("{id} is an item the layer proposes or holds itself, and the backlog doesn't have it: nobody drops a proposal before it is made"),
+                        format!("once the backlog has it: {again}"),
+                    ));
+                }
+                let Some(was) = &what else {
+                    return Err(Fail::refuse(
+                        "no-item",
+                        format!("the backlog has no item {id}: say what it was, and it is added as dropped"),
+                        format!("{again} --what \"<what it was>\""),
+                    ));
+                };
+                (added, kept) = (true, dropped(was));
+                let item = backlog::Item {
+                    id: id.into(),
+                    what: kept.clone(),
+                    state: "dropped".into(),
+                    ..backlog::Item::default()
+                };
+                let new = backlog::add(text, &item);
+                return new.map(Some).map_err(|e| Fail::missing("gdd/backlog.md", e));
+            };
+            // The one item every change's gates wait for: dropped, they would wait for ever.
+            if id == "standing-checks" && item.state != "done" {
+                return Err(out_of_order(
+                    "standing-checks holds before every change's gates: it is set up, never dropped".into(),
+                    "gdd next standing-checks".into(),
+                ));
+            }
+            if item.state == "done" {
+                return Err(out_of_order(
+                    format!("{id} is done: what is built is not dropped"),
+                    "if it has to go, that is a new change, with an item of its own: gdd backlog add <item> --what \"<what the person gets>\" --color <color>".into(),
+                ));
+            }
+            if let Some(change) = under_way(ctx, &item) {
+                return Err(out_of_order(
+                    format!("the change {change} is under way and builds {id}: it is stopped first"),
+                    format!("gdd brief {change} --stop \"<their words>\", then {again}"),
+                ));
+            }
+            kept = dropped(what.as_deref().unwrap_or(&item.what));
+            let set = |text: &str, column: &str, value: &str| {
+                backlog::set(text, id, column, value).map_err(|e| Fail::missing("gdd/backlog.md", e))
+            };
+            Ok(Some(set(&set(text, "what", &kept)?, "state", "dropped")?))
+        })?;
+        out.say(if added {
+            format!("added {id} to the backlog as dropped: {kept}")
+        } else {
+            format!("dropped {id} in the backlog: {kept}")
+        });
+        out.say("nothing takes it for work to do from here on; if the person takes it up again, it is a new item, with an id of its own");
+        out.fact("dropped", json!(id));
         Ok(())
     })
 }
 
 pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>) -> Out {
     run("backlog", |out| {
-        let (path, text) = read_backlog(ctx)?;
-        let mut t = backlog::set(&text, id, "state", state)
-            .map_err(|e| Fail::refuse("no-item", e, "gdd backlog list"))?;
-        if let Some(b) = brief {
-            t = backlog::set(&t, id, "brief", b)
-                .map_err(|e| Fail::refuse("no-item", e, "gdd backlog list"))?;
+        let no_item = |e| Fail::refuse("no-item", e, "gdd backlog list");
+        // What a person dropped isn't taken up again by setting its state.
+        if let Some(why) = dropped(ctx, id) {
+            let (said, way) = dropped_said(id, &why);
+            return Err(Fail::refuse("out-of-order", said, way));
         }
-        std::fs::write(&path, t).map_err(|e| crate::out::io(&path, e))?;
+        change_backlog(&ctx.root, |text| {
+            let mut t = backlog::set(text, id, "state", state).map_err(no_item)?;
+            if let Some(b) = brief {
+                t = backlog::set(&t, id, "brief", b).map_err(no_item)?;
+            }
+            Ok(Some(t))
+        })?;
         out.say(format!("{id} is {state} in the backlog"));
         Ok(())
     })

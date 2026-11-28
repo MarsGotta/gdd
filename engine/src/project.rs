@@ -42,6 +42,12 @@ impl Project {
         })
     }
 
+    /// The blueprint as a commit holds it, when it holds one that can be read.
+    pub fn blueprint_at(&self, commit: &str) -> Option<Blueprint> {
+        crate::git::show(&self.root, commit, "gdd/blueprint.md")
+            .and_then(|text| Blueprint::parse(&text).ok())
+    }
+
     pub fn log_rel(id: &str) -> String {
         format!("gdd/log/{id}.jsonl")
     }
@@ -107,11 +113,26 @@ impl Project {
     }
 }
 
+/// Whether a line opens or closes a fenced block.
+fn fence(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
 /// A Markdown section's text, from its `## <title>` to the next heading of the same level or above.
+/// A heading inside a fenced block is text of the section that quotes it, and no section.
 pub fn section(body: &str, title: &str) -> Option<String> {
     let mut out = vec![];
     let mut inside = false;
+    let mut fenced = false;
     for line in body.lines() {
+        fenced ^= fence(line);
+        if fenced || fence(line) {
+            if inside {
+                out.push(line);
+            }
+            continue;
+        }
         if let Some(t) = line.strip_prefix("## ") {
             if inside {
                 break;
@@ -129,6 +150,58 @@ pub fn section(body: &str, title: &str) -> Option<String> {
     Some(out.join("\n").trim().to_string()).filter(|t| !t.is_empty())
 }
 
+/// How many words of prose a section's text holds: what is left without its fenced blocks, its
+/// comments, its headings and its `<placeholders>`. A section with `TBD`, a dash or the template's
+/// phrase says nothing.
+pub fn prose_words(text: &str) -> usize {
+    let mut fenced = false;
+    let unfenced = text.lines().filter(|line| {
+        let mark = fence(line);
+        fenced ^= mark;
+        !fenced && !mark && !line.trim_start().starts_with('#')
+    });
+    let mut prose = unfenced.collect::<Vec<_>>().join("\n");
+    for (open, close) in [("<!--", "-->"), ("<", ">")] {
+        while let Some(from) = prose.find(open) {
+            let Some(len) = prose[from..].find(close) else { break };
+            prose.replace_range(from..from + len + close.len(), " ");
+        }
+    }
+    prose.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).count()
+}
+
+/// What to add to a red brief that doesn't say how it is undone.
+pub const UNDOING_FORM: &str = "## Undoing it\n\nUndo: <how it is undone if it goes wrong, and what its gates can't see>\n\nor, when it can't be undone, the single line:\n\nNo way back: <what can't be taken back, and why>";
+
+/// What a red brief's `## Undoing it` says, in one of two lines the layer reads: how it is undone,
+/// or why there is no way back, each with text that is no placeholder. Free text says either, and
+/// "it can't be undone" read as a way back. A line inside a fenced block doesn't count.
+pub fn read_undoing(body: &str) -> Result<serde_json::Value, String> {
+    let section = section(body, "Undoing it").ok_or("it has no `## Undoing it` section, or the section is empty")?;
+    let mut fenced = false;
+    let lines: Vec<&str> = section.lines().filter(|line| {
+        let mark = fence(line);
+        fenced ^= mark;
+        !fenced && !mark
+    }).collect();
+    let value = |label: &str| {
+        // A list mark in front and any case are the same line: `- undo: ...`.
+        let after = |line: &str| -> Option<String> {
+            let line = line.trim().trim_start_matches(['-', '*', '+']).trim_start();
+            let head = line.get(..label.len())?;
+            head.eq_ignore_ascii_case(label).then(|| line[label.len()..].trim().to_string())
+        };
+        let said = lines.iter().find_map(|line| after(line));
+        said.filter(|said| prose_words(said) >= 1)
+    };
+    match (value("Undo:"), value("No way back:")) {
+        (Some(how), None) => Ok(serde_json::json!({"undo": how})),
+        (None, Some(why)) => Ok(serde_json::json!({"no_way_back": why})),
+        (Some(_), Some(_)) => Err("it gives both `Undo:` and `No way back:`: keep one of them".into()),
+        (None, None) => Err("on red its `## Undoing it` needs one of two lines, filled in: `Undo: <how>`, or `No way back: <why>`".into()),
+    }
+}
+
 /// The first `# ` heading of a Markdown body.
 pub fn title(body: &str) -> Option<String> {
     body.lines()
@@ -140,11 +213,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_section_that_says_nothing_has_no_prose() {
+        // What the second review shipped red with, each as a way to undo it.
+        for nothing in ["TBD", "-", "- <how it is undone>", "<how it is undone>.", "### Steps", "<!-- how it is undone, in a line -->", "```\nRevert the merge commit.\n```", "N/A."] {
+            assert!(prose_words(nothing) < 3, "{nothing:?}");
+        }
+        for says in ["Revert the merge.", "- Revert its merge commit\n- Run the migration down", "Turn the flag off: <the flag>, then revert."] {
+            assert!(prose_words(says) >= 3, "{says:?}");
+        }
+    }
+
+    #[test]
     fn sections() {
         let body = "\n# A title\n\n## Request\n\n\"Do it.\"\n\n## Undoing it\n\nRevert.\n";
         assert_eq!(title(body).as_deref(), Some("A title"));
         assert_eq!(section(body, "request").as_deref(), Some("\"Do it.\""));
         assert_eq!(section(body, "Undoing it").as_deref(), Some("Revert."));
         assert_eq!(section(body, "Color"), None);
+        // A section quoted inside a fenced block is text of the one that quotes it.
+        let quoted = "## What changes\n\n```\n## Undoing it\n\nRevert the merge.\n```\n\n## Closing it\n\nNothing to close: x\n";
+        assert_eq!(section(quoted, "Undoing it"), None);
+        assert!(section(quoted, "What changes").unwrap().contains("Revert the merge."));
+        assert_eq!(section(quoted, "Closing it").as_deref(), Some("Nothing to close: x"));
     }
 }

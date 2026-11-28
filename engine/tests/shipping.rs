@@ -16,7 +16,7 @@ fn tracked_logs_repo() -> Repo {
 fn yellow_brief(r: &Repo, id: &str) {
     r.write(
         &format!("gdd/briefs/{id}.md"),
-        &format!("---\ncontract: gdd/1\nid: {id}\nversion: 1\nscenarios: [{id}-1]\nbacklog: y1\n---\n\n# A yellow change\n\n## What changes\n\nThe app says ok.\n\n## What it won't do yet\n\nNothing.\n\n## Undoing it\n\nRevert the merge.\n"),
+        &format!("---\ncontract: gdd/1\nid: {id}\nversion: 1\nscenarios: [{id}-1]\nbacklog: y1\n---\n\n# A yellow change\n\n## What changes\n\nThe app says ok.\n\n## What it won't do yet\n\nNothing.\n\n## Undoing it\n\nUndo: Revert the merge commit.\n"),
     );
     r.write(&format!("features/{id}.feature"), &ok_feature(id));
     let files = [
@@ -828,11 +828,14 @@ fn a_person_who_approves_gets_the_reviewers_evidence() {
         "it shows in the wait too: {}",
         waiting.out
     );
+    let asked = r.log_lines("r1").len().to_string();
     let a = r.gdd(&[
         "approve",
         "r1",
         "--of",
         "change",
+        "--ask",
+        &asked,
         "--who",
         "Person",
         "--where",
@@ -1002,11 +1005,14 @@ fn the_evidence_is_bounded_quoted_and_fenced() {
         next.out
     );
     r.gdd(&["ask", "r1", "--of", "change", "Ship it?"]);
+    let asked = r.log_lines("r1").len().to_string();
     r.gdd(&[
         "approve",
         "r1",
         "--of",
         "change",
+        "--ask",
+        &asked,
         "--who",
         "Person",
         "--where",
@@ -1276,7 +1282,8 @@ fn ask_names_the_command_its_answer_takes() {
         r.gdd(&["brief", "a1", "--paths", "src/ui/page.txt"]);
         r.gdd(&["ask", "a1", "--of", of, "Yes?"])
     };
-    for of in ["blueprint", "gates", "debt", "brief", "change"] {
+    // A question about the change itself waits for its review, and is told apart in its own test.
+    for of in ["blueprint", "gates", "debt", "brief"] {
         let a = asked(of);
         assert!(
             a.facts["then"]
@@ -1436,12 +1443,12 @@ fn a_launch_that_closes_its_own_standard_input() {
 }
 
 #[test]
-fn hardening_without_attribution_records_unknown() {
+fn an_adjustment_without_attribution_records_unknown() {
     let r = Repo::new();
     let wrote = r.gdd(&[
         "step",
         "blueprint",
-        "harden",
+        "adjust",
         "--crack",
         "missing test",
         "--proposal",
@@ -1464,7 +1471,7 @@ fn a_reduction_names_the_check_it_changes() {
         let base = [
             "step",
             "blueprint",
-            "harden",
+            "adjust",
             "--action",
             action,
             "--crack",
@@ -1490,13 +1497,13 @@ fn a_reduction_names_the_check_it_changes() {
 }
 
 #[test]
-fn hardening_keeps_the_catches_and_cost_of_a_reduction() {
+fn an_adjustment_keeps_the_catches_and_cost_of_a_reduction() {
     let r = Repo::new();
     for action in ["relax", "retire"] {
         let mut args = vec![
             "step",
             "blueprint",
-            "harden",
+            "adjust",
             "--action",
             action,
             "--crack",
@@ -1551,7 +1558,7 @@ fn the_orchestrators_own_steps() {
     let h = r.gdd(&[
         "step",
         "blueprint",
-        "harden",
+        "adjust",
         "--change",
         "y1",
         "--crack",
@@ -1893,8 +1900,9 @@ fn checks_reports_require_the_proofs_of_their_color() {
         stock_checks_ready(&r, id, color, path);
         let before = r.log_lines(id);
         let report = report_block("gdd-checks", "sealed");
-        let reject = json!({"check":"stock","case":"rejects","test":"last unit","wrong":"stock stays unchanged","command":"check stock","exit":1,"tail":"expected none left"});
-        let cancelled = json!({"check":"stock","case":"rejects","test":"cancelled sale","wrong":"keeps the last unit","command":"check stock","exit":1,"tail":"expected one left"});
+        // Each seen failing on a correct version made wrong, which red asks for and yellow takes.
+        let reject = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected none left","test":"last unit","wrong":"stock stays unchanged","command":"check stock","exit":1,"tail":"expected none left"});
+        let cancelled = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected one left","test":"cancelled sale","wrong":"keeps the last unit","command":"check stock","exit":1,"tail":"expected one left"});
         let pass =
             json!({"check":"stock","case":"passes","command":"check stock","exit":0,"tail":"ok"});
         let file = r.dir.path().join("proofs.json");

@@ -31,6 +31,7 @@ mod gate_states;
 mod gating;
 mod items;
 mod launching;
+mod layer_review;
 mod measuring;
 mod next;
 mod own_steps;
@@ -83,9 +84,47 @@ fn check_id(id: &str) -> R<()> {
 
 struct Loaded {
     project: Project,
+    /// The blueprint every command reads for this log: the copy's, or for a change in flight the
+    /// one its gates read ([`judging_blueprint`]). A draft in the copy changes nothing of it.
     bp: Blueprint,
     entries: Vec<Entry>,
     state: State,
+}
+
+/// The blueprint a change obeys, which is never the copy's: an edit of the copy that nobody
+/// committed decides nothing for a change. Its brief reads the one the main branch holds, and
+/// everything after it the one its gates read, which is what its start holds, until it takes the
+/// main branch in: its color, what a report must prove, the order of its steps and its caps all
+/// read that one. A log that sets up checks obeys the committed blueprint the same way: the one
+/// its seal holds, or the main branch's. Once it shipped, Close reads the one the main branch
+/// holds. `None` for the blueprint's own log, and for a project whose blueprint was never
+/// committed, which has only the copy's: only then does a copy that doesn't parse stop a command.
+fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], gv: &GitView) -> Option<Blueprint> {
+    let p = state::Progress::of(id, entries);
+    // The blueprint's own log is where the copy's is prepared and approved: it reads the copy.
+    if log_kind(id) == LogKind::Blueprint {
+        return None;
+    }
+    let main = git::branch_ref(&git::main_branch(&ctx.root));
+    // Once it shipped, Close reads the project's own: the one the main branch holds.
+    if p.shipped.is_some() {
+        return project.blueprint_at(&main);
+    }
+    let brought_to = |head: &String| git::merge_base(&ctx.root, head, &main);
+    // Before its brief it has no start of its own, sealed or not: the main branch's is the one.
+    // A setup log has no brief: it obeys what its seal holds, which is cut from the main branch.
+    let started = p.brief_line.is_some() || log_kind(id) == LogKind::Setup;
+    let own = || gv.seal_tip.clone().or_else(|| gv.head.as_ref().and_then(brought_to)).or(p.start.clone());
+    let start = started.then(own).flatten();
+    project.blueprint_at(&start.unwrap_or(main))
+}
+
+/// What to say where the copy's blueprint isn't the one a change obeys: it decides nothing.
+fn copy_differs(l: &Loaded) -> Option<&'static str> {
+    let copy = l.project.blueprint().ok()?;
+    (copy.front != l.bp.front).then_some(
+        "the copy's blueprint differs from the one this change obeys, which is the main branch's at its brief and afterwards the one its gates read: an edit nobody committed decides nothing for a change. When the copy's is the one the person approved, commit it to the main branch as the constitution says, and then brief",
+    )
 }
 
 /// `--head` names a commit and `--branch` a branch: a value that starts with `-` would reach git
@@ -121,7 +160,7 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     check_id(id)?;
     check_refs(ctx)?;
     let project = Project::open(&ctx.root);
-    let bp = project.blueprint()?;
+    let copy = project.blueprint();
     check_head(ctx)?;
     let entries = project.read_log(id);
     let gv = GitView::for_log(
@@ -134,23 +173,82 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let shipped = entries
         .iter()
         .any(|e| e.event().is_some_and(|v| log::is_step(v, "ship")));
-    let named = if shipped {
-        crate::closing::named(&project.read_log("blueprint"))
-    } else {
-        Default::default()
+    let blueprint_log = if shipped { project.read_log("blueprint") } else { vec![] };
+    let named = crate::closing::named(&blueprint_log);
+    // A revert in the main branch counts against a change in use, as an adjustment record does,
+    // and a release that already holds it never put the change in use.
+    let reverts = shipped.then(|| crate::git::Reverts::read(&ctx.root)).flatten();
+    let undone = reverts.as_ref().and_then(|r| crate::closing::undone(r, &entries));
+    let withdrawn = reverts.as_ref().and_then(|r| crate::closing::withdrawn(r, &entries));
+    // The copy's is read only where nothing else is: half written, it stops no change that
+    // doesn't read it.
+    let bp = match judging_blueprint(ctx, &project, id, &entries, &gv) {
+        Some(obeyed) => obeyed,
+        None => copy?,
     };
-    // A revert in the main branch counts against a change in use, as a hardening record does.
-    let undone = shipped
-        .then(|| crate::git::Reverts::read(&ctx.root))
-        .flatten()
-        .and_then(|r| crate::closing::undone(&r, &entries));
-    let state = state::derive(id, &bp, &entries, gv, &named, undone, time::now());
+    let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
+    let state = state::derive(id, &bp, &entries, gv, &named, undone, released, time::now());
     Ok(Loaded {
         project,
         bp,
         entries,
         state,
     })
+}
+
+/// When a release first held what a log shipped, where the blueprint counts from one: git says
+/// which release holds it. Nothing is asked of git where the blueprint counts from the ship.
+fn released(
+    root: &Path,
+    bp: &Blueprint,
+    blueprint_log: &[Entry],
+    entries: &[Entry],
+    withdrawn: Option<&crate::closing::Withdrawn>,
+) -> crate::closing::Held {
+    let holds = |commit: &str, head: &str| git::is_ancestor(root, commit, head);
+    if !bp.closes_from_release() {
+        return crate::closing::Held::default();
+    }
+    crate::closing::released(blueprint_log, entries, withdrawn, holds)
+}
+
+/// Who answers for what can go wrong in the zones a change touches, as a line and as a fact:
+/// said where the change waits for a person. Nothing once it shipped, where its verdict is
+/// `closing.who`'s, and nothing where none of its zones names anyone.
+fn who_answers(bp: &Blueprint, p: &state::Progress) -> Option<(String, Value)> {
+    let named = bp.who_answers(&p.zones);
+    if named.is_empty() || p.shipped.is_some() {
+        return None;
+    }
+    let each: Vec<String> = named.iter().map(|(zone, who)| format!("{who} for zone {zone}")).collect();
+    let fact: Map<String, Value> = named.into_iter().map(|(zone, who)| (zone, json!(who))).collect();
+    Some((
+        format!("who answers for what can go wrong there: {}", each.join("; ")),
+        Value::Object(fact),
+    ))
+}
+
+/// Whom the zones a change touches name whose approval of its brief, or of the change, the log
+/// doesn't hold, once someone gave one: each answers for a different harm, so the approval counts
+/// once each of them gave it, and until then the change waits. A zone that names nobody is
+/// covered by any approval. `giving` is who gives one now, before the log holds it.
+fn approvals_missing(l: &Loaded, of: &str, giving: Option<&str>) -> Option<(String, Value)> {
+    let p = &l.state.progress;
+    let since = if of == "brief" { p.brief_line } else { p.last_build.map(|b| b.0) }.unwrap_or(0);
+    let lines = l.entries.iter().skip(since).filter_map(Entry::event);
+    let approvals = lines.filter(|v| str_of(v, "event") == "approval" && str_of(v, "of") == of);
+    let gave: Vec<String> = approvals.map(|v| str_of(v, "who")).chain(giving).map(|who| who.trim().to_lowercase()).collect();
+    let zones = if of == "change" { p.touched_zones() } else { &p.zones };
+    let missing: Vec<_> = l.bp.who_answers(zones).into_iter().filter(|(_, who)| !gave.contains(&who.trim().to_lowercase())).collect();
+    if gave.is_empty() || missing.is_empty() || p.shipped.is_some() {
+        return None;
+    }
+    let each: Vec<String> = missing.iter().map(|(zone, who)| format!("{who} for zone {zone}")).collect();
+    let fact: Map<String, Value> = missing.into_iter().map(|(zone, who)| (zone, json!(who))).collect();
+    Some((
+        format!("the approval of the {of} waits for {}: the blueprint names them, and theirs isn't in the log", each.join("; ")),
+        Value::Object(fact),
+    ))
 }
 
 /// Keep the refs the command actually judged, including when a role moved them during --run.
@@ -190,6 +288,33 @@ fn changed_tests(l: &Loaded, head: &str) -> Option<Vec<String>> {
     crate::judged::changed_tests(&l.project.root, &l.state.id, &l.state.progress, head)
 }
 
+/// The blueprint's last approval: the newest approval of the blueprint in its log, whatever came
+/// before it. `None` when there is none, or a correction voided that line: no older approval
+/// stands in for it. Otherwise the blob of `gdd/blueprint.md` it names, when it names one; the
+/// path typed as `./gdd/blueprint.md` is the same file.
+fn last_approval(project: &Project) -> Option<Option<String>> {
+    let entries = project.read_log("blueprint");
+    let of_blueprint = |v: &Value| log::kind(v) == "approval" && str_of(v, "of") == "blueprint";
+    let mut events = entries.iter().filter_map(|e| Some((e.line, e.event()?)));
+    let (line, newest) = events.rfind(|(_, v)| of_blueprint(v))?;
+    if log::voided(&entries).contains(&line) {
+        return None;
+    }
+    let is_blueprint = |path: &str| path.trim_start_matches("./") == "gdd/blueprint.md";
+    let files = newest["files"].as_object();
+    let named = files.and_then(|f| f.iter().find(|(path, _)| is_blueprint(path)));
+    Some(named.and_then(|(_, blob)| blob.as_str().map(str::to_string)))
+}
+
+/// What records the person's approval of the blueprint as the copy holds it.
+const APPROVE_BLUEPRINT: &str = "show the person the blueprint as it is and ask for their yes (gdd ask blueprint --of blueprint \"<what changed, in a line>\"), then record it: gdd approve blueprint --of blueprint --version <n> --who <person> --where <conversation, commit or pull request> gdd/blueprint.md";
+
+/// The blueprint as the main branch holds it, which an edit of the copy alone doesn't change.
+fn main_blueprint(ctx: &Ctx) -> Option<Blueprint> {
+    let main = git::branch_ref(&git::main_branch(&ctx.root));
+    Project::open(&ctx.root).blueprint_at(&main)
+}
+
 /// Refuse a step the state doesn't allow yet, with what moves the work instead. `head` is the
 /// commit a gates step would judge.
 fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
@@ -205,8 +330,14 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         .progress
         .allows(Some(&l.bp), event)
         .map_err(|(code, why)| Fail::refuse(code, why, way_on(l, id)))?;
+    // Which branch was taken for the main one, when it isn't the one the repository shows.
+    let mut named = event.clone();
+    if let Some(main) = git::main_taken(&l.project.root) {
+        named["main"] = json!(main);
+    }
+    let event = &named;
     log::append_event(&l.project.log_path(id), event).map_err(|e| {
-        if log::is_step(event, "harden") && e.kind() == std::io::ErrorKind::InvalidInput {
+        if log::is_step(event, "adjust") && e.kind() == std::io::ErrorKind::InvalidInput {
             return Fail::usage(e.to_string());
         }
         Fail {
@@ -222,12 +353,19 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
 /// or its next step has no command, what to do instead. Never nothing.
 fn way_on(l: &Loaded, id: &str) -> String {
     let n = &l.state.next;
+    // Its command is run when the release happens, never to get past a refusal.
+    if n.step == "release" {
+        return format!(
+            "{id} shipped, and no release holds it yet: anything more is a new change, with an id of its own; once what the main branch holds is in use, {}",
+            crate::closing::RELEASE
+        );
+    }
     if !n.command.is_empty() {
         return n.command.clone();
     }
     if n.step == "done" {
         if l.state.progress.kind == Some(LogKind::Blueprint) {
-            return "the blueprint's log has steps of its own: gdd step blueprint <prepare, harden or exam>, gdd ask blueprint, gdd approve blueprint".into();
+            return "the blueprint's log has steps of its own: gdd step blueprint <prepare, adjust or exam>, gdd ask blueprint, gdd approve blueprint".into();
         }
         return format!(
             "{id} shipped and is closed: anything more is a new change, with an id of its own (gdd brief <new id> --paths <path>...)"
@@ -253,12 +391,45 @@ fn changes(ctx: &Ctx, a: &str, b: &str) -> R<Vec<String>> {
         .map_err(|e| Fail::missing(format!("the changes from {a} to {b}"), e))
 }
 
+/// The paths a change itself touched up to `head`: from where its branch left `<start>`, never
+/// from `<start>` as it is now. Once the seal takes the main branch in, `<start>` holds what
+/// others shipped, and a plain difference would count their paths as the change's.
+fn touched(ctx: &Ctx, start: &str, head: &str) -> R<Vec<String>> {
+    let from = git::merge_base(&ctx.root, start, head).unwrap_or_else(|| start.to_string());
+    changes(ctx, &from, head)
+}
+
 /// The backlog's path and its text, or that it is missing.
 fn read_backlog(ctx: &Ctx) -> R<(PathBuf, String)> {
     let path = ctx.root.join("gdd/backlog.md");
     let text = std::fs::read_to_string(&path)
         .map_err(|_| Fail::missing("gdd/backlog.md", "gdd/backlog.md is missing"))?;
     Ok((path, text))
+}
+
+/// Read the backlog, change it and write it back, all under one lock on the file. Of two commands
+/// at the same moment the second reads what the first wrote, so what either says it added or set
+/// is in the file. `change` gives the new text, or `None` to leave the file as it is.
+fn change_backlog(root: &Path, change: impl FnOnce(&str) -> R<Option<String>>) -> R<()> {
+    use std::io::{Read, Seek, Write};
+    let path = root.join("gdd/backlog.md");
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|_| Fail::missing("gdd/backlog.md", "gdd/backlog.md is missing"))?;
+    let io = |e| crate::out::io(&path, e);
+    // The lock goes when the file closes, at the end of this function.
+    file.lock().map_err(io)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(io)?;
+    let Some(new) = change(&text)? else {
+        return Ok(());
+    };
+    file.rewind()
+        .and_then(|_| file.set_len(0))
+        .and_then(|_| file.write_all(new.as_bytes()))
+        .map_err(io)
 }
 
 /// Refuse where there is no git repository, saying what needed one.

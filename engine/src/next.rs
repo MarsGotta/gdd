@@ -61,10 +61,11 @@ fn setup_checks(id: &str, p: &Progress, lim: &Limits, say: &str) -> Next {
 
 /// A review that found a color above the brief's sends the change back to Brief, whatever its
 /// verdict and whatever came after it: no fix round starts at the lower color. What the person
-/// has to hear comes first, a stop or a seal that broke, each told where its own step says.
+/// has to hear comes first, a stop or a seal that broke, each told where its own step says. What
+/// a person lowered that review's color to still sends it back, when it is above the change's own.
 fn color_rose(id: &str, p: &Progress, color: &str) -> Option<Next> {
     let r = p.last_review.as_ref()?;
-    let found = r.color.as_deref()?;
+    let found = p.found()?;
     let stop = r.verdict == "stop";
     let untold = (stop && !p.stop_told)
         || (p.last_gates.as_ref().is_some_and(GatesRun::seal_failed) && !p.seal_told);
@@ -76,10 +77,16 @@ fn color_rose(id: &str, p: &Progress, color: &str) -> Option<Next> {
     } else {
         String::new()
     };
+    let lowered = p.lowered.as_ref().is_some_and(|l| l.line > r.line);
+    let held = if lowered {
+        format!("a person lowered what the reviewer found to {found}, still")
+    } else {
+        format!("the reviewer found {found},")
+    };
     Some(n(
         "brief",
         format!(
-            "the reviewer found {found}, higher than {color}: back to Brief, and gdd-checks adds its cases{dropped}"
+            "{held} higher than {color}: back to Brief, and gdd-checks adds its cases{dropped}"
         ),
         format!(
             "gdd brief {id} <files> --color {found} --why \"<what raised it>\" --paths <path>..."
@@ -211,7 +218,8 @@ fn waiting_or_ask(id: &str, p: &Progress, of: &str, what: &str, then: &str, now:
                 "waiting for the person since line {} ({waited}): {}",
                 a.line, a.what
             ),
-            then.to_string(),
+            // A yes to a question about the change names the question it answers.
+            if of == "change" { format!("{then} --ask {}", a.line) } else { then.to_string() },
         );
     }
     blocked(
@@ -256,9 +264,14 @@ pub(crate) fn limit_reply(id: &str) -> String {
 
 /// What records the person's answer to an ask of a kind: an approval for what a person approves,
 /// a waiver for a waiver, and their words for the rest.
-pub fn follow_up(id: &str, of: &str, version: i64) -> String {
+pub fn follow_up(id: &str, of: &str, version: i64, asked: usize) -> String {
     match of {
-        "brief" | "change" | "blueprint" | "gates" | "debt" => format!(
+        // A yes to a question about the change names it, by its line: one that arrives late is
+        // still for what this question showed, and never for what another one did.
+        "change" => format!(
+            "gdd approve {id} --of change --version {version} --ask {asked} --who <person> --where <conversation, commit or pull request> <files>"
+        ),
+        "brief" | "blueprint" | "gates" | "debt" => format!(
             "gdd approve {id} --of {of} --version {version} --who <person> --where <conversation, commit or pull request> <files>"
         ),
         "close" => crate::closing::verdict_command(id),
@@ -302,13 +315,9 @@ pub(crate) fn next_step(
     p: &Progress,
     lim: &Limits,
     git: &GitView,
-    standing: Option<&crate::closing::Standing>,
     now: i64,
 ) -> Next {
     let kind = p.kind.unwrap_or(LogKind::Change);
-    if p.shipped.is_some() {
-        return crate::closing::next(id, p, standing, now);
-    }
     // An open question waits first, whatever it is about.
     if let Some(a) = p.open_ask() {
         let waited =
@@ -322,7 +331,7 @@ pub(crate) fn next_step(
         let then = if a.spent_limit {
             limit_reply(id)
         } else {
-            follow_up(id, &a.of, p.version.unwrap_or(1))
+            follow_up(id, &a.of, p.version.unwrap_or(1), a.line)
         };
         return blocked(
             "wait",
@@ -640,22 +649,26 @@ fn from_the_build_on(
     let Some(g) = gates_on_head else {
         // The branch moved past gates that failed and no step says so: that round is reported
         // before its gates run, or it would never count as one.
-        if let Some(failed) = p.last_gates.as_ref().filter(|g| !g.passed)
-            && failed.head.is_some()
-            && git.head.is_some()
-            && !p.seal_since_gates
+        let moved = |g: &&GatesRun| match (&g.head, &git.head) {
+            (Some(was), Some(now)) => !git.stands_for(was, now),
+            _ => false,
+        };
+        if let Some(failed) = p.failed_gates().filter(moved)
+            && (!p.seal_since_gates || git.seal_brought_more)
         {
-            return round_needs_room(
-                id,
-                lim,
-                n(
-                    "build",
-                    format!(
-                        "the branch moved past the gates that failed ({}) and no build step says so: report that round, then its gates run",
-                        failed.failed.join(", ")
-                    ),
-                    format!("gdd report {id} build <the builder's last message, a file or ->"),
+            // That round is a new one, and its report is refused where a cap has no room, also
+            // one held for a build that waits to be judged: the person hears of the cap first.
+            let full: Vec<String> = lim.no_room().iter().map(|cap| cap.to_string()).collect();
+            if !full.is_empty() {
+                return cap_spent(id, &Limits { stop: full, ..lim.clone() });
+            }
+            return n(
+                "build",
+                format!(
+                    "the branch moved past the gates that failed ({}) and no build step says so: report that round, then its gates run",
+                    failed.failed.join(", ")
                 ),
+                format!("gdd report {id} build <the builder's last message, a file or ->"),
             );
         }
         if !lim.stop.is_empty() && lim.judge != "gates" {
@@ -696,12 +709,19 @@ fn from_the_build_on(
         v @ ("stop" | "fix") => review_sent_back(id, p, lim, v),
         _ => {
             if person_reviews && !p.person_reviewed() {
+                // What they approved is what they saw: once it moved on, they look again.
+                let again = p.review_outdated().map_or(String::new(), |saw| {
+                    format!(
+                        " again: what they approved was {}, and it moved on since",
+                        crate::git::short(saw)
+                    )
+                });
                 return waiting_or_ask(
                     id,
                     p,
                     "change",
                     &format!(
-                        "the person reviews the change, which {color} asks for{}",
+                        "the person reviews the change{again}, which {color} asks for{}",
                         evidence_for_the_person(p)
                     ),
                     &format!(

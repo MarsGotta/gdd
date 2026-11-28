@@ -9,7 +9,7 @@ pub struct CloseArgs<'a> {
     pub who: Option<&'a str>,
     pub place: Option<&'a str>,
     pub saw: Option<&'a str>,
-    /// What comes next, when the person already said it: a backlog item, `harden` or `none`.
+    /// What comes next, when the person already said it: a backlog item, `adjust` or `none`.
     pub then: Option<&'a str>,
 }
 
@@ -24,14 +24,14 @@ fn in_use(l: &Loaded, id: &str) -> R<Standing> {
         Some(Standing::Closed(how)) => Err(Fail::refuse(
             "out-of-order",
             format!("{id} is closed, {how}"),
-            "what comes next is a new change, with an id of its own (gdd brief <new id> --paths <path>...); if something slipped through it, load gdd-harden",
+            "what comes next is a new change, with an id of its own (gdd brief <new id> --paths <path>...); if something slipped through it, load gdd-adjust",
         )),
         Some(s) => Ok(s),
     }
 }
 
 /// A line of the person's, as a flag gives it: one line, and no placeholder left in it.
-fn one_line(flag: &str, value: Option<&str>) -> R<Option<String>> {
+pub(super) fn one_line(flag: &str, value: Option<&str>) -> R<Option<String>> {
     let Some(value) = value.map(str::trim) else {
         return Ok(None);
     };
@@ -86,14 +86,46 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
             fields.push(("then", json!(then)));
         }
         let l = load(ctx, id)?;
-        in_use(&l, id)?;
+        // A yes says it helped whoever uses it, and until a release holds it nobody does.
+        let standing = in_use(&l, id)?;
+        if standing == Standing::RolledBack && verdict == "yes" {
+            return Err(Fail::refuse(
+                "out-of-order",
+                format!("a yes for {id}, which the last release doesn't hold: it was rolled back, and nobody uses it"),
+                "a not yet or a no is taken now; a yes once a release holds it again",
+            ));
+        }
+        if standing == Standing::Reverted && verdict == "yes" {
+            return Err(Fail::refuse(
+                "out-of-order",
+                format!("a yes for {id}, which was reverted before any release held it: nobody used it"),
+                "a not yet or a no is taken now",
+            ));
+        }
+        if standing == Standing::Unreleased && verdict == "yes" {
+            return Err(Fail::refuse(
+                "out-of-order",
+                format!("a yes while no release holds {id}: nobody uses it yet"),
+                format!(
+                    "once what the main branch holds is in use: {}; a not yet or a no is taken now",
+                    closing::RELEASE
+                ),
+            ));
+        }
         if let Some(ask) = l.state.progress.open_ask().filter(|q| q.of == "close") {
             fields.push(("ask", json!(ask.line)));
         }
         let ev = new_event(id, "close", &time::now_string(), obj(fields));
         let line = write(&l, id, &ev)?;
+        let p = &l.state.progress;
+        let owes = p.owes();
         out.say(match verdict {
             "yes" => format!("wrote their yes, line {line}: {id} is closed"),
+            // What an emergency left keeps it open, whatever the person said of it.
+            "no" if !owes.is_empty() => format!(
+                "wrote their no, line {line}: the verdict is kept, and {id} still owes {}: run gdd gates {id}, and then it is closed",
+                p.left_said(&owes)
+            ),
             "no" => format!(
                 "wrote their no, line {line}: {id} is closed, and nothing more is built on it"
             ),
@@ -104,7 +136,7 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         if verdict == "no" {
             out.say("A no has two ways out. Propose the one you'd take, for a yes, and do nothing before it:");
             out.say("  it works as written but didn't help: a new request in the backlog (gdd backlog add <item> --what \"<what the person gets>\" --color <color>), or nothing, if they accept it as it is");
-            out.say("  it broke a rule or did harm: the fix is a normal change (load gdd-brief), and a hardening proposal, because a gate should have caught it (load gdd-harden)");
+            out.say("  it broke a rule or did harm: the fix is a normal change (load gdd-brief), and an adjustment proposal, because a gate should have caught it (load gdd-adjust)");
         }
         out.fact("line", line);
         out.fact("verdict", json!(verdict));
@@ -117,10 +149,13 @@ fn look(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
     let standing = in_use(l, id)?;
     let p = &l.state.progress;
     let now = time::now();
-    out.say(format!(
-        "{id}: in use for {}",
-        time::waited(now - p.shipped_at.unwrap_or(now))
-    ));
+    out.say(match l.state.since {
+        Some(since) => format!("{id}: in use for {}", time::waited(now - since)),
+        None => format!(
+            "{id}: shipped {} ago, and no release holds it yet",
+            time::waited(now - p.shipped_at.unwrap_or(now))
+        ),
+    });
     // A revert is something seen, from where whoever built it can't write alone.
     if let Some(u) = &l.state.undone {
         out.say(format!(
@@ -129,6 +164,23 @@ fn look(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
             git::short(&u.by)
         ));
         out.fact("undone", json!(u.by));
+    }
+    // What an emergency left: what the change still owes, or how its run went once it shipped.
+    if let Standing::Owing(what) = &standing {
+        out.say(format!(
+            "it owes {what}: gdd gates {id} runs it on the commit its gates judged. Until then it doesn't close by itself, and takes a not yet or a no, never a yes"
+        ));
+        out.next = Some(l.state.next.clone());
+        return Ok(());
+    }
+    if let Some(said) = closing::owed_said(id, p) {
+        out.say(said);
+    }
+    // Nobody uses it yet: there is nothing to look at, and nothing to ask.
+    if matches!(standing, Standing::Unreleased | Standing::Reverted | Standing::RolledBack) {
+        out.say("nobody uses it, so there is nothing to look at: it takes a not yet or a no, never a yes");
+        out.next = Some(l.state.next.clone());
+        return Ok(());
     }
     let who = verdict_owner(l);
     out.fact("closing", p.closing.clone().unwrap_or(Value::Null));
@@ -161,15 +213,17 @@ fn look(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
             return Ok(());
         }
         Standing::Waiting(why) => why,
-        // What let the failure through is looked at first, with gdd-harden (decision 143).
-        Standing::Unhardened(fixed) => {
+        // What let the failure through is looked at first, with gdd-adjust (decision 143).
+        Standing::Unadjusted(fixed) => {
             out.say(format!(
-                "it fixed what {fixed} shipped, and it closes once a hardening record names {fixed}, with what should have caught it, even none: propose that record to the person with gdd-harden first"
+                "it fixed what {fixed} shipped, and it closes once an adjustment record names {fixed}, with what should have caught it, even none: propose that record to the person with gdd-adjust first"
             ));
             out.next = Some(l.state.next.clone());
             return Ok(());
         }
         Standing::Closed(_) => unreachable!("in_use refuses a closed change"),
+        Standing::Owing(_) => unreachable!("what it owes was said above"),
+        Standing::Unreleased | Standing::Reverted | Standing::RolledBack => unreachable!("that no release holds it was said above"),
     };
     let Some(c) = p
         .closing
@@ -199,6 +253,89 @@ fn look(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
         "<what was expected>. <What is seen, with where and when>. <What couldn't be seen, if anything>. Did it help: yes, not yet or no?",
     ));
     Ok(())
+}
+
+/// The changes the release written at this line of the blueprint's log put in use: those it was
+/// the first to hold, or to hold again, and that no verdict had closed. By its line, since two
+/// releases may be written in the same second. A log that sets up checks ships too, and is never in use.
+fn put_in_use(project: &Project, bp: &Blueprint, line: usize) -> Vec<String> {
+    let blueprint_log = project.read_log("blueprint");
+    let reverts = crate::git::Reverts::read(&project.root);
+    let mut ids = project.log_ids();
+    ids.retain(|id| {
+        let entries = project.read_log(id);
+        let withdrawn = reverts.as_ref().and_then(|r| closing::withdrawn(r, &entries));
+        log_kind(id) == LogKind::Change
+            && released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref()).line == Some(line)
+            && state::Progress::of(id, &entries).closed_by().is_none()
+    });
+    ids
+}
+
+/// `gdd release`: what the main branch holds at its head, or held at the commit `--at` names, is
+/// in use, written as a `release` step in the blueprint's log, and nothing else. Where the blueprint's `closing.from` is `release`,
+/// the changes that shipped and that head holds are in use from here on.
+pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
+    run_change(ctx, "blueprint", "release", |out| {
+        let place = one_line("--where", place)?;
+        let l = load(ctx, "blueprint")?;
+        need_repo(ctx, "a release names a commit of the main branch")?;
+        let main = git::main_branch(&ctx.root);
+        let tip = git::commit_of(&ctx.root, &git::branch_ref(&main)).ok_or(Fail::missing(
+            format!("refs/heads/{main}"),
+            format!("there is no {main} branch"),
+        ))?;
+        // What is out may be older than the tip: a tag deployed while the main branch went on.
+        let head = match at {
+            None => tip.clone(),
+            Some(at) => {
+                let named = git::commit_of(&ctx.root, at);
+                let commit = named.ok_or(Fail::missing(at.to_string(), format!("--at {at} names no commit here")))?;
+                if !git::is_ancestor(&ctx.root, &commit, &tip) {
+                    return Err(Fail::refuse(
+                        "not-in-main",
+                        format!(
+                            "{} is no commit {main} holds: what is out is something the main branch held",
+                            git::short(&commit)
+                        ),
+                        format!("gdd release --at <a commit or a ref of {main}>"),
+                    ));
+                }
+                commit
+            }
+        };
+        let holds = if head == tip { "holds" } else { "held" };
+        let mut m = obj(vec![("step", json!("release")), ("head", json!(head))]);
+        if let Some(place) = &place {
+            m.insert("where".into(), json!(place));
+        }
+        let ev = new_event("blueprint", "step", &time::now_string(), m);
+        let line = write(&l, "blueprint", &ev)?;
+        out.say(format!(
+            "wrote the release step to gdd/log/blueprint.jsonl, line {line}: what {main} {holds} at {} is in use{}",
+            git::short(&head),
+            place.map_or(String::new(), |p| format!(", {p}"))
+        ));
+        // Whether a release is what puts a change in use is the main branch's blueprint to say.
+        let own = l.project.blueprint_at(&git::branch_ref(&main)).unwrap_or_else(|| l.bp.clone());
+        if own.closes_from_release() {
+            let held = put_in_use(&l.project, &own, line);
+            out.say(if held.is_empty() {
+                "no change that shipped waited for a release".to_string()
+            } else {
+                format!(
+                    "in use from now: {}. Their days count from here, and each takes its verdict",
+                    held.join(", ")
+                )
+            });
+            out.fact("in_use", json!(held));
+        } else {
+            out.say("the blueprint counts a change in use from its ship, so this changes nothing: its closing.from says release where a release is what puts a change in use");
+        }
+        out.fact("line", line);
+        out.fact("head", json!(head));
+        Ok(())
+    })
 }
 
 fn ask_step(id: &str, question: &str) -> state::Next {

@@ -28,7 +28,6 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
         check_refs(ctx)?;
         check_head(ctx)?;
         let project = Project::open(&ctx.root);
-        let bp = project.blueprint()?;
         if !project.has_log(id) {
             return Err(Fail::missing(
                 format!("gdd/log/{id}.jsonl"),
@@ -36,9 +35,19 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
             ));
         }
         let entries = project.read_log(id);
+        // The caps of a change in flight are those of the blueprint its gates read.
+        let gv = GitView::for_log(&ctx.root, id, ctx.branch.as_deref(), ctx.head.as_deref(), &entries);
+        let bp = match judging_blueprint(ctx, &project, id, &entries, &gv) {
+            Some(obeyed) => obeyed,
+            None => project.blueprint()?,
+        };
         let lim = limits::count_entries(&bp, id, &entries, time::now());
         for t in lim.text() {
             out.say(t);
+        }
+        if let Some(unknown) = lim.tokens_unknown() {
+            out.say(unknown);
+            out.fact("tokens_unreported", json!({"reports": lim.no_tokens, "of": lim.reports}));
         }
         let skipped = entries
             .iter()

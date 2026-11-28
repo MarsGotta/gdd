@@ -7,14 +7,18 @@
 # those that hold for every color, and the events of gdd/log/<id>.jsonl, and prints one line for
 # each cap: what was used and what the blueprint allows. The last line is
 #   gdd-limits {"color":"<color>","stop":[<each cap with no room left>],"slow":[<each tier past its seconds>],"judge":"<gates, review, ship or empty>"}
-# The color is the result of the last brief step. A round is each launch of gdd-build after the
+# The color is the result of the last brief step, or the lower one a person lowered it to since.
+# After such a lowering, a build whose gates failed, and not on the seal, waits for its gates again,
+# and so it does when a person leaves for afterwards a check those gates failed on. What a change
+# owed and ran once it shipped, a gates step with "owed", counts as nothing.
+# A round is each launch of gdd-build after the
 # first, except a build that only brings in corrected sealed tests. Where the checks are built, in a
 # log of standing checks (standing-checks, standing-checks-<check>, gates-<zone>), it is each launch
 # of gdd-checks after the first. Rounds, minutes, tokens and the runs of the checks that run
 # before the review have no room left when what was used reaches the cap; the checks and the review,
 # when the times they sent the change back pass fix_rounds_per_gate. Minutes leave out every wait
 # for a person, from an ask to the event after it, and stop at the ship. A tier of checks past its seconds in a run of the
-# gates stops nothing: it counts as it came out, and goes to the backlog for hardening. The
+# gates stops nothing: it counts as it came out, and goes to the backlog for adjusting. The
 # layer counts the builder's lines from git. Size is a notice for review and never enters stop.
 #
 # A cap with no room left stops the next round, never the judging of a build already finished. When
@@ -61,6 +65,8 @@ function secs(s,   y, m, d, yy, era, yoe, mp, doy, doe) {
 }
 function key_of(l) { sub(/^ */, "", l); sub(/:.*/, "", l); return l }
 function number_of(l) { sub(/^[^:]*: */, "", l); return l + 0 }
+function rank(c) { return (c == "green") ? 1 : (c == "yellow") ? 2 : (c == "red") ? 3 : 0 }
+function forget() { again = 0; split("", failed) }
 function cap_of(key) {
   if (key in raised) return raised[key]
   if (color != "" && ((color, key) in own)) return own[color, key]
@@ -78,7 +84,7 @@ function tier(name, used, key,   c, past) {
   c = cap_of(key)
   if (c == "") return
   past = used > c
-  printf "%s %d of %d%s%s\n", name, used, c, (key in raised) ? ", raised by a waiver" : "", past ? ", past it: to the backlog for hardening" : ""
+  printf "%s %d of %d%s%s\n", name, used, c, (key in raised) ? ", raised by a waiver" : "", past ? ", past it: to the backlog for adjusting" : ""
   if (past) slow = slow (slow == "" ? "" : ",") "\"" name "\""
 }
 FNR == NR {
@@ -103,6 +109,7 @@ FNR == NR {
     if (first == "") first = t
     if (waiting && shipped == "") { waited += t - asked; waiting = 0 }
   }
+  owed = ($0 ~ /"step" *: *"gates"/ && $0 ~ /"owed" *: *true/)
   if ($0 ~ /"step" *: *"ship"/ && t >= 0) shipped = t
   if ($0 ~ /"event" *: *"ask"/ && t >= 0 && shipped == "") { asked = t; waiting = 1 }
   if ($0 ~ /"event" *: *"waiver"/ && match($0, /"limit" *: *"[a-z_]+"/)) {
@@ -112,27 +119,40 @@ FNR == NR {
   if ($0 ~ /"step" *: *"brief"/ && match($0, /"result" *: *"(green|yellow|red)"/)) {
     color = substr($0, RSTART, RLENGTH); sub(/^"result" *: *"/, "", color); sub(/"$/, "", color)
   }
+  if ($0 ~ /"event" *: *"lower"/ && match($0, /"to" *: *"(green|yellow|red)"/)) {
+    lowered = substr($0, RSTART, RLENGTH); sub(/^"to" *: *"/, "", lowered); sub(/"$/, "", lowered)
+    if (rank(lowered) < rank(color)) color = lowered
+    if (again) { next_up = "gates"; forget() }
+  }
+  if ($0 ~ /"event" *: *"waiver"/ && $0 !~ /"limit" *:/ && match($0, /"check" *: *"[^"]*"/)) {
+    left = substr($0, RSTART, RLENGTH); sub(/^"check" *: *"/, "", left); sub(/"$/, "", left)
+    if (left in failed) { next_up = "gates"; forget() }
+  }
+  if ($0 ~ /"step" *: *"(brief|checks|build|review|ship)"/) forget()
   if ($0 ~ /"step" *: *"(brief|checks|ship)"/) next_up = ""
   if ($0 ~ /"step" *: *"(brief|build|ship)"/) fixing_checks = 0
   if ($0 ~ /"step" *: *"review"/) fixing_checks = ($0 ~ /"fix_role" *: *"checks"/)
-  if ($0 ~ /"step" *: *"gates"/ && $0 ~ /"fix_role" *: *"checks"/) fixing_checks = 1
+  if ($0 ~ /"step" *: *"gates"/ && !owed && $0 ~ /"fix_role" *: *"checks"/) fixing_checks = 1
   if ($0 ~ /"step" *: *"build"/) { if ($0 !~ /"seal_only" *: *true/) builds++; next_up = ($0 ~ /"result" *: *"stopped"/) ? "" : "gates" }
   if ($0 ~ /"step" *: *"checks"/) checks++
   if ($0 ~ /"step" *: *"checks"/ && ($0 ~ /"result" *: *"stopped"/ || $0 ~ /"stop" *: *\{/)) fixing_checks = 0
   if ($0 ~ /"step" *: *"review"/) next_up = ($0 ~ /"verdict" *: *"pass"/) ? "ship" : ""
   if ($0 ~ /"step" *: *"review"/ && $0 ~ /"verdict" *: *"fix"/) review++
-  if ($0 ~ /"step" *: *"gates"/) {
+  if ($0 ~ /"step" *: *"gates"/ && !owed) {
     next_up = ($0 ~ /"result" *: *"fail"/) ? "" : "review"
+    forget(); again = ($0 ~ /"result" *: *"fail"/)
     if ($0 ~ /"result" *: *"fail"/) gates++
     each = 0; before = 0; late_ran = 0
     ran = $0; sub(/"skipped" *:.*/, "", ran)
     n = split(ran, part, /"check" *: *"/)
     for (i = 2; i <= n; i++) {
       c = part[i]; sub(/".*/, "", c)
+      if (part[i] ~ /"result" *: *"fail"/) failed[c] = 1
       s = 0
       if (match(part[i], /"seconds" *: *[0-9.]+/)) { s = substr(part[i], RSTART, RLENGTH); sub(/^[^:]*: */, "", s) }
       if (c in late) { late_ran = 1; before += s } else each += s
     }
+    if ("seal" in failed) forget()
     if (late_ran) late_runs++
     if (each > most_each) most_each = each
     if (before > most_before) most_before = before

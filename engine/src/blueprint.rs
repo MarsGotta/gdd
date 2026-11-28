@@ -24,6 +24,29 @@ pub struct Check {
     /// `blocks`, the default, or `reports`: it runs and its result is written, and a failure
     /// stops nothing, except on red (decision 145).
     pub state: String,
+    /// The seconds it may run before the layer stops it, with everything it started.
+    pub timeout: u64,
+    /// Literal strings that make it fail when its output holds one, whatever its exit: how a
+    /// project says that `Ran 0 tests` is no pass. Its `passes` is words for people.
+    pub fails_on: Vec<String>,
+}
+
+/// The seconds a check may run when it gives no `timeout` of its own: an hour. Nothing is left
+/// going round, and a check that waits on the network would hold the gates for ever.
+pub const CHECK_TIMEOUT: u64 = 3600;
+
+/// A check's `fails_on` as the layer reads it: a list of strings with something in each.
+fn fails_on_of(check: &Value) -> Option<Vec<String>> {
+    let strings = check["fails_on"].as_array()?.iter().map(|v| v.as_str().map(str::to_string));
+    strings.collect::<Option<Vec<_>>>().filter(|all| all.iter().all(|one| !one.trim().is_empty()))
+}
+
+/// The longest a check may be given: a week. Past it a timeout is no limit anyone meant.
+pub const LONGEST_TIMEOUT: i64 = 604_800;
+
+/// A check's `timeout` as the layer reads it: a whole number of seconds from 1 to a week.
+fn timeout_of(check: &Value) -> Option<u64> {
+    whole(&check["timeout"]).filter(|n| (1..=LONGEST_TIMEOUT).contains(n)).map(|n| n as u64)
 }
 
 impl Check {
@@ -54,6 +77,16 @@ pub struct Zone {
     pub color: String,
     pub paths: Vec<String>,
     pub gates: Option<String>,
+    /// Who answers for what can go wrong here, when the zone names someone.
+    pub who: Option<String>,
+}
+
+/// A person a key of the blueprint names: a line of words, and not the template's placeholder.
+fn person(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|w| !w.is_empty() && !w.starts_with('<'))
+        .map(str::to_string)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +131,10 @@ pub struct Environment {
     pub reviewer: Option<Models>,
 }
 
+/// The name blueprints written for older layers give the figures of `adjust`. It is read only
+/// where `adjust` isn't there.
+const OLD_ADJUST: &str = "harden";
+
 /// The cap keys the counter knows, in the order it prints them.
 pub const CAP_KEYS: [&str; 7] = [
     "rounds_per_change",
@@ -124,6 +161,13 @@ fn list(v: &Value) -> Vec<String> {
         Value::String(x) => vec![x.clone()],
         _ => vec![],
     }
+}
+
+/// The ids of a list of ids, or `None` for anything else: a list that holds something that is
+/// no id is read as a whole, and lists nothing.
+fn list_of_ids(v: &Value) -> Option<Vec<String>> {
+    let ids = v.as_array()?.iter().map(|id| id.as_str().map(str::to_string));
+    ids.collect()
 }
 
 /// A cap as the counter reads it: a whole number, never a placeholder.
@@ -200,6 +244,20 @@ impl Blueprint {
         self.color_checks(color).iter().any(|c| c == check)
     }
 
+    /// Whether a color's changes get a reviewer only when something is left for one to judge:
+    /// its `reviewer` is `when-needed`. `always`, the default, launches one after the gates of
+    /// every change, as before the key.
+    pub fn reviewer_when_needed(&self, color: &str) -> bool {
+        self.front["colors"][color]["reviewer"] == "when-needed"
+    }
+
+    /// A check a color asks for that is no machine check, when it asks for one: there a reviewer
+    /// or a person always judges, whatever its `reviewer` says.
+    pub fn judged_by_someone(&self, color: &str) -> Option<String> {
+        let machine = |id: &String| self.check(id).is_some_and(|c| c.kind == "machine");
+        self.color_checks(color).into_iter().find(|id| !machine(id))
+    }
+
     /// Whether a color has the reading of its brief split in its three parts, each with a reader
     /// of its own: its `readings` is 3. One reading is the default.
     pub fn splits_reading(&self, color: &str) -> bool {
@@ -233,10 +291,19 @@ impl Blueprint {
             .map(|n| n as usize)
     }
 
-    /// A figure of `harden` that opens a proposal of hardening once it is crossed: a whole number
+    /// The key that holds the figures: `adjust`, or its old name where `adjust` isn't there.
+    fn figures_key(&self) -> &'static str {
+        if self.front.get("adjust").is_none() && self.front.get(OLD_ADJUST).is_some() {
+            OLD_ADJUST
+        } else {
+            "adjust"
+        }
+    }
+
+    /// A figure of `adjust` that opens an adjustment proposal once it is crossed: a whole number
     /// from 1 on, or none (decision 144).
-    pub fn harden_figure(&self, key: &str) -> Option<usize> {
-        whole(&self.front["harden"][key])
+    pub fn adjust_figure(&self, key: &str) -> Option<usize> {
+        whole(&self.front[self.figures_key()][key])
             .filter(|n| *n >= 1)
             .map(|n| n as usize)
     }
@@ -287,6 +354,8 @@ impl Blueprint {
                     state: s(&c["state"])
                         .filter(|v| v == "reports")
                         .unwrap_or_else(|| "blocks".into()),
+                    timeout: timeout_of(c).unwrap_or(CHECK_TIMEOUT),
+                    fails_on: fails_on_of(c).unwrap_or_default(),
                 })
             })
             .collect()
@@ -308,6 +377,7 @@ impl Blueprint {
                     color: s(&z["color"]).unwrap_or_default(),
                     paths: list(&z["paths"]),
                     gates: s(&z["gates"]),
+                    who: person(&z["who"]),
                 })
             })
             .collect()
@@ -375,12 +445,51 @@ impl Blueprint {
         whole(&self.front["closing"]["days"]).unwrap_or(0)
     }
 
+    /// Whether a change is in use from the first release that holds it, and not from its ship: the
+    /// blueprint's `closing.from` is `release`. From its ship is the default, where taking a
+    /// change into the main branch puts it in front of whoever uses the product.
+    pub fn closes_from_release(&self) -> bool {
+        self.front["closing"]["from"] == "release"
+    }
+
     /// Who gives the verdict on a change in use, when the blueprint names someone.
     pub fn closing_who(&self) -> Option<String> {
-        self.front["closing"]["who"]
-            .as_str()
-            .filter(|w| !w.trim().is_empty() && !w.starts_with('<'))
-            .map(str::to_string)
+        person(&self.front["closing"]["who"])
+    }
+
+    /// Who opens the emergency gate, when the blueprint names someone.
+    pub fn emergency_who(&self) -> Option<String> {
+        person(&self.front["emergency"]["who"])
+    }
+
+    /// Who answers for what can go wrong in each of these zones, those that name someone, in the
+    /// blueprint's order: where a change that touches them waits for a person, they are named.
+    pub fn who_answers(&self, zones: &[String]) -> Vec<(String, String)> {
+        let named = |z: Zone| Some((z.id, z.who?));
+        let touched = self.zones().into_iter().filter(|z| zones.contains(&z.id));
+        touched.filter_map(named).collect()
+    }
+
+    /// The checks an urgent change may leave for afterwards, from `emergency.may_leave`: machine
+    /// checks of the blueprint, never the seal. A blueprint without them has no emergency gate.
+    pub fn may_leave(&self) -> Vec<String> {
+        list_of_ids(&self.front["emergency"]["may_leave"])
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| self.cannot_leave(id).is_none())
+            .collect()
+    }
+
+    /// Why an emergency never leaves a check, when it doesn't.
+    fn cannot_leave(&self, id: &str) -> Option<&'static str> {
+        match self.check(id) {
+            None => Some("which checks doesn't list"),
+            Some(_) if id == "seal" => Some("and the seal is never left"),
+            Some(c) if c.kind != "machine" => {
+                Some("which is no machine check: the review and a person's approval are never left")
+            }
+            Some(_) => None,
+        }
     }
 
     /// A blueprint from before 0.5 may say that what no zone covers counts as red. That is prose of
@@ -390,6 +499,59 @@ impl Blueprint {
         body.contains("no zone covers counts as red")
             || body.contains("no zone covers is red")
             || body.contains("no zone covers count as red")
+    }
+
+    /// What in the blueprint is worth a person's look and stops nothing, a line each: a higher
+    /// color whose checks leave out one a lower color asks for, a color whose `reviewer:
+    /// when-needed` changes nothing because it asks for a check that is no machine check, and a
+    /// color with no cap on its rounds, its minutes or its tokens, since a cap the blueprint
+    /// leaves out is no cap.
+    pub fn warnings(&self) -> Vec<String> {
+        let said = |words: &[String]| match words {
+            [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => words.concat(),
+        };
+        let has = |color: &&str| self.front["colors"][*color].is_object();
+        let colors: Vec<&str> = crate::COLORS.into_iter().filter(has).collect();
+        let mut w = vec![];
+        for (i, higher) in colors.iter().enumerate() {
+            let asks = self.color_checks(higher);
+            let mut left: Vec<String> = vec![];
+            for check in colors[..i].iter().flat_map(|lower| self.color_checks(lower)) {
+                if !asks.contains(&check) && !left.contains(&check) {
+                    left.push(check);
+                }
+            }
+            if !left.is_empty() {
+                w.push(format!(
+                    "{higher} leaves out {}, which a lower color asks for: more risk usually asks for at least the same checks",
+                    said(&left)
+                ));
+            }
+        }
+        for color in colors.iter().filter(|c| self.reviewer_when_needed(c)) {
+            if let Some(check) = self.judged_by_someone(color) {
+                w.push(format!(
+                    "{color} has reviewer when-needed and asks for {check}, which is no machine check: its changes always get a reviewer"
+                ));
+            }
+        }
+        for (name, key) in [
+            ("rounds", "rounds_per_change"),
+            ("minutes", "minutes_per_change"),
+            ("tokens", "tokens_per_change"),
+        ] {
+            let none = |color: &&&str| self.cap(color, key).is_none();
+            let without: Vec<String> = colors.iter().filter(none).map(|c| c.to_string()).collect();
+            if !without.is_empty() {
+                let have = if without.len() == 1 { "has" } else { "have" };
+                w.push(format!(
+                    "{} {have} no cap on {name} ({key}): a cap the blueprint leaves out is no cap",
+                    said(&without)
+                ));
+            }
+        }
+        w
     }
 
     /// What in the front matter the layer can't use as the contract says, a line each.
@@ -410,16 +572,21 @@ impl Blueprint {
                 p.push("provisional names red: what can't be undone is decided with the first yes, so red counts as decided".into());
             }
         }
-        if let Value::Object(figures) = &self.front["harden"] {
+        // The problems name the key the file has.
+        let figures_key = self.figures_key();
+        if figures_key == "adjust" && self.front.get(OLD_ADJUST).is_some() {
+            p.push(format!("{OLD_ADJUST} is the old name of adjust: only adjust is read"));
+        }
+        if let Value::Object(figures) = &self.front[figures_key] {
             for (key, v) in figures {
                 if !["sent_back", "approved_unchanged", "silent_runs", "explore_after"].contains(&key.as_str()) {
-                    p.push(format!("harden has {key}, which the layer doesn't count: it opens nothing"));
-                } else if self.harden_figure(key).is_none() && !v.is_null() {
-                    p.push(format!("harden.{key} is not a whole number from 1 on: it opens nothing"));
+                    p.push(format!("{figures_key} has {key}, which the layer doesn't count: it opens nothing"));
+                } else if self.adjust_figure(key).is_none() && !v.is_null() {
+                    p.push(format!("{figures_key}.{key} is not a whole number from 1 on: it opens nothing"));
                 }
             }
-        } else if !self.front["harden"].is_null() {
-            p.push("harden is not a map of figures: nothing opens a proposal by itself".into());
+        } else if !self.front[figures_key].is_null() {
+            p.push(format!("{figures_key} is not a map of figures: nothing opens a proposal by itself"));
         }
         if !self.front["quarantine"].is_null() && self.quarantine().is_none() {
             p.push("quarantine is not a whole number of changes from 1 on: a flaky check keeps blocking".into());
@@ -437,6 +604,22 @@ impl Blueprint {
             if !closing["who"].is_null() && self.closing_who().is_none() {
                 p.push("closing.who names nobody: the change's author gives the verdict".into());
             }
+            let from = &closing["from"];
+            if !from.is_null() && from != "ship" && from != "release" {
+                p.push("closing.from is neither ship nor release: a change is in use from its ship".into());
+            }
+        }
+        let emergency = &self.front["emergency"];
+        let may_leave = &emergency["may_leave"];
+        if !emergency.is_null() && !emergency.is_object() {
+            p.push("emergency is not a map of who and may_leave: there is no emergency gate".into());
+        } else if !may_leave.is_null() && list_of_ids(may_leave).is_none() {
+            p.push("emergency.may_leave is not a list of check ids: an urgent change leaves nothing".into());
+        }
+        for id in list_of_ids(may_leave).unwrap_or_default() {
+            if let Some(why) = self.cannot_leave(&id) {
+                p.push(format!("emergency.may_leave has {id:?}, {why}"));
+            }
         }
         let colors = self.color_names();
         for c in &colors {
@@ -447,6 +630,13 @@ impl Blueprint {
             }
         }
         for color in &colors {
+            let reviewer = &self.front["colors"][color]["reviewer"];
+            if !reviewer.is_null() && reviewer != "always" && reviewer != "when-needed" {
+                let said = reviewer.as_str().map_or(reviewer.to_string(), str::to_string);
+                p.push(format!(
+                    "color {color} has reviewer {said}, neither always nor when-needed: its changes always get a reviewer"
+                ));
+            }
             let readings = &self.front["colors"][color]["readings"];
             if !readings.is_null() && !matches!(whole(readings), Some(1 | 3)) {
                 p.push(format!(
@@ -465,6 +655,17 @@ impl Blueprint {
                 }
                 if id == "seal" && s(&c["state"]).as_deref() == Some("reports") {
                     p.push("check seal has state reports: the seal always blocks".into());
+                }
+                if !c["fails_on"].is_null() && fails_on_of(c).is_none() {
+                    p.push(format!(
+                        "check {id} has a fails_on that is no list of strings with something in each: nothing in its output fails it"
+                    ));
+                }
+                if !c["timeout"].is_null() && timeout_of(c).is_none() {
+                    p.push(format!(
+                        "check {id} has timeout {}, which is not a whole number of seconds from 1 to {LONGEST_TIMEOUT}, a week: it is stopped after {CHECK_TIMEOUT}",
+                        c["timeout"]
+                    ));
                 }
             }
         }
@@ -487,6 +688,12 @@ impl Blueprint {
                     "the check {} runs {:?}: it is `each round` or `before review`",
                     check.id, check.runs
                 ));
+            }
+        }
+        if let Value::Array(zones) = &self.front["zones"] {
+            for z in zones.iter().filter(|z| !z["who"].is_null() && person(&z["who"]).is_none()) {
+                let id = s(&z["id"]).unwrap_or_default();
+                p.push(format!("the zone {id} has a who that names nobody: nobody is named where a change that touches it waits for a person"));
             }
         }
         for z in self.zones() {
@@ -587,6 +794,38 @@ mod tests {
     }
 
     #[test]
+    fn a_check_runs_an_hour_at_most_unless_it_says() {
+        let b = |timeout: &str| {
+            let checks = format!("checks:\n  - id: e2e\n    type: machine\n    command: x\n{timeout}");
+            Blueprint::parse(&format!("---\ncontract: gdd/1\n{checks}---\n")).unwrap()
+        };
+        assert_eq!(b("").check("e2e").unwrap().timeout, 3600);
+        let own = b("    timeout: 90\n");
+        assert_eq!(own.check("e2e").unwrap().timeout, 90);
+        assert!(own.problems().is_empty(), "{:?}", own.problems());
+        for wrong in ["0", "-5", "1.5", "soon", "[30]"] {
+            let w = b(&format!("    timeout: {wrong}\n"));
+            assert_eq!(w.check("e2e").unwrap().timeout, 3600, "{wrong}");
+            assert!(w.problems()[0].starts_with("check e2e has timeout "), "{:?}", w.problems());
+        }
+    }
+
+    #[test]
+    fn a_change_is_in_use_from_its_ship_unless_the_blueprint_says_from_a_release() {
+        let b = |closing: &str| Blueprint::parse(&format!("---\ncontract: gdd/1\n{closing}---\n")).unwrap();
+        assert!(!b("").closes_from_release());
+        assert!(!b("closing:\n  days: 7\n").closes_from_release());
+        for (from, release) in [("ship", false), ("release", true)] {
+            let said = b(&format!("closing:\n  days: 7\n  from: {from}\n"));
+            assert_eq!(said.closes_from_release(), release);
+            assert!(said.problems().is_empty(), "{:?}", said.problems());
+        }
+        let wrong = b("closing:\n  days: 7\n  from: deploy\n");
+        assert!(!wrong.closes_from_release());
+        assert_eq!(wrong.problems(), vec!["closing.from is neither ship nor release: a change is in use from its ship"]);
+    }
+
+    #[test]
     fn provisional_names_the_colors_still_to_decide_and_never_red() {
         let b = |front: &str| Blueprint::parse(&format!("---\ncontract: gdd/1\n{front}\n---\n")).unwrap();
         let some = b("provisional: [green, yellow]");
@@ -604,14 +843,26 @@ mod tests {
     }
 
     #[test]
-    fn harden_names_the_figures_that_open_a_proposal() {
+    fn adjust_names_the_figures_that_open_a_proposal() {
         let b = |front: &str| Blueprint::parse(&format!("---\ncontract: gdd/1\n{front}\n---\n")).unwrap();
-        let ok = b("harden:\n  sent_back: 3\n  silent_runs: 50");
-        assert_eq!((ok.harden_figure("sent_back"), ok.harden_figure("silent_runs")), (Some(3), Some(50)));
-        assert_eq!(ok.harden_figure("approved_unchanged"), None);
+        let ok = b("adjust:\n  sent_back: 3\n  silent_runs: 50");
+        assert_eq!((ok.adjust_figure("sent_back"), ok.adjust_figure("silent_runs")), (Some(3), Some(50)));
+        assert_eq!(ok.adjust_figure("approved_unchanged"), None);
         assert!(ok.problems().is_empty(), "{:?}", ok.problems());
-        let wrong = b("harden:\n  sent_back: 0\n  escapes: 2");
-        assert!(wrong.problems().iter().any(|p| p.contains("harden.sent_back is not a whole number")));
-        assert!(wrong.problems().iter().any(|p| p.contains("harden has escapes")));
+        let wrong = b("adjust:\n  sent_back: 0\n  escapes: 2");
+        assert!(wrong.problems().iter().any(|p| p.contains("adjust.sent_back is not a whole number")));
+        assert!(wrong.problems().iter().any(|p| p.contains("adjust has escapes")));
+    }
+
+    #[test]
+    fn the_old_name_of_adjust_is_read_where_adjust_is_not_there() {
+        let b = |front: &str| Blueprint::parse(&format!("---\ncontract: gdd/1\n{front}\n---\n")).unwrap();
+        let old = b("harden:\n  sent_back: 3\n  silent_runs: 0");
+        assert_eq!(old.adjust_figure("sent_back"), Some(3));
+        // Its problems name the key the file has.
+        assert_eq!(old.problems(), vec!["harden.silent_runs is not a whole number from 1 on: it opens nothing"]);
+        let both = b("adjust:\n  sent_back: 5\nharden:\n  sent_back: 3\n  silent_runs: 50");
+        assert_eq!((both.adjust_figure("sent_back"), both.adjust_figure("silent_runs")), (Some(5), None));
+        assert_eq!(both.problems(), vec!["harden is the old name of adjust: only adjust is read"]);
     }
 }

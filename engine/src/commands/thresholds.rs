@@ -1,5 +1,5 @@
-//! The figures the blueprint's `harden` names: once a change ships and one is crossed, the layer
-//! adds a proposal of hardening to the backlog, with the numbers (decision 144). Nothing changes
+//! The figures the blueprint's `adjust` names: once a change ships and one is crossed, the layer
+//! adds an adjustment proposal to the backlog, with the numbers (decision 144). Nothing changes
 //! the blueprint here: the item says what crossed, and what it becomes is the person's to approve.
 
 use super::*;
@@ -42,22 +42,45 @@ fn strings_of(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// How a proposal ends when it could reduce a check, and the layer never proposes a weaker red:
+/// `reduce` where red doesn't ask for the check, the same only on the colors below red where one
+/// of them asks for it too, and no reduction at all where only red does.
+pub(super) fn or_reduce(bp: &Blueprint, check: &str, reduce: &str) -> String {
+    if !bp.color_asks("red", check) {
+        return format!(", or {reduce}");
+    }
+    if ["green", "yellow"].iter().any(|c| bp.color_asks(c, check)) {
+        return format!(", or {reduce} on the colors below red, never on red");
+    }
+    ": only red asks for it, and nothing proposes a weaker red".into()
+}
+
 fn sent_back(v: &Value) -> bool {
     matches!(step(v), "review" | "gates")
         && matches!(v["fix_role"].as_str(), Some("checks" | "checks-then-build"))
 }
 
+/// When the person approved a change's brief, the last time they did, and whether it came with no
+/// correction. `None` while that approval hasn't been given: a question that still waits
+/// corrected nothing, and approved nothing either. `None` too when nobody was asked.
+fn approved(events: &[Value]) -> Option<(i64, bool)> {
+    let of_brief = |v: &&Value| log::kind(v) == "approval" && str_of(v, "of") == "brief";
+    let at = events.iter().rev().find(of_brief).and_then(log::ts)?;
+    let numbered: Vec<(usize, &Value)> = events.iter().enumerate().collect();
+    let corrections = crate::metrics::brief_corrections(&numbered).as_u64()?;
+    Some((at, corrections == 0))
+}
+
 fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
-    let figure = |key: &str| bp.harden_figure(key);
+    let figure = |key: &str| bp.adjust_figure(key);
     let all = changes(project);
-    // Each figure counts what came after hardening last looked: a record resets it.
-    let hardened: Vec<(i64, String)> = log::events(&project.read_log("blueprint"))
+    // Each figure counts what came after Adjust last looked: a record resets it.
+    let adjusted: Vec<(i64, String)> = log::events(&project.read_log("blueprint"))
         .into_iter()
-        .filter(|(_, v)| log::is_step(v, "harden"))
+        .filter(|(_, v)| log::is_step(v, "adjust"))
         .filter_map(|(_, v)| Some((log::ts(v)?, str_of(v, "expected_check").to_string())))
         .collect();
-    let since = hardened.iter().map(|(t, _)| *t).max().unwrap_or(i64::MIN);
-    let after = |events: &[Value]| events.iter().find_map(log::ts).is_some_and(|t| t > since);
+    let since = adjusted.iter().map(|(t, _)| *t).max().unwrap_or(i64::MIN);
     let mut out = vec![];
     for color in ["green", "yellow", "red"] {
         let mine: Vec<&(String, String, Vec<Value>)> = all.iter().filter(|c| c.1 == color).collect();
@@ -69,27 +92,24 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
                 .count();
             if back >= n {
                 out.push(Crossed {
-                    id: format!("harden-tests-{color}"),
+                    id: format!("adjust-tests-{color}"),
                     what: format!("{} of {color} came back to whoever wrote their checks, against a figure of {n}: read what sent them back and propose stronger tests or a check of planted faults", changes_said(back)),
                 });
             }
         }
-        // Briefs of one color approved in a row, the latest ones, with no correction. Never red:
-        // the layer doesn't nudge toward a weaker red.
+        // Briefs of one color approved in a row, the latest ones, with no correction, in the order
+        // their approvals were given. Never red: the layer doesn't nudge toward a weaker red.
         if let Some(n) = figure("approved_unchanged").filter(|_| color != "red") {
-            let streak = mine
+            let mut given: Vec<(i64, bool)> = mine
                 .iter()
-                .filter(|c| after(&c.2))
-                .rev()
-                .filter_map(|c| {
-                    let events: Vec<(usize, &Value)> = c.2.iter().enumerate().map(|(i, v)| (i + 1, v)).collect();
-                    crate::metrics::brief_corrections(&events).as_u64()
-                })
-                .take_while(|n| *n == 0)
-                .count();
+                .filter_map(|c| approved(&c.2))
+                .filter(|(at, _)| *at > since)
+                .collect();
+            given.sort_by_key(|(at, _)| *at);
+            let streak = given.iter().rev().take_while(|(_, unchanged)| *unchanged).count();
             if streak >= n {
                 out.push(Crossed {
-                    id: format!("harden-approval-{color}"),
+                    id: format!("adjust-approval-{color}"),
                     what: format!("the last {streak} {color} briefs were approved with no correction, against a figure of {n}: propose keeping or taking brief-approval out of {color}, with what those yeses cost"),
                 });
             }
@@ -125,7 +145,7 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
             if touched >= n {
                 out.push(Crossed {
                     id: format!("explore-{}", zone.id),
-                    what: format!("{} touched {} since it was last explored, against a figure of {n}: explore it with a charter, as gdd-harden's references/exploring.md says", changes_said(touched), zone.id),
+                    what: format!("{} touched {} since it was last explored, against a figure of {n}: explore it with a charter, as gdd-adjust's references/exploring.md says", changes_said(touched), zone.id),
                 });
             }
         }
@@ -147,12 +167,13 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
             .count();
         if caught > 0 {
             out.push(Crossed {
-                id: format!("harden-blocks-{}", check.id),
+                id: format!("adjust-blocks-{}", check.id),
                 what: format!("{} only reports, and in {} it failed and then the builder made it pass: propose making it block", check.id, changes_said(caught)),
             });
         }
     }
-    // Runs in a row of a check that rejected nothing, the latest ones.
+    // Runs in a row of a check that rejected nothing, the latest ones. A check that only reports
+    // passes once its report is made, whatever the report says: its silence says nothing.
     if let Some(n) = figure("silent_runs") {
         let mut runs: Vec<(i64, String, bool)> = vec![];
         for (_, _, events) in &all {
@@ -165,8 +186,8 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
             }
         }
         runs.sort();
-        for check in bp.checks().into_iter().filter(|c| c.kind == "machine" && c.id != "seal") {
-            let looked = hardened
+        for check in bp.checks().into_iter().filter(|c| c.kind == "machine" && c.id != "seal" && !c.reports()) {
+            let looked = adjusted
                 .iter()
                 .filter(|(_, c)| *c == check.id)
                 .map(|(t, _)| *t)
@@ -180,13 +201,22 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
                 .count();
             if silent >= n {
                 out.push(Crossed {
-                    id: format!("harden-silent-{}", check.id),
-                    what: format!("{} ran {silent} times in a row and rejected nothing, against a figure of {n}: plant its bad case to see it still rejects it, then propose keeping, relaxing or retiring it", check.id),
+                    id: format!("adjust-silent-{}", check.id),
+                    what: format!("{} ran {silent} times in a row and rejected nothing, against a figure of {n}: plant its bad case to see it still rejects it, then propose keeping it{}", check.id, or_reduce(bp, &check.id, "relaxing or retiring it")),
                 });
             }
         }
     }
     out
+}
+
+/// An item's id as the layer writes it now: `harden-<rest>` is how older layers wrote
+/// `adjust-<rest>`, and a backlog may still hold items of theirs.
+fn id_now(id: &str) -> String {
+    match id.strip_prefix("harden-") {
+        Some(rest) => format!("adjust-{rest}"),
+        None => id.to_string(),
+    }
 }
 
 /// The id an item of this proposal takes: the bare one, or the next `<id>-<n>` once every earlier
@@ -195,8 +225,9 @@ fn free_id(base: &str, items: &[backlog::Item]) -> Option<String> {
     let same: Vec<&backlog::Item> = items
         .iter()
         .filter(|i| {
-            i.id == base
-                || i.id
+            let id = id_now(&i.id);
+            id == base
+                || id
                     .strip_prefix(base)
                     .and_then(|rest| rest.strip_prefix('-'))
                     .is_some_and(|n| n.parse::<u32>().is_ok())
@@ -211,59 +242,79 @@ fn free_id(base: &str, items: &[backlog::Item]) -> Option<String> {
     })
 }
 
-/// One proposal of hardening the layer found by itself, added to the backlog unless it holds it.
+/// One adjustment proposal the layer found by itself, added to the backlog unless it holds it.
 pub(super) fn add(root: &Path, bp: &Blueprint, id: &str, what: &str, out: &mut Out) {
     let found = vec![Crossed {
         id: id.into(),
         what: what.into(),
     }];
-    add_all(root, bp, found, "the layer found something to harden", out);
+    add_all(root, bp, found, "the layer found something to adjust", out);
 }
 
 /// After a ship: each figure crossed whose item the backlog doesn't hold yet goes there, in the
 /// color a change to the blueprint takes.
 pub(super) fn open(root: &Path, bp: &Blueprint, out: &mut Out) {
     let found = crossed(&Project::open(root), bp);
-    add_all(root, bp, found, "a figure of the blueprint's harden crossed", out);
+    add_all(root, bp, found, "a figure of the blueprint's adjust crossed", out);
 }
 
 fn add_all(root: &Path, bp: &Blueprint, found: Vec<Crossed>, why: &str, out: &mut Out) {
-    let project = Project::open(root);
     if found.is_empty() {
         return;
     }
-    let path = project.path("gdd/backlog.md");
-    let Ok(mut text) = std::fs::read_to_string(&path) else {
-        return;
-    };
     let color = color::color_of(root, bp, &["gdd/blueprint.md".to_string()], None, None, "")
         .map(|c| c.color)
         .unwrap_or_else(|_| "red".into());
     let mut added = vec![];
-    for mut c in found {
-        // An item still to do holds it back; one done leaves room for the next, `<id>-2` on.
-        let items = backlog::items(&text);
-        let Some(id) = free_id(&c.id, &items) else {
-            continue;
-        };
-        c.id = id;
-        let item = backlog::Item {
-            id: c.id.clone(),
-            what: c.what.clone(),
-            color: color.clone(),
-            state: "todo".into(),
-            ..backlog::Item::default()
-        };
-        if let Ok(t) = backlog::add(&text, &item) {
-            text = t;
-            out.say(format!(
-                "{why}: added {} to the backlog. {} Propose it with gdd-harden when the person takes it up: what it becomes is theirs to approve",
-                c.id, c.what
-            ));
-            added.push(c.id);
+    let written = change_backlog(root, |text| {
+        let mut text = text.to_string();
+        for mut c in found {
+            // An item still to do holds it back; one done leaves room for the next, `<id>-2` on.
+            let Some(id) = free_id(&c.id, &backlog::items(&text)) else {
+                continue;
+            };
+            c.id = id;
+            let item = backlog::Item {
+                id: c.id.clone(),
+                what: c.what.clone(),
+                color: color.clone(),
+                state: "todo".into(),
+                ..backlog::Item::default()
+            };
+            if let Ok(t) = backlog::add(&text, &item) {
+                text = t;
+                added.push(c);
+            }
         }
+        Ok((!added.is_empty()).then_some(text))
+    });
+    // Said once they are written: a backlog that is missing or can't be written gets none.
+    if written.is_err() || added.is_empty() {
+        return;
     }
-    if !added.is_empty() && std::fs::write(&path, text).is_ok() {
-        out.fact("harden_opened", json!(added));
+    for c in &added {
+        out.say(format!(
+            "{why}: added {} to the backlog. {} Propose it with gdd-adjust when the person takes it up: what it becomes is theirs to approve",
+            c.id, c.what
+        ));
+    }
+    out.fact("adjust_opened", json!(added.iter().map(|c| &c.id).collect::<Vec<_>>()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proposal_never_reduces_a_check_on_red() {
+        let bp = Blueprint::parse(
+            "---\ncolors:\n  green:\n    checks: [lint, tests]\n  yellow:\n    checks: [tests]\n  red:\n    checks: [tests, audit]\n---\n",
+        )
+        .unwrap();
+        let ends = |check: &str| or_reduce(&bp, check, "retiring it");
+        assert_eq!(ends("lint"), ", or retiring it");
+        assert_eq!(ends("tests"), ", or retiring it on the colors below red, never on red");
+        // Below red nothing asks for it, so there is nowhere to reduce it.
+        assert_eq!(ends("audit"), ": only red asks for it, and nothing proposes a weaker red");
     }
 }

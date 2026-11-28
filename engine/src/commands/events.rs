@@ -1,4 +1,5 @@
-//! The events a person or the orchestrator gives: an ask, an answer, an approval, a waiver, a correction.
+//! The events a person or the orchestrator gives: an ask, an answer, an approval, a waiver, a
+//! lowering of a color, a correction.
 
 use super::*;
 
@@ -17,6 +18,10 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             format!(
                 "gdd waiver {id} --who <person> --check <check or limit> --why \"<why>\" --backlog <item>"
             ),
+        ),
+        ("lower", _) => (
+            "a person's lowering of a color".into(),
+            format!("gdd lower {id} --to <color> --who <person> --why \"<their words>\""),
         ),
         ("ask", _) => (
             "a question to the person".into(),
@@ -55,10 +60,11 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             "a ship step".into(),
             format!("gdd ship {id} --merge, or gdd ship {id} --done <where>"),
         ),
-        ("step", "prepare" | "harden" | "exam") => (
-            format!("a {st} step"),
+        ("step", "prepare" | "adjust" | "exam") => (
+            format!("{} {st} step", if st == "prepare" { "a" } else { "an" }),
             format!("gdd step blueprint {st} ..."),
         ),
+        ("step", "release") => ("a release step".into(), crate::closing::RELEASE.into()),
         _ => return None,
     };
     Some((what, command))
@@ -76,7 +82,7 @@ pub fn log_event(ctx: &Ctx, id: &str, json_text: &str) -> Out {
             return Err(Fail::usage("the event isn't a JSON object"));
         };
         let ev = m.get("event").and_then(Value::as_str).unwrap_or("");
-        let st = m.get("step").and_then(Value::as_str).unwrap_or("");
+        let st = log::step_name(m.get("step").and_then(Value::as_str).unwrap_or(""));
         // A hash composed by hand is checked first, so the refusal says what was wrong with it too.
         if let Some(Value::Object(files)) = m.get("files") {
             for (p, h) in files {
@@ -255,6 +261,14 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
             ),
             way_on(l, id),
         )),
+        // The person is asked about what the review passed: so every such question shows a commit.
+        "change" if (p.brief_line.is_some() || kind == LogKind::Setup) && !review_passed(l) => Err(Fail::refuse(
+            "out-of-order",
+            format!(
+                "the person is asked about what the review passed, and the review of {id} hasn't passed on the commit its gates judged"
+            ),
+            way_on(l, id),
+        )),
         "brief" if kind == LogKind::Change && p.approved() => Err(Fail::refuse(
             "already-approved",
             "what has to pass still has the person's approval",
@@ -318,6 +332,11 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str) -> Out {
         if of == "waiver" && l.state.next.blocked.as_deref() == Some("cap-spent") {
             ev["limits"] = json!(l.state.limits.stop);
         }
+        // A person's review is of one commit, the one the question shows them: a yes that
+        // arrives after the change moved on is still for that one.
+        if of == "change" {
+            ev["head"] = json!(judged_commit(&l).map(|(_, judged)| judged));
+        }
         let line = write(&l, id, &ev)?;
         out.say(format!(
             "wrote the ask, line {line}: send the message now, and the wait counts from here"
@@ -325,9 +344,19 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str) -> Out {
         let then = if ev["limits"].is_array() {
             crate::next::limit_reply(id)
         } else {
-            crate::next::follow_up(id, of, l.state.progress.version.unwrap_or(1))
+            crate::next::follow_up(id, of, l.state.progress.version.unwrap_or(1), line)
         };
         out.say(format!("when they answer: {then}"));
+        if let Some((said, fact)) = who_answers(&l.bp, &l.state.progress) {
+            out.say(said);
+            out.fact("answers", fact);
+        }
+        // What the blueprint is warned about goes to the person with the question of its approval.
+        if of == "blueprint" && log_kind(id) == LogKind::Blueprint {
+            for w in l.bp.warnings() {
+                out.say(format!("a warning about the blueprint, which stops nothing: say it with the question: {w}"));
+            }
+        }
         let mut also = vec![];
         for (other, a) in &elsewhere {
             out.say(format!(
@@ -396,12 +425,54 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str) -> Out {
     })
 }
 
+/// Whether the review passed on what the last gates judged, or the trial of a setup log passed:
+/// what a person reviews is what the review passed.
+fn review_passed(l: &Loaded) -> bool {
+    let p = &l.state.progress;
+    let Some(r) = p.last_review.as_ref().filter(|r| r.verdict == "pass") else {
+        return false;
+    };
+    let on_the_judged = |g: &state::GatesRun| match (&r.head, &g.head) {
+        (Some(reviewed), Some(judged)) => l.state.git.stands_for(reviewed, judged),
+        _ => r.line > g.line,
+    };
+    p.kind == Some(LogKind::Setup) || p.last_gates.as_ref().is_some_and(|g| g.passed && on_the_judged(g))
+}
+
 pub struct Approval<'a> {
     pub of: &'a str,
     pub version: i64,
     pub who: &'a str,
     pub place: &'a str,
+    /// For an approval of the change: the line of the question it answers.
+    pub ask: Option<usize>,
     pub files: &'a [String],
+}
+
+/// The question an approval of the change answers, by the line `--ask` gives: the one that waits,
+/// and no other. A yes names its question, so one that arrives late is written for the commit
+/// that question showed, and one for a question answered or asked again since is refused.
+fn question_answered<'a>(l: &'a Loaded, id: &str, ask: Option<usize>) -> R<&'a state::Ask> {
+    let again = format!("gdd ask {id} --of change \"<what you show them, and what you ask>\", which prints the command that records their yes");
+    let waits = l.state.progress.review_question();
+    let why = match (ask, waits) {
+        (Some(line), Some(question)) if question.line == line => return Ok(question),
+        // A question waits, also one an older layer wrote with no commit in it: name it.
+        (None, Some(question)) => {
+            return Err(Fail::refuse(
+                "out-of-order",
+                format!("an approval of {id} names the question it answers: the one that waits is line {}", question.line),
+                format!("gdd approve {id} --of change --ask {} --who <person> --where <conversation, commit or pull request>", question.line),
+            ));
+        }
+        (None, None) => format!("an approval of {id} names the question it answers, with --ask <its line>, and none waits: without one their yes would be stamped with whatever was judged last"),
+        (Some(line), Some(question)) => format!(
+            "the question of line {line} is no longer the one that waits about {id}: it was asked again at line {}, and a yes to the earlier one says nothing of what the later one shows",
+            question.line
+        ),
+        (Some(line), None) => format!("the question of line {line} no longer waits about {id}: it was answered, or it is no question about the change"),
+    };
+    Err(Fail::refuse("out-of-order", why, again))
 }
 
 pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
@@ -417,11 +488,14 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             context_asked(&l)?;
         }
         // A change is approved as it was judged: its files as its judged head holds them, which
-        // the orchestrator's copy, on the main branch, may not have at all.
+        // the orchestrator's copy, on the main branch, may not have at all. Where a question
+        // showed the person a commit, their yes is for that one, whatever was judged since.
+        let question = if a.of == "change" { Some(question_answered(&l, id, a.ask)?) } else { None };
+        let shown = question.and_then(|q| q.head.clone());
         let judged = (a.of == "change")
             .then(|| {
-                judged_commit(&l)
-                    .map(|(_, j)| j)
+                shown
+                    .or(judged_commit(&l).map(|(_, j)| j))
                     .or(l.state.git.head.clone())
             })
             .flatten();
@@ -505,6 +579,15 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 ("where", json!(a.place)),
             ]),
         );
+        // What a person approves is what they saw: the commit that was judged, and the question
+        // that showed it to them.
+        let mut ev = ev;
+        if let Some(saw) = &judged {
+            ev["head"] = json!(saw);
+        }
+        if let Some(question) = question {
+            ev["ask"] = json!(question.line);
+        }
         let line = write(&l, id, &ev)?;
         out.say(format!(
             "wrote the approval of {}, line {line}, with {} files as the person saw them",
@@ -513,6 +596,19 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         ));
         for (f, h) in &files {
             out.say(format!("  {f} {}", h.as_str().unwrap_or("")));
+        }
+        // Whoever gave it, it is taken: the layer can't tell who typed. It says whom the zones name.
+        let named = l.bp.who_answers(&l.state.progress.zones);
+        let is_them = |(_, who): &(String, String)| who.eq_ignore_ascii_case(a.who.trim());
+        // It is written as it came, whoever gave it: the layer can't tell who typed. It counts
+        // for the zones that name nobody, and the others wait for whom they name.
+        let missing = approvals_missing(&l, a.of, Some(a.who)).filter(|_| matches!(a.of, "brief" | "change"));
+        if let Some((said, fact)) = missing {
+            if !named.iter().any(is_them) {
+                out.say(format!("{} gave this approval, and no zone the change touches names them: it is written as it came, and covers none of those zones", a.who));
+            }
+            out.say(said);
+            out.fact("approvals_missing", fact);
         }
         out.fact("line", line);
         out.fact("files", Value::Object(files));
@@ -527,6 +623,52 @@ pub struct Waiver<'a> {
     pub backlog: &'a str,
     pub limit: Option<&'a str>,
     pub to: Option<i64>,
+}
+
+/// What a decision that is a person's carries of them, who they are or their words: one line,
+/// with no placeholder left in it. Without it the decision is refused.
+fn theirs(flag: &str, value: &str, decision: &str, again: &str) -> R<String> {
+    let line = super::closing::one_line(flag, Some(value)).map_err(|f| {
+        Fail::refuse(
+            "needs-person",
+            format!(
+                "{decision} is a person's decision, with who they are and their words: {}",
+                f.lines.join(" ")
+            ),
+            format!("when the person asks for it, with their name and their words: {again}"),
+        )
+    })?;
+    Ok(line.unwrap_or_default())
+}
+
+/// A waiver of a check of the blueprint opens the emergency gate for it: in a change that was
+/// briefed and hasn't shipped, and only for a check the blueprint's `emergency` lets an urgent
+/// change leave. What it may leave is set beforehand, never when the urgency comes.
+fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<()> {
+    let p = &l.state.progress;
+    let out_of_order = if p.kind != Some(LogKind::Change) {
+        Some("a log that sets up checks leaves none of them for afterwards")
+    } else if p.brief_line.is_none() {
+        Some("a check is left for afterwards in a change that was briefed, and this one has no brief step")
+    } else if p.shipped.is_some() {
+        Some("the change already shipped: nothing more of it is left for afterwards")
+    } else {
+        None
+    };
+    if let Some(why) = out_of_order {
+        return Err(Fail::refuse("out-of-order", why, way_on(l, id)));
+    }
+    let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
+    if !super::gating::leavable(ctx, &copy).iter().any(|c| c == check) {
+        return Err(Fail::refuse(
+            "not-leavable",
+            format!(
+                "the emergency gate doesn't leave {check}: the blueprint's emergency.may_leave doesn't list it, in this copy and in the main branch. An urgent change leaves only the machine checks listed there, never the seal, the review or a person's approval"
+            ),
+            "what an urgent change may leave is set beforehand, in Prepare, with the person's yes (load gdd-prepare): until the blueprint lists it, on the main branch, the check runs",
+        ));
+    }
+    super::gating::approved_blueprint(ctx, &l.project, true).map(|_| ())
 }
 
 pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
@@ -553,11 +695,44 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             out.say("note: a reviewer's stop is never waived: it gets a fix and a new review");
         }
         check_id(w.backlog)?;
+        // A waiver is the person's to give, never the agent's: who they are and their words.
+        let limit = match (w.limit, w.to) {
+            (Some(cap), Some(to)) => format!(" --limit {cap} --to {to}"),
+            _ => String::new(),
+        };
+        let again = format!(
+            "gdd waiver {id} --who <person> --check {} --why \"<their words>\" --backlog {}{limit}",
+            w.check, w.backlog
+        );
+        let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
+        let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
         let l = load(ctx, id)?;
+        let leaves = w.limit.is_none() && l.bp.check(w.check).is_some();
+        // The decision that a change ships with no way to undo it written: red alone waits for it.
+        let undoing = w.limit.is_none() && w.check == super::shipping::UNDOING;
+        let color = l.state.progress.color_now().unwrap_or("not briefed yet");
+        if undoing && color != "red" {
+            return Err(Fail::refuse(
+                "out-of-order",
+                format!(
+                    "{id} is {color}: only a red change waits for its way to undo it, or for a person's decision to ship with none"
+                ),
+                way_on(&l, id),
+            ));
+        }
+        if leaves {
+            check_emergency(ctx, &l, id, w.check)?;
+        } else if w.limit.is_some() && l.state.progress.shipped.is_some() {
+            return Err(Fail::refuse(
+                "out-of-order",
+                "the change already shipped: a limit is raised for work still to do, and it has none",
+                way_on(&l, id),
+            ));
+        }
         let mut m = obj(vec![
-            ("who", json!(w.who)),
+            ("who", json!(who)),
             ("check", json!(w.check)),
-            ("why", json!(w.why)),
+            ("why", json!(why)),
             ("backlog", json!(w.backlog)),
         ]);
         if let (Some(lim), Some(to)) = (w.limit, w.to) {
@@ -567,29 +742,169 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             m.insert("limit".into(), json!(lim));
             m.insert("to".into(), json!(to));
         }
+        // Given for the brief as it stands: a later version asks for it again.
+        if undoing {
+            let brief = format!("gdd/briefs/{id}.md");
+            let held = l.state.progress.brief_files.get(&brief);
+            m.insert("version".into(), json!(l.state.progress.version));
+            m.insert("files".into(), held.map_or(Value::Null, |blob| json!({ brief: blob })));
+        }
         let ev = new_event(id, "waiver", &time::now_string(), m);
         let line = write(&l, id, &ev)?;
         out.say(format!("wrote the waiver, line {line}"));
-        let path = l.project.path("gdd/backlog.md");
-        if let Ok(text) = std::fs::read_to_string(&path)
-            && !backlog::items(&text).iter().any(|i| i.id == w.backlog)
-        {
+        if undoing {
+            out.say(format!(
+                "{who} decided {id} ships with no way to undo it written: on red that is a person's decision, never yours to propose"
+            ));
+        }
+        if leaves {
+            let opens = l.bp.emergency_who().unwrap_or_else(|| "the change's author".into());
+            out.say(format!(
+                "{who} opened the emergency gate for {}: the gates of {id} leave it from here on, and once it ships it owes it, until gdd gates {id} runs it on what shipped. Opening it is {opens}'s to ask for, never yours to propose",
+                w.check
+            ));
+        }
+        // Its item in the backlog, unless the backlog holds it already.
+        if l.project.path("gdd/backlog.md").is_file() {
             let item = backlog::Item {
                 id: w.backlog.into(),
-                what: format!(
-                    "Go through what {id} skipped: {}",
-                    w.limit.unwrap_or(w.check)
-                ),
+                what: if undoing {
+                    format!("{id} ships with no way to undo it written, as {who} decided")
+                } else {
+                    format!("Go through what {id} left for afterwards: {}", w.limit.unwrap_or(w.check))
+                },
                 color: l.state.progress.color.clone().unwrap_or_default(),
                 state: "todo".into(),
                 ..backlog::Item::default()
             };
-            if let Ok(t) = backlog::add(&text, &item) {
-                std::fs::write(&path, t).map_err(|e| crate::out::io(&path, e))?;
-                out.say(format!("added {} to the backlog, so the change goes through what it skipped afterwards", w.backlog));
+            let mut added = false;
+            change_backlog(&l.project.root, |text| {
+                let new = backlog::add(text, &item).ok();
+                added = new.is_some();
+                Ok(new)
+            })?;
+            if added && undoing {
+                // Nothing of its gates was left: the item only keeps the decision in sight.
+                out.say(format!("added {} to the backlog, which keeps their decision in sight", w.backlog));
+            } else if added {
+                out.say(format!("added {} to the backlog, so the change goes through what it left afterwards", w.backlog));
             }
         }
         out.fact("line", line);
+        Ok(())
+    })
+}
+
+/// A person lowers the color of one change. An agent only raises it, so who and why are theirs,
+/// a line each, and it never goes under what the zones give: the floor its brief logged, and what
+/// it touched so far. Its own color and what its last review found come down to it, and nothing
+/// already done is undone.
+pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
+    run_change(ctx, id, "lower", |out| {
+        if crate::color_rank(to).is_none() {
+            return Err(Fail::usage(format!(
+                "--to is a color: {}",
+                crate::COLORS.join(", ")
+            )));
+        }
+        let again = format!("gdd lower {id} --to {to} --who <person> --why \"<their words>\"");
+        // Lowering is the person's to ask for, never the agent's to propose.
+        let theirs = |flag: &str, value: &str| theirs(flag, value, "lowering a color", &again);
+        let (who, why) = (theirs("--who", who)?, theirs("--why", why)?);
+        let l = load(ctx, id)?;
+        let p = &l.state.progress;
+        let in_prepare = "a zone's color changes in the blueprint, in Prepare, with the person's yes (load gdd-prepare)";
+        p.allows_lower(to).map_err(|(code, said)| {
+            let way = match code {
+                "not-lower" => format!(
+                    "gdd lower only lowers. A color rises with its brief: gdd brief {id} <files> --color <color> --why \"<what raised it>\" --paths <path>..."
+                ),
+                "under-floor" => format!(
+                    "{in_prepare}; once it has, brief the change again, which logs what its zones give now (gdd brief {id} <files> --paths <path>...), then {again}"
+                ),
+                // The question that waits is answered first, with its own command.
+                "needs-person" => format!(
+                    "answer the question that waits first: {}; or, when they answered it with other words, gdd answer {id} \"<their words>\". Then {again}",
+                    way_on(&l, id)
+                ),
+                _ => way_on(&l, id),
+            };
+            Fail::refuse(code, said, way)
+        })?;
+        // What the zones give what the change itself touched so far: from where its branch left
+        // <start>, so what the main branch brought to the seal isn't its own, without the
+        // orchestrator's bookkeeping and without what its branch holds as the main branch does,
+        // which it took in from there. Before it has a head, the paths of its brief.
+        let (paths, on) = match (&p.start, &l.state.git.head) {
+            (Some(start), Some(head)) => {
+                let main = git::branch_ref(&git::main_branch(&ctx.root));
+                let as_main = |path: &str| {
+                    git::blob_at(&ctx.root, head, path) == git::blob_at(&ctx.root, &main, path)
+                };
+                let mut touched = touched(ctx, start, head)?;
+                touched.retain(|path| !crate::judged::is_bookkeeping(path) && !as_main(path));
+                (touched, "what it touched")
+            }
+            _ => (p.paths.clone(), "the paths of its brief"),
+        };
+        let zones = color::color_of(&ctx.root, &l.bp, &paths, None, None, "")
+            .map_err(|e| Fail::missing("the zones of its paths", e))?;
+        if crate::color_rank(to) < crate::color_rank(&zones.floor) {
+            let mut there: Vec<String> = zones.zones.keys().map(|z| format!("zone {z}")).collect();
+            if !zones.uncovered.is_empty() {
+                there.push(format!("no zone covers {}", zones.uncovered.join(", ")));
+            }
+            return Err(Fail::refuse(
+                "under-floor",
+                format!(
+                    "{to} is under what the zones give {id}: {} on {on} ({})",
+                    zones.floor,
+                    there.join(", ")
+                ),
+                format!("{in_prepare}; once it has: {again}"),
+            ));
+        }
+        if super::brief::provisional_colors(ctx, &l.bp).iter().any(|c| c == to) {
+            return Err(Fail::refuse(
+                "provisional",
+                super::brief::provisional_said(to),
+                format!(
+                    "{}; once they approve it and it is on the main branch: {again}",
+                    super::brief::provisional_way(to)
+                ),
+            ));
+        }
+        let (own, from) = (
+            p.color.clone().unwrap_or_default(),
+            p.color_now().unwrap_or_default().to_string(),
+        );
+        let floor = crate::higher(&zones.floor, p.floor.as_deref().unwrap_or("green"));
+        let ev = new_event(
+            id,
+            "lower",
+            &time::now_string(),
+            obj(vec![
+                ("who", json!(who)),
+                ("why", json!(why)),
+                ("from", json!(from)),
+                ("to", json!(to)),
+                ("floor", json!(floor)),
+            ]),
+        );
+        let line = write(&l, id, &ev)?;
+        // Above its own color, only what the review found came down: it still goes back to Brief.
+        out.say(if crate::color_rank(to) > crate::color_rank(&own) {
+            format!(
+                "wrote their lowering, line {line}: what its review found is {to} from here on, and was {from}. {id} is still {own}, so it goes back to Brief at {to}"
+            )
+        } else {
+            format!(
+                "wrote their lowering, line {line}: {id} is {to} from here on, and was {from}. Nothing already done is undone"
+            )
+        });
+        out.fact("line", line);
+        out.fact("to", to);
+        out.fact("from", from);
         Ok(())
     })
 }
@@ -620,11 +935,12 @@ pub fn correct(ctx: &Ctx, id: &str, line: usize, what: &str, void: bool) -> Out 
                     ),
                 ));
             }
-            // A line that sent the change back is never voided: that would waive it.
-            if let Some(why) = target.and_then(log::never_voided) {
+            // A line that sent the change back is never voided: that would waive it. Nor is one
+            // that holds the color above its floor, or a person's lowering of it.
+            if let Some(why) = target.and_then(|t| log::never_voided_in(&l.entries, line, t)) {
                 return Err(Fail::refuse(
                     "never-voided",
-                    format!("line {line} is {why}. Voiding it would waive it"),
+                    format!("line {line} is never voided: {why}"),
                     way_on(&l, id),
                 ));
             }

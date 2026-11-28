@@ -1,4 +1,4 @@
-//! Close, the fifth moment: what a change's brief said would close it, and where a change that
+//! Close, the fourth moment: what a change's brief said would close it, and where a change that
 //! shipped stands until someone looks. It reads nothing itself: the log's progress, the blueprint
 //! and what the blueprint's log says are given to it.
 
@@ -81,11 +81,11 @@ pub fn approval_line(closing: &Value) -> Option<String> {
     })
 }
 
-/// Each time a hardening record named a change as the one that let something through, in order.
+/// Each time an adjustment record named a change as the one that let something through, in order.
 pub fn named(blueprint_log: &[Entry]) -> BTreeMap<String, Vec<i64>> {
     let mut out: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     for (_, v) in log::events(blueprint_log) {
-        if log::is_step(v, "harden")
+        if log::is_step(v, "adjust")
             && let (Some(id), Some(t)) = (v["change"].as_str(), log::ts(v))
         {
             out.entry(id.to_string()).or_default().push(t);
@@ -117,6 +117,102 @@ pub fn undone(reverts: &Reverts, entries: &[Entry]) -> Option<Undone> {
     reverts.of(&shipped_commits(entries)).cloned()
 }
 
+/// The reverts of what a log shipped, in the order the main branch made them: the revert of the
+/// change, the revert of that revert, which brought its content back, the revert of that one,
+/// and so on. What a release holds has the change's content when it holds an even number of them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Withdrawn {
+    pub chain: Vec<String>,
+}
+
+impl Withdrawn {
+    /// Whether a head leaves the change's content out: it holds an odd number of the chain.
+    fn out_at(&self, head: &str, holds: &impl Fn(&str, &str) -> bool) -> bool {
+        self.chain.iter().filter(|revert| holds(revert, head)).count() % 2 == 1
+    }
+}
+
+/// What the main branch says of taking back what a log shipped, and of bringing it back.
+pub fn withdrawn(reverts: &Reverts, entries: &[Entry]) -> Option<Withdrawn> {
+    let mut chain = vec![undone(reverts, entries)?.by];
+    // A revert of the last one, as long as there is one. No history turns back this often.
+    while chain.len() < 64
+        && let Some(next) = reverts.of(std::slice::from_ref(&chain[chain.len() - 1]))
+        && !chain.contains(&next.by)
+    {
+        chain.push(next.by.clone());
+    }
+    Some(Withdrawn { chain })
+}
+
+/// Where a shipped change stands against the releases of the blueprint's log. What is in use is
+/// what the last release holds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Held {
+    /// Since when it is in use: the time of the first release of the run of releases, up to the
+    /// last one, whose head holds what it shipped. `None` while the last release doesn't.
+    pub since: Option<i64>,
+    /// The line of that release in the blueprint's log: two written in the same second are two.
+    pub line: Option<usize>,
+    /// A release held it and the last one doesn't: it was rolled back, and is in use again from
+    /// the next release that holds it.
+    pub rolled_back: bool,
+}
+
+/// Which release put what a log shipped in use, which `holds` asks git: one whose head holds the
+/// commit it shipped in, whether that step was written before the `ship` step or after it, and
+/// not its revert, unless that head holds the revert of the revert too. A later release that
+/// doesn't hold it takes it out of use.
+pub fn released(
+    blueprint_log: &[Entry],
+    entries: &[Entry],
+    withdrawn: Option<&Withdrawn>,
+    holds: impl Fn(&str, &str) -> bool,
+) -> Held {
+    let events = log::events(entries);
+    let ship = events.iter().rev().find(|(_, v)| log::is_step(v, "ship"));
+    let Some(shipped) = ship.and_then(|(_, v)| log::ts(v)) else {
+        return Held::default();
+    };
+    // The last of them is where it landed in the main branch, when its own commits aren't there.
+    let commit = shipped_commits(entries).pop();
+    let taken_back = |head: &str| withdrawn.is_some_and(|w| w.out_at(head, &holds));
+    let holds_it = |at: i64, head: &str| match &commit {
+        Some(commit) => holds(commit, head) && !taken_back(head),
+        // A ship that names no commit, as logs before 0.11 have: any release after it holds it.
+        None => at >= shipped,
+    };
+    let mut held = Held::default();
+    for (line, v) in log::events(blueprint_log).into_iter().filter(|(_, v)| log::is_step(v, "release")) {
+        let (Some(at), Some(head)) = (log::ts(v), v["head"].as_str()) else {
+            continue;
+        };
+        if !holds_it(at, head) {
+            held = Held { rolled_back: held.rolled_back || held.since.is_some(), ..Held::default() };
+        } else if held.since.is_none() {
+            held = Held { since: Some(at), line: Some(line), rolled_back: false };
+        }
+    }
+    held
+}
+
+/// Since when a change that shipped is in use: its ship, or, where the blueprint's `closing.from`
+/// is `release`, the first release that held it. `None` before it ships and while none holds it.
+pub fn since(p: &Progress, bp: &Blueprint, released: Option<i64>, now: i64) -> Option<i64> {
+    p.shipped.as_ref()?;
+    if bp.closes_from_release() {
+        released
+    } else {
+        Some(p.shipped_at.unwrap_or(now))
+    }
+}
+
+/// The command that records that what the main branch holds is in use.
+pub const RELEASE: &str = "gdd release --where \"<where it is in use>\"";
+
+/// When a release is recorded: it is a fact of the world, never the orchestrator's guess.
+pub const RELEASE_WHEN: &str = "Record the release only once what the main branch holds is in use, when the person says so or the release runs this itself, never on a guess";
+
 /// Where a change that shipped stands at Close.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Standing {
@@ -127,9 +223,21 @@ pub enum Standing {
     Waiting(String),
     /// It promised nothing: it closes by itself at this time unless something is recorded against it.
     Quiet(i64),
-    /// It fixed what this change shipped, and waits for a hardening record that names it, with
+    /// It fixed what this change shipped, and waits for an adjustment record that names it, with
     /// what should have caught it, even nothing (decision 143).
-    Unhardened(String),
+    Unadjusted(String),
+    /// It shipped owing what an emergency left, each check with who left it: until its gates run
+    /// that, it doesn't close by itself and takes no yes.
+    Owing(String),
+    /// It shipped where the blueprint counts from a release, and no release holds it yet: nobody
+    /// uses it, so it doesn't close by itself and takes no yes.
+    Unreleased,
+    /// The same, and the main branch reverted what it shipped before any release held it: nobody
+    /// used it, and no release of the main branch as it is will hold it.
+    Reverted,
+    /// A release held it and the last one doesn't: it was rolled back, and nobody uses it until
+    /// a release holds it again.
+    RolledBack,
 }
 
 impl Standing {
@@ -137,28 +245,38 @@ impl Standing {
     pub fn word(&self) -> &'static str {
         match self {
             Standing::Closed(_) => "closed",
-            Standing::Waiting(_) | Standing::Unhardened(_) => "waiting",
+            Standing::Waiting(_) | Standing::Unadjusted(_) | Standing::Owing(_) => "waiting",
             Standing::Quiet(_) => "quiet",
+            Standing::Unreleased | Standing::Reverted | Standing::RolledBack => "unreleased",
         }
     }
 }
 
 /// Where a change stands at Close, or `None` before it ships and for a log that is no change:
-/// setting up checks promises nothing to anyone and has nothing to close. `named` is when a hardening record
-/// first named it, and `undone` the revert of what it shipped, when the main branch holds one.
-/// A log from before the layer knew Close has no closing, and a blueprint without
-/// `closing.days` gives no days: that change reads as before, closed when it shipped.
+/// setting up checks promises nothing to anyone and has nothing to close. `named` is when an adjustment record
+/// first named it, `undone` the revert of what it shipped, when the main branch holds one, and
+/// `since` when it came into use ([`since`]), with whether the last release rolled it back. A log
+/// from before the layer knew Close has no
+/// closing, and a blueprint without `closing.days` gives no days: that change reads as before,
+/// closed when it shipped.
 pub fn standing(
     p: &Progress,
     bp: &Blueprint,
     named: &[i64],
     fix: Option<(String, bool)>,
     undone: Option<&Undone>,
+    (since, rolled_back): (Option<i64>, bool),
     now: i64,
 ) -> Option<Standing> {
     p.shipped.as_ref()?;
     if p.kind != Some(LogKind::Change) {
         return None;
+    }
+    // What an emergency left comes first, a no included: nothing else moves the change, and
+    // nothing takes it out of sight, until its gates run it.
+    let owes = p.owes();
+    if !owes.is_empty() {
+        return Some(Standing::Owing(p.left_said(&owes)));
     }
     if let Some(v) = p.closed_by() {
         return Some(Standing::Closed(format!(
@@ -166,9 +284,17 @@ pub fn standing(
             v.who, v.verdict, v.line
         )));
     }
-    // A fix of what shipped closes once hardening has looked at what let it through.
+    // Where the blueprint counts from a release, nobody uses it until one holds it.
+    let Some(since) = since else {
+        return Some(match (rolled_back, undone) {
+            (true, _) => Standing::RolledBack,
+            (false, Some(_)) => Standing::Reverted,
+            (false, None) => Standing::Unreleased,
+        });
+    };
+    // A fix of what shipped closes once Adjust has looked at what let it through.
     if let Some((fixed, false)) = fix {
-        return Some(Standing::Unhardened(fixed));
+        return Some(Standing::Unadjusted(fixed));
     }
     if let Some(e) = expected(p) {
         return Some(Standing::Waiting(format!("expected: {e}")));
@@ -185,13 +311,21 @@ pub fn standing(
             "it promised nothing, and the person was asked whether it helped".into(),
         ));
     }
+    // A check it owed that failed on what it shipped counts against it, as a revert does,
+    // whenever its run came.
+    if owed_failed(p) {
+        return Some(Standing::Waiting(
+            "what it owed failed, so it no longer closes by itself".into(),
+        ));
+    }
+    // Its days count from when it came into use, and what counts against it from its ship on.
     let shipped = p.shipped_at.unwrap_or(now);
-    let until = shipped.saturating_add(bp.closing_days().saturating_mul(DAY));
-    // Undone, or named once it was in use, before its days went by: with no days, nothing is.
-    Some(if until > shipped && undone.is_some_and(|u| u.at < until) {
+    let until = since.saturating_add(bp.closing_days().saturating_mul(DAY));
+    // Undone, or named once it shipped, before its days went by: with no days, nothing is.
+    Some(if until > since && undone.is_some_and(|u| u.at < until) {
         Standing::Waiting("what it shipped was reverted, so it no longer closes by itself".into())
-    } else if named.iter().any(|t| shipped <= *t && *t < until) {
-        Standing::Waiting("a hardening record names it, so it no longer closes by itself".into())
+    } else if until > since && named.iter().any(|t| shipped <= *t && *t < until) {
+        Standing::Waiting("an adjustment record names it, so it no longer closes by itself".into())
     } else if now >= until {
         Standing::Closed("by itself, with nothing recorded against it".into())
     } else {
@@ -211,6 +345,30 @@ pub fn last_look(p: &Progress, now: i64) -> Option<String> {
     })
 }
 
+/// How the run of what a change owed went, once there is one: each check with what it gave, and
+/// for one that failed, what fixes it.
+pub fn owed_said(id: &str, p: &Progress) -> Option<String> {
+    let line = p.owed_runs.last()?.line;
+    let gave = |r: &crate::state::OwedRun| {
+        format!("{} {}", r.check, if r.passed { "passed" } else { "failed" })
+    };
+    let each: Vec<String> = p.owed_runs.iter().map(gave).collect();
+    let fix = if owed_failed(p) {
+        format!(". It owes nothing more, and the fix is a change of its own: gdd brief <new id> --fixes {id} --paths <path>...")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "what an emergency left ran once it shipped (line {line}): {}{fix}",
+        each.join(", ")
+    ))
+}
+
+/// Whether a check the change owed failed when it ran.
+pub fn owed_failed(p: &Progress) -> bool {
+    p.owed_runs.iter().any(|r| !r.passed)
+}
+
 /// What the orchestrator does about a change that waits for a verdict: nothing, until asked.
 pub fn waits_note(id: &str) -> String {
     format!(
@@ -226,17 +384,27 @@ pub fn verdict_command(id: &str) -> String {
 }
 
 /// The next step of a change that shipped. Close never starts by itself: a change that waits
-/// for a verdict names no command, and stops nothing.
-pub fn next(id: &str, p: &Progress, standing: Option<&Standing>, now: i64) -> Next {
+/// for a verdict names no command, and stops nothing. `since` is when it came into use.
+pub fn next(
+    id: &str,
+    p: &Progress,
+    standing: Option<&Standing>,
+    since: Option<i64>,
+    now: i64,
+) -> Next {
     let (line, place) = p.shipped.clone().unwrap_or_default();
-    let shipped = format!("it shipped ({place}), line {line}");
+    let behind = p.behind_said().map_or(String::new(), |b| format!(", {b}"));
+    let shipped = format!("it shipped ({place}), line {line}{behind}");
     let rest = |step: &str, say: String| Next {
         step: step.into(),
         say,
         command: String::new(),
         blocked: None,
     };
-    if let Some(a) = p.open_ask().filter(|a| a.of == "close") {
+    // What it owes runs first, also while the person is asked for a verdict: a yes waits for it,
+    // as it waits for a release to hold the change.
+    let first = matches!(standing, Some(Standing::Owing(_) | Standing::Unreleased | Standing::Reverted | Standing::RolledBack));
+    if let Some(a) = p.open_ask().filter(|a| a.of == "close" && !first) {
         let waited =
             a.ts.map(|t| crate::time::waited(now - t))
                 .unwrap_or_default();
@@ -250,9 +418,40 @@ pub fn next(id: &str, p: &Progress, standing: Option<&Standing>, now: i64) -> Ne
             blocked: Some("needs-person".into()),
         };
     }
-    match standing {
+    let mut next = match standing {
+        Some(Standing::Owing(what)) => Next {
+            step: "gates".into(),
+            say: format!(
+                "{shipped}: it owes {what}. Run it now, on the commit its gates judged: until then it doesn't close by itself and takes no yes"
+            ),
+            command: format!("gdd gates {id}"),
+            blocked: None,
+        },
+        Some(Standing::Unreleased) => Next {
+            step: "release".into(),
+            say: format!(
+                "{shipped}: no release holds it yet, so nobody uses it: it doesn't close by itself and takes no yes. It stops nothing. {RELEASE_WHEN}"
+            ),
+            command: RELEASE.into(),
+            blocked: None,
+        },
+        Some(Standing::RolledBack) => Next {
+            step: "release".into(),
+            say: format!(
+                "{shipped}: the last release doesn't hold it, so it was rolled back and nobody uses it: it doesn't close by itself and takes no yes. It stops nothing, and its days start again from the release that holds it again. {RELEASE_WHEN}"
+            ),
+            command: RELEASE.into(),
+            blocked: None,
+        },
+        Some(Standing::Reverted) => rest(
+            "reverted",
+            format!(
+                "{shipped}: what it shipped was reverted before any release held it: nobody used it, so it doesn't close by itself and takes no yes. It stops nothing, and the person's no closes it: {}",
+                verdict_command(id)
+            ),
+        ),
         Some(Standing::Waiting(why)) => {
-            let in_use = crate::time::waited(now - p.shipped_at.unwrap_or(now));
+            let in_use = crate::time::waited(now - since.unwrap_or(now));
             let looked = last_look(p, now).map_or(String::new(), |l| format!("; {l}"));
             rest(
                 "in-use",
@@ -269,19 +468,24 @@ pub fn next(id: &str, p: &Progress, standing: Option<&Standing>, now: i64) -> Ne
                 crate::time::waited(until - now)
             ),
         ),
-        Some(Standing::Unhardened(fixed)) => Next {
+        Some(Standing::Unadjusted(fixed)) => Next {
             step: "in-use".into(),
             say: format!(
-                "{shipped}: it fixed what {fixed} shipped, and it closes once a hardening record names {fixed}, with what should have caught it, even none. Propose that record to the person once, with gdd-harden: what to record is theirs"
+                "{shipped}: it fixed what {fixed} shipped, and it closes once an adjustment record names {fixed}, with what should have caught it, even none. Propose that record to the person once, with gdd-adjust: what to record is theirs"
             ),
             command: format!(
-                "gdd step blueprint harden --change {fixed} --crack \"<what got through>\" --expected-check <the check that should have caught it, or none> --caught-by <who or what found it> --proposal \"<what you propose, or nothing>\" --result <proposed or approved>"
+                "gdd step blueprint adjust --change {fixed} --crack \"<what got through>\" --expected-check <the check that should have caught it, or none> --caught-by <who or what found it> --proposal \"<what you propose, or nothing>\" --result <proposed or approved>"
             ),
             blocked: None,
         },
         Some(Standing::Closed(how)) => rest("done", format!("{shipped}: closed, {how}")),
         None => rest("done", shipped),
+    };
+    // A check it owed that failed is said wherever the change's standing is.
+    if let Some(said) = owed_said(id, p).filter(|_| owed_failed(p)) {
+        next.say.push_str(&format!(". Tell the person: {said}"));
     }
+    next
 }
 
 #[cfg(test)]
@@ -316,6 +520,52 @@ mod tests {
         assert!(read(quoted).is_err());
         let after = format!("{quoted}\n## Closing it\n\nExpected: a\nSignal: b\nWhere: c\n");
         assert_eq!(read(&after).unwrap()["where"], "c");
+    }
+
+    #[test]
+    fn a_release_holds_a_change_when_its_head_holds_where_it_landed() {
+        let line = |ts: &str, rest: &str| {
+            format!(r#"{{"contract":"gdd/1","ts":"2026-11-{ts}T10:00:00Z","event":"step",{rest}}}"#)
+        };
+        let release = |day: &str, head: &str| line(day, &format!(r#""step":"release","head":"{head}""#));
+        let releases = log::parse(&[release("09", "r0"), release("11", "r1"), release("12", "r2")].join("\n"));
+        let ship = r#""step":"ship","where":"main","head":"judged","in":"landed""#;
+        let change = log::parse(&line("10", ship));
+        let day = |d: &str| crate::time::parse(&format!("2026-11-{d}T10:00:00Z"));
+        let since = |releases: &[Entry], change: &[Entry], w: Option<&Withdrawn>, holds: &dyn Fn(&str, &str) -> bool| {
+            released(releases, change, w, holds)
+        };
+        // The first release whose head holds where it landed, and its line in the log.
+        let later = since(&releases, &change, None, &|c, head| c == "landed" && head != "r0");
+        assert_eq!((later.since, later.line, later.rolled_back), (day("11"), Some(2), false));
+        // One written before its ship counts from its own time.
+        assert_eq!(since(&releases, &change, None, &|_, _| true).since, day("09"));
+        assert_eq!(since(&releases, &change, None, &|c, head| c == "landed" && head == "r2").since, day("12"));
+        assert_eq!(since(&releases, &change, None, &|c, _| c == "judged"), Held::default());
+        // A later release that doesn't hold it rolls it back, and one after that starts it again.
+        let back = since(&releases, &change, None, &|_, head| head != "r2");
+        assert_eq!((back.since, back.rolled_back), (None, true));
+        let again = since(&releases, &change, None, &|_, head| head != "r1");
+        assert_eq!((again.since, again.line, again.rolled_back), (day("12"), Some(3), false));
+        // A release that already holds its revert never put it in use, unless it holds the
+        // revert of that revert too.
+        let taken = Withdrawn { chain: vec!["revert".into()] };
+        assert_eq!(since(&releases, &change, Some(&taken), &|_, _| true), Held::default());
+        let brought = Withdrawn { chain: vec!["revert".into(), "restore".into()] };
+        let restored_in_r2 = |c: &str, head: &str| c != "restore" || head == "r2";
+        assert_eq!(since(&releases, &change, Some(&brought), &restored_in_r2).since, day("12"));
+        // Reverted, restored and reverted again: out, however many turns the chain takes.
+        let again = Withdrawn { chain: vec!["revert".into(), "restore".into(), "revert-2".into()] };
+        assert_eq!(since(&releases, &change, Some(&again), &|_, _| true), Held::default());
+        let out_in_r2 = |c: &str, head: &str| c != "revert-2" || head == "r2";
+        let turned = since(&releases, &change, Some(&again), &out_in_r2);
+        assert_eq!((turned.since, turned.rolled_back), (None, true));
+        // A ship that names no commit, as older logs have, is held by any release after it.
+        let old = log::parse(&line("10", r#""step":"ship","where":"main""#));
+        assert_eq!(since(&releases, &old, None, &|_, _| false).since, day("11"));
+        // No ship, no release: nothing holds it.
+        assert_eq!(since(&releases, &[], None, &|_, _| true), Held::default());
+        assert_eq!(since(&[], &change, None, &|_, _| true), Held::default());
     }
 
     #[test]

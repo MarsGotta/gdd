@@ -30,6 +30,15 @@ fn stop_repeating(state: &mut State, entries: &[Entry], repeated: Option<(Value,
 
 pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
     let mut l = load(ctx, id)?;
+    // An item a person dropped names no brief, whoever asks for it by its id.
+    let p = &l.state.progress;
+    if (p.briefs == 0 || p.brief_stopped.is_some())
+        && let Some(why) = super::items::dropped(ctx, id)
+    {
+        let (say, command) = super::items::dropped_said(id, &why);
+        l.state.next = state::Next { step: "dropped".into(), say, command, blocked: None };
+        return Ok(l);
+    }
     // While the standing checks are set up, one change of the product goes alongside them.
     if l.state.next.step == "brief"
         && log_kind(id) == LogKind::Change
@@ -88,6 +97,33 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
         &l.entries,
         crate::journal::repeated_refusal(&l.project.journal_path(id)),
     );
+    // Where nothing is left for a reviewer to judge, the same command launches nobody.
+    if let Some(Ok(_)) = super::layer_review::judged(ctx, &l) {
+        l.state.next.say = "nothing of it is left for a reviewer to judge: this writes the review step itself, and launches nobody".into();
+    }
+    // On red, the ship waits for the way to undo it: the brief needs it, and the agent writes it.
+    // Whether it ships with none is never a question the agent asks.
+    if l.state.next.step == "ship"
+        && let Some(why) = shipping::no_way_back(&l, id)
+    {
+        let way = shipping::way_back_or_decision(&l, id);
+        // Its brief says there is no way back: the ship waits for the person, who is asked.
+        l.state.next = if l.state.progress.undoing.is_some() {
+            state::Next {
+                step: "ask".into(),
+                say: format!("{why}: {way}"),
+                command: format!("gdd ask {id} --of decision \"<what its brief says can't be undone. Does it ship knowing that?>\""),
+                blocked: Some("needs-person".into()),
+            }
+        } else {
+            state::Next {
+                step: "brief".into(),
+                say: format!("{why}: {way}"),
+                command: format!("gdd brief {id} <files> --paths <path>..."),
+                blocked: None,
+            }
+        };
+    }
     // A report the layer sent back goes to the reviewer who wrote it, never to a fresh one.
     if l.state.next.step == "review" && review_sent_back(&ctx.root, id).is_some() {
         l.state.next.say =
@@ -149,6 +185,24 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             out.say(format!("no room left: {}", s.limits.stop.join(", ")));
         }
         brief::show_approval(&l, id, out);
+        // Said from its first step on: written late, it is a new version of the brief.
+        if let Some(why) = shipping::no_way_back(&l, id).filter(|why| !s.next.say.starts_with(why)) {
+            out.say(format!("{why}. Before it gets there: {}", shipping::way_back_or_decision(&l, id)));
+        }
+        // Where it waits for a person, who answers for the zones it touches.
+        if s.next.blocked.as_deref() == Some("needs-person")
+            && let Some((said, fact)) = who_answers(&l.bp, &s.progress)
+        {
+            out.say(said);
+            out.fact("answers", fact);
+        }
+        // Where two zones name two people and one of them approved, whose yes the log lacks.
+        for of in ["brief", "change"] {
+            if let Some((said, fact)) = approvals_missing(&l, of, None) {
+                out.say(said);
+                out.fact("approvals_missing", fact);
+            }
+        }
         out.next = Some(s.next.clone());
         out.fact("state", s.facts());
         if s.next
@@ -258,24 +312,12 @@ fn show_blueprint_approval(project: &Project, bp: &Blueprint, out: &mut Out) {
             "nobody has asked the person what the gates should read, such as a design or a prototype to follow, documents or the MCP servers of their tools: ask them once, with gdd ask blueprint --of context, and if they give something, gdd-prepare adds it to the blueprint before the next brief",
         ),
     }
-    let approvals: Vec<&Value> = log::events(&entries)
-        .into_iter()
-        .map(|(_, v)| v)
-        .filter(|v| log::kind(v) == "approval" && str_of(v, "of") == "blueprint")
-        .collect();
     let now_hash = git::hash_object(&project.root, "gdd/blueprint.md").ok();
-    let named = approvals
-        .iter()
-        .rev()
-        .find(|a| a["files"]["gdd/blueprint.md"].is_string())
-        .or(approvals.last());
-    let approved = match named {
+    let approved = match last_approval(project) {
         None => "no approval of the blueprint in gdd/log/blueprint.jsonl".to_string(),
-        Some(a) => match a["files"]["gdd/blueprint.md"].as_str() {
-            Some(h) if Some(h) == now_hash.as_deref() => "the blueprint is approved as it is now".into(),
-            Some(_) => "the blueprint changed after its last approval: it needs the person's approval again".into(),
-            None => "the blueprint is approved; the approval names no hash of it".into(),
-        },
+        Some(None) => "the blueprint is approved; the approval names no hash of it".into(),
+        Some(Some(h)) if Some(&h) == now_hash.as_ref() => "the blueprint is approved as it is now".into(),
+        Some(Some(_)) => "the blueprint changed after its last approval: it needs the person's approval again".into(),
     };
     out.say(approved.clone());
     out.fact("blueprint", approved);
@@ -285,7 +327,7 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
     let now = time::now();
     let mut open = vec![];
     let mut under_way = vec![];
-    // Only changes not shipped are under way, and no hardening record speaks of them.
+    // Only changes not shipped are under way, and no adjustment record speaks of them.
     let named = std::collections::BTreeMap::new();
 
     // A setup or first brief can be refused twice before it writes its first event.
@@ -298,12 +340,11 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
         let e = project.read_log(&lid);
         let p = state::Progress::of(&lid, &e);
         if let Some(a) = p.open_ask() {
-            open.push((
-                a.ts.unwrap_or(now),
-                lid.clone(),
-                a.of.clone(),
-                a.what.clone(),
-            ));
+            let what = match who_answers(bp, &p) {
+                Some((answers, _)) => format!("{} ({answers})", a.what),
+                None => a.what.clone(),
+            };
+            open.push((a.ts.unwrap_or(now), lid.clone(), a.of.clone(), what));
         }
         if log_kind(&lid) != LogKind::Blueprint && p.shipped.is_none() {
             let repeated = crate::journal::repeated_refusal(&project.journal_path(&lid));
@@ -317,6 +358,7 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
                 GitView::for_log(&ctx.root, &lid, None, None, &e),
                 &named,
                 None,
+                crate::closing::Held::default(),
                 now,
             );
             stop_repeating(&mut s, &e, repeated);
@@ -346,10 +388,18 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
     say_in_use(project, bp, now, out);
 }
 
-/// What is in use and waits for a person's verdict, oldest first. It stops nothing.
+/// What is in use and waits for a person's verdict, oldest first, and what shipped and no
+/// release holds yet. It stops nothing.
 pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut Out) {
-    let named = crate::closing::named(&project.read_log("blueprint"));
+    // What is in use is read with the blueprint the main branch holds, never a draft in the copy.
+    let held = project.blueprint_at(&git::branch_ref(&git::main_branch(&project.root)));
+    let bp = held.as_ref().unwrap_or(bp);
+    let blueprint_log = project.read_log("blueprint");
+    let named = crate::closing::named(&blueprint_log);
     let mut in_use = vec![];
+    let mut unreleased = vec![];
+    let mut reverted = vec![];
+    let mut rolled_back = vec![];
     // Git is asked once, and only when something shipped.
     let mut reverts = None;
     for lid in project.log_ids() {
@@ -361,26 +411,76 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
                 .as_ref()
                 .and_then(|r| crate::closing::undone(r, &entries))
         });
-        let fix = p.fix_hardened(&named);
+        let fix = p.fix_adjusted(&named);
         let mine = named.get(&lid).map(Vec::as_slice).unwrap_or(&[]);
-        let why = match crate::closing::standing(&p, bp, mine, fix, undone.as_ref(), now) {
+        let withdrawn = reverts.as_ref().and_then(|r| r.as_ref()).and_then(|r| crate::closing::withdrawn(r, &entries));
+        let released = released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref());
+        let since = crate::closing::since(&p, bp, released.since, now);
+        let standing = crate::closing::standing(&p, bp, mine, fix, undone.as_ref(), (since, released.rolled_back), now);
+        let why = match standing {
+            Some(crate::closing::Standing::Unreleased) => {
+                unreleased.push(lid);
+                continue;
+            }
+            Some(crate::closing::Standing::Reverted) => {
+                reverted.push(lid);
+                continue;
+            }
+            Some(crate::closing::Standing::RolledBack) => {
+                rolled_back.push(lid);
+                continue;
+            }
             Some(crate::closing::Standing::Waiting(why)) => why,
-            Some(crate::closing::Standing::Unhardened(fixed)) => format!(
-                "it fixed what {fixed} shipped, and waits for a hardening record that names {fixed} (gdd-harden)"
+            Some(crate::closing::Standing::Unadjusted(fixed)) => format!(
+                "it fixed what {fixed} shipped, and waits for an adjustment record that names {fixed} (gdd-adjust)"
             ),
+            Some(crate::closing::Standing::Owing(what)) => {
+                format!("it owes {what}: run gdd gates {lid} now, and until then it takes no yes")
+            }
             _ => continue,
         };
-        in_use.push((p.shipped_at.unwrap_or(now), lid, why, p));
+        // A check it owed that failed is said with its standing.
+        let why = match crate::closing::owed_said(&lid, &p).filter(|_| crate::closing::owed_failed(&p)) {
+            Some(said) => format!("{why}; {said}"),
+            None => why,
+        };
+        // What owes is said whether a release holds it or not, and only then as in use.
+        let state = if since.is_some() { "in use" } else { "shipped and not in use yet" };
+        in_use.push((since.or(p.shipped_at).unwrap_or(now), lid, why, p, state));
     }
-    in_use.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    for (since, lid, why, p) in &in_use {
-        let looked = crate::closing::last_look(p, now).map_or(String::new(), |l| format!(", {l}"));
+    if !unreleased.is_empty() {
         out.say(format!(
-            "in use, waiting for a verdict: {lid}, {}{looked}; {why}",
+            "shipped, and no release holds it yet: {}. Nobody uses them, and it stops nothing: once what the main branch holds is in use, and never on a guess, {}",
+            unreleased.join(", "),
+            crate::closing::RELEASE
+        ));
+    }
+    if !reverted.is_empty() {
+        out.say(format!(
+            "shipped, and reverted before any release held it: {}. Nobody used them, and it stops nothing: each takes the person's no",
+            reverted.join(", ")
+        ));
+        out.fact("reverted_unreleased", json!(reverted));
+    }
+    if !rolled_back.is_empty() {
+        out.say(format!(
+            "shipped, and rolled back by the last release, which doesn't hold it: {}. Nobody uses them, and it stops nothing: each is in use again from the release that holds it again",
+            rolled_back.join(", ")
+        ));
+        out.fact("rolled_back", json!(rolled_back));
+    }
+    out.fact("unreleased", json!(unreleased));
+    in_use.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    for (since, lid, why, p, state) in &in_use {
+        let looked = crate::closing::last_look(p, now).map_or(String::new(), |l| format!(", {l}"));
+        let waits = if p.owes().is_empty() { "waiting for a verdict" } else { "owing what an emergency left" };
+        out.say(format!(
+            "{state}, {waits}: {lid}, {}{looked}; {why}",
             time::waited(now - since)
         ));
     }
-    if !in_use.is_empty() {
+    // What owes has its command above; what waits for a verdict is only said.
+    if in_use.iter().any(|(.., p, _)| p.owes().is_empty()) {
         out.say(crate::closing::waits_note("<id>"));
     }
     out.fact(
@@ -388,7 +488,7 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
         json!(
             in_use
                 .iter()
-                .map(|(since, lid, why, _)| json!({"id": lid, "seconds": now - since, "why": why}))
+                .map(|(since, lid, why, ..)| json!({"id": lid, "seconds": now - since, "why": why}))
                 .collect::<Vec<_>>()
         ),
     );

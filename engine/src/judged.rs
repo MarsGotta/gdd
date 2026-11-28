@@ -15,6 +15,9 @@ pub struct GitView {
     pub head: Option<String>,
     pub seal_tip: Option<String>,
     pub merge_changes_product: bool,
+    /// Past gates that failed, the seal moved and the head took it in together with something
+    /// else: a round nobody reported, which is before it is judged.
+    pub seal_brought_more: bool,
     /// The main branch: its name, its tip, and what it changed since the head last took it in,
     /// the layer's bookkeeping apart. While there is any, a local merge would make a tree no gate
     /// ran on. Empty for a setup log, which ships its seal, and once a change shipped.
@@ -27,6 +30,10 @@ pub struct GitView {
     /// the first only in the orchestrator's bookkeeping, or by a merge of the main branch that
     /// touched none of the files the change touches.
     pub same: Vec<(String, String)>,
+    /// Pairs of a commit a person approved and the judged commit that only added the
+    /// orchestrator's bookkeeping to it: their approval carries over that, and over nothing else.
+    /// A merge of the main branch, which a review may carry over, asks the person again.
+    pub approved_same: Vec<(String, String)>,
 }
 
 /// The orchestrator's bookkeeping, by name: what the layer itself commits as bookkeeping. That is
@@ -196,10 +203,27 @@ impl GitView {
                 && !only_bookkeeping(root, id, before, head)
                 && changed_tests(root, id, &p, head).is_none();
         }
+        // Past gates that failed, only the seal moves a branch with no round to report.
+        if p.seal_since_gates
+            && let Some(was) = p.failed_gates().and_then(|g| g.head.as_deref())
+            && let (Some(head), Some(tip)) = (gv.head.as_deref(), gv.seal_tip.as_deref())
+            && was != head
+        {
+            gv.seal_brought_more = !crate::seal::only_took_in(root, was, tip, head);
+        }
         let g = p.last_gates.as_ref().and_then(|g| g.head.clone());
         let r = p.last_review.as_ref().and_then(|r| r.head.clone());
         let r_start = p.last_review.as_ref().and_then(|r| r.start.clone());
         let mut same = vec![];
+        // What a person approved, against the commit judged since: the gates run again on the
+        // head that carries the bookkeeping judge the same work.
+        if let Some(judged) = p.judged_head() {
+            for saw in p.approved_heads.values().filter(|saw| saw.as_str() != judged) {
+                if only_bookkeeping(root, id, saw, judged) {
+                    gv.approved_same.push((saw.clone(), judged.to_string()));
+                }
+            }
+        }
         if let Some(h) = gv.head.clone() {
             for j in [&g, &r].into_iter().flatten() {
                 if j != &h && only_bookkeeping(root, id, j, &h) {
@@ -288,6 +312,12 @@ pub fn review_carries(
     if !git::is_ancestor(root, reviewed, judged) {
         return false;
     }
+    // What came in brought another blueprint: its color and what it asks are read again under
+    // it, by a review of the new head.
+    let blueprint = |at: &str| git::blob_at(root, at, "gdd/blueprint.md");
+    if blueprint(reviewed) != blueprint(judged) {
+        return false;
+    }
     let mut args = vec![
         "rev-list".to_string(),
         "--no-merges".into(),
@@ -352,7 +382,9 @@ impl GitView {
             available: true,
             has_remote: crate::git::out(root, &["remote"]).is_ok_and(|r| !r.trim().is_empty()),
             same: vec![],
+            approved_same: vec![],
             merge_changes_product: false,
+            seal_brought_more: false,
             behind_main: vec![],
             seal_tip: crate::git::commit_of(root, &format!("refs/heads/gdd-seal/{id}")),
             main_tip: crate::git::commit_of(root, &crate::git::branch_ref(&main)),

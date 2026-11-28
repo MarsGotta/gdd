@@ -395,7 +395,9 @@ pub struct Seen {
     pub exit: Option<i32>,
 }
 
-fn kill_group(pid: u32) {
+/// Stop a process started in a group of its own, and everything it started: first asked to
+/// end, then killed.
+pub(crate) fn kill_group(pid: u32) {
     let _ = Command::new("kill")
         .args(["-TERM", "--", &format!("-{pid}")])
         .stdin(Stdio::null())

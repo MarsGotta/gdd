@@ -57,9 +57,13 @@ enum Cmd {
         who: String,
         #[arg(long = "where")]
         place: String,
+        /// For an approval of the change: the line of the question it answers, as gdd ask printed it.
+        #[arg(long)]
+        ask: Option<usize>,
         files: Vec<String>,
     },
-    /// A check or a limit the person waived, with who and why; a limit takes --limit and --to.
+    /// A limit the person raised, with --limit and --to, or a check they left for afterwards,
+    /// which opens the emergency gate for it; with who and why.
     Waiver {
         id: String,
         #[arg(long)]
@@ -75,6 +79,18 @@ enum Cmd {
         #[arg(long)]
         to: Option<i64>,
     },
+    /// A person lowers the color of a change, with who and why; never under what the zones give.
+    Lower {
+        id: String,
+        /// The lower color: green or yellow.
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        who: String,
+        /// Why, in their words.
+        #[arg(long)]
+        why: String,
+    },
     /// What a change in use was expected to give; with --verdict, the person's verdict on it.
     Close {
         id: String,
@@ -88,9 +104,18 @@ enum Cmd {
         /// What they saw: their words, or what you showed them when they only answered.
         #[arg(long)]
         saw: Option<String>,
-        /// What comes next, when they already said it: a backlog item, harden or none.
+        /// What comes next, when they already said it: a backlog item, adjust or none.
         #[arg(long)]
         then: Option<String>,
+    },
+    /// What the main branch holds at its head is in use: a release step in the blueprint's log.
+    Release {
+        /// Where it is in use, in a line.
+        #[arg(long = "where")]
+        place: Option<String>,
+        /// The commit or ref that is out, when it is older than the main branch's head.
+        #[arg(long)]
+        at: Option<String>,
     },
     /// Correct a line of a log with a new event; --void takes that line out of the change's state.
     Correct {
@@ -124,12 +149,22 @@ enum Cmd {
         /// The same, read from a file: a shell eats no quote of it.
         #[arg(long, conflicts_with = "request")]
         request_file: Option<String>,
-        /// The shipped change this one fixes: it closes once a hardening record names that one.
+        /// The shipped change this one fixes: it closes once an adjustment record names that one.
         #[arg(long)]
         fixes: Option<String>,
         /// The setup item of the backlog its gates wait for, such as the gate a new risk needs.
         #[arg(long)]
         waits_for: Option<String>,
+        /// For a change with no brief file that promises something: what changes for whoever
+        /// uses the product. With --signal and --where, all three or none.
+        #[arg(long)]
+        expected: Option<String>,
+        /// What will show it, from where the builder can't write.
+        #[arg(long)]
+        signal: Option<String>,
+        /// Where it will be looked at.
+        #[arg(long = "where")]
+        place: Option<String>,
         /// The brief and its scenarios, as sealed.
         files: Vec<String>,
     },
@@ -190,7 +225,8 @@ enum Cmd {
         #[arg(long)]
         merge_main: bool,
     },
-    /// Run the checks the color asks for on the head of the change's branch, and write the gates step.
+    /// Run the checks the color asks for on the head of the change's branch, and write the gates
+    /// step; once it shipped, run what an emergency left.
     Gates {
         id: String,
         /// A directory already at that commit with a clean tree, such as a CI checkout.
@@ -237,16 +273,16 @@ enum Cmd {
         #[arg(long)]
         merge: bool,
     },
-    /// The orchestrator's own steps in the blueprint's log: prepare, harden or exam.
+    /// The orchestrator's own steps in the blueprint's log: prepare, adjust, exam or explore.
     Step {
         /// blueprint
         id: String,
-        /// prepare, harden, exam or explore.
+        /// prepare, adjust, exam or explore.
         step: String,
         #[command(flatten)]
         args: Box<c::StepArgs>,
     },
-    /// The backlog: list, add, done, briefed.
+    /// The backlog: list, add, done, briefed, drop.
     Backlog {
         #[command(subcommand)]
         action: BacklogCmd,
@@ -286,6 +322,19 @@ enum BacklogCmd {
         id: String,
         #[arg(long)]
         brief: String,
+    },
+    /// A person decided not to build it: the item is dropped, with why.
+    Drop {
+        id: String,
+        /// The person who dropped it.
+        #[arg(long)]
+        who: String,
+        /// Why, in their words.
+        #[arg(long)]
+        why: String,
+        /// What it was, for an item the backlog doesn't hold, or to say it again.
+        #[arg(long)]
+        what: Option<String>,
     },
 }
 
@@ -348,12 +397,18 @@ fn main() {
                 },
             ),
         ),
+        Cmd::Release { place, at } => (
+            "release",
+            Some("blueprint".to_string()),
+            c::release(&ctx, place.as_deref(), at.as_deref()),
+        ),
         Cmd::Approve {
             id,
             of,
             version,
             who,
             place,
+            ask,
             files,
         } => (
             "approve",
@@ -366,6 +421,7 @@ fn main() {
                     version: *version,
                     who,
                     place,
+                    ask: *ask,
                     files,
                 },
             ),
@@ -394,6 +450,9 @@ fn main() {
                 },
             ),
         ),
+        Cmd::Lower { id, to, who, why } => {
+            ("lower", Some(id.clone()), c::lower(&ctx, id, to, who, why))
+        }
         Cmd::Correct {
             id,
             line,
@@ -416,6 +475,9 @@ fn main() {
             request_file,
             fixes,
             waits_for,
+            expected,
+            signal,
+            place,
             files,
         } => (
             "brief",
@@ -435,6 +497,7 @@ fn main() {
                     stop: stop.as_deref(),
                     fixes: fixes.as_deref(),
                     waits_for: waits_for.as_deref(),
+                    promise: [expected.as_deref(), signal.as_deref(), place.as_deref()],
                 },
             ),
         ),
@@ -588,6 +651,11 @@ fn main() {
                 None,
                 c::backlog_set(&ctx, id, "briefed", Some(brief)),
             ),
+            BacklogCmd::Drop { id, who, why, what } => (
+                "backlog",
+                None,
+                c::backlog_drop(&ctx, id, who, why, what.as_deref()),
+            ),
         },
         Cmd::Waiting => ("waiting", None, c::waiting(&ctx)),
         Cmd::Metrics {
@@ -623,6 +691,8 @@ fn main() {
             "--command",
             "--done",
             "--request",
+            "--expected",
+            "--signal",
             "--stop",
             "--caught",
             "--crack",

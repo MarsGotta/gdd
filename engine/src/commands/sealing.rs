@@ -2,6 +2,71 @@
 
 use super::*;
 
+/// Whether a path is one of the files that judge every change, which the team always approves:
+/// the blueprint, the constitution, the project's gates, its runner and its counter, the
+/// reviewer's exam, and the agents' own files. They change in Prepare or Adjust, with the
+/// person's approval, so a seal carries no change to them: they reach it from the main branch.
+/// The debt baseline isn't one: lowering it needs no approval, and a seal is its route. Case
+/// doesn't tell them apart: on a disk that doesn't either, `agents.md` is `AGENTS.md`.
+pub(super) fn judges_every_change(path: &str) -> bool {
+    const FILES: [&str; 7] = [
+        "gdd/blueprint.md",
+        "gdd/constitution.md",
+        "gdd/check.sh",
+        "gdd/limits.sh",
+        "gdd/exam.md",
+        "agents.md",
+        "claude.md",
+    ];
+    let path = path.to_lowercase();
+    FILES.contains(&path.as_str()) || ["gdd/gates/", ".agents/", ".claude/"].iter().any(|d| path.starts_with(d))
+}
+
+/// What the blueprint's `seal` command protects, as its template names them.
+const SEALED_ROOTS: [&str; 6] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude"];
+
+/// Why the seal fails for what a change touched, when one of those paths differs only by case
+/// from a file the seal protects at `<start>`: a file under the roots its command names, or a
+/// sealed path. The command compares names as they are spelled, and a checkout on a disk that
+/// doesn't tell case apart reads `agents.md` or `tests/status.sh` as the protected file. It is
+/// about twins of files: a path under a folder spelled like a protected root in another case,
+/// with no such file there, is the project's own.
+pub(super) fn case_twin(root: &Path, start: &str, sealed: &[String], touched: &[String]) -> Option<String> {
+    // Five of the roots are never a project's own in any spelling: a path under `.Claude/` or
+    // called `claude.md` lands in the protected place, whether a file is there yet or not.
+    let own_root = |path: &&String| {
+        let root = path.split('/').next().unwrap_or(path);
+        SEALED_ROOTS.iter().filter(|sealed| **sealed != "features").find(|sealed| **sealed != root && sealed.to_lowercase() == root.to_lowercase())
+    };
+    if let Some((path, sealed)) = touched.iter().find_map(|path| Some((path, own_root(&path)?))) {
+        return Some(format!(
+            "the change touches {path}, which differs only by case from {sealed}, which the seal protects: where the disk doesn't tell case apart it is the same place"
+        ));
+    }
+    let mut list = vec!["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", start, "--"];
+    list.extend(SEALED_ROOTS);
+    let under_roots = git::out(root, &list).unwrap_or_default();
+    let protected: Vec<&str> = under_roots.lines().chain(sealed.iter().map(String::as_str)).collect();
+    touched.iter().find_map(|path| {
+        // Without case as a disk folds it, accents included: `Índice.txt` is `índice.txt`.
+        let folded = path.to_lowercase();
+        let twin = protected.iter().find(|file| **file != path && file.to_lowercase() == folded)?;
+        Some(format!(
+            "the change touches {path}, which differs only by case from {twin}, which the seal protects: where the disk doesn't tell case apart it is the same file"
+        ))
+    })
+}
+
+/// The refusal of a seal that would carry a change to one of them: `said` is what would, and
+/// `first` what whoever seals does instead.
+pub(super) fn judge_in_a_seal(id: &str, path: &str, said: &str, first: &str) -> Fail {
+    Fail::refuse(
+        "needs-approval",
+        format!("{said}: {path} judges every change, and a seal carries none to it. It changes in Prepare or Adjust, with the person's approval, and reaches the main branch as the constitution says"),
+        format!("{first}; what has to change in {path} is a proposal for the person (load gdd-prepare, or gdd-adjust), and once it is on the main branch it reaches this seal with: gdd seal {id} --merge-main"),
+    )
+}
+
 pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out {
     run_change(ctx, id, "seal", |out| {
         let l = load(ctx, id)?;
@@ -24,6 +89,18 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                 "seal",
                 format!("{f} is in .gdd/, which git leaves out: the layer, the drafts and the evidence kept there are never part of a change"),
                 format!("seal the brief and its scenarios: gdd seal {id} <files>"),
+            ));
+        }
+        // Nor is what judges every change: a change's seal holds its brief, its scenarios, its
+        // tests and what they need.
+        let judges = |f: &&String| color::clean_path(f).is_ok_and(|p| judges_every_change(&p));
+        if let Some(f) = files.iter().find(judges) {
+            let f = f.trim_start_matches("./");
+            return Err(judge_in_a_seal(
+                id,
+                f,
+                &format!("{f} is not sealed for {id}"),
+                &format!("seal the brief, its scenarios and what its tests need, without it: gdd seal {id} <files>"),
             ));
         }
         need_repo(ctx, "sealing needs git")?;
@@ -140,4 +217,19 @@ fn log_seal_move(
     }
     let ev = new_event(id, "seal", &time::now_string(), m);
     write(l, id, &ev)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_judges_every_change_is_told_without_case_and_the_debt_is_not_one() {
+        for judge in ["gdd/blueprint.md", "GDD/Blueprint.md", "agents.md", "AGENTS.md", "claude.MD", ".Claude/settings.json", "Gdd/gates/pay.feature"] {
+            assert!(judges_every_change(judge), "{judge}");
+        }
+        for other in ["gdd/debt.md", "gdd/briefs/g1.md", "features/pay.feature", "docs/agents.md", "src/claude.md"] {
+            assert!(!judges_every_change(other), "{other}");
+        }
+    }
 }

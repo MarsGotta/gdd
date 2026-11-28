@@ -18,11 +18,11 @@ Each scenario's test goes in the blueprint's `tests`, which runs every round wit
 
 ## The end-to-end test of a change
 
-When the change touches what a person sees, the blueprint's `browser` check, where it has one, drives the built product through what the change touches, once, before the review. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other cases of that rule stay in the tests below. A second one comes only when hardening brings it, with what slipped through.
+When the change touches what a person sees, the blueprint's `browser` check, where it has one, drives the built product through what the change touches, once, before the review. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other cases of that rule stay in the tests below. A second one comes only when adjusting brings it, with what slipped through.
 
 ## The shape of the whole
 
-Many tests at the bottom, fewer in the middle and a few at the top. Where the interface is built of components, a component rendered with its data holds most of what a screen shows, and the middle grows. The project's own mix wins when its team has one, and hardening corrects it with what slipped through, never with a count of tests.
+Many tests at the bottom, fewer in the middle and a few at the top. Where the interface is built of components, a component rendered with its data holds most of what a screen shows, and the middle grows. The project's own mix wins when its team has one, and adjusting corrects it with what slipped through, never with a count of tests.
 
 The shape to avoid is the inverted one: many end-to-end tests and few below them. They are slow, they fail at random, a failure doesn't say which rule broke, and on red each one has to be seen passing on a throwaway version of the whole product, where a unit test needs one of a single function.
 
@@ -33,6 +33,10 @@ A change that brings one of these when no gate of its zone covers it waits for t
 ## Planted faults, from the first yellow change
 
 In software, the check of planted faults is mutation testing: a tool makes small wrong versions of what the change adds, one at a time, and each one the tests don't catch is a hollow test. Propose it at Prepare, in the checks of yellow and red, so it judges from the first change that has cases, without waiting for a hollow test to slip through: tests written by agents too often check what the code already does, and a reviewer that finds one costs a whole round. It judges only what changed between `<start>` and the head, in the files the unit tests reach, runs once before the review and carries `state: reports` in the blueprint: what survives never blocks. Its command passes once the report is made and fails only when the tool can't run, since on red every check blocks, and it ends its output with what survived, a line each with its file, its line and what changed: the reviewer gets its last 60 lines, and the tool's own report puts its table there. A mutant that no test runs says nothing about the tests, so a file only a browser test reaches stays out of it. What survives goes to the reviewer as a map of what the tests may leave unchecked, and the reviewer, with the brief in front, sends the change back to whoever wrote its checks only where a scenario's behavior is what survives. Every change has survivors, also those a reviewer passes at once, so as a gate it would send every change back. Its minutes run on every change of those colors, a few seconds each, so green goes without it. In a project with no code yet it waits in the blueprint like any other check, with a `when` on what the unit tests reach, and its trial is an item of the backlog of its own.
+
+## A run with no tests is no pass
+
+Some runners exit 0 when they found no test to run, and the gate would take that for a pass. Give the `tests` check a `fails_on` with what its runner prints then, such as `Ran 0 tests` for Python's unittest, and see it fail once with the tests moved away.
 
 ## Signs a test sits at the wrong level
 

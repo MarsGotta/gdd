@@ -1,0 +1,725 @@
+//! The emergency gate: a person leaves for afterwards a check the blueprint lets an urgent change
+//! leave, the change ships owing it, and its gates run it once it is in use.
+
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// A project whose blueprint lets an urgent change leave `slow`, which fails while `flag` is there.
+fn project(flag: &Path) -> Repo {
+    project_leaving(flag, "[slow]")
+}
+
+/// The same, with the list of what an urgent change may leave as given, and the person's
+/// approval of that blueprint: the emergency gate opens on no other.
+fn project_leaving(flag: &Path, may_leave: &str) -> Repo {
+    let r = unapproved(flag, may_leave);
+    approve_blueprint(&r);
+    r
+}
+
+/// The same project, before the person approved its blueprint.
+fn unapproved(flag: &Path, may_leave: &str) -> Repo {
+    let slow = format!("    command: test ! -e '{}'\n", flag.display());
+    let emergency = format!("emergency:\n  who: the owner\n  may_leave: {may_leave}");
+    let r = Repo::with(
+        &BLUEPRINT
+            .replace("    command: sh -c 'echo the slow check ran'\n", &slow)
+            .replace("      runs_before_review: 1\n", "      runs_before_review: 3\n")
+            .replace("context: []", &format!("closing:\n  days: 7\n{emergency}\ncontext: []")),
+    );
+    r.context_answered();
+    r
+}
+
+/// The person approves the blueprint as the copy holds it.
+fn approve_blueprint(r: &Repo) {
+    let yes = ["approve", "blueprint", "--of", "blueprint", "--version", "1", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
+    let a = r.gdd(&yes);
+    assert_eq!(a.code, 0, "{}", a.out);
+}
+
+/// The blueprint with `slow` passing whatever the product does: the edit that would pay a debt.
+fn with_slow_always_passing(r: &Repo, flag: &Path) -> String {
+    let real = format!("    command: test ! -e '{}'\n", flag.display());
+    r.read("gdd/blueprint.md").replace(&real, "    command: 'true'\n")
+}
+
+/// A change that left `slow`, shipped by a squash: the main branch holds what was judged in a
+/// commit of its own, and the judged commit only while the change's branch is there.
+fn squashed_owing(r: &Repo, id: &str) {
+    built(r, id);
+    assert_eq!(waive(r, id, "slow").code, 0);
+    assert_eq!(r.gdd(&["gates", id]).code, 0);
+    assert_eq!(r.report(id, "review", &r.review_pass(id, "green", ""), &[]).code, 0);
+    r.git(&["merge", "-q", "--squash", &format!("work/{id}")]);
+    r.git(&["commit", "-q", "-m", "Fix the page (squash)"]);
+    assert_eq!(r.gdd(&["ship", id, "--done", "main"]).code, 0);
+}
+
+/// The change's branch deleted and pruned: the repository no longer holds the judged commit.
+fn branch_gone(r: &Repo, id: &str) {
+    r.git(&["branch", "-q", "-D", &format!("work/{id}")]);
+    r.git(&["reflog", "expire", "--expire=now", "--all"]);
+    r.git(&["gc", "-q", "--prune=now"]);
+}
+
+/// A green change that touches what `slow` judges, built and reported: its gates come next.
+fn built(r: &Repo, id: &str) {
+    assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on(&format!("work/{id}"), Some("main"), &[("src/ui/page.txt", "a better page\n")], "Fix the page");
+    assert_eq!(r.report(id, "build", &report_block("gdd-build", "done"), &[]).code, 0);
+}
+
+/// The person opens the emergency gate for a check.
+fn waive(r: &Repo, id: &str, check: &str) -> Run {
+    let item = format!("{id}-{check}");
+    r.gdd(&["waiver", id, "--who", "Person", "--check", check, "--why", "the shop is down", "--backlog", &item])
+}
+
+/// Through its review and into the main branch.
+fn shipped(r: &Repo, id: &str) {
+    assert_eq!(r.report(id, "review", &r.review_pass(id, "green", ""), &[]).code, 0);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", &format!("work/{id}")]);
+    assert_eq!(r.gdd(&["ship", id, "--done", "main"]).code, 0);
+}
+
+/// A change that left `slow` and shipped owing it.
+fn shipped_owing(r: &Repo, id: &str) {
+    built(r, id);
+    assert_eq!(waive(r, id, "slow").code, 0);
+    assert_eq!(r.gdd(&["gates", id]).code, 0);
+    shipped(r, id);
+}
+
+fn verdict(r: &Repo, id: &str, verdict: &str) -> Run {
+    r.gdd(&["close", id, "--verdict", verdict, "--who", "Person", "--where", "conversation", "--saw", "The page loads"])
+}
+
+fn steps(r: &Repo, id: &str, step: &str) -> Vec<Value> {
+    r.log_lines(id).into_iter().filter(|e| e["step"] == step).collect()
+}
+
+#[test]
+fn a_check_the_blueprint_doesnt_list_is_never_left() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    // Before its brief there is nothing to leave.
+    assert_eq!(waive(&r, "g1", "slow").facts["refused"], "out-of-order");
+    built(&r, "g1");
+    for check in ["tests", "seal", "review", "person-review"] {
+        let w = waive(&r, "g1", check);
+        assert_eq!(w.facts["refused"], "not-leavable", "{check}: {}", w.out);
+        assert!(w.has("in Prepare"), "{}", w.out);
+    }
+    // Listed only in the copy: an edit the main branch doesn't hold opens nothing.
+    let copy = r.read("gdd/blueprint.md").replace("may_leave: [slow]", "may_leave: [slow, tests]");
+    r.write("gdd/blueprint.md", &copy);
+    assert_eq!(waive(&r, "g1", "tests").facts["refused"], "not-leavable");
+    assert!(r.log_lines("g1").iter().all(|e| e["event"] != "waiver"));
+    // What is no check of the blueprint is written as before.
+    assert_eq!(waive(&r, "g1", "a-promise").code, 0);
+}
+
+#[test]
+fn the_gates_leave_a_listed_check_and_the_change_ships_owing_it() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    // If slow ran, it would fail.
+    std::fs::write(&flag, "").unwrap();
+    built(&r, "g1");
+    let w = waive(&r, "g1", "slow");
+    assert_eq!(w.code, 0, "{}", w.out);
+    assert!(w.has("Person opened the emergency gate for slow"), "{}", w.out);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["passed"], &g.facts["left"]), (0, &json!(true), &json!(["slow"])), "{}", g.out);
+    assert!(g.has("skipped: Person left it for afterwards (waiver, line 3)"), "{}", g.out);
+    let step = steps(&r, "g1", "gates").pop().unwrap();
+    assert_eq!(step["left"], json!(["slow"]));
+    assert!(step["gates"].as_array().unwrap().iter().all(|g| g["check"] != "slow"), "{step}");
+    assert_eq!(r.report("g1", "review", &r.review_pass("g1", "green", ""), &[]).code, 0);
+    let d = r.gdd(&["ship", "g1", "--describe"]);
+    assert!(d.has("- slow: left for afterwards by Person, in their words: \"the shop is down\""), "{}", d.out);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
+    assert_eq!(r.gdd(&["ship", "g1", "--done", "main"]).code, 0);
+    // Shipped, it owes it: nothing more of it is left, and verify keeps it in sight.
+    assert_eq!(waive(&r, "g1", "slow").facts["refused"], "out-of-order");
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!((v.code, &v.facts["errors"]), (0, &json!(0)), "{}", v.out);
+    assert!(v.has("it shipped owing slow"), "{}", v.out);
+}
+
+#[test]
+fn a_shipped_change_runs_what_it_owes_before_it_takes_a_yes() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    shipped_owing(&r, "g1");
+    let n = r.gdd(&["next", "g1"]);
+    assert_eq!(n.facts["state"]["next"], json!({"step": "gates", "command": "gdd gates g1", "blocked": null}), "{}", n.out);
+    assert!(n.has("it owes slow, which Person left for afterwards (waiver, line 3)"), "{}", n.out);
+    let all = r.gdd(&["next"]);
+    assert!(all.has("in use, owing what an emergency left: g1, 0 minutes; it owes slow") && all.has("run gdd gates g1 now"), "{}", all.out);
+    // Its days go by, and it doesn't close by itself.
+    let later = gdd::time::format(gdd::time::now() + 8 * 86_400);
+    let waits = r.gdd_env(&["next", "g1"], &[("GDD_NOW", &later)]);
+    assert_eq!(waits.facts["state"]["close"], "waiting", "{}", waits.out);
+    let yes = verdict(&r, "g1", "yes");
+    assert_eq!(yes.facts["refused"], "out-of-order", "{}", yes.out);
+    assert!(yes.has("a yes while the change owes slow") && yes.has("instead: gdd gates g1"), "{}", yes.out);
+    assert!(r.gdd(&["close", "g1"]).has("it owes slow"));
+    // Its gates run only what it owes, and say so.
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["owed"], &g.facts["passed"]), (0, &json!(true), &json!(true)), "{}", g.out);
+    let step = steps(&r, "g1", "gates").pop().unwrap();
+    assert_eq!(step["owed"], true);
+    let ran: Vec<&Value> = step["gates"].as_array().unwrap().iter().map(|g| &g["check"]).collect();
+    assert_eq!(ran, vec!["slow"]);
+    // The item its waiver named is the orchestrator's to set, and a limit is raised for no
+    // shipped change.
+    assert!(g.has("gdd backlog done g1-slow"), "{}", g.out);
+    let backlog = r.read("gdd/backlog.md");
+    assert!(backlog.lines().any(|l| l.starts_with("| g1-slow |") && l.ends_with("| todo |")), "{backlog}");
+    let more = ["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--why", "one more", "--backlog", "g1-more", "--limit", "rounds_per_change", "--to", "4"];
+    assert_eq!(r.gdd(&more).facts["refused"], "out-of-order");
+    // It owes nothing now: it stands as any change that promised nothing, and takes a yes.
+    let v = r.gdd(&["verify", "g1"]);
+    assert!(v.code == 0 && !v.has("owing"), "{}", v.out);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["close"], "quiet");
+    assert!(r.gdd(&["close", "g1"]).has("what an emergency left ran once it shipped (line 7): slow passed"));
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "out-of-order");
+    assert_eq!(verdict(&r, "g1", "yes").code, 0);
+}
+
+/// A no closes the change and leaves what it owes in sight: its gates are still the next step,
+/// for the change and in the overview, until they run.
+#[test]
+fn a_no_leaves_what_it_owes_in_sight() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    shipped_owing(&r, "g1");
+    let no = verdict(&r, "g1", "no");
+    assert_eq!(no.code, 0, "{}", no.out);
+    // The verdict is kept, and the change isn't closed yet: the message said it was.
+    assert!(no.has("the verdict is kept, and g1 still owes slow, which Person left for afterwards"), "{}", no.out);
+    assert!(no.has("run gdd gates g1, and then it is closed") && !no.has("g1 is closed"), "{}", no.out);
+    let n = r.gdd(&["next", "g1"]);
+    assert_eq!(n.facts["state"]["next"]["command"], "gdd gates g1", "{}", n.out);
+    let all = r.gdd(&["next"]);
+    assert!(all.has("owing what an emergency left: g1") && all.has("run gdd gates g1 now"), "{}", all.out);
+    // Once they run, it is closed as the person said.
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["owed"]), (0, &json!(true)), "{}", g.out);
+    let after = r.gdd(&["next", "g1"]);
+    assert_eq!(after.facts["state"]["next"]["step"], "done", "{}", after.out);
+    assert!(after.has("Person said no"), "{}", after.out);
+    assert!(!r.gdd(&["next"]).has("owing what an emergency left"));
+}
+
+/// The second review read "in use, owing" in the overview before any release held the change.
+#[test]
+fn a_change_no_release_holds_is_not_said_to_be_in_use_while_it_owes() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = unapproved(&flags.path().join("slow-fails"), "[slow]");
+    let from_release = r.read("gdd/blueprint.md").replace("closing:\n  days: 7\n", "closing:\n  days: 7\n  from: release\n");
+    r.write("gdd/blueprint.md", &from_release);
+    r.commit("Count from a release");
+    approve_blueprint(&r);
+    shipped_owing(&r, "g1");
+    let all = r.gdd(&["next"]);
+    assert!(all.has("shipped and not in use yet, owing what an emergency left: g1") && all.has("run gdd gates g1 now"), "{}", all.out);
+    assert!(!all.has("in use, owing"), "{}", all.out);
+    // Once a release holds it, it is in use, and still owes.
+    assert_eq!(r.gdd(&["release"]).code, 0);
+    assert!(r.gdd(&["next"]).has("in use, owing what an emergency left: g1"));
+}
+
+#[test]
+fn what_it_owed_and_failed_is_recorded_and_fixed_by_another_change() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    std::fs::write(&flag, "").unwrap();
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["passed"]), (1, &json!(false)), "{}", g.out);
+    assert!(g.has("slow failed, and it is recorded") && g.has("gdd brief <new id> --fixes g1"), "{}", g.out);
+    let step = steps(&r, "g1", "gates").pop().unwrap();
+    assert_eq!((&step["owed"], &step["gates"][0]["result"]), (&json!(true), &json!("fail")));
+    // It owes nothing more, and the failure counts against it as a revert does: its days go by
+    // and it still waits for a verdict, with its failure said where its standing is.
+    let later = gdd::time::format(gdd::time::now() + 8 * 86_400);
+    let n = r.gdd_env(&["next", "g1"], &[("GDD_NOW", &later)]);
+    assert_eq!(n.facts["state"]["close"], "waiting", "{}", n.out);
+    assert!(n.has("what it owed failed, so it no longer closes by itself"), "{}", n.out);
+    assert!(n.has("slow failed") && n.has("gdd brief <new id> --fixes g1"), "{}", n.out);
+    assert!(r.gdd(&["close", "g1"]).has("slow failed"));
+    let all = r.gdd(&["next"]);
+    assert!(all.has("in use, waiting for a verdict: g1") && all.has("slow failed"), "{}", all.out);
+    // It was no round, and the metrics keep what was left.
+    let rows: Vec<Value> = r
+        .gdd(&["metrics", "g1", "--format", "jsonl"])
+        .out
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let row = rows.iter().find(|row| row["table"] == "changes").unwrap();
+    assert_eq!((&row["left"], &row["owes"], &row["sent_back_checks_used"]), (&json!(["slow"]), &json!([]), &json!(0.0)));
+    let summary = r.gdd(&["metrics", "--all", "--summary"]);
+    assert!(summary.has("changes whose gates left a check for afterwards: g1; still owing it: none"), "{}", summary.out);
+    // The verdict is the person's, a yes too, and it ends what the overview says.
+    assert_eq!(verdict(&r, "g1", "yes").code, 0);
+    assert!(!r.gdd(&["next"]).has("slow failed"));
+}
+
+#[test]
+fn a_check_left_after_it_failed_has_the_gates_run_again_with_no_round() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    std::fs::write(&flag, "").unwrap();
+    built(&r, "g1");
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 1);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"]["step"], "build");
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"]["command"], "gdd gates g1");
+    let again = r.gdd(&["gates", "g1"]);
+    assert_eq!((again.code, &again.facts["left"]), (0, &json!(["slow"])), "{}", again.out);
+    assert_eq!(steps(&r, "g1", "build").len(), 1);
+}
+
+#[test]
+fn verify_finds_a_check_nobody_left_and_gates_owed_before_the_ship() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    // A gates step written by hand to say it left a check, with no waiver before it.
+    let mut lines = r.log_lines("g1");
+    lines.last_mut().unwrap()["left"] = json!(["slow"]);
+    let write = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        r.write("gdd/log/g1.jsonl", &text);
+    };
+    write(&lines);
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!(v.code, 1, "{}", v.out);
+    assert!(v.has("its gates left slow, and no waiver of it comes before"), "{}", v.out);
+    // And one that says it ran what the change owed, before any ship.
+    lines.last_mut().unwrap()["left"] = json!([]);
+    lines.last_mut().unwrap()["owed"] = json!(true);
+    write(&lines);
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!(v.code, 1, "{}", v.out);
+    assert!(v.has("gates that run what the change owes, before it shipped"), "{}", v.out);
+}
+
+/// What an emergency may leave is set beforehand: a list that grew in the main branch after the
+/// change started opens nothing for it until the change takes the main branch in.
+#[test]
+fn a_list_that_grew_after_the_change_started_waits_for_the_main_branch() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project_leaving(&flags.path().join("slow-fails"), "[]");
+    built(&r, "g1");
+    let longer = r.read("gdd/blueprint.md").replace("may_leave: []", "may_leave: [slow]");
+    r.write("gdd/blueprint.md", &longer);
+    r.commit("Let an urgent change leave slow");
+    approve_blueprint(&r);
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(g.has("the commit these gates judge, is not the one the person last approved"), "{}", g.out);
+    assert!(g.has("the change takes in the blueprint they approved: merge main into the change's branch, then gdd gates g1"), "{}", g.out);
+    assert!(steps(&r, "g1", "gates").is_empty());
+    // With the main branch taken in, its gates leave the check, and verify agrees with them.
+    r.merge_into("work/g1", &["main"]);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["left"]), (0, &json!(["slow"])), "{}", g.out);
+    shipped(&r, "g1");
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!((v.code, &v.facts["errors"]), (0, &json!(0)), "{}", v.out);
+}
+
+/// What a gates step left is checked against the list at the commit it judged: a person who
+/// shortens the list later doesn't turn older logs into errors.
+#[test]
+fn verify_reads_the_list_as_it_was_when_the_gates_ran() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    shipped_owing(&r, "g1");
+    let shorter = r.read("gdd/blueprint.md").replace("may_leave: [slow]", "may_leave: []");
+    r.write("gdd/blueprint.md", &shorter);
+    r.commit("Leave nothing from now on");
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!((v.code, &v.facts["errors"]), (0, &json!(0)), "{}", v.out);
+    // A step written by hand to have left the tests too, which the list didn't have then.
+    let mut lines = r.log_lines("g1");
+    let waiver = lines.iter().position(|l| l["event"] == "waiver").unwrap();
+    lines.insert(waiver + 1, lines[waiver].clone());
+    lines[waiver + 1]["check"] = json!("tests");
+    let gates = lines.iter().position(|l| l["step"] == "gates").unwrap();
+    lines[gates]["left"] = json!(["slow", "tests"]);
+    let write = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        r.write("gdd/log/g1.jsonl", &text);
+    };
+    write(&lines);
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!(v.code, 1, "{}", v.out);
+    assert!(v.has("its gates left tests, which the blueprint's emergency.may_leave didn't list at the commit they judged"), "{}", v.out);
+    assert!(!v.has("its gates left slow"), "{}", v.out);
+    // Where the repository doesn't hold that commit, today's list is the one read.
+    lines[gates]["head"] = json!("0".repeat(40));
+    write(&lines);
+    let v = r.gdd(&["verify", "g1"]);
+    assert!(v.has("its gates left slow, which the blueprint's emergency.may_leave doesn't list today"), "{}", v.out);
+}
+
+#[test]
+fn the_blueprint_says_what_an_emergency_never_leaves() {
+    let bp = |emergency: &str| {
+        let text = BLUEPRINT.replace("context: []", &format!("emergency:\n{emergency}\ncontext: []"));
+        gdd::blueprint::Blueprint::parse(&text).unwrap()
+    };
+    let b = bp("  who: the owner\n  may_leave: [slow, seal, review, nope]");
+    assert_eq!((b.may_leave(), b.emergency_who()), (vec!["slow".to_string()], Some("the owner".into())));
+    assert_eq!(
+        b.problems(),
+        vec![
+            "emergency.may_leave has \"seal\", and the seal is never left",
+            "emergency.may_leave has \"review\", which is no machine check: the review and a person's approval are never left",
+            "emergency.may_leave has \"nope\", which checks doesn't list",
+        ]
+    );
+    // The template's placeholder and its empty list are no problem, and open no gate.
+    let template = bp("  who: <who opens it, such as whoever answers for the product>\n  may_leave: []");
+    assert!(template.problems().is_empty() && template.may_leave().is_empty(), "{:?}", template.problems());
+    // A list that holds anything but ids is read as a whole: it leaves nothing, and says so.
+    for wrong in ["slow", "[slow, 5]"] {
+        let b = bp(&format!("  may_leave: {wrong}"));
+        assert!(b.problems()[0].contains("emergency.may_leave is not a list of check ids"), "{wrong}");
+        assert!(b.may_leave().is_empty(), "{wrong}");
+    }
+}
+
+/// What a change owes runs as the blueprint the person last approved has it, in the main branch,
+/// by its id: an edit of the copy pays nothing, and neither does a color that no longer asks
+/// for the check.
+#[test]
+fn what_it_owes_runs_as_the_approved_blueprint_has_it() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    std::fs::write(&flag, "").unwrap();
+    let easy = r
+        .read("gdd/blueprint.md")
+        .replace(&format!("    command: test ! -e '{}'\n", flag.display()), "    command: 'true'\n")
+        .replace("    checks: [seal, tests, slow, review]", "    checks: [seal, tests, review]");
+    r.write("gdd/blueprint.md", &easy);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["passed"]), (1, &json!(false)), "{}", g.out);
+    let step = steps(&r, "g1", "gates").pop().unwrap();
+    assert!(step["gates"][0]["command"].as_str().unwrap().starts_with("test ! -e"), "{step}");
+}
+
+/// A gates step written by hand to say the debt is paid pays nothing: on another commit, or
+/// naming a check the change doesn't owe, it is an error and the change still owes.
+#[test]
+fn a_gates_step_that_is_not_the_run_of_what_it_owes_pays_nothing() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    shipped_owing(&r, "g1");
+    let lines = r.log_lines("g1");
+    let judged = lines[3]["head"].clone();
+    let forged = |head: &Value, checks: &[&str]| {
+        let mut step = lines[3].clone();
+        step["head"] = head.clone();
+        step["owed"] = json!(true);
+        step["gates"] = checks.iter().map(|c| json!({"check": c, "seconds": 1, "result": "pass"})).collect();
+        step.as_object_mut().unwrap().remove("left");
+        let text: String = lines.iter().chain([&step]).map(|l| format!("{l}\n")).collect();
+        r.write("gdd/log/g1.jsonl", &text);
+        r.gdd(&["verify", "g1"])
+    };
+    let elsewhere = forged(&json!(r.git(&["rev-parse", "main"])), &["slow"]);
+    assert!(elsewhere.code == 1 && elsewhere.has("which is neither the commit its gates judged nor the one it shipped in"), "{}", elsewhere.out);
+    let more = forged(&judged, &["slow", "tests"]);
+    assert!(more.code == 1 && more.has("they ran tests as owed, and the change doesn't owe it"), "{}", more.out);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"]["command"], "gdd gates g1");
+    assert_eq!(verdict(&r, "g1", "yes").facts["refused"], "out-of-order");
+}
+
+/// Every blueprint the emergency path reads is one the person approved. A change that carries
+/// another one, as after an edit in the main branch it took in and the main branch then took
+/// back, leaves nothing until it holds the approved one again.
+#[test]
+fn a_change_that_carries_a_blueprint_nobody_approved_leaves_nothing() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    built(&r, "g1");
+    r.write("gdd/blueprint.md", &with_slow_always_passing(&r, &flag));
+    r.commit("Tidy the blueprint");
+    r.merge_into("work/g1", &["main"]);
+    r.git(&["revert", "--no-edit", "HEAD"]);
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(g.has("the commit these gates judge, is not the one the person last approved"), "{}", g.out);
+    r.merge_into("work/g1", &["main"]);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
+}
+
+/// What it owes runs only with the commands of a blueprint the person approved: an approval
+/// that no longer counts, or a main branch nobody approved once the judged commit is gone,
+/// runs nothing.
+#[test]
+fn what_it_owes_runs_only_from_a_blueprint_the_person_approved() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    let approval = r.log_lines("blueprint").iter().position(|l| l["event"] == "approval").unwrap() + 1;
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &approval.to_string(), "--void", "not theirs"]).code, 0);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(g.has("the blueprint has no approval of the person's that counts now"), "{}", g.out);
+    approve_blueprint(&r);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["passed"], true);
+
+    let r = project(&flag);
+    squashed_owing(&r, "g2");
+    branch_gone(&r, "g2");
+    std::fs::write(&flag, "").unwrap();
+    r.write("gdd/blueprint.md", &with_slow_always_passing(&r, &flag));
+    r.commit("Tidy the blueprint");
+    let g = r.gdd(&["gates", "g2"]);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(g.has("the blueprint in main is not the one the person last approved"), "{}", g.out);
+    assert!(steps(&r, "g2", "gates").iter().all(|s| s["owed"] != true));
+}
+
+/// A project whose blueprint the person approved twice: first with a `slow` that always passes
+/// and a list that has the tests too, then as `project` has it, which is the last approval.
+/// Returns it with the text of the older blueprint.
+fn approved_twice(flag: &Path) -> (Repo, String) {
+    let r = unapproved(flag, "[slow]");
+    let today = r.read("gdd/blueprint.md");
+    let older = with_slow_always_passing(&r, flag).replace("may_leave: [slow]", "may_leave: [slow, tests]");
+    for (blueprint, said) in [(&older, "The blueprint, as it was first"), (&today, "The blueprint, as it is")] {
+        r.write("gdd/blueprint.md", blueprint);
+        r.commit(said);
+        approve_blueprint(&r);
+    }
+    (r, older)
+}
+
+/// There is one approved blueprint, the last one. With the older one back in the main branch and
+/// in the change, its longer list opens nothing: not while the last approval stands, not once it
+/// names no blob, and not once it is voided. No older approval stands in for it.
+#[test]
+fn no_older_approval_stands_in_for_the_last() {
+    let flags = tempfile::tempdir().unwrap();
+    let (r, _) = approved_twice(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    r.git(&["revert", "--no-edit", "HEAD"]);
+    r.merge_into("work/g1", &["main"]);
+    let refused = |when: &str| {
+        let w = waive(&r, "g1", "tests");
+        assert_eq!(w.facts["refused"], "needs-approval", "{when}: {}", w.out);
+    };
+    refused("the last approval stands");
+    let lines = r.log_lines("blueprint");
+    let newest = lines.iter().rposition(|l| l["event"] == "approval").unwrap();
+    let mut hashless = lines.clone();
+    hashless[newest]["files"] = json!({});
+    let text = |lines: &[Value]| lines.iter().map(|l| format!("{l}\n")).collect::<String>();
+    r.write("gdd/log/blueprint.jsonl", &text(&hashless));
+    refused("it names no blob");
+    r.write("gdd/log/blueprint.jsonl", &text(&lines));
+    let line = (newest + 1).to_string();
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &line, "--void", "superseded"]).code, 0);
+    refused("it is voided");
+    assert!(r.gdd(&["next"]).has("no approval of the blueprint"));
+}
+
+/// An older blueprint the person once approved, with a weaker check, pays no debt: a change that
+/// carries it leaves nothing, and what a change owes runs with the commands of the last approval,
+/// whatever branch is named as the main one. Its seal is no way to carry it: the builder's branch
+/// is all that is left, and the gates read the blueprint it holds before they run anything.
+#[test]
+fn an_older_approved_blueprint_opens_nothing_and_pays_nothing() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let (r, older) = approved_twice(&flag);
+    let old = r.git(&["rev-parse", "HEAD~1"]);
+    let today = r.read("gdd/blueprint.md");
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.write("gdd/blueprint.md", &older);
+    assert_eq!(r.gdd(&["seal", "g1", "gdd/blueprint.md"]).facts["refused"], "needs-approval");
+    r.write("gdd/blueprint.md", &today);
+    let carried = [("src/ui/page.txt", "a better page\n"), ("gdd/blueprint.md", older.as_str())];
+    r.commit_on("work/g1", Some("main"), &carried, "Fix the page");
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(g.has("the commit these gates judge, is not the one the person last approved"), "{}", g.out);
+
+    // Shipped owing under the last approval, its judged commit gone, and a branch at the older
+    // blueprint named as the main one.
+    squashed_owing(&r, "g2");
+    branch_gone(&r, "g2");
+    std::fs::write(&flag, "").unwrap();
+    r.git(&["branch", "old", &old]);
+    let g = r.gdd_env(&["gates", "g2"], &[("GDD_MAIN", "old")]);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(g.has("the blueprint in old is not the one the person last approved"), "{}", g.out);
+}
+
+/// An approval typed with another spelling of the blueprint's path is the same approval.
+#[test]
+fn an_approval_names_the_blueprint_however_its_path_is_typed() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = unapproved(&flags.path().join("slow-fails"), "[slow]");
+    let yes = ["approve", "blueprint", "--of", "blueprint", "--version", "1", "--who", "Person", "--where", "conversation", "./gdd/blueprint.md"];
+    assert_eq!(r.gdd(&yes).code, 0);
+    assert!(r.gdd(&["next"]).has("the blueprint is approved as it is now"));
+    built(&r, "g1");
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+}
+
+/// The emergency gate opens only on a blueprint the person approved: a longer list an agent
+/// commits, or one on a branch it names as the main one, opens nothing.
+#[test]
+fn the_gate_opens_only_on_a_list_the_person_approved() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    let longer = r.read("gdd/blueprint.md").replace("may_leave: [slow]", "may_leave: [slow, tests]");
+    r.write("gdd/blueprint.md", &longer);
+    r.commit("Tidy the blueprint");
+    r.merge_into("work/g1", &["main"]);
+    for check in ["tests", "slow"] {
+        let w = waive(&r, "g1", check);
+        assert_eq!(w.facts["refused"], "needs-approval", "{check}: {}", w.out);
+        assert!(w.has("gdd approve blueprint --of blueprint"), "{}", w.out);
+    }
+    // Its gates don't leave what the person left on the list they approved, either.
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "needs-approval");
+    // With their yes to the blueprint as it is, the gate opens again.
+    approve_blueprint(&r);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
+
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g2");
+    let longer = r.read("gdd/blueprint.md").replace("may_leave: [slow]", "may_leave: [slow, tests]");
+    r.commit_on("work/g2", None, &[("gdd/blueprint.md", &longer)], "The list, on its own branch");
+    r.write("gdd/blueprint.md", &longer);
+    let item = ["waiver", "g2", "--who", "Person", "--check", "tests", "--why", "urgent", "--backlog", "g2-tests"];
+    assert_eq!(r.gdd_env(&item, &[("GDD_MAIN", "work/g2")]).facts["refused"], "needs-approval");
+}
+
+#[test]
+fn a_waiver_the_gates_acted_on_is_never_voided() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    // Before any gates left its check, the person takes it back as any line.
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    assert_eq!(r.gdd(&["correct", "g1", "--line", "3", "--void", "they took it back"]).code, 0);
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
+    let void = r.gdd(&["correct", "g1", "--line", "5", "--void", "they took it back"]);
+    assert_eq!(void.facts["refused"], "never-voided", "{}", void.out);
+    assert!(void.has("a waiver whose check the gates left since"), "{}", void.out);
+}
+
+#[test]
+fn nobody_opens_the_gate_with_no_name_and_no_words() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    for (who, why) in [("", "the shop is down"), ("Person", " "), ("<person>", "the shop is down")] {
+        let w = r.gdd(&["waiver", "g1", "--who", who, "--check", "slow", "--why", why, "--backlog", "g1-slow"]);
+        assert_eq!(w.facts["refused"], "needs-person", "{who:?} {why:?}: {}", w.out);
+    }
+    let limit = ["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--why", "", "--backlog", "g1-more", "--limit", "rounds_per_change", "--to", "4"];
+    assert_eq!(r.gdd(&limit).facts["refused"], "needs-person");
+    assert!(r.log_lines("g1").iter().all(|e| e["event"] != "waiver"));
+}
+
+/// Judging again holds for the commit the failed gates judged: a branch that moved since has its
+/// round reported first, as after any gates that failed.
+#[test]
+fn a_branch_that_moved_is_reported_before_its_gates_run_again() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    std::fs::write(&flag, "").unwrap();
+    built(&r, "g1");
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 1);
+    r.commit_on("work/g1", None, &[("src/ui/page.txt", "a round nobody reported\n")], "More");
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "out-of-order", "{}", g.out);
+    assert!(g.has("the round that moved the branch is reported before it is judged"), "{}", g.out);
+    let n = r.gdd(&["next", "g1"]);
+    assert!(n.facts["state"]["next"]["command"].as_str().unwrap().starts_with("gdd report g1 build"), "{}", n.out);
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
+}
+
+/// A round nobody reported, when no round is left: its report would be refused, so the person
+/// hears of the cap first.
+#[test]
+fn a_branch_that_moved_with_no_round_left_asks_for_room_first() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    std::fs::write(&flag, "").unwrap();
+    built(&r, "g1");
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 1);
+    r.commit_on("work/g1", None, &[("src/ui/page.txt", "a second try\n")], "Round two");
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 1);
+    r.commit_on("work/g1", None, &[("src/ui/page.txt", "a third try, unreported\n")], "Round three");
+    assert_eq!(waive(&r, "g1", "slow").code, 0);
+    let n = r.gdd(&["next", "g1"]);
+    assert_eq!(n.facts["state"]["next"]["blocked"], "cap-spent", "{}", n.out);
+    assert!(n.has("rounds: 1 of 1 used") && n.has("gdd ask g1 --of waiver"), "{}", n.out);
+}
+
+/// Shipped by a squash, with its branch gone: the repository no longer holds the commit its gates
+/// judged, and what it owes runs on the commit of the main branch it shipped in.
+#[test]
+fn after_a_squash_what_it_owes_runs_on_the_commit_it_shipped_in() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    squashed_owing(&r, "g1");
+    // While the repository holds the judged commit, a step on the commit it shipped in is no run
+    // of what it owes.
+    let lines = r.log_lines("g1");
+    let mut forged = lines[3].clone();
+    forged["head"] = lines[5]["in"].clone();
+    forged["owed"] = json!(true);
+    forged["gates"] = json!([{"check": "slow", "seconds": 1, "result": "pass"}]);
+    forged.as_object_mut().unwrap().remove("left");
+    let text = |lines: &[Value]| lines.iter().map(|l| format!("{l}\n")).collect::<String>();
+    r.write("gdd/log/g1.jsonl", &text(&[lines.clone(), vec![forged]].concat()));
+    let v = r.gdd(&["verify", "g1"]);
+    assert!(v.has("it ran what the change owes on the commit it shipped in, and the repository holds"), "{}", v.out);
+    r.write("gdd/log/g1.jsonl", &text(&lines));
+    branch_gone(&r, "g1");
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["passed"]), (0, &json!(true)), "{}", g.out);
+    assert!(g.has("the commit it shipped in, since the one its gates judged is gone"), "{}", g.out);
+    let lines = r.log_lines("g1");
+    assert_eq!(lines.last().unwrap()["head"], steps(&r, "g1", "ship")[0]["in"]);
+    let v = r.gdd(&["verify", "g1"]);
+    assert!(!v.has("(order)") && !v.has("(left)") && !v.has("(owes)"), "{}", v.out);
+    assert_eq!(verdict(&r, "g1", "yes").code, 0);
+}

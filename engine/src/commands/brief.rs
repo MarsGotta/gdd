@@ -21,6 +21,32 @@ pub struct BriefArgs<'a> {
     /// The setup item of the backlog its gates wait for: the gate a risk it brings needs
     /// (decision 146).
     pub waits_for: Option<&'a str>,
+    /// What a change with no brief file promises to whoever uses the product: `--expected`,
+    /// `--signal` and `--where`, all three or none.
+    pub promise: [Option<&'a str>; 3],
+}
+
+/// The three flags of a promise, in the order `BriefArgs::promise` holds them.
+const PROMISE: [&str; 3] = ["--expected", "--signal", "--where"];
+
+/// What a change with no brief file promises, as a brief file's `## Closing it` would be kept:
+/// the three lines, in the person's words. All three or none, and none beside a brief file, which
+/// says it itself.
+fn promised(a: &BriefArgs) -> R<Option<Value>> {
+    let mut lines = vec![];
+    for (flag, value) in PROMISE.iter().zip(a.promise) {
+        lines.extend(super::closing::one_line(flag, value)?);
+    }
+    match lines.as_slice() {
+        [] => Ok(None),
+        [_, _, _] if !a.files.is_empty() => Err(Fail::usage(
+            "with a brief file, its `## Closing it` says how the change closes: --expected, --signal and --where are for a change with no brief file",
+        )),
+        [expected, signal, place] => Ok(Some(json!({"expected": expected, "signal": signal, "where": place}))),
+        _ => Err(Fail::usage(
+            "--expected, --signal and --where go together: all three, or none for a change that promises nothing to whoever uses the product",
+        )),
+    }
 }
 
 /// A dropped change: a `brief` step whose `result` is `stopped`, with why. It moves nothing: no
@@ -99,11 +125,7 @@ pub(super) fn standing_pending(ctx: &Ctx) -> R<bool> {
 /// the list once the person's decision is on the main branch, not with an edit of the copy.
 pub(super) fn provisional_colors(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
     let mut colors = bp.provisional();
-    let main = git::branch_ref(&git::main_branch(&ctx.root));
-    let on_main = git::show(&ctx.root, &main, "gdd/blueprint.md")
-        .and_then(|text| Blueprint::parse(&text).ok())
-        .map(|b| b.provisional())
-        .unwrap_or_default();
+    let on_main = main_blueprint(ctx).map(|b| b.provisional()).unwrap_or_default();
     for c in on_main {
         if !colors.contains(&c) {
             colors.push(c);
@@ -127,7 +149,8 @@ pub(super) fn standing_hold(ctx: &Ctx, l: &Loaded, id: &str) -> R<Option<state::
             .into_iter()
             .find(|i| &i.id == item)
             .map(|i| i.state);
-        if state.as_deref() != Some("done") {
+        // A gate the person dropped holds nothing: the change no longer waits for it.
+        if !matches!(state.as_deref(), Some("done" | "dropped")) {
             return Ok(Some(state::Next {
                 step: "wait".into(),
                 blocked: Some("waits-for".into()),
@@ -189,7 +212,7 @@ pub(super) fn setup_ahead(
     let items = backlog::items(&text);
     let mut ahead = vec![];
     // Also while the standing checks are set up: a change goes alongside them (decision 140).
-    let waiting = items.iter().filter(|i| i.state != "done");
+    let waiting = items.iter().filter(|i| !matches!(i.state.as_str(), "done" | "dropped"));
     for item in waiting {
         let (id, state) = (&item.id, &item.state);
         let what = if let Some(check) = id.strip_prefix("standing-checks-") {
@@ -498,10 +521,15 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 "--paths lists every path the change will touch",
             ));
         }
+        let promised = promised(a)?;
+        if let Some(differs) = copy_differs(&l) {
+            out.say(differs);
+        }
         if let Some(item) = a.waits_for.filter(|w| *w != "none") {
             let (_, text) = read_backlog(ctx)?;
             let found = backlog::items(&text).into_iter().find(|i| i.id == item);
-            if log_kind(item) != LogKind::Setup || found.as_ref().is_none_or(|i| i.state == "done") {
+            let over = |i: &backlog::Item| matches!(i.state.as_str(), "done" | "dropped");
+            if log_kind(item) != LogKind::Setup || found.as_ref().is_none_or(over) {
                 return Err(Fail::usage(format!(
                     "--waits-for names a setup item of the backlog not done yet, a gates-<zone> or a standing-checks-<check>, and {item} is none: add it first with gdd backlog add"
                 )));
@@ -516,6 +544,21 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             }
         }
         let starts = l.state.progress.briefs == 0 || l.state.progress.brief_stopped.is_some();
+        // What a person dropped isn't taken up again by its id: that would be the routine going
+        // on, not them changing their mind.
+        if starts && let Some(why) = super::items::dropped(ctx, id) {
+            let (said, way) = super::items::dropped_said(id, &why);
+            return Err(Fail::refuse("out-of-order", said, way));
+        }
+        // Nor through another change whose brief names it as its item of the backlog.
+        let item = l.project.brief(id).filter(|_| !a.files.is_empty());
+        let item = item.and_then(|(front, _)| front["backlog"].as_str().map(str::to_string));
+        if let Some(item) = item
+            && let Some(why) = super::items::dropped(ctx, &item)
+        {
+            let (said, way) = super::items::dropped_said(&item, &why);
+            return Err(Fail::refuse("out-of-order", format!("the brief of {id} names {item} as its item of the backlog, and {said}"), way));
+        }
         // While the standing checks are set up, one change of the product goes alongside them, and
         // its first gates wait for them (decision 140). That comes before `parallel`, whose room
         // a person would raise for nothing.
@@ -587,6 +630,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ("--request-file", a.request_file),
                 ("--fixes", a.fixes),
                 ("--waits-for", a.waits_for),
+                (PROMISE[0], a.promise[0]),
+                (PROMISE[1], a.promise[1]),
+                (PROMISE[2], a.promise[2]),
             ] {
                 if let Some(value) = value.filter(|v| !v.is_empty()) {
                     command.push_str(&format!(" {flag} {}", gates::quote(value)));
@@ -603,8 +649,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 retry_commands().1,
             ));
         }
-        let logged = l.state.progress.color.clone();
-        let c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged.as_deref(), a.why)
+        // What its last review found holds through a new brief, as its own color does.
+        let logged = l.state.progress.color_now();
+        let c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged, a.why)
             .map_err(Fail::usage)?;
         if let Some(asked) = a.color
             && crate::color_rank(asked) < crate::color_rank(&c.color)
@@ -708,7 +755,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ));
         }
         let closing = match closing_of(ctx, &l, id, a.files, logged) {
-            Ok(c) => c,
+            Ok(c) => promised.or(c),
             Err(why) => {
                 let brief = format!("gdd/briefs/{id}.md");
                 let (mut files, mut retry) = retry_commands();
@@ -730,6 +777,30 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ));
             }
         };
+        // On red the layer reads how the change is undone, or that it can't be, as it reads how
+        // it closes: free text said either, and "it can't be undone" read as a way back.
+        let undoing = if c.color == "red" {
+            match undoing_of(ctx, &l, id, a.files) {
+                Ok(read) => read,
+                Err(why) => {
+                    let (files, retry) = retry_commands();
+                    return Err(Fail::refuse(
+                        "undoing-form",
+                        why,
+                        format!(
+                            "Add to gdd/briefs/{id}.md one of the two lines, in the person's words:\n{}\nThen run these commands.\ngdd seal {id} {files}\n{retry}",
+                            crate::project::UNDOING_FORM
+                        ),
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        // With no brief file and no promise, nothing waits for a verdict: the orchestrator is told
+        // when that is wrong, since it holds the request and the layer doesn't judge its words.
+        let asked = a.request.is_some() || a.request_file.is_some();
+        let promises_nothing = closing.is_none() && a.files.is_empty() && asked;
         // Where no approval is due, the person hears what will close it all the same.
         let closes = closing
             .as_ref()
@@ -840,6 +911,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         if let Some(c) = closing {
             ev["closing"] = c;
         }
+        if let Some(read) = undoing {
+            ev["undoing"] = read;
+        }
         // What it takes as true of the outside without anyone having checked it stays in the
         // step: the commit of the seal may be gone by the time the change is closed.
         let unchecked: Vec<String> = if files.is_empty() {
@@ -896,10 +970,34 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 "Tell the person what will close it, in a line: {closes}"
             ));
         }
+        if promises_nothing {
+            out.say("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words");
+        }
         out.fact("color", json!(c.color));
         out.fact("line", line);
         Ok(())
     })
+}
+
+/// How a red change is undone, or that it can't be, from its brief file as sealed: read whenever
+/// the step names the file, also one the log already holds. A step that names no brief file keeps
+/// what the last one read.
+fn undoing_of(
+    ctx: &Ctx,
+    l: &Loaded,
+    id: &str,
+    files: &[String],
+) -> Result<Option<Value>, String> {
+    let brief = format!("gdd/briefs/{id}.md");
+    let kept = l.state.progress.undoing.clone();
+    let Some(f) = files.iter().find(|f| f.trim_start_matches("./") == brief) else {
+        return Ok(kept);
+    };
+    let text = std::fs::read_to_string(ctx.root.join(f)).unwrap_or_default();
+    // A red brief the log already holds is read too: nothing red ships before the layer has.
+    crate::project::read_undoing(&text)
+        .map(Some)
+        .map_err(|e| format!("{f} doesn't say how the change is undone: {e}"))
 }
 
 /// How the change closes, from its brief file as sealed. A brief the log already holds with this

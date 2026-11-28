@@ -343,7 +343,7 @@ def layer_cases(binary):
         report.unlink()
         expect("the layer writes the report of a build that changed something", built.returncode == 0, built.stdout[-300:])
 
-        # The counts gdd-harden reads, with and without spaces in the JSON.
+        # The counts gdd-adjust reads, with and without spaces in the JSON.
         def events(change, spaced):
             lines = [
                 '"event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","result":"green"},"color":{"on":"planned","base":"%s","paths":["src/ui/b.js"],"zones":["ui"],"uncovered":[],"floor":"green","color":"green","why":""},"files":{},"seal":null' % base,

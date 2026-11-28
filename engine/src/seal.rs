@@ -117,9 +117,9 @@ fn mode_of(_: &Path) -> &'static str {
     "100644"
 }
 
-/// A commit that merges `theirs` into `ours`, through `git merge-tree`, without a checkout. A
-/// conflict comes back as the paths it is in.
-fn merge_commit(root: &Path, ours: &str, theirs: &str, msg: &str) -> Result<String, String> {
+/// The tree a merge of `theirs` into `ours` gives, through `git merge-tree`, without a checkout.
+/// A conflict comes back as the paths it is in.
+fn merged_tree(root: &Path, ours: &str, theirs: &str) -> Result<String, String> {
     let o = git::run(
         root,
         &["merge-tree", "--write-tree", "--name-only", ours, theirs],
@@ -129,11 +129,23 @@ fn merge_commit(root: &Path, ours: &str, theirs: &str, msg: &str) -> Result<Stri
         let conflicts: Vec<&str> = text.lines().skip(1).filter(|l| !l.is_empty()).collect();
         return Err(format!("conflicts in {}", conflicts.join(", ")));
     }
-    let tree = text.lines().next().unwrap_or("").trim().to_string();
+    Ok(text.lines().next().unwrap_or("").trim().to_string())
+}
+
+/// A commit that merges `theirs` into `ours`, without a checkout.
+fn merge_commit(root: &Path, ours: &str, theirs: &str, msg: &str) -> Result<String, String> {
+    let tree = merged_tree(root, ours, theirs)?;
     git::out(
         root,
         &["commit-tree", &tree, "-p", ours, "-p", theirs, "-m", msg],
     )
+}
+
+/// Whether `head` holds exactly what `was` held with the seal's tip merged in: a branch that only
+/// took the seal in. A merge that conflicts was settled by hand, which is work on the change.
+pub fn only_took_in(root: &Path, was: &str, tip: &str, head: &str) -> bool {
+    let tree = |commit: &str| git::out(root, &["rev-parse", &format!("{commit}^{{tree}}")]).ok();
+    merged_tree(root, was, tip).ok() == tree(head)
 }
 
 /// Merge the main branch into the seal, through `git merge-tree`, without a checkout. Returns the

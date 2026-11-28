@@ -231,7 +231,7 @@ fn metrics_tables_on_a_logged_project() {
         .collect::<Vec<_>>()
         .join("\n");
     let all: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(all["schema"], "gdd-metrics/1");
+    assert_eq!(all["schema"], "gdd-metrics/2");
     let changes = all["tables"]["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 13, "twelve changes and the standing checks");
     let c4 = changes.iter().find(|c| c["change"] == "change-04").unwrap();
@@ -288,7 +288,7 @@ fn metrics_tables_on_a_logged_project() {
         &[("GDD_NO_JOURNAL", "1")],
     );
     let first: Value = serde_json::from_str(j.out.lines().next().unwrap()).unwrap();
-    assert_eq!(first["schema"], "gdd-metrics/1");
+    assert_eq!(first["schema"], "gdd-metrics/2");
     assert_eq!(first["table"], "changes");
 }
 

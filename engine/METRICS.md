@@ -3,7 +3,7 @@
 `gdd metrics` derives every figure from four sources and nothing else: the logs (`gdd/log/<id>.jsonl`), the tool's journals (`gdd/log/<id>.engine.jsonl`), the blueprint and git. Run it again on the same folder and it gives the same tables, so a benchmark can recompute them from a run's project folder alone.
 
 ```sh
-gdd metrics --all --format json             # one object: {"schema": "gdd-metrics/1", "tables": {...}}
+gdd metrics --all --format json             # one object: {"schema": "gdd-metrics/2", "tables": {...}}
 gdd metrics --all --format jsonl            # one row per line, each with "schema" and "table"
 gdd metrics --all --format csv --out dir    # one file per table: changes.csv, steps.csv, ...
 gdd metrics --all --summary                 # what a person reads
@@ -12,7 +12,7 @@ gdd metrics empty-cart --format json        # one change
 
 It needs neither git nor the blueprint to run: without git the columns that come from git are null, and without a blueprint there are no caps and no tiers. `--all` reads every log and every journal of `gdd/log/`, so the `engine` table holds every call of the layer, even one whose change never wrote a line: a program finds them all with `gdd metrics --all --format jsonl` and the rows whose `table` is `engine`, without knowing any id. There is no single journal for the whole project on purpose: every change's bookkeeping commit would carry a different tail of it, and two changes shipped by pull request would conflict on it.
 
-The schema is `gdd-metrics/1`. A column that can't be known is `null` (empty in CSV). Lists are JSON lists, joined with `;` in CSV. Times are UTC. Minutes have one decimal unless they are whole by their source.
+The schema is `gdd-metrics/2`. It differs from `gdd-metrics/1` in two names: the `hardening` table is `adjustments`, and the `fix_hardened` column of `changes` is `fix_adjusted`. A column that can't be known is `null` (empty in CSV). Lists are JSON lists, joined with `;` in CSV. Times are UTC. Minutes have one decimal unless they are whole by their source.
 
 ## changes: one row per log, the blueprint's left out
 
@@ -38,20 +38,24 @@ The schema is `gdd-metrics/1`. A column that can't be known is `null` (empty in 
 | sent_back_checks_*, sent_back_review_* | count | gates that failed, reviews that said `fix`, against `fix_rounds_per_gate` |
 | minutes_used, minutes_allowed, minutes_raised | minutes | against `minutes_per_change` |
 | runs_before_review_* | count | gates runs that ran a check whose `runs` is `before review` |
-| tokens_used, tokens_allowed, tokens_raised | tokens | every `tokens` of the log, against `tokens_per_change` when it has one |
+| tokens_used, tokens_allowed, tokens_raised | tokens | every `tokens` of the log, against `tokens_per_change` when it has one. A report that gave none adds nothing, so it is what was reported and never the whole spend: `gdd limits <id>` says how many reports gave none, and the summary counts the steps missing them |
 | seconds_each_round_most, seconds_before_review_most, and their _allowed | seconds | the slowest run of each tier of checks, against its tier |
-| waivers, asks, asks_answered | count | events of the log |
+| waivers, lowerings, asks, asks_answered | count | events of the log: `lowerings` counts its `lower` events, each a person lowering its color |
 | gates_runs, gates_first_try | count, bool | the first `gates` step passed |
-| reviews, review_first_try | count, bool | the first `review` said `pass` |
+| reviews, review_first_try | count, bool or null | `review` steps a reviewer did, and whether the first of them said `pass`; null when no reviewer reviewed it |
+| reviews_by_layer | count | `review` steps the layer did itself (`"by":"layer"`), where the blueprint's color says `reviewer: when-needed` and nothing was left for a reviewer to judge. They are counted apart: not in `reviews`, not in the first-try rate, and in the role totals under `gdd`, never under `gdd-review` |
 | reviews_to_checks | count or null | reviews that sent the change back to whoever wrote its checks because a finding named a sealed check (`fix_role` `checks` or `checks-then-build`), leaving out those whose color rose, which go back to Brief. Null for a setup log |
 | gates_to_checks | count or null | gates runs that sent the change back to whoever wrote its checks, because a check with `fails_to: checks` failed, such as one of planted faults. Null for a setup log |
 | fixes | id or null | the shipped change its brief fixes, `--fixes` on `gdd brief` |
+| left | list | the checks its last gates before the ship left for afterwards, by the emergency gate a person opened with a `waiver` |
+| owes | list | once it shipped, those of them no `gates` step with `owed` ran yet; empty before the ship |
+| fix_adjusted | bool or null | whether an `adjust` step of the blueprint's log named the change it fixes since this one was briefed; null when it fixes none |
 | brief_corrections | count or null | questions asking the person to approve the brief that came back with a correction: they answered something other than the yes (`answer`), or a new version of the brief came before it, while it was the last question asked. Null when nobody was asked to approve a brief |
 | ended | `shipped`, `stopped` or `open` | a `ship` step; or a next step stopped for a reason other than waiting for the person |
-| close | `waiting`, `quiet`, `closed` or null | once it shipped: it waits for a person's verdict; it promised nothing and its days in the blueprint's `closing.days` haven't gone by; or a `yes` or a `no` closed it, or it closed by itself. Null before the ship |
+| close | `waiting`, `quiet`, `closed`, `unreleased` or null | once it shipped: it waits for a person's verdict; it promised nothing and its days in the blueprint's `closing.days` haven't gone by; a `yes` or a `no` closed it, or it closed by itself; or, where the blueprint's `closing.from` is `release`, no `release` step of the blueprint's log holds it yet, so it isn't in use. With `release` the days count from the first release, of those up to the last one, whose head holds what it shipped, which git says. A release that already held the revert of what it shipped doesn't count unless it holds the revert of that revert too, and a change the last release doesn't hold was rolled back: both read `unreleased`. Without git, from the first release written after its `ship`. Null before the ship |
 | undone | commit, `false` or null | the commit of the main branch that reverted what it shipped, by the line `git revert` writes for the commit its gates passed on, the `head` or the `in` of its `ship` step, or the merge that brought one of them in; `false` when git was read and holds none; null before it ships and when git couldn't be read |
 | verdict | `yes`, `not-yet`, `no` or null | the last `close` event |
-| days_to_verdict | days or null | from the `ship` step to the `yes` or `no` that closed it |
+| days_to_verdict | days or null | from when it came into use, its `ship` step or the release that first held it where the blueprint's `closing.from` is `release`, to the `yes` or `no` that closed it; null when it was closed before any release held it |
 | stop_reason | code | `cap-spent`, `review-stop`, `seal-broken`, `cannot` |
 | next | step | the next step the tool derives |
 | tokens | tokens | the sum of the steps' `report.tokens` |
@@ -63,7 +67,7 @@ The schema is `gdd-metrics/1`. A column that can't be known is `null` (empty in 
 
 ## steps: one row per step event
 
-change, line, ts; step; role (the report's skill) and skill_version; level; model; round; result (the report's result, the verdict of a review, pass or fail for gates); caught; seconds, tokens and tokens_read, as the report gives them; seconds_since_previous, from the event before with a time, which is how long that step took if it was written when it closed; suspect_time, true when a step that takes time (checks, build, gates, review, reading) has the same second as the step before it, the sign of a log written afterwards, unless the journal shows that each of the two was written by its own call of the layer; by_layer, true when the journal shows a call of the layer wrote that line.
+change, line, ts; step; role (the report's skill) and skill_version; level; model; round; result (the report's result, the verdict of a review, pass or fail for gates); caught; seconds, tokens and tokens_read, as the report gives them; seconds_since_previous, from the event before with a time, which is how long that step took if it was written when it closed; suspect_time, true when a step that takes time (checks, build, gates, review, reading) has the same second as the step before it, the sign of a log written afterwards, unless the journal shows that each of the two was written by its own call of the layer; by_layer, true when the journal shows a call of the layer wrote that line; by, `layer` for a step the layer did itself with nobody launched (a merge of corrected tests, a review nothing was left for), else null.
 
 Only older logs flag a fix for missing citations: the layer now refuses such a fix (`unbacked-fix`) and writes no step. For a flagged fix, `uncited` counts distinct finding numbers without a citation, including in logs that repeat a number. Zero means the flagged fix gave no numbered finding at all. Other steps leave this column null. The summary counts flagged reviews and adds their uncited findings.
 
@@ -71,13 +75,13 @@ To compare what the builder declared with what the brief left open, use the step
 
 ## checks: one row per executed or skipped check of each gates run
 
-Each row identifies the change, run number, log line, head, start, check and tier (`each round` or `before review`). A run gives the command, exit code, measured seconds and result (`pass` or `fail`). An omission has `result: "skipped"` and its logged reason in `why`. Its command, exit and seconds are null. A path filter can exclude a check, or a failure can stop a later tier. Old logs can only show the omissions they recorded.
+Each row identifies the change, run number, log line, head, start, check and tier (`each round` or `before review`). A run of what a change owed, made once it shipped, is a run like the rest here, and counts against no cap in `changes`. A run gives the command, exit code, measured seconds and result (`pass` or `fail`). An omission has `result: "skipped"` and its logged reason in `why`. Its command, exit and seconds are null. A path filter can exclude a check, or a failure can stop a later tier. Old logs can only show the omissions they recorded.
 
 ## claims: one row per check the builder reported in a round
 
 `change`, `line` and `round` identify the build. `check` is its blueprint id. `failures` counts failed runs of that check in that round, including a final failure. The last run supplies `command`, `exit` and `tail`. A claim with `failures: 0` says the builder saw no failure. An unreadable or missing count is null, even if the final run passed. A build with no claims contributes no rows to this table.
 
-## hardening: one row per recorded Harden step
+## adjustments: one row per recorded Adjust step
 
 `line` identifies the blueprint log entry. `change` names the originating change when there is one. For each `crack`, `expected_check` identifies what should have caught it and `caught_by` identifies the check, person or place that found it. A new entry with missing attribution shows `unknown` for that field. Each row gives the `proposal`, its optional `action` and the recorded `result` (for example, proposed or approved). For `relax` and `retire`, `expected_check` names the check under consideration. `catches` and `cost` give the evidence for the period examined. Older entries leave missing fields null. A proposal and its later approval can describe the same defect.
 
@@ -93,7 +97,7 @@ The reading step keeps unnumbered clarifications under `missing`. Only numbered 
 
 ## engine: one row per invocation of the tool, from the journals
 
-change; ts; command; args (as journaled, free text as `<text>`); exit; ms; wrote_line (the log line the call wrote, if any); refused (a short code: `needs-approval`, `cap-spent`, `not-merged`, `out-of-order`, `no-report`, `no-verdict`, `not-started`, `timeout`, `unbacked-fix`, `unbacked-pass`, `unbacked-drop`, `no-part`, `unbacked-contest`, `contest-upheld`, `bad-blueprint`, `hash-mismatch`, `seal-mismatch`, `wrong-commit`...); and for `launch --run`: role, model, adapter, started, seconds_to_first_output, seconds, timed_out, tokens, and input_tokens, output_tokens, cache_read_tokens, cache_write_tokens for the launch.
+change; ts; command; args (as journaled, free text as `<text>`); exit; ms; wrote_line (the log line the call wrote, if any); refused (a short code: `needs-approval`, `cap-spent`, `not-merged`, `out-of-order`, `not-leavable`, `no-report`, `no-verdict`, `not-started`, `timeout`, `unbacked-fix`, `unbacked-pass`, `unbacked-drop`, `no-part`, `unbacked-contest`, `contest-upheld`, `bad-blueprint`, `hash-mismatch`, `seal-mismatch`, `wrong-commit`...); and for `launch --run`: role, model, adapter, started, seconds_to_first_output, seconds, timed_out, tokens, and input_tokens, output_tokens, cache_read_tokens, cache_write_tokens for the launch.
 
 A launch records tokens only when its environment reports them, read by an adapter chosen by the launched program (`--adapter` overrides it). A step's `tokens` is fresh input plus cache writes plus output; cache reads are kept apart in the journal, because a long session repeats them on every turn. The steps table also gives `tokens_read`, the round’s input including cache reads and writes. Codex already includes cached input in its input total. Claude reports fresh input, cache reads and cache writes separately. A Codex build or checks step keeps the thread id and cumulative readings. The first reading in a new thread counts in full. Later rounds subtract the previous reading for that role in the same thread. The steps and engine tables give the resulting round counts. An intervening step with no thread record or a counter that went backwards leaves the affected count null. Older steps can lack these measurements.
 
@@ -101,9 +105,10 @@ A launch records tokens only when its environment reports them, read by an adapt
 
 `gdd metrics --all --summary` answers the following from the selected logs and journals.
 
-- **What did each check catch?** One column counts failures and runs in `gates`. Another sums the failed runs builders reported in their claims. Each claim counts once, even when the gates ran more than once. Missing claim counts and whole build steps without claims are shown separately. A failed run can be a repeat of the same defect. Harden entries are grouped by the check that should have caught each defect and who or what found it. The count includes every recorded proposal or approval in that group.
-- **What did it cost?** For each check, the summary adds measured gate seconds, counts untimed runs and groups skips by reason. Skips contribute neither runs nor time. For each role it sums reported seconds and tokens independently and counts the steps missing each. A partial sum covers only measured steps. If none were measured, the summary prints `unknown`. The five slowest timed checks, wall time by step and work minutes by color are also shown, and a line with the median and the most of the minutes after the gates first all passed.
-- **How much did it ask?** Each kind of question has a count, its median and longest wait, and how many are still open. For each color, how many of the changes asked to approve their brief came back with a correction: where a color's approvals keep correcting nothing, hardening may propose taking them out, and the person decides. For changes with a review, the first-try rate counts those whose first verdict was `pass`. Gates have their own first-try rate.
+- **What did each check catch?** One column counts failures and runs in `gates`. Another sums the failed runs builders reported in their claims. Each claim counts once, even when the gates ran more than once. Missing claim counts and whole build steps without claims are shown separately. A failed run can be a repeat of the same defect. Adjust entries are grouped by the check that should have caught each defect and who or what found it. The count includes every recorded proposal or approval in that group.
+- **What did it cost?** For each check, the summary adds measured gate seconds, counts untimed runs and groups skips by reason. Skips contribute neither runs nor time. For each role it sums reported seconds and tokens independently and counts the steps missing each. A step the layer did itself (`by` `layer`) goes under `gdd`, spends no tokens and misses none. A partial sum covers only measured steps. If none were measured, the summary prints `unknown`. The five slowest timed checks, wall time by step and work minutes by color are also shown, and a line with the median and the most of the minutes after the gates first all passed.
+- **How much did it ask?** Each kind of question has a count, its median and longest wait, and how many are still open. For each color, how many of the changes asked to approve their brief came back with a correction: where a color's approvals keep correcting nothing, Adjust may propose taking them out, and the person decides. For changes a reviewer reviewed, the first-try rate counts those whose first verdict was `pass`. A review the layer did itself, where the color says `reviewer: when-needed` and nothing was left for a reviewer to judge, is no reviewer's: it stays out of that rate, and the line `reviews the layer did itself, with no reviewer launched: N` says how many there were, when there were any. Gates have their own first-try rate.
+- **What did an emergency leave?** The changes whose gates left a check for afterwards, and those that shipped and still owe it.
 - **Did what shipped stay?** For each color, how many of its shipped changes the main branch reverted later. Where it happens, a gate let something through. A count of zero says little: an undoing written by hand, or a fix with another change on top, leaves no line. When git can't be read it says so and counts nothing.
 - **How much work did the layer do?** Each change has its count of journaled calls, including calls before its first log event. Project and setup calls contribute to the overall total. The summary also lists refusals, launches that never started or timed out, change outcomes, suspect times and verification results.
 

@@ -1,6 +1,6 @@
 # Trying new standing checks
 
-When standing checks are new, from preparing or hardening, your job is to see each one close, once in each round. Read the blueprint's `checks` and what was sealed on the ref you were given, the features of the project's gates in `gdd/gates/`, when the blueprint names any, and, when a zone got a gate of its own, its scenarios in `gdd/gates/<zone>.feature`. Work in a fresh clone in your temporary folder.
+When standing checks are new, from preparing or adjusting, your job is to see each one close, once in each round. Read the blueprint's `checks` and what was sealed on the ref you were given, the features of the project's gates in `gdd/gates/`, when the blueprint names any, and, when a zone got a gate of its own, its scenarios in `gdd/gates/<zone>.feature`. Work in a fresh clone in your temporary folder.
 
 In a project with no code yet, only `seal` and `secrets` are set up. Every other check waits with a `when` that names what it watches, and its trial comes later, as `standing-checks-<check id>`, on the code the first change brought: one with nothing to judge yet isn't a finding, because nobody is asked to demonstrate a check on code that does not exist. Read each `when` to see that it names what its check watches. Even in a project with code, a check whose `when` matches no tracked file waits for its trial.
 
@@ -14,7 +14,7 @@ Two kinds of check are tried on code, because an empty project proves nothing ab
 
 Then, when the blueprint names its `gates`, read each gate's feature against it. A blueprint without `gates` was written before there were features: there is nothing to compare, and that isn't a finding. Under `Rule: When it asks for what`, the blueprint's `colors` and each check's `when` have to ask for exactly the checks its scenarios say, for a change like that one. Where the feature and the blueprint disagree, that is a `fix`: say which of the two the other contradicts, because which one is right is the person's to say.
 
-You try the gate, not the tool. What a mature tool might fail to detect is for its maintainers, until something real gets past it, which is for hardening. What a check of the project's own misses beyond its scenarios changes what has to pass, which the person decides. Neither is a reason for `fix`: name it under `LATER:` and say it's theirs to decide. The machine the check runs on isn't part of a change either (its environment, the tools on its path, the clone's own git files): whether the agent can reach it is the third question below.
+You try the gate, not the tool. What a mature tool might fail to detect is for its maintainers, until something real gets past it, which is for adjusting. What a check of the project's own misses beyond its scenarios changes what has to pass, which the person decides. Neither is a reason for `fix`: name it under `LATER:` and say it's theirs to decide. The machine the check runs on isn't part of a change either (its environment, the tools on its path, the clone's own git files): whether the agent can reach it is the third question below.
 
 A secret never goes into your answer, not even the one you planted: say what kind it was and where it was. Your answer reaches a log that is never rewritten, and the secret scan reads it.
 

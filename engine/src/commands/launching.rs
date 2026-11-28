@@ -350,6 +350,15 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         Some(c) => s.push(format!("The color is {c}, at the {level} level.")),
         None => s.push(format!("Work at the {level} level.")),
     }
+    // Lowering a color is the person's: a reviewer raises it again only for what they didn't weigh.
+    if role == "review"
+        && let Some(lowered) = &p.lowered
+    {
+        s.push(format!(
+            "A person lowered the color, in their words: {}. Raise it again only for what those words don't cover.",
+            json!(lowered.why)
+        ));
+    }
     let branch = l
         .state
         .git
@@ -661,7 +670,11 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
         }
         s.push("Strengthen the tests it names so that each rejects the wrong version it shows, on the same seal branch, and prove them against their scenarios. Never edit product code.".into());
     }
-    if let Some((line, r)) = events
+    // What a review found holds for the builder through a new brief, as it does for the next
+    // reviewer: after a color rose with a fix or a stop, it built without the findings.
+    let all = log::events(&l.entries);
+    let reviews = if role == "build" { &all } else { &events };
+    if let Some((line, r)) = reviews
         .iter()
         .rev()
         .find(|(_, v)| step(v) == "review")
@@ -674,6 +687,9 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
             "A fix round. The reviewer said {}.",
             str_of(r, "verdict")
         ));
+        if p.brief_line.is_some_and(|brief| brief > *line) {
+            s.push("The brief changed after that review: answer what it found as the brief is now.".into());
+        }
         if setup
             && let Some((_, a)) = events
                 .iter()
@@ -863,7 +879,7 @@ fn prompt_for(
                 s.push(if setup {
                     format!("In the proofs json, each of these checks needs its rejecting entry and its passing entry: {list}.")
                 } else if p.color.as_deref() == Some("red") {
-                    format!("In the proofs json, give each scenario test its rejecting entry under the check it runs in, and a passing entry for each, or one without `test` for its whole check. Each of these checks needs at least one, and only entries under them count: {list}.")
+                    format!("In the proofs json, give each scenario test its rejecting entry under the check it runs in, and a passing entry for each, or one without `test` for its whole check. On red a rejecting entry is its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in \"failed\", the expectation that failed as that tail prints it: a test that never started rejects nothing. Each of these checks needs at least one, and only entries under them count: {list}.")
                 } else {
                     format!("In the proofs json, give each scenario test its rejecting entry under the check it runs in. Each of these checks needs at least one, and only entries under them count: {list}.")
                 });
@@ -1252,6 +1268,9 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let l = load_attempt(ctx, id, role, out)?;
         may_launch(ctx, &l, id, role)?;
         if role == "build" && merged_tests_only(ctx, &l, id, out)? {
+            return Ok(());
+        }
+        if role == "review" && super::layer_review::review(ctx, &l, id, out)? {
             return Ok(());
         }
         let sent_back = (role == "review")

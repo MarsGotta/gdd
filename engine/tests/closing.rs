@@ -20,7 +20,7 @@ fn brief_text(id: &str, closing: &str) -> String {
         format!("## Closing it\n\n{closing}\n")
     };
     format!(
-        "---\ncontract: gdd/1\nid: {id}\nversion: 1\nscenarios: [{id}-1]\n---\n\n# A yellow change\n\n## Request\n\n\"Make it ok.\"\n\n{section}## Undoing it\n\nRevert the merge.\n"
+        "---\ncontract: gdd/1\nid: {id}\nversion: 1\nscenarios: [{id}-1]\n---\n\n# A yellow change\n\n## Request\n\n\"Make it ok.\"\n\n{section}## Undoing it\n\nUndo: Revert the merge commit.\n"
     )
 }
 
@@ -327,7 +327,7 @@ fn a_no_closes_and_names_its_two_ways_out() {
     ]);
     assert_eq!(no.code, 0, "{}", no.out);
     assert!(no.has("a new request in the backlog"), "{}", no.out);
-    assert!(no.has("load gdd-harden"), "{}", no.out);
+    assert!(no.has("load gdd-adjust"), "{}", no.out);
     assert_eq!(no.facts["next"], "done", "{}", no.out);
     let event = r.log_lines("y1").pop().unwrap();
     assert_eq!(event["verdict"], "no");
@@ -402,17 +402,17 @@ fn what_promised_nothing_closes_by_itself_after_the_blueprints_days() {
         &[("GDD_NOW", &later)],
     );
     assert_eq!(late.facts["refused"], "out-of-order", "{}", late.out);
-    assert!(late.has("load gdd-harden"), "{}", late.out);
+    assert!(late.has("load gdd-adjust"), "{}", late.out);
 }
 
 #[test]
-fn a_hardening_record_keeps_it_from_closing_by_itself() {
+fn an_adjustment_record_keeps_it_from_closing_by_itself() {
     let r = repo_with_days();
     green_shipped(&r, "g1");
     let h = r.gdd(&[
         "step",
         "blueprint",
-        "harden",
+        "adjust",
         "--change",
         "g1",
         "--crack",
@@ -424,7 +424,7 @@ fn a_hardening_record_keeps_it_from_closing_by_itself() {
     let later = in_days(8);
     let n = r.gdd_env(&["next", "g1"], &[("GDD_NOW", &later)]);
     assert_eq!(n.facts["state"]["close"], "waiting", "{}", n.out);
-    assert!(n.has("a hardening record names it"), "{}", n.out);
+    assert!(n.has("an adjustment record names it"), "{}", n.out);
     let p = r.gdd_env(&["next"], &[("GDD_NOW", &later)]);
     assert!(
         p.has("in use, waiting for a verdict: g1, 8 days"),
@@ -457,11 +457,11 @@ fn a_log_from_before_reads_as_closed_when_it_shipped() {
     let n = r.gdd(&["next", "g1"]);
     assert_eq!(n.facts["state"]["next"]["step"], "done", "{}", n.out);
     assert_eq!(n.facts["state"]["close"], "closed", "{}", n.out);
-    // A hardening record that names it afterwards doesn't open it.
+    // An adjustment record that names it afterwards doesn't open it.
     let h = r.gdd(&[
         "step",
         "blueprint",
-        "harden",
+        "adjust",
         "--change",
         "g1",
         "--crack",
@@ -698,14 +698,14 @@ fn what_promised_nothing_waits_once_someone_looked_or_asked() {
 }
 
 #[test]
-fn a_hardening_record_from_before_the_ship_names_nothing_in_use() {
+fn an_adjustment_record_from_before_the_ship_names_nothing_in_use() {
     let r = repo_with_days();
     green_shipped(&r, "g1");
     let h = r.gdd_env(
         &[
             "step",
             "blueprint",
-            "harden",
+            "adjust",
             "--change",
             "g1",
             "--crack",
@@ -721,13 +721,13 @@ fn a_hardening_record_from_before_the_ship_names_nothing_in_use() {
 }
 
 #[test]
-fn a_change_named_by_hardening_has_nothing_to_gather_and_metrics_see_it() {
+fn a_change_named_by_an_adjustment_has_nothing_to_gather_and_metrics_see_it() {
     let r = repo_with_days();
     green_shipped(&r, "g1");
     let h = r.gdd(&[
         "step",
         "blueprint",
-        "harden",
+        "adjust",
         "--change",
         "g1",
         "--crack",
@@ -765,7 +765,7 @@ fn a_change_named_by_hardening_has_nothing_to_gather_and_metrics_see_it() {
     assert_eq!(void.code, 0, "{}", void.out);
     assert!(
         r.gdd(&["verify", "blueprint"])
-            .has("a hardening record that names g1")
+            .has("an adjustment record that names g1")
     );
 }
 
@@ -1001,14 +1001,14 @@ fn the_question_about_a_change_in_use_is_the_only_one_in_its_log() {
 }
 
 /// A fix of what a change shipped says which one (decision 143): `gdd color` names a recent change
-/// its paths share, the fix closes once a hardening record names what it fixed, and the metrics
+/// its paths share, the fix closes once an adjustment record names what it fixed, and the metrics
 /// count the escape.
 #[test]
-fn a_fix_says_what_it_fixes_and_closes_once_hardening_looked_at_it() {
+fn a_fix_says_what_it_fixes_and_closes_once_adjust_looked_at_it() {
     let r = repo_with_days();
     green_shipped(&r, "g1");
     // An older record about g1 looked at something else: it doesn't close a later fix.
-    let old = r.gdd(&["step", "blueprint", "harden", "--change", "g1", "--crack", "an older crack", "--proposal", "nothing"]);
+    let old = r.gdd(&["step", "blueprint", "adjust", "--change", "g1", "--crack", "an older crack", "--proposal", "nothing"]);
     assert_eq!(old.code, 0, "{}", old.out);
     std::thread::sleep(std::time::Duration::from_millis(1100));
     // Sharing a path says nothing: only where its row of the backlog came from does.
@@ -1031,28 +1031,28 @@ fn a_fix_says_what_it_fixes_and_closes_once_hardening_looked_at_it() {
     assert_eq!(r.report("g2", "review", &r.review_pass("g2", "green", ""), &[]).code, 0);
     r.git(&["merge", "-q", "--no-ff", "-m", "Merge the fix", "work/g2"]);
     assert_eq!(r.gdd(&["ship", "g2", "--done", "main"]).code, 0);
-    // Its days go by, and it still waits for hardening to look at what let it through.
+    // Its days go by, and it still waits for Adjust to look at what let it through.
     let later = in_days(8);
     let n = r.gdd_env(&["next", "g2"], &[("GDD_NOW", &later)]);
     assert_eq!(n.facts["state"]["close"], "waiting", "{}", n.out);
     assert!(n.has("it fixed what g1 shipped"), "{}", n.out);
-    assert!(n.facts["state"]["next"]["command"].as_str().unwrap().contains("gdd step blueprint harden --change g1"), "{}", n.out);
+    assert!(n.facts["state"]["next"]["command"].as_str().unwrap().contains("gdd step blueprint adjust --change g1"), "{}", n.out);
     let m = r.gdd(&["metrics", "--all", "--summary"]);
-    assert!(m.has("fixes of what shipped, by the color of what they fixed: green 1; 1 still without a hardening record"), "{}", m.out);
-    let h = r.gdd(&["step", "blueprint", "harden", "--change", "g1", "--crack", "no check read the page", "--expected-check", "none", "--caught-by", "person", "--proposal", "nothing: a one-off"]);
+    assert!(m.has("fixes of what shipped, by the color of what they fixed: green 1; 1 still without an adjustment record"), "{}", m.out);
+    let h = r.gdd(&["step", "blueprint", "adjust", "--change", "g1", "--crack", "no check read the page", "--expected-check", "none", "--caught-by", "person", "--proposal", "nothing: a one-off"]);
     assert_eq!(h.code, 0, "{}", h.out);
     let closed = r.gdd_env(&["next", "g2"], &[("GDD_NOW", &later)]);
     assert_eq!(closed.facts["state"]["close"], "closed", "{}", closed.out);
-    assert!(r.gdd(&["metrics", "--all", "--summary"]).has("0 still without a hardening record"));
+    assert!(r.gdd(&["metrics", "--all", "--summary"]).has("0 still without an adjustment record"));
 }
 
-/// A figure of the blueprint's `harden`, once crossed at a ship, opens a proposal of hardening in
+/// A figure of the blueprint's `adjust`, once crossed at a ship, opens an adjustment proposal in
 /// the backlog with its numbers, once (decision 144).
 #[test]
-fn a_figure_of_harden_crossed_opens_a_proposal_in_the_backlog() {
-    let r = Repo::with(&BLUEPRINT.replace("context: []", "harden:\n  silent_runs: 2\ncontext: []"));
+fn a_figure_of_adjust_crossed_opens_a_proposal_in_the_backlog() {
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "adjust:\n  silent_runs: 2\ncontext: []"));
     green_shipped(&r, "g1");
-    assert!(!r.read("gdd/backlog.md").contains("harden-silent-tests"));
+    assert!(!r.read("gdd/backlog.md").contains("adjust-silent-tests"));
     assert_eq!(r.gdd(&["brief", "g2", "--paths", "src/ui/page.txt"]).code, 0);
     r.commit_on("work/g2", Some("main"), &[("src/ui/page.txt", "a page again\n")], "Again");
     assert_eq!(r.report("g2", "build", &report_block("gdd-build", "done"), &[]).code, 0);
@@ -1061,10 +1061,29 @@ fn a_figure_of_harden_crossed_opens_a_proposal_in_the_backlog() {
     r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g2"]);
     let s = r.gdd(&["ship", "g2", "--done", "main"]);
     assert_eq!(s.code, 0, "{}", s.out);
-    assert!(s.has("a figure of the blueprint's harden crossed: added harden-silent-tests"), "{}", s.out);
+    assert!(s.has("a figure of the blueprint's adjust crossed: added adjust-silent-tests"), "{}", s.out);
     let backlog = r.read("gdd/backlog.md");
-    assert!(backlog.contains("| harden-silent-tests | tests ran 2 times in a row and rejected nothing"), "{backlog}");
-    assert_eq!(backlog.matches("harden-silent-tests").count(), 1);
+    assert!(backlog.contains("| adjust-silent-tests | tests ran 2 times in a row and rejected nothing"), "{backlog}");
+    assert_eq!(backlog.matches("adjust-silent-tests").count(), 1);
+}
+
+/// A figure never proposes a weaker red: for a check red asks for, the item proposes relaxing or
+/// retiring it only on the colors below it.
+#[test]
+fn a_figure_never_proposes_relaxing_on_red_a_check_red_asks_for() {
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "adjust:\n  silent_runs: 2\ncontext: []"));
+    green_shipped(&r, "g1");
+    green_shipped(&r, "g2");
+    let backlog = r.read("gdd/backlog.md");
+    // Red asks for tests, and not for slow.
+    assert!(
+        backlog.contains("| adjust-silent-tests | tests ran 2 times in a row and rejected nothing, against a figure of 2: plant its bad case to see it still rejects it, then propose keeping it, or relaxing or retiring it on the colors below red, never on red | "),
+        "{backlog}"
+    );
+    assert!(
+        backlog.contains("| adjust-silent-slow | slow ran 2 times in a row and rejected nothing, against a figure of 2: plant its bad case to see it still rejects it, then propose keeping it, or relaxing or retiring it | "),
+        "{backlog}"
+    );
 }
 
 /// A zone touched by enough changes since it was last explored gets a proposal to explore it, and
@@ -1072,7 +1091,7 @@ fn a_figure_of_harden_crossed_opens_a_proposal_in_the_backlog() {
 /// (decision 147).
 #[test]
 fn a_zone_many_changes_touched_gets_a_proposal_to_explore_it() {
-    let r = Repo::with(&BLUEPRINT.replace("context: []", "harden:\n  explore_after: 1\ncontext: []"));
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "adjust:\n  explore_after: 1\ncontext: []"));
     green_shipped(&r, "g1");
     let backlog = r.read("gdd/backlog.md");
     assert!(backlog.contains("| explore-ui | 1 change touched ui since it was last explored"), "{backlog}");
@@ -1089,7 +1108,7 @@ fn a_zone_many_changes_touched_gets_a_proposal_to_explore_it() {
 /// later crossing gets an item of its own (decision 147).
 #[test]
 fn an_exploration_done_leaves_room_for_the_next_one() {
-    let r = Repo::with(&BLUEPRINT.replace("context: []", "harden:\n  explore_after: 1\ncontext: []"));
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "adjust:\n  explore_after: 1\ncontext: []"));
     green_shipped(&r, "g1");
     assert!(r.read("gdd/backlog.md").contains("| explore-ui |"));
     let e = r.gdd(&["step", "blueprint", "explore", "--zone", "ui", "--charter", "Explore the pages to discover what loads slowly", "--found", "0"]);

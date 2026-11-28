@@ -90,14 +90,16 @@ pub fn voided_events(entries: &[Entry]) -> Vec<(usize, &Value)> {
 /// Why a line is never voided, when it isn't: it sent the change back, and with it out of the
 /// change's state the change would go on without what the line asked for. A reviewer's `fix` gets a
 /// fix round and a new review, its `stop` goes to the person, and so does a seal the builder
-/// touched. Voiding one would waive it by another name.
+/// touched. Voiding one would waive it by another name. Neither is a line that holds the color:
+/// a brief or a review of a change whose color is above what its zones give, whose void would
+/// lower it, which only a person does, and a person's `lower`, which steps since may rest on.
 pub fn never_voided(v: &Value) -> Option<&'static str> {
     if is_step(v, "review") {
-        return match str_of(v, "verdict") {
-            "fix" => Some("a review that said fix: it gets a fix round and a new review"),
-            "stop" => Some("a review that said stop: a stop is never waived"),
-            _ => None,
-        };
+        match str_of(v, "verdict") {
+            "fix" => return Some("a review that said fix gets a fix round and a new review, and voiding it would waive it"),
+            "stop" => return Some("a review that said stop goes to the person, and a stop is never waived"),
+            _ => {}
+        }
     }
     let seal_failed = |g: &Value| str_of(g, "check") == "seal" && str_of(g, "result") == "fail";
     if is_step(v, "gates")
@@ -106,10 +108,49 @@ pub fn never_voided(v: &Value) -> Option<&'static str> {
             .is_some_and(|items| items.iter().any(seal_failed))
     {
         return Some(
-            "gates that found what judges the change touched: the person is told, and a fix round puts it back",
+            "gates that found what judges the change touched go to the person, and a fix round puts it back",
+        );
+    }
+    if matches!(step(v), "brief" | "review") && above_its_floor(v) {
+        return Some(
+            "a step whose color is above what its zones give, and voiding it would lower the color: only a person does that, with gdd lower",
+        );
+    }
+    if kind(v) == "lower" {
+        return Some(
+            "a person's lowering of a color, which steps since may rest on: the color rises again with its brief, gdd brief --color",
         );
     }
     None
+}
+
+/// The same, for a line in its log: a waiver whose check the gates left since is never voided
+/// either. Voided, the log would say that nobody left what the gates left, and the change would
+/// owe it to no one.
+pub fn never_voided_in(entries: &[Entry], line: usize, v: &Value) -> Option<&'static str> {
+    let left_since = |(at, gates): &(usize, &Value)| {
+        *at > line && gates["left"].as_array().is_some_and(|left| left.contains(&v["check"]))
+    };
+    let acted_on = kind(v) == "waiver" && events(entries).iter().any(left_since);
+    never_voided(v).or(acted_on.then_some(
+        "a waiver whose check the gates left since: the change owes that check, and to whoever opened the gate",
+    ))
+}
+
+/// Whether a brief or a review step of a change holds a color above its own floor, the one its
+/// zones gave. A review with no git has no floor (`null`): its color is all the reviewer's word,
+/// above green. A step that names no floor at all, as older ones may, isn't read as one, and a
+/// log that sets up checks has no color a person lowers.
+fn above_its_floor(v: &Value) -> bool {
+    let color = &v["color"];
+    let of_a_change = crate::state::log_kind(str_of(v, "brief")) == crate::state::LogKind::Change;
+    let (Some(held), Some(floor)) = (
+        color["color"].as_str().and_then(crate::color_rank),
+        color.get("floor"),
+    ) else {
+        return false;
+    };
+    of_a_change && held > floor.as_str().and_then(crate::color_rank).unwrap_or(0)
 }
 
 /// The events of a log that count: readable, and not voided by a correction.
@@ -134,10 +175,16 @@ pub fn kind(v: &Value) -> &str {
 /// The step of a `step` event, or empty.
 pub fn step(v: &Value) -> &str {
     if kind(v) == "step" {
-        str_of(v, "step")
+        step_name(str_of(v, "step"))
     } else {
         ""
     }
+}
+
+/// A step's name as the contract has it. `harden` is the name older layers wrote for `adjust`:
+/// it is read here and nowhere else, so a line of theirs is an adjustment record like any other.
+pub fn step_name(name: &str) -> &str {
+    if name == "harden" { "adjust" } else { name }
 }
 
 pub fn is_step(v: &Value, name: &str) -> bool {
@@ -230,9 +277,10 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 8] = [
+pub const EVENTS: [&str; 9] = [
     "approval",
     "waiver",
+    "lower",
     "ask",
     "step",
     "answer",
@@ -240,9 +288,9 @@ pub const EVENTS: [&str; 8] = [
     "seal",
     "close",
 ];
-pub const STEPS: [&str; 11] = [
-    "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "harden", "exam",
-    "explore",
+pub const STEPS: [&str; 12] = [
+    "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
+    "explore", "release",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
 pub const ASK_OF: [&str; 11] = [
@@ -283,6 +331,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("version", Int, Writes),
             ("files", Hashes, Must),
             ("where", Str, Must),
+            // Of a change: the commit the person saw, which its gates judged.
+            ("head", Str, May),
         ],
         ("waiver", _) => vec![
             ("who", Str, Must),
@@ -292,6 +342,13 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("ask", Int, May),
             ("limit", Str, May),
             ("to", NumberLike, May),
+        ],
+        ("lower", _) => vec![
+            ("who", Str, Must),
+            ("why", Str, Must),
+            ("from", OneOf(&crate::COLORS), Must),
+            ("to", OneOf(&crate::COLORS), Must),
+            ("floor", OneOf(&crate::COLORS), Writes),
         ],
         ("ask", _) => vec![
             ("of", OneOf(&ASK_OF), Must),
@@ -343,6 +400,9 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("gates", Arr, Must),
             ("head", Str, May),
             ("install", Obj, May),
+            // What an emergency left for afterwards, and the run of it once the change shipped.
+            ("left", Arr, May),
+            ("owed", Bool, May),
         ],
         ("step", "review") => vec![
             ("verdict", OneOf(&["pass", "fix", "stop"]), Must),
@@ -359,13 +419,15 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("where", Str, Must),
             ("color", Str, Writes),
             ("head", Str, May),
+            // What the main branch had changed where it went in, when it shipped behind it.
+            ("behind", Arr, May),
         ],
         ("step", "prepare") => vec![
             ("files", Arr, May),
             ("probe", Arr, May),
             ("levels", Arr, May),
         ],
-        ("step", "harden") => vec![
+        ("step", "adjust") => vec![
             ("change", StrOrNull, Writes),
             ("crack", Str, Writes),
             ("expected_check", Str, Writes),
@@ -385,6 +447,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("charter", Str, Writes),
             ("found", Int, Writes),
         ],
+        // What the main branch holds at `head` is in use, and where, when someone said.
+        ("step", "release") => vec![("head", Str, Must), ("where", Str, May)],
         _ => vec![],
     }
 }
@@ -484,7 +548,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             .push(format!("{event:?} is not an event of the contract"));
         return (a.errors, a.warnings);
     }
-    let step = str_of(v, "step");
+    let step = step_name(str_of(v, "step"));
     if event == "step" && !STEPS.contains(&step) {
         a.errors.push(if step.is_empty() {
             "a step event without its step".into()
@@ -504,7 +568,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         };
         a.check(key, t, need, obj.get(key), "");
     }
-    if is_step(v, "harden") {
+    if is_step(v, "adjust") {
         let reduction = matches!(v["action"].as_str(), Some("relax" | "retire"));
         if writing
             && reduction
@@ -523,7 +587,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
                 .is_some_and(|s| !writing || !s.trim().is_empty());
             if (needs_value || writing && obj.contains_key(field)) && !present {
                 a.errors
-                    .push(format!("a harden step needs --{}", field.replace('_', "-")));
+                    .push(format!("an adjust step needs --{}", field.replace('_', "-")));
             }
         }
     }
@@ -544,7 +608,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             }
         }
     }
-    if event == "step" && !matches!(step, "gates" | "ship" | "exam") {
+    if event == "step" && !matches!(step, "gates" | "ship" | "exam" | "release") {
         match obj.get("report") {
             Some(r) if r.is_object() => {
                 for (key, t, need) in REPORT {
@@ -782,6 +846,44 @@ mod tests {
             "result",
             "fail"
         ));
+    }
+
+    #[test]
+    fn a_line_that_holds_the_color_is_never_voided() {
+        let of = |id: &str, st: &str, color: Value| json!({"brief": id, "event": "step", "step": st, "verdict": "pass", "color": color});
+        let step = |st: &str, color: Value| of("x", st, color);
+        assert!(never_voided(&step("brief", json!({"color": "yellow", "floor": "green"}))).is_some());
+        assert!(never_voided(&step("review", json!({"color": "red", "floor": "yellow"}))).is_some());
+        // With no git a review has no floor, and its color is all the reviewer's word.
+        assert!(never_voided(&step("review", json!({"color": "yellow", "floor": null}))).is_some());
+        for at_floor in [
+            json!({"color": "yellow", "floor": "yellow"}),
+            json!({"color": "green", "floor": null}),
+            json!({"color": null, "floor": null}),
+            json!({"color": "yellow"}),
+        ] {
+            assert!(never_voided(&step("brief", at_floor.clone())).is_none(), "{at_floor}");
+            assert!(never_voided(&step("review", at_floor.clone())).is_none(), "{at_floor}");
+        }
+        // No other step sets the color of a change, and a log that sets up checks has none to lower.
+        let above = json!({"color": "yellow", "floor": "green"});
+        assert!(never_voided(&step("checks", above.clone())).is_none());
+        for setup in ["standing-checks", "gates-pay"] {
+            assert!(never_voided(&of(setup, "review", above.clone())).is_none(), "{setup}");
+        }
+        // A person's lowering stays: steps since may rest on it.
+        let lowered = never_voided(&json!({"brief": "x", "event": "lower", "to": "green"}));
+        assert!(lowered.is_some_and(|why| why.contains("gdd brief --color")));
+    }
+
+    #[test]
+    fn lower_is_a_person_lowering_a_color() {
+        let lower = |to: &str| json!({"contract":"gdd/1","ts":"2026-11-10T10:00:00Z","brief":"x","event":"lower","who":"Person","why":"only a label","from":"yellow","to":to,"floor":"green"});
+        assert!(shape(&lower("green"), true).0.is_empty());
+        assert!(shape(&lower("blue"), true).0.iter().any(|e| e.contains("to is not one of")));
+        let mut nobody = lower("green");
+        nobody.as_object_mut().unwrap().remove("who");
+        assert!(shape(&nobody, false).0.iter().any(|e| e.contains("who is missing")));
     }
 
     #[test]

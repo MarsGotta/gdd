@@ -93,6 +93,8 @@ fn ours(project: &Path, id: &str) -> Count {
     lines.retain(|l| !l.contains("aren't counted") && !l.contains("weren't counted"));
     // The builder's lines are the layer's own line, which the counter leaves to git.
     lines.retain(|l| !l.starts_with("lines "));
+    // So is how many reports gave no tokens: the counter prints only what it counted.
+    lines.retain(|l| !l.contains("gave no tokens"));
     Count {
         code: r.code,
         lines,
@@ -241,6 +243,79 @@ fn synthetic_logs_count_the_same() {
     }
     let mut cases: Vec<(String, String, Vec<String>)> = vec![];
     let tpl = template_with_late();
+    // A person lowered it: the caps are green's from there on, with or without spaces.
+    let lower = r#""event":"lower","who":"P","why":"only a label","from":"yellow","to":"green","floor":"green""#;
+    for spaced in [false, true] {
+        cases.push((
+            format!("lowered{}", if spaced { "-spaced" } else { "" }),
+            tpl.clone(),
+            vec![
+                ev(0, brief, spaced),
+                ev(1, checks, spaced),
+                ev(2, lower, spaced),
+                ev(3, build, spaced),
+                ev(4, fail, spaced),
+                ev(5, build, spaced),
+                ev(6, fail, spaced),
+            ],
+        ));
+    }
+    // After gates that failed, a lowering has the finished build judged again, unless the seal
+    // broke; and one to a color above its own leaves the counters at the color they hold.
+    let seal_broke = r#""event":"step","step":"gates","gates":[{"check":"seal","seconds":1,"result":"fail"},{"check":"tests","seconds":20,"result":"pass"}]"#;
+    for (name, gates) in [("lowered-rejudged", fail), ("lowered-seal", seal_broke)] {
+        for spaced in [false, true] {
+            cases.push((
+                format!("{name}{}", if spaced { "-spaced" } else { "" }),
+                tpl.clone(),
+                vec![
+                    ev(0, brief, spaced),
+                    ev(1, checks, spaced),
+                    ev(2, build, spaced),
+                    ev(3, gates, spaced),
+                    ev(4, build, spaced),
+                    ev(5, gates, spaced),
+                    ev(6, lower, spaced),
+                ],
+            ));
+        }
+    }
+    // The emergency gate: a waiver of a check the last gates failed on has the finished build
+    // judged again; one of a check that didn't fail changes nothing, and neither does any once the
+    // seal broke. What a change owed and ran once it shipped counts as nothing.
+    let leaves = |check: &str| {
+        format!(r#""event":"waiver","who":"P","check":"{check}","why":"urgent","backlog":"b""#)
+    };
+    let both_broke = r#""event":"step","step":"gates","gates":[{"check":"seal","seconds":1,"result":"fail"},{"check":"tests","seconds":20,"result":"fail"}]"#;
+    let ship = r#""event":"step","step":"ship","where":"main""#;
+    let owed = r#""event":"step","step":"gates","owed":true,"gates":[{"check":"e2e","seconds":900,"result":"fail"}]"#;
+    for spaced in [false, true] {
+        let named = |name: &str| format!("{name}{}", if spaced { "-spaced" } else { "" });
+        let failed_twice = |gates: &str, left: &[&str]| {
+            let mut lines: Vec<String> = [brief, checks, build, gates, build, gates]
+                .iter()
+                .enumerate()
+                .map(|(minute, event)| ev(minute as i64, event, spaced))
+                .collect();
+            lines.extend(left.iter().map(|check| ev(6, &leaves(check), spaced)));
+            lines
+        };
+        cases.push((named("left-other"), tpl.clone(), failed_twice(fail, &["lint"])));
+        cases.push((named("left-rejudged"), tpl.clone(), failed_twice(fail, &["lint", "tests"])));
+        cases.push((named("left-seal"), tpl.clone(), failed_twice(both_broke, &["tests"])));
+        let shipped = [brief, checks, build, ok, pass, ship, owed];
+        let lines = shipped.iter().enumerate().map(|(minute, event)| ev(minute as i64, event, spaced));
+        cases.push((named("owed"), tpl.clone(), lines.collect()));
+    }
+    cases.push((
+        "lowered-above".into(),
+        tpl.clone(),
+        vec![
+            ev(0, &brief.replace("yellow", "green"), false),
+            ev(1, checks, false),
+            ev(2, &lower.replace(r#""to":"green""#, r#""to":"yellow""#), false),
+        ],
+    ));
     cases.push((
         "waits".into(),
         tpl.clone(),
@@ -426,6 +501,33 @@ fn synthetic_logs_count_the_same() {
             let b = ours(&dir, id);
             if let Err(e) = same(&format!("{name} as {id}"), &a, &b) {
                 failures.push(e);
+            }
+            // A person's lowering moves both counters to the lower color.
+            if name.starts_with("lowered") && (a.last["color"] != "green" || b.last["color"] != "green") {
+                failures.push(format!(
+                    "{name} as {id}: the color is {} in limits.sh and {} in gdd, not green",
+                    a.last["color"], b.last["color"]
+                ));
+            }
+            let judge = match name.trim_end_matches("-spaced") {
+                "lowered-rejudged" | "left-rejudged" => Some("gates"),
+                "lowered-seal" | "left-other" | "left-seal" | "owed" => Some(""),
+                _ => None,
+            };
+            // The run of what it owed used nothing: no time sent back, no run before the review.
+            let used = |c: &Count, line: &str| c.lines.iter().any(|l| l == line);
+            for line in ["sent back by the checks 0 of 2", "runs before the review 0 of 2"] {
+                if name.starts_with("owed") && !(used(&a, line) && used(&b, line)) {
+                    failures.push(format!("{name} as {id}: no line {line:?} in {:?} and {:?}", a.lines, b.lines));
+                }
+            }
+            if let Some(judge) = judge
+                && (a.last["judge"] != judge || b.last["judge"] != judge)
+            {
+                failures.push(format!(
+                    "{name} as {id}: what waits is {} in limits.sh and {} in gdd, not {judge:?}",
+                    a.last["judge"], b.last["judge"]
+                ));
             }
             if name == "resealed" && !a.lines.iter().any(|l| l == rounds) {
                 failures.push(format!(

@@ -6,7 +6,7 @@ Open this before you propose any gate. Which gates a project needs is the person
 
 Read the sector sources as `references/research.md` describes and follow this project's data through the zone. Propose three to five losses the person would recognize. For example, a voice recorder might erase the first part when you pause, show a recording as saved when the disk was full, or overwrite yesterday's recording when you start today's. Choose what fits the zone and the product. The person can correct the rules with the blueprint.
 
-Put each proposal in its own `Rule:` in the zone's feature. Tag the bad and good scenarios for the reviewer and also for a machine check wherever one could observe them, even before its test is written. Link the file from the zone's `gates` field so the reviewer answers each rule whenever a change touches it. In a new product the rules can be read from day one. Place their tests in the backlog as described under Gates in `gdd-prepare`. A yellow or green zone gets its own gates only when the person asks or hardening gives it one.
+Put each proposal in its own `Rule:` in the zone's feature. Tag the bad and good scenarios for the reviewer and also for a machine check wherever one could observe them, even before its test is written. Link the file from the zone's `gates` field so the reviewer answers each rule whenever a change touches it. In a new product the rules can be read from day one. Place their tests in the backlog as described under Gates in `gdd-prepare`. A yellow or green zone gets its own gates when the person asks, when a change brings a risk none covers, or when adjusting gives it one.
 
 ## What the project already has
 
@@ -24,7 +24,7 @@ The order is the same in every project, and it is what makes the tests of a chan
 
 ## The minimum
 
-Every project starts with these, each round and on every color, all of them together under two minutes:
+A proposal starts with these, each round and on every color, all of them together under two minutes:
 
 - `seal`, with the template's command;
 - the tests of the change, and the ones already there;
@@ -59,11 +59,11 @@ Check every flag in the scanner's own help before you write it. Then try the com
 - **A threshold of coverage.** How many lines ran says nothing about what was checked, and a change pays to reach the number. The tests of each change already follow its scenarios.
 - **Tests that drive a browser on every round.** They earn their place once the rest pass, before the review.
 
-When a check of planted faults or a threshold of coverage comes in, it starts at the tool's own default, looked up on the tool's own page: never a number from memory. Anything stricter comes in when hardening, with what slipped through as its evidence, and the person approves it.
+When a check of planted faults or a threshold of coverage comes in, it starts at the tool's own default, looked up on the tool's own page: never a number from memory. Anything stricter comes in when adjusting, with what slipped through as its evidence, and the person approves it.
 
 ## Two tiers, and what each may take
 
-A check runs `each round` when the checks of a round still take under two minutes together with it (`seconds_each_round` in the blueprint's `limits`), and `before review` when it would take them past that: it runs once the rest pass, and all of those under ten minutes (`seconds_before_review`). Time each one on the main branch, through the runner, before you choose. A run past its tier's seconds counts as it came out, and goes to the backlog for hardening: what is slow is the check, not the change, and it is never cut off.
+A check runs `each round` when the checks of a round still take under two minutes together with it (`seconds_each_round` in the blueprint's `limits`), and `before review` when it would take them past that: it runs once the rest pass, and all of those under ten minutes (`seconds_before_review`). Time each one on the main branch, through the runner, before you choose. A run past its tier's seconds counts as it came out, and goes to the backlog for adjusting: what is slow is the check, not the change, and it is never cut off.
 
 ## What a change may take
 
@@ -80,7 +80,7 @@ Where a project starts, for green, yellow and red, until its own logs correct it
 | A reading of the brief before building | no | only when the change changes data another zone owns | yes |
 | Level | light | standard | standard to build, deep for its brief |
 
-For how many open product questions to ask, follow `gdd-brief`. What the person reads to approve a brief stays under 200 words, and 250 on red, unless they ask for more detail. Before briefing, propose parts if the person asks for them or for several things they could use separately. The person decides, and the first part must show them something. When a limit runs out, no new round starts, but a build already finished still goes through its gates and its review. If the person had left the decisions to the agents, nobody asks them to extend it: the change is left in the backlog, unless the next item needs the work that stopped. Every change needs the standing checks. When other work must wait, explain what one more attempt would buy and propose it now.
+For how many open product questions to ask, follow `gdd-brief`. What the person reads to approve a brief stays under 200 words, and 250 on red, unless they ask for more detail. Before briefing, propose parts if the person asks for them or the request names more than one thing of value to whoever uses the product, as `gdd-brief` says. The person decides, and the first part must show them something. When a limit runs out, no new round starts, but a build already finished still goes through its gates and its review. If the person had left the decisions to the agents, nobody asks them to extend it: the change is left in the backlog, unless the next item needs the work that stopped. Every change needs the standing checks. When other work must wait, explain what one more attempt would buy and propose it now.
 
 ## The ladder
 
@@ -91,5 +91,7 @@ For every check, stop at the first step that works, because a deterministic chec
 3. a small script of the project's own, only when nothing exists (`gdd-checks` writes it, with its rules);
 4. a new or less proven tool, only with a notice (how old it is, who maintains it, its license, what it does with the data), and the person decides;
 5. a reviewer or a person, when nothing deterministic works.
+
+The ladder is the order you propose in, not a rule about where a gate may come from. A tool made for this product and the way its people work is as valid as one the sector already trusts, when the person wants it: what makes it a gate is that it was decided before the work, checks without the agent's word, sits out of the agent's reach and was seen rejecting something done wrong.
 
 A check that closes at a number takes its tool's own default, looked up on the tool's own page, or what the code as it is reaches, and never the highest, which is a gate no change gets through.

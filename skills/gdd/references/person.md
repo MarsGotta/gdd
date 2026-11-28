@@ -119,7 +119,7 @@ When you tell the person the change is in, give each reported choice its own lin
 - **One thing, the one that stops the work,** in the last message of your turn. A question left in an earlier message may never be read.
 - **One question at a time.** While one waits for an answer, the next waits too. Asking two at once makes them answer the easy one.
 - **Propose, and ask for a yes.** Say what you'd do, what it costs and what it leaves for later, so that a person who can't choose can still decide, and end on that question. "Which one do you want?" hands the choice back: give two options only when both are theirs to weigh, and even then say which one you'd take.
-- **The way that loosens nothing, first.** When one way out keeps every check as it is and another lowers one, propose the first.
+- **The way that loosens nothing, first.** When one way out keeps everything that judges the change as it is and another loosens something, propose the first.
 - **What they approve, they see.** Name each file in a line, with what it is for, and wait. A summary isn't what they approve.
 - **Say what you need, and if you say why, the reason is theirs.** It is what the yes protects for them, or what the two of you agreed for their project: "we agreed you'd see each delicate change before anyone builds it." Never which skill, rule or file of the method makes you ask, and never a quote from one: it is in another language and isn't what they agreed to. Once they've heard a reason, a clause is enough the next time.
 - **How to prove it is your decision.** Choose the tests yourself. If it matters to them, say what you decided: "I'll check that your notes are still there if an update is interrupted." Ask only if the outcome for their customers needs a decision.
@@ -145,13 +145,13 @@ When the next item needs this one, propose the extra attempt now. For example, �
 
 "You decide" covers how the work gets done: the tools, the design, the order, and what a scenario says where they'd have no answer of their own. Decide it, record technical choices in the brief and product assumptions in the feature file, tell them in a line, and don't ask that kind of thing again.
 
-Even when they delegate, the person decides whether to take a request in parts. Before briefing, use `gdd-brief/references/proposing-parts.md` when they ask for parts or for several things they could use separately. Ask about parts once. Without a clear yes, even if they say “you decide” or leave the question unanswered, brief the whole request.
+Even when they delegate, the person decides whether to take a request in parts. Before briefing, use `gdd-brief/references/proposing-parts.md` when they ask for parts or the request names more than one thing of value to whoever uses the product. Ask about parts once. Without a clear yes, even if they say “you decide” or leave the question unanswered, brief the whole request.
 
 It doesn't cover what the method keeps for a person, because nobody else can give it:
 
 - approving the blueprint, and what has to pass for a change when its color asks for it;
 - a rule of their product they'd have an answer for: rounding, a limit, sequence, or how to handle a zero or empty value;
-- loosening anything: recording debt, quarantining or removing a check, lowering a color, raising a limit or going on past one;
+- loosening anything: recording debt, quarantining a check, raising a limit or going on past one; lowering a change's color, which they ask for and you never propose; and relaxing or removing a check, which never happens inside a change, because it changes the blueprint;
 - what can't be undone;
 - whether a change in use helped, which `gdd-close` asks without proposing an answer.
 
@@ -161,4 +161,4 @@ Use the product question allowance in `gdd-brief` for open questions you have no
 
 ## When a check or a limit would be loosened
 
-Skipping or lowering a check or a limit, even in an emergency, loosens it: the person approves it and you record it with `gdd waiver <id> --who <person> --check <check or limit> --why "<reason>" --backlog <item>`, and `--limit <cap> --to <n>` for a limit, which also leaves it in the backlog, so the change goes through what it skipped afterwards. Their explicit choice answers a question that names what it loosens, what was spent and what more buys: "go on" or "you decide" isn't one. A reviewer's `stop` is never waived: it gets a fix and a new review. The blueprint says beforehand what an emergency may skip.
+Nobody skips a gate, the person included, and no check is lowered or retired inside a change: that changes the blueprint, in Prepare. Two things can still happen inside one, each with the person's explicit yes, and you record both with `gdd waiver <id> --who <person> --check <check or limit> --why "<reason>" --backlog <item>`. An emergency goes through its own gate, the one the blueprint's `emergency` set beforehand: the person it names opens it for a check it lists, and it is theirs to ask for, never yours to propose. The gates then run without that check and the change ships owing it. As soon as it ships, run `gdd gates <id>` again: it runs what was left, on the commit that was judged, and until then the change takes no yes at Close. If the check fails there, the fix is a change of its own, briefed with `--fixes`. The layer refuses a check that list doesn't name, and the review and a person's approval are never left: say so, and that changing the list is Prepare. And a limit can be raised for this change, with `--limit <cap> --to <n>`, which also leaves it in the backlog. Their explicit choice answers a question that names what it loosens, what was spent and what more buys: "go on" or "you decide" isn't one. A reviewer's `stop` is never waived: it gets a fix and a new review.

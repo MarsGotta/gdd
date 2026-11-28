@@ -11,7 +11,7 @@ metadata:
 
 Gates come first. If you decide what to check once the result is in sight, you end up checking what the agent did and not what was needed, so everything here happens before anyone builds. You do it yourself, as the orchestrator, with the person. The brief of a red change needs the deep level, as `gdd` says.
 
-**One request, one change, unless it asks for several things.** When the person asks for parts, or for things they could use separately, such as two backlog items, open `references/proposing-parts.md` and propose parts once, before any brief. Without a clear yes, brief the whole request, however large, and never ask about parts again. Unless they asked for parts, one outcome with several details is one thing: propose nothing. Never count lines, zones or scenarios to decide.
+**One request, one change, unless it holds more than one thing of value.** When the person asks for parts, or the request names several things of value to whoever uses the product, or one whose basic form already is, open `references/proposing-parts.md` and propose parts before any brief. Without a clear yes, brief the whole request and never ask about parts again. One thing with its details is one: propose nothing. Never count lines, zones or scenarios.
 
 ## Write the rules first
 
@@ -36,7 +36,7 @@ After the seven questions below, put each scenario under the rule it checks. Eac
 
 "It's just a small change" isn't a color: what can go wrong decides it.
 
-On green there's no brief file, unless the blueprint's green asks for `brief-approval`: run `gdd brief <id> --paths <path>... --why "<reason>" --request "<their words>"`, which writes the `brief` step with them, and the change goes on with the existing checks.
+On green there's no brief file, unless the blueprint's green asks for `brief-approval`: run `gdd brief <id> --paths <path>... --why "<reason>" --request "<their words>"`, with `--expected`, `--signal` and `--where` if it promises its user something, and it goes on with the existing checks.
 
 ## Before any scenario
 

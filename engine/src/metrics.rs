@@ -9,7 +9,7 @@ use crate::state::{LogKind, log_kind};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SCHEMA: &str = "gdd-metrics/1";
+pub const SCHEMA: &str = "gdd-metrics/2";
 pub const TABLES: [&str; 8] = [
     "changes",
     "steps",
@@ -18,7 +18,7 @@ pub const TABLES: [&str; 8] = [
     "findings",
     "engine",
     "claims",
-    "hardening",
+    "adjustments",
 ];
 
 pub type Row = Map<String, Value>;
@@ -31,6 +31,8 @@ pub struct ChangeGit {
     pub deleted: Option<i64>,
     /// Once it shipped and git was read: the revert of what it shipped, or that there is none.
     pub reverted: Option<Option<crate::git::Undone>>,
+    /// When a release first held what it shipped, where the blueprint counts from one.
+    pub released: crate::closing::Held,
 }
 
 pub struct Input<'a> {
@@ -47,7 +49,7 @@ pub struct Tables {
     pub steps: Vec<Row>,
     pub checks: Vec<Row>,
     pub claims: Vec<Row>,
-    pub hardening: Vec<Row>,
+    pub adjustments: Vec<Row>,
     pub asks: Vec<Row>,
     pub findings: Vec<Row>,
     pub engine: Vec<Row>,
@@ -60,7 +62,7 @@ impl Tables {
             "steps" => &self.steps,
             "checks" => &self.checks,
             "claims" => &self.claims,
-            "hardening" => &self.hardening,
+            "adjustments" => &self.adjustments,
             "asks" => &self.asks,
             "findings" => &self.findings,
             _ => &self.engine,
@@ -109,7 +111,7 @@ fn cap_keys() -> [(&'static str, &'static str, &'static str); 6] {
     ]
 }
 
-/// Build every table from the changes given. `named` is when a hardening record first named
+/// Build every table from the changes given. `named` is when an adjustment record first named
 /// each change, from the blueprint's log, which may not be among the inputs.
 pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64>>, now: i64) -> Tables {
     let late: Vec<String> = bp
@@ -130,13 +132,14 @@ pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64
             GitView::default(),
             named,
             input.git.reverted.clone().flatten(),
+            input.git.released,
             now,
         );
         let mut n = Totals::default();
         step_rows(&mut t.steps, &mut n, id, &events, &layer);
         check_rows(&mut t.checks, &mut n, id, &events, &late);
         claim_rows(&mut t.claims, id, &events);
-        hardening_rows(&mut t.hardening, &events);
+        adjustment_rows(&mut t.adjustments, &events);
         ask_rows(&mut t.asks, &mut n, id, &state.progress.asks, now);
         finding_rows(&mut t.findings, id, &events);
         engine_rows(&mut t.engine, &mut n, input.journal);
@@ -146,8 +149,8 @@ pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64
                     let mut row = change_row(bp, input, &events, &layer, &state, &n, now);
                     // A record counts once the fix was briefed: an older one looked at another thing.
                     row.insert(
-                        "fix_hardened".into(),
-                        json!(state.progress.fix_hardened(named).map(|(_, h)| h)),
+                        "fix_adjusted".into(),
+                        json!(state.progress.fix_adjusted(named).map(|(_, adjusted)| adjusted)),
                     );
                     row
                 });
@@ -223,7 +226,7 @@ fn step_rows(
                 ("line", json!(line)),
                 ("ts", v["ts"].clone()),
                 ("step", json!(st)),
-                ("role", r["skill"].clone()),
+                ("role", role_of(&r["skill"])),
                 ("skill_version", r["version"].clone()),
                 ("level", r["level"].clone()),
                 ("model", r["model"].clone()),
@@ -250,6 +253,7 @@ fn step_rows(
                 ("seconds_since_previous", since),
                 ("suspect_time", json!(sus)),
                 ("by_layer", json!(by_layer)),
+                ("by", v["by"].clone()),
             ]));
             prev_step_t = t_;
             prev_step_line = Some(*line);
@@ -332,9 +336,18 @@ fn claim_rows(rows: &mut Vec<Row>, id: &str, events: &Events) {
     }
 }
 
-fn hardening_rows(rows: &mut Vec<Row>, events: &Events) {
-    for (line, v) in events.iter().filter(|(_, v)| step(v) == "harden") {
-        let mut h = row(vec![
+/// The role of a step, from its report's skill. A skill named for a step goes by the name the
+/// step has today, so what an older layer wrote counts with the rest of that role.
+fn role_of(skill: &Value) -> Value {
+    match skill.as_str().and_then(|s| s.strip_prefix("gdd-")) {
+        Some(step) => json!(format!("gdd-{}", log::step_name(step))),
+        None => skill.clone(),
+    }
+}
+
+fn adjustment_rows(rows: &mut Vec<Row>, events: &Events) {
+    for (line, v) in events.iter().filter(|(_, v)| step(v) == "adjust") {
+        let mut a = row(vec![
             ("line", json!(line)),
             ("result", v["report"]["result"].clone()),
         ]);
@@ -348,9 +361,9 @@ fn hardening_rows(rows: &mut Vec<Row>, events: &Events) {
             "catches",
             "cost",
         ] {
-            h.insert(field.into(), v[field].clone());
+            a.insert(field.into(), v[field].clone());
         }
-        rows.push(h);
+        rows.push(a);
     }
 }
 
@@ -522,9 +535,12 @@ fn change_row(
     let first_ts = events.iter().find_map(|(_, v)| ts(v));
     let lim = limits::count_entries(bp, id, input.entries, last_ts.unwrap_or(now));
     let after_gates = limits::minutes_after_gates_passed(events, last_ts.unwrap_or(now));
-    let review_first = events
-        .iter()
-        .find(|(_, v)| step(v) == "review")
+    // A review the layer did itself launched no reviewer: it is counted apart, and says nothing
+    // of how a reviewer's first try went.
+    let reviews = || events.iter().filter(|(_, v)| step(v) == "review");
+    let by_layer = reviews().filter(|(_, v)| v["by"] == "layer").count();
+    let review_first = reviews()
+        .find(|(_, v)| v["by"] != "layer")
         .map(|(_, v)| str_of(v, "verdict") == "pass");
     let shipped = events.iter().find(|(_, v)| step(v) == "ship");
     let ended = if shipped.is_some() {
@@ -539,7 +555,11 @@ fn change_row(
     } else {
         "open"
     };
-    let touched = p.last_review.as_ref().and_then(|r| r.color.clone());
+    // As its step logged it: a person's lowering takes it down in the state, never in the log.
+    let touched = p.last_review.as_ref().and_then(|r| {
+        let (_, v) = events.iter().find(|(line, _)| *line == r.line)?;
+        v["color"]["color"].as_str().map(str::to_string)
+    });
     let rose = match (&p.planned, &touched) {
         (Some(a), Some(b)) => json!(crate::color_rank(b) > crate::color_rank(a)),
         _ => Value::Null,
@@ -603,19 +623,26 @@ fn change_row(
         r.insert(format!("{col}_most"), json!(line.map(|l| l.used)));
         r.insert(format!("{col}_allowed"), json!(line.and_then(|l| l.cap)));
     }
-    let waivers = events.iter().filter(|(_, v)| kind(v) == "waiver").count();
+    let count = |event: &str| events.iter().filter(|(_, v)| kind(v) == event).count();
     let extra = vec![
-        ("waivers", json!(waivers)),
+        ("waivers", json!(count("waiver"))),
+        ("lowerings", json!(count("lower"))),
         ("reviews_to_checks", reviews_to_checks(id, events)),
         ("gates_to_checks", gates_to_checks(id, events)),
         ("fixes", json!(state.progress.fixes)),
+        (
+            "left",
+            json!(p.last_gates.as_ref().map_or(vec![], |g| g.left.clone())),
+        ),
+        ("owes", json!(p.owes())),
 
         ("brief_corrections", brief_corrections(events)),
         ("asks", json!(n.asks)),
         ("asks_answered", json!(n.asks_answered)),
         ("gates_runs", json!(n.gates_runs)),
         ("gates_first_try", json!(n.gates_first_try)),
-        ("reviews", json!(p.reviews)),
+        ("reviews", json!(reviews().count() - by_layer)),
+        ("reviews_by_layer", json!(by_layer)),
         ("review_first_try", json!(review_first)),
         ("ended", json!(ended)),
         ("close", json!(state.standing.as_ref().map(|s| s.word()))),
@@ -633,8 +660,9 @@ fn change_row(
         ),
         (
             "days_to_verdict",
-            match (p.closed_by().and_then(|v| v.ts), p.shipped_at) {
-                (Some(closed), Some(shipped)) => json!((closed - shipped) / crate::closing::DAY),
+            // From when it came into use: its ship, or the release that first held it.
+            match (p.closed_by().and_then(|v| v.ts), state.since) {
+                (Some(closed), Some(since)) => json!((closed - since).max(0) / crate::closing::DAY),
                 _ => Value::Null,
             },
         ),
@@ -797,8 +825,9 @@ pub fn summary(t: &Tables) -> Vec<String> {
     weak_checks_lines(&mut out, &changes);
     approval_lines(&mut out, &changes);
     escape_lines(&mut out, &changes);
+    left_lines(&mut out, &changes);
     check_evidence(&mut out, t);
-    hardening_lines(&mut out, t);
+    adjustment_lines(&mut out, t);
     ask_lines(&mut out, t);
     close_lines(&mut out, &changes);
     undone_lines(&mut out, &changes);
@@ -891,6 +920,10 @@ fn gates_lines(out: &mut Vec<String>, t: &Tables, changes: &[&Row]) {
             r.len()
         )
     ));
+    let by_layer: u64 = changes.iter().filter_map(|c| c["reviews_by_layer"].as_u64()).sum();
+    if by_layer > 0 {
+        out.push(format!("reviews the layer did itself, with no reviewer launched: {by_layer}"));
+    }
     let uncited: Vec<_> = t
         .steps
         .iter()
@@ -1016,31 +1049,31 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
 
 /// Keep both sides of an attribution together. Proposed and approved steps can describe
 /// the same crack, so the count is explicitly a count of records.
-fn hardening_lines(out: &mut Vec<String>, t: &Tables) {
+fn adjustment_lines(out: &mut Vec<String>, t: &Tables) {
     let mut by_check = BTreeMap::new();
-    for h in &t.hardening {
-        let expected = h["expected_check"].as_str().unwrap_or("unknown");
-        let found = h["caught_by"].as_str().unwrap_or("unknown");
+    for a in &t.adjustments {
+        let expected = a["expected_check"].as_str().unwrap_or("unknown");
+        let found = a["caught_by"].as_str().unwrap_or("unknown");
         by_check
             .entry((expected, found))
             .or_insert_with(Vec::new)
-            .push(h);
+            .push(a);
     }
     if !by_check.is_empty() {
-        out.push("expected check | found by | Harden records".into());
+        out.push("expected check | found by | Adjust records".into());
     }
     for ((expected, found), records) in by_check {
         out.push(format!("  {expected} | {found} | {}", records.len()));
-        for h in records {
-            let field = |k: &str| h[k].as_str().unwrap_or("unknown");
+        for a in records {
+            let field = |k: &str| a[k].as_str().unwrap_or("unknown");
             out.push(format!(
                 "    blueprint line {} ({}): {}. {}.",
-                h["line"],
+                a["line"],
                 field("result"),
                 field("crack"),
                 field("proposal")
             ));
-            if matches!(h["action"].as_str(), Some("relax" | "retire")) {
+            if matches!(a["action"].as_str(), Some("relax" | "retire")) {
                 out.push(format!(
                     "    {} | catches: {} | cost: {}",
                     field("action"),
@@ -1086,13 +1119,20 @@ fn close_lines(out: &mut Vec<String>, changes: &[&Row]) {
     let count =
         |column: &str, word: &str| changes.iter().filter(|r| r[column] == json!(word)).count();
     let verdicts = crate::closing::VERDICTS.map(|v| count("verdict", v));
-    if count("close", "waiting") + count("close", "quiet") + verdicts.iter().sum::<usize>() == 0 {
+    // Shipped where the blueprint counts from a release, and no release holds them yet.
+    let unreleased = count("close", "unreleased");
+    let in_use = count("close", "waiting") + count("close", "quiet");
+    if in_use + unreleased + verdicts.iter().sum::<usize>() == 0 {
         return;
     }
     out.push(format!(
-        "in use: {} waiting for a verdict, {} closing by themselves; last verdicts: {} yes, {} not yet, {} no",
+        "in use: {} waiting for a verdict, {} closing by themselves{}; last verdicts: {} yes, {} not yet, {} no",
         count("close", "waiting"),
         count("close", "quiet"),
+        match unreleased {
+            0 => String::new(),
+            n => format!(", and {n} shipped that no release holds yet"),
+        },
         verdicts[0],
         verdicts[1],
         verdicts[2]
@@ -1165,7 +1205,7 @@ pub(crate) fn brief_corrections(events: &[(usize, &Value)]) -> Value {
 }
 
 /// What got through: the fixes of what a change shipped, by the color of the change they fixed, and
-/// how many still wait for a hardening record that names it (decision 143).
+/// how many still wait for an adjustment record that names it (decision 143).
 fn escape_lines(out: &mut Vec<String>, changes: &[&Row]) {
     let fixed: Vec<&str> = changes.iter().filter_map(|r| r["fixes"].as_str()).collect();
     if fixed.is_empty() {
@@ -1185,17 +1225,35 @@ fn escape_lines(out: &mut Vec<String>, changes: &[&Row]) {
     // A record counts once the fix was briefed: an older one looked at something else.
     let open = changes
         .iter()
-        .filter(|r| r["fix_hardened"] == json!(false))
+        .filter(|r| r["fix_adjusted"] == json!(false))
         .count();
     let each: Vec<String> = by_color.iter().map(|(c, n)| format!("{c} {n}")).collect();
     out.push(format!(
-        "fixes of what shipped, by the color of what they fixed: {}; {open} still without a hardening record",
+        "fixes of what shipped, by the color of what they fixed: {}; {open} still without an adjustment record",
         each.join(", ")
     ));
 }
 
+/// What an emergency left for afterwards: the changes whose gates left a check, and those that
+/// shipped and still owe it.
+fn left_lines(out: &mut Vec<String>, changes: &[&Row]) {
+    let named = |key: &str| {
+        let any = |r: &&&Row| r[key].as_array().is_some_and(|a| !a.is_empty());
+        let ids = changes.iter().filter(any).filter_map(|r| r["change"].as_str());
+        ids.collect::<Vec<_>>()
+    };
+    let (left, owing) = (named("left"), named("owes"));
+    if !left.is_empty() {
+        out.push(format!(
+            "changes whose gates left a check for afterwards: {}; still owing it: {}",
+            left.join(", "),
+            if owing.is_empty() { "none".into() } else { owing.join(", ") }
+        ));
+    }
+}
+
 /// The changes of each color asked to approve their brief, and how many came back corrected: where
-/// a color's approvals keep correcting nothing, hardening may propose taking them out.
+/// a color's approvals keep correcting nothing, Adjust may propose taking them out.
 fn approval_lines(out: &mut Vec<String>, changes: &[&Row]) {
     let mut by_color: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for r in changes.iter().filter(|r| r["brief_corrections"].is_u64()) {
@@ -1219,7 +1277,7 @@ fn approval_lines(out: &mut Vec<String>, changes: &[&Row]) {
 }
 
 /// The changes of each color whose review sent them back to whoever wrote their checks: where
-/// that keeps happening, hardening proposes a check of planted faults for the color.
+/// that keeps happening, Adjust proposes a check of planted faults for the color.
 fn weak_checks_lines(out: &mut Vec<String>, changes: &[&Row]) {
     let mut by_color: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for r in changes.iter().filter(|r| r["reviews"].as_u64().unwrap_or(0) > 0) {
@@ -1339,6 +1397,9 @@ fn role_costs(out: &mut Vec<String>, t: &Tables) {
         }
         if let Some(tokens) = s["tokens"].as_u64() {
             *cost.tokens.get_or_insert(0) += u128::from(tokens);
+        } else if s["by"] == "layer" {
+            // A step the layer did itself launched nobody: it spent none, and misses none.
+            cost.tokens.get_or_insert(0);
         } else {
             cost.missing_tokens += 1;
         }

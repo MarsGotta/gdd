@@ -112,6 +112,20 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
         format!("a commit both {} and {main} hold", git::short(head)),
         format!("{} shares no commit with {main}", git::short(head)),
     ))?;
+    // Merged before its gates ran, it meets the main branch at its own head: judged from there,
+    // nothing differs and everything passes.
+    if mb == head {
+        return Err(Fail::refuse(
+            "unjudged",
+            format!(
+                "{}, the head of {id}, is already in {main}: it was merged before its gates ran, so it would be judged against itself, and {main} holds work no gate judged",
+                git::short(head)
+            ),
+            format!(
+                "tell the person what happened: gdd ask {id} --of stop \"<what was merged before its gates, and by whom>\". Undoing that merge in {main} is theirs (git revert -m 1 <the merge>); the work then comes back as new commits on its branch, a round the builder reports, and its gates judge it"
+            ),
+        ));
+    }
     if mb != logged && !git::is_ancestor(&ctx.root, &logged, &mb) {
         return Err(Fail::refuse(
             "start-mismatch",
@@ -133,6 +147,25 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
     Ok(mb)
 }
 
+/// The same change, with the blueprint as `<start>` holds it, which is the one the gates read: the
+/// seal's, or the main branch's where nothing is sealed. An edit of the copy that nobody committed
+/// changes nothing of what judges a change, and what the person approved reaches the change with
+/// the main branch. A start that holds no blueprint leaves the copy's, the only one there is.
+fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> Loaded {
+    let Some(bp) = l.project.blueprint_at(start) else {
+        out.say(format!(
+            "<start> {} holds no blueprint the layer can read, so the gates read the copy's: commit it on the main branch, and nothing but what is committed judges a change",
+            git::short(start)
+        ));
+        return l;
+    };
+    let copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
+    if copy != git::blob_at(&ctx.root, start, "gdd/blueprint.md") {
+        out.say("the gates read the blueprint as <start> holds it, and the copy's differs: an edit nobody committed judges nothing, and what the main branch holds reaches the change when it takes the main branch in");
+    }
+    Loaded { bp, ..l }
+}
+
 pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
     run_change(ctx, id, "gates", |out| {
         let l = load_attempt(ctx, id, "gates", out)?;
@@ -140,9 +173,21 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         if at.is_none() {
             git_writes(ctx)?;
         }
+        // Once it shipped, its gates run only what an emergency left for afterwards.
+        if !l.state.progress.owes().is_empty() {
+            return owed_gates(ctx, &l, id, at, out);
+        }
         // The commit it would judge goes into what the state is asked: gates that failed don't
         // run again on another commit before the round that moved the branch is reported.
         allowed(&l, id, "gates", l.state.git.head.as_deref())?;
+        // Nor after the seal took the main branch in, when the branch brought more than the seal.
+        if l.state.git.seal_brought_more {
+            return Err(Fail::refuse(
+                "out-of-order",
+                "gates after gates that failed, on a branch that took the seal in and something else with it, with no build step since: the round that moved the branch is reported before it is judged",
+                way_on(&l, id),
+            ));
+        }
         if let Some(hold) = super::brief::standing_hold(ctx, &l, id)? {
             let code = if hold.blocked.as_deref() == Some("waits-for") { "waits-for" } else { "standing-checks" };
             return Err(Fail::refuse(code, hold.say, hold.command));
@@ -176,7 +221,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
                 "merge the seal's tip into the change's branch first",
             ));
         }
+        // What an emergency may leave is read as before, from the copy, the main branch and the
+        // judged commit, which all have to hold the blueprint the person last approved.
+        // What an emergency may leave is the list the person approved, in the copy and in the
+        // main branch, which may have grown since the change started.
+        let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
+        let l = judged_from_start(ctx, l, &start, out);
         let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
+        let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
         // A check that only reports runs and is written, and its failure stops nothing, except on
         // red: the blueprint's `state: reports`, or a quarantine by the person's rule (decision 145).
         let red = l.state.progress.color.as_deref() == Some("red");
@@ -203,69 +255,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         // What the blueprint has report is the reviewer's map on every color, red included, where
         // it blocks: its output is kept longer, whatever it exits with (decision 150).
         let maps: Vec<String> = l.bp.checks().into_iter().filter(|c| c.reports()).map(|c| c.id).collect();
-        let outputs = runs_dir(&ctx.root, id, "gates", out)?;
-        let (dir, place, _temp) = place_for(ctx, at, &head)?;
-        // A fresh copy has only what git holds: the blueprint's `install` gives it what the checks
-        // need. Only a linked worktree also needs removing from the project.
-        let fresh = at.is_none();
-        let install = l.bp.install().filter(|_| fresh);
-        let judged = (|| -> R<_> {
-            let installed = match &install {
-                Some(cmd) => Some(install_in(&dir, &outputs, cmd, id, &head, out)?),
-                None => None,
-            };
-            let (ran, skipped) = run_checks(&dir, &outputs, &plan, &commands, &reporting, &maps, out);
-            Ok((installed, ran, skipped))
-        })();
-        if matches!(place, Place::Worktree) {
-            let _ = git::worktree_remove(&ctx.root, &dir);
-        }
-        let place = place.label();
-        let (installed, ran, skipped) = judged?;
-        // "Command not found" in a fresh copy nobody prepared is the copy lacking what the check
-        // needs, not the change failing: nothing is written, and no round is counted.
-        if fresh
-            && install.is_none()
-            && let Some(r) = ran
-                .iter()
-                .find(|r| r.check != "seal" && r.exit == Some(127))
-        {
-            return Err(Fail::refuse(
-                "environment",
-                format!(
-                    "the check {} ended with exit 127, command not found: the fresh copy lacks what it needs, such as the project's dependencies. It judged nothing, and nothing was written",
-                    r.check
-                ),
-                format!(
-                    "run the gates where the dependencies are installed: gdd gates {id} --at <a directory with {} checked out, and clean>. For good, the blueprint names the command that installs them (install: <command>), a change to the blueprint the person approves",
-                    git::short(&head)
-                ),
-            ));
-        }
+        let Judged { installed, ran, skipped, place, outputs } =
+            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
-        let reporting = |check: &str| reporting.iter().any(|r| r == check);
-        let failed: Vec<&str> = ran
-            .iter()
-            .filter(|r| !r.passed && !reporting(&r.check))
-            .map(|r| r.check.as_str())
-            .collect();
+        let failed: Vec<&str> = ran.iter().filter(|r| r.blocks()).map(|r| r.check.as_str()).collect();
         let passed = failed.is_empty();
-        let gates: Vec<Value> = ran
-            .iter()
-            .map(|r| {
-                let mut g = r.to_json();
-                if reporting(&r.check) {
-                    g["reports"] = json!(true);
-                    // What it rejected is written, and counted by nobody as a failure.
-                    if !r.passed {
-                        g["result"] = json!("reported");
-                    }
-                }
-                g
-            })
-            .collect();
+        let gates: Vec<Value> = ran.iter().map(gates::Ran::to_json).collect();
         let mut m = obj(vec![
             ("step", json!("gates")),
             ("start", json!(start)),
@@ -290,6 +287,11 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         if !skipped.is_empty() {
             m.insert("skipped".into(), json!(skipped));
         }
+        // What a person left for afterwards: the change ships owing it.
+        out.fact("left", json!(&left));
+        if !left.is_empty() {
+            m.insert("left".into(), json!(left));
+        }
         if let Some(i) = installed {
             m.insert("install".into(), i);
         }
@@ -313,8 +315,8 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
             super::thresholds::add(
                 &l.project.root,
                 &l.bp,
-                &format!("harden-flaky-{check}"),
-                &format!("{check} passed and failed on the same commit {}; {rule}. Find why its answer changes, or propose retiring it", git::short(&head)),
+                &format!("adjust-flaky-{check}"),
+                &format!("{check} passed and failed on the same commit {}; {rule}. Find why its answer changes{}", git::short(&head), super::thresholds::or_reduce(&l.bp, check, "propose retiring it")),
                 out,
             );
         }
@@ -328,12 +330,285 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         out.fact("start", json!(start));
         out.fact("passed", passed);
         out.fact("line", line);
-        out.fact("checks", json!(ran.iter().map(|r| json!({"check": r.check, "result": if r.passed {"pass"} else {"fail"}, "seconds": r.seconds, "exit": r.exit})).collect::<Vec<_>>()));
+        out.fact("checks", json!(ran.iter().map(|r| json!({"check": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit})).collect::<Vec<_>>()));
         if !passed {
             out.code = 1;
         }
         Ok(())
     })
+}
+
+/// What one run of the gates gave: what the blueprint's install said, what ran, what was left out
+/// and why, the kind of place it ran in and where its outputs are.
+struct Judged {
+    installed: Option<Value>,
+    ran: Vec<gates::Ran>,
+    skipped: Vec<Value>,
+    place: &'static str,
+    outputs: PathBuf,
+}
+
+/// Run a plan on one commit: in the directory given, or in a fresh copy with what `install`, the
+/// blueprint's, gives it.
+#[allow(clippy::too_many_arguments)]
+fn judge(
+    ctx: &Ctx,
+    install: Option<String>,
+    id: &str,
+    at: Option<&Path>,
+    head: &str,
+    (plan, commands): (&[gates::Planned], &std::collections::BTreeMap<String, String>),
+    reporting: &[String],
+    maps: &[String],
+    out: &mut Out,
+) -> R<Judged> {
+    let outputs = runs_dir(&ctx.root, id, "gates", out)?;
+    let (dir, place, _temp) = place_for(ctx, at, head)?;
+    // A fresh copy has only what git holds: the blueprint's `install` gives it what the checks
+    // need. Only a linked worktree also needs removing from the project.
+    let fresh = at.is_none();
+    let install = install.filter(|_| fresh);
+    let judged = (|| -> R<_> {
+        let installed = match &install {
+            Some(cmd) => {
+                let limit = crate::blueprint::CHECK_TIMEOUT;
+                Some(install_in(&dir, &outputs, cmd, (id, head), limit, out)?)
+            }
+            None => None,
+        };
+        let (ran, skipped) = run_checks(&dir, &outputs, plan, commands, reporting, maps, out);
+        Ok((installed, ran, skipped))
+    })();
+    if matches!(place, Place::Worktree) {
+        let _ = git::worktree_remove(&ctx.root, &dir);
+    }
+    let (installed, ran, skipped) = judged?;
+    // "Command not found" in a fresh copy nobody prepared is the copy lacking what the check
+    // needs, not the change failing: nothing is written, and no round is counted.
+    if fresh
+        && install.is_none()
+        && let Some(r) = ran
+            .iter()
+            .find(|r| r.check != "seal" && r.exit == Some(127))
+    {
+        return Err(Fail::refuse(
+            "environment",
+            format!(
+                "the check {} ended with exit 127, command not found: the fresh copy lacks what it needs, such as the project's dependencies. It judged nothing, and nothing was written",
+                r.check
+            ),
+            format!(
+                "run the gates where the dependencies are installed: gdd gates {id} --at <a directory with {} checked out, and clean>. For good, the blueprint names the command that installs them (install: <command>), a change to the blueprint the person approves",
+                git::short(head)
+            ),
+        ));
+    }
+    Ok(Judged {
+        installed,
+        ran,
+        skipped,
+        place: place.label(),
+        outputs,
+    })
+}
+
+/// The checks an urgent change may leave for afterwards: those the blueprint's `emergency` lists
+/// in the copy and in the main branch as well, so an edit of the copy alone opens nothing.
+pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
+    let on_main = main_blueprint(ctx).map(|b| b.may_leave()).unwrap_or_default();
+    bp.may_leave().into_iter().filter(|c| on_main.contains(c)).collect()
+}
+
+/// The one blueprint the emergency gate reads, as its blob: the one of the person's last
+/// approval, which the main branch has to hold, and the copy too where a check is left. An agent
+/// that commits another blueprint, names another branch as the main one or voids that approval
+/// opens nothing: no older approval stands in for the last.
+pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<String> {
+    let main = git::main_branch(&ctx.root);
+    let in_copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
+    let on_main = git::blob_at(&ctx.root, &git::branch_ref(&main), "gdd/blueprint.md");
+    let (wrong, way) = match last_approval(project).flatten() {
+        None => (
+            "the blueprint has no approval of the person's that counts now".to_string(),
+            APPROVE_BLUEPRINT.to_string(),
+        ),
+        Some(approved) if in_copy_too && in_copy.as_ref() != Some(&approved) => (
+            "the blueprint in this copy is not the one the person last approved".to_string(),
+            APPROVE_BLUEPRINT.to_string(),
+        ),
+        Some(approved) if on_main.as_ref() != Some(&approved) => (
+            format!("the blueprint in {main} is not the one the person last approved"),
+            format!("the blueprint they approved reaches {main} as any change to it does, shipped with their yes; then run this again"),
+        ),
+        Some(approved) => return Ok(approved),
+    };
+    Err(Fail::refuse(
+        "needs-approval",
+        format!("{wrong}: the emergency gate reads the blueprint of their last approval, and no other"),
+        way,
+    ))
+}
+
+/// How a change takes in what reached the main branch after it started.
+fn take_main_in(l: &Loaded, id: &str, main: &str) -> String {
+    if l.state.git.seal_tip.is_some() {
+        format!("gdd seal {id} --merge-main, then merge the seal into the change's branch")
+    } else {
+        format!("merge {main} into the change's branch")
+    }
+}
+
+/// Take out of a plan what a person left for afterwards: a check an urgent change may leave, with
+/// its waiver in this log. Returns the checks left. A waiver of a check the blueprint doesn't
+/// list, or no longer lists, changes nothing: the check runs. The list is read from one
+/// blueprint, the one the person last approved, and what an emergency may leave is set
+/// beforehand: the commit these gates judge holds that blueprint too, or the change started
+/// under an earlier one and takes the main branch in first.
+fn leave(
+    ctx: &Ctx,
+    l: &Loaded,
+    copy: &Blueprint,
+    id: &str,
+    head: &str,
+    plan: &mut [gates::Planned],
+) -> R<Vec<String>> {
+    let leavable = leavable(ctx, copy);
+    let mut left = vec![];
+    for p in plan.iter_mut().filter(|p| p.skipped.is_none() && leavable.contains(&p.check)) {
+        let Some(w) = l.state.progress.left_by(&p.check) else {
+            continue;
+        };
+        let approved = approved_blueprint(ctx, &l.project, true)?;
+        if git::blob_at(&ctx.root, head, "gdd/blueprint.md").as_ref() != Some(&approved) {
+            let main = git::main_branch(&ctx.root);
+            return Err(Fail::refuse(
+                "needs-approval",
+                format!(
+                    "the blueprint at {}, the commit these gates judge, is not the one the person last approved: what an urgent change may leave is set before it starts, in the blueprint it carries",
+                    git::short(head)
+                ),
+                format!(
+                    "the change takes in the blueprint they approved: {}, then gdd gates {id}",
+                    take_main_in(l, id, &main)
+                ),
+            ));
+        }
+        p.skipped = Some(format!(
+            "{} left it for afterwards (waiver, line {}): the change owes it once it ships",
+            w.who, w.line
+        ));
+        left.push(p.check.clone());
+    }
+    Ok(left)
+}
+
+/// What a change owes once it shipped: the checks an emergency left, each one by its id, run on
+/// the commit its gates judged and in the same kind of place. It is no round and uses no cap.
+/// Pass or fail, the change owes nothing after it: a check that fails counts against it, as a
+/// revert does, and is fixed by a change of its own.
+fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out) -> R<()> {
+    let p = &l.state.progress;
+    let owes = p.owes();
+    let held = |commit: &String| git::commit_of(&ctx.root, commit).is_some();
+    let judged = p.last_gates.as_ref().and_then(|g| g.head.clone()).filter(held);
+    // Once the repository no longer holds the commit its gates judged, as after a squash with the
+    // branch gone, it runs on the commit of the main branch the change shipped in.
+    let Some(head) = judged.clone().or_else(|| p.shipped_in.clone().filter(held)) else {
+        return Err(Fail::missing(
+            format!("the commit the gates of {id} judged"),
+            format!(
+                "this repository holds neither it nor a commit the change shipped in, and what the change owes runs on one of them: fetch it first. Until then {id} takes no yes, and a person's no still closes it: {}",
+                crate::closing::verdict_command(id)
+            ),
+        ));
+    };
+    let on = match judged {
+        Some(_) => "the commit its gates judged",
+        None => "the commit it shipped in, since the one its gates judged is gone",
+    };
+    // Each check comes, by its id, from the main branch's blueprint, which has to be the one
+    // the person last approved: never from the copy, where an edit nobody approved would pay the
+    // debt with another command, nor from an older blueprint the change carries.
+    approved_blueprint(ctx, &l.project, false)?;
+    let bp = main_blueprint(ctx);
+    let mut plan = vec![];
+    for check in &owes {
+        let known = bp.as_ref().and_then(|b| b.check(check)).filter(|c| c.kind == "machine");
+        let timeout = known.as_ref().map_or(crate::blueprint::CHECK_TIMEOUT, |c| c.timeout);
+        let fails_on = known.as_ref().map_or(vec![], |c| c.fails_on.clone());
+        let Some(command) = known.and_then(|c| c.command) else {
+            return Err(Fail::refuse(
+                "bad-blueprint",
+                format!(
+                    "{id} owes {check}, and the blueprint the person last approved doesn't define it as a machine check with a command: what was left is run, never dropped"
+                ),
+                format!(
+                    "tell the person: until a blueprint they approve defines {check} again it takes no yes, and their no still closes it: {}",
+                    crate::closing::verdict_command(id)
+                ),
+            ));
+        };
+        plan.push(gates::Planned {
+            check: check.clone(),
+            command,
+            tier: "each round".into(),
+            skipped: None,
+            timeout,
+            fails_on,
+            fails_for: None,
+        });
+    }
+    let start = p.last_gates.as_ref().map_or(String::new(), |g| g.start.clone());
+    let commands = fill_commands(ctx, l, id, &start, &plan)?;
+    let install = bp.as_ref().and_then(Blueprint::install);
+    // Nothing stops the rest here: every check it owes runs, whatever another one gives, since
+    // they are all of one tier and the seal is never owed. None of them only reports: what it
+    // owed passes or fails.
+    let Judged { installed, ran, place, outputs, .. } =
+        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], out)?;
+    let mut m = obj(vec![
+        ("step", json!("gates")),
+        ("start", json!(start)),
+        ("where", json!(place)),
+        ("head", json!(head)),
+        ("gates", json!(ran.iter().map(gates::Ran::to_json).collect::<Vec<_>>())),
+        ("owed", json!(true)),
+    ]);
+    if let Some(i) = installed {
+        m.insert("install".into(), i);
+    }
+    let line = write(l, id, &new_event(id, "step", &time::now_string(), m))?;
+    out.say(format!(
+        "ran what {id} owed on {}, {on}, in {place}; wrote the gates step, line {line}, with owed; outputs in {}",
+        git::short(&head),
+        outputs.display()
+    ));
+    let failed: Vec<&str> = ran.iter().filter(|r| !r.passed).map(|r| r.check.as_str()).collect();
+    if failed.is_empty() {
+        out.say(format!("{id} owes nothing now"));
+        // The item a waiver named may keep other work in sight too: setting it is the
+        // orchestrator's, never the layer's.
+        let mut items: Vec<&str> = owes.iter().filter_map(|c| p.left_by(c)).map(|w| w.backlog.as_str()).collect();
+        items.sort();
+        items.dedup();
+        for item in items.iter().filter(|item| !item.is_empty()) {
+            out.say(format!(
+                "its waiver named {item} in the backlog to keep this in sight: where nothing else waits on that item, gdd backlog done {item}"
+            ));
+        }
+    } else {
+        out.say(format!(
+            "{} failed, and it is recorded: {id} owes nothing more, and from here on it waits for the person's verdict and never closes by itself. The fix is a change of its own: tell the person, then gdd brief <new id> --fixes {id} --paths <path>...",
+            failed.join(", ")
+        ));
+        out.code = 1;
+    }
+    out.fact("head", json!(head));
+    out.fact("start", json!(start));
+    out.fact("owed", true);
+    out.fact("passed", failed.is_empty());
+    out.fact("line", line);
+    Ok(())
 }
 
 /// How a gates step says it left out a check that only reports, for the map it gave before.
@@ -384,7 +659,7 @@ fn plan_for(
         .color
         .clone()
         .unwrap_or_else(|| "yellow".into());
-    let touched = changes(ctx, start, head)?;
+    let touched = touched(ctx, start, head)?;
     let touched_by = |specs: &[String]| {
         git::match_paths(&ctx.root, &touched, specs)
             .map(|m| !m.is_empty())
@@ -403,13 +678,10 @@ fn plan_for(
             let main = git::main_branch(&ctx.root);
             let fix = if git::blob_bytes(&ctx.root, &git::branch_ref(&main), file).is_none() {
                 "write it, or take the zone's gates field out of the blueprint, with the person's yes".to_string()
-            } else if l.state.git.seal_tip.is_some() {
-                format!(
-                    "it reached {main} after the change started: gdd seal {id} --merge-main, then merge the seal into the change's branch"
-                )
             } else {
                 format!(
-                    "it reached {main} after the change started: merge {main} into the change's branch"
+                    "it reached {main} after the change started: {}",
+                    take_main_in(l, id, &main)
                 )
             };
             return Err(Fail::refuse(
@@ -425,7 +697,13 @@ fn plan_for(
         let text = String::from_utf8_lossy(&text);
         zone_checks.extend(gates::zone_gate_checks(&text));
     }
-    let plan = gates::plan(&l.bp, &color, &touched_by, &zone_checks);
+    let mut plan = gates::plan(&l.bp, &color, &touched_by, &zone_checks);
+    // The seal's command names what it protects as it is spelled: a path that differs only by
+    // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
+    if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
+        let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
+        seal.fails_for = super::sealing::case_twin(&ctx.root, start, &sealed, &touched);
+    }
     // A check whose `runs` is neither tier would be left out without a word, and the gates
     // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
     if let Some(p) = plan
@@ -443,10 +721,21 @@ fn plan_for(
             ),
         ));
     }
+    let commands = fill_commands(ctx, l, id, start, &plan)?;
+    Ok((plan, commands))
+}
+
+/// The command of each check of a plan that runs, with what the layer knows in it: `<start>` and
+/// `<base>`, hashes git resolved, and the sealed paths. A placeholder left over is refused before
+/// anything runs: as written, it would fail on every change, or judge nothing.
+fn fill_commands(
+    ctx: &Ctx,
+    l: &Loaded,
+    id: &str,
+    start: &str,
+    plan: &[gates::Planned],
+) -> R<std::collections::BTreeMap<String, String>> {
     let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
-    // Every check that runs gets what the layer knows in its command: <start> and <base>,
-    // hashes git resolved, and the sealed paths. A placeholder left over is refused before
-    // anything runs: as written, it would fail on every change, or judge nothing.
     let base = l
         .state
         .progress
@@ -479,7 +768,7 @@ fn plan_for(
         })?;
         commands.insert(p.check.clone(), filled);
     }
-    Ok((plan, commands))
+    Ok(commands)
 }
 
 /// A checked directory or a fresh copy at the given commit. Keep its temporary folder alive
@@ -528,17 +817,19 @@ fn place_for(
     }
 }
 
-/// Give a fresh copy what the checks need, with the blueprint's `install`. If it fails, the copy
-/// can't judge anything, and that isn't the change failing: nothing is written, no round counts.
+/// Give a fresh copy what the checks need, with the blueprint's `install`, in the seconds a check
+/// with no `timeout` gets. If it fails, or is stopped there, the copy can't judge anything, and
+/// that isn't the change failing: nothing is written, no round counts.
 fn install_in(
     dir: &Path,
     outputs: &Path,
     cmd: &str,
-    id: &str,
-    head: &str,
+    (id, head): (&str, &str),
+    timeout: u64,
     out: &mut Out,
 ) -> R<Value> {
-    let r = gates::run_check(dir, "install", cmd, &outputs.join("install.out"), 5);
+    let file = outputs.join("install.out");
+    let r = gates::run_check(dir, "install", cmd, &file, 5, timeout, gates::PAST_AN_INSTALL);
     out.say(format!(
         "{:<10} {} exit {} in {} s",
         "install",
@@ -580,8 +871,6 @@ fn run_checks(
     maps: &[String],
     out: &mut Out,
 ) -> (Vec<gates::Ran>, Vec<Value>) {
-    // A check that only reports never stops the tiers after it (decision 145).
-    let blocks = |r: &gates::Ran| !r.passed && !reporting.contains(&r.check);
     let mut ran: Vec<gates::Ran> = vec![];
     let mut stop_rest = false;
     for tier in ["seal", "each round", "before review"] {
@@ -595,22 +884,20 @@ fn run_checks(
                 p.check != "seal" && p.tier == tier
             }
         }) {
-            if tier == "before review" && ran.iter().any(blocks) {
+            // A check that only reports never stops the tiers after it (decision 145).
+            if tier == "before review" && ran.iter().any(gates::Ran::blocks) {
                 break;
             }
             let command = commands.get(&p.check).cloned().unwrap_or_default();
             let lines = if maps.contains(&p.check) { gates::MAP_LINES } else { 5 };
-            let r = gates::run_check(
-                dir,
-                &p.check,
-                &command,
-                &outputs.join(format!("{}.out", p.check)),
-                lines,
-            );
+            let output = outputs.join(format!("{}.out", p.check));
+            let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
+            let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
+            r.reports = reporting.contains(&p.check);
             out.say(format!(
                 "{:<10} {} exit {} in {} s{}",
                 r.check,
-                if r.passed { "pass" } else { "FAIL" },
+                if r.blocks() { "FAIL" } else { r.result() },
                 r.exit
                     .map(|e| e.to_string())
                     .unwrap_or_else(|| "none".into()),
@@ -631,12 +918,12 @@ fn run_checks(
                 break;
             }
         }
-        if tier == "each round" && ran.iter().any(blocks) {
+        if tier == "each round" && ran.iter().any(gates::Ran::blocks) {
             break;
         }
     }
     // A failed earlier tier cannot hide a path filter in a later one.
-    let blocking: Vec<gates::Ran> = ran.iter().filter(|r| blocks(r)).cloned().collect();
+    let blocking: Vec<gates::Ran> = ran.iter().filter(|r| r.blocks()).cloned().collect();
     let skipped = show_skipped(plan, &ran, &blocking, out);
     (ran, skipped)
 }
@@ -661,4 +948,23 @@ pub(super) fn show_skipped(
         }
     }
     skipped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_install_that_waits_for_ever_is_stopped_and_judges_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Out::new("gates");
+        let stopped = install_in(dir.path(), dir.path(), "sleep 30", ("g1", "abc"), 2, &mut out);
+        let fail = stopped.unwrap_err();
+        assert_eq!(fail.reason, "environment");
+        let said = fail.lines.join("\n");
+        assert!(
+            said.contains("ended with exit none: stopped after 2 seconds, with everything it started: the blueprint's install gets the time of a check with no timeout"),
+            "{said}"
+        );
+    }
 }

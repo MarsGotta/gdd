@@ -5,7 +5,7 @@ use crate::git;
 use crate::log::{step, str_of};
 use crate::project::{section, title};
 use crate::state::State;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::Path;
 
 fn secs(v: &Value) -> String {
@@ -67,9 +67,24 @@ pub fn describe(
     if !p.why.is_empty() {
         why.push(p.why.clone());
     }
-    if let Some(rc) = p.last_review.as_ref().and_then(|r| r.color.clone()) {
-        why.push(format!("the reviewer found {rc} on what was touched"));
+    // A person's lowering that still holds: who, from what, and their words, quoted.
+    let lowered = p.lowered.as_ref().and_then(|l| {
+        let (_, v) = events.iter().find(|(n, _)| *n == l.line)?;
+        let (who, from) = (str_of(v, "who"), str_of(v, "from"));
+        let words = json!(l.why);
+        Some((l.line, format!("{who} lowered it from {from}, in their words: {words}")))
+    });
+    // What the reviewer found, or the layer where it needed none, unless that lowering came after
+    // it and took it down.
+    if let Some(r) = &p.last_review
+        && let Some(rc) = &r.color
+        && lowered.as_ref().is_none_or(|(line, _)| *line < r.line)
+    {
+        let by_layer = events.iter().any(|(n, v)| *n == r.line && v["by"] == "layer");
+        let who = if by_layer { "layer" } else { "reviewer" };
+        why.push(format!("the {who} found {rc} on what was touched"));
     }
+    why.extend(lowered.map(|(_, said)| said));
     out.push(if why.is_empty() {
         "As its paths gave it.".into()
     } else {
@@ -100,6 +115,16 @@ pub fn describe(
                     e["exit"]
                 ));
             }
+            // What an emergency left: who opened that gate and why, in their words, quoted.
+            for check in g["left"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                let by = match p.left_by(check) {
+                    Some(l) => format!("{}, in their words: {}", l.who, json!(l.why)),
+                    None => "nobody the log names".into(),
+                };
+                out.push(format!(
+                    "- {check}: left for afterwards by {by}. The change ships owing it: `gdd gates {id}` runs it once it is in use."
+                ));
+            }
         }
         None => out.push("- none ran on this head".into()),
     }
@@ -111,6 +136,11 @@ pub fn describe(
         .as_ref()
         .and_then(|r| events.iter().find(|(l, _)| *l == r.line))
     {
+        // The layer's own, where the blueprint asks for a reviewer only when one is needed.
+        Some((_, r)) if r["by"] == "layer" => out.push(format!(
+            "No reviewer was needed: {}. The layer wrote the review step itself.",
+            str_of(r, "why")
+        )),
         Some((_, r)) => {
             out.push(format!(
                 "{}, round {}{}.",
@@ -202,7 +232,9 @@ pub fn describe(
         if color == "red" {
             "No way to undo it was written: on red, the person decides knowing that.".into()
         } else {
-            "Revert its merge commit (`git revert -m 1 <merge>`).".into()
+            // The change's log comes in with the merge and goes on after it, so git can't take
+            // it out with the rest: the way back says what to do where it stops.
+            "Revert its merge commit (`git revert -m 1 <merge>`). Where git stops on the change's log or the backlog, which went on after the merge, keep them as they are and go on: `git checkout HEAD -- gdd/log gdd/backlog.md`, then `git revert --continue`.".into()
         }
     }));
     out.join("\n")

@@ -1,6 +1,6 @@
 # Shaping the idea together
 
-For when the person isn't sure yet what they want to make, or says so. It is the first part of preparing, where they decide what the product is for. It has no gate and no approval: it ends when you can write the five lines of "The product" in the constitution.
+For when the person isn't sure yet what they want to make, or says so. It comes before preparing and is no part of the method, which starts once the idea has to be built: here they decide what the product is for, and how they get there is theirs. It has no gate and no approval: it ends when you can write the five lines of "The product" in the constitution.
 
 An idea in one line from someone who knows what they want is not this, nor are stories or tickets already written. Fill the five lines from them, as `new-project.md` says, ask only for what none of them says, such as the biggest doubt, and propose.
 

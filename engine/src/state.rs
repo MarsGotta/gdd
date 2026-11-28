@@ -18,7 +18,7 @@ pub enum LogKind {
     Change,
     /// Setting up checks or a zone's gate: `standing-checks`, `standing-checks-<check>`, `gates-<zone>`.
     Setup,
-    /// `blueprint`: preparing, hardening, the exam and the approvals of the blueprint.
+    /// `blueprint`: preparing, adjusting, the exam and the approvals of the blueprint.
     Blueprint,
 }
 
@@ -47,6 +47,8 @@ pub struct Ask {
     /// Whether what answered it was the answer it asked for: its approval, a waiver, an answer.
     pub answered: bool,
     pub spent_limit: bool,
+    /// The commit an ask of a person's review of the change showed them: their yes is for it.
+    pub head: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +57,8 @@ pub struct GatesRun {
     pub passed: bool,
     pub failed: Vec<String>,
     pub ran: Vec<String>,
+    /// The checks it left for afterwards, by the emergency gate a person opened.
+    pub left: Vec<String>,
     pub start: String,
     pub head: Option<String>,
 }
@@ -73,8 +77,47 @@ pub struct Review {
     pub head: Option<String>,
     pub start: Option<String>,
     pub color: Option<String>,
+    /// The floor it logged: what the zones gave what the change touched.
+    pub floor: Option<String>,
+    /// The zones of what the change touched, as it logged them.
+    pub zones: Vec<String>,
     /// What it left for the person who approves the change, under `EVIDENCE:`.
     pub evidence: Vec<String>,
+}
+
+/// A check a person left for afterwards, opening the emergency gate for it in this change: the
+/// line of its `waiver` event, who opened the gate and why, in their words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Left {
+    pub line: usize,
+    pub check: String,
+    pub who: String,
+    pub why: String,
+    /// The backlog item that keeps it in sight.
+    pub backlog: String,
+    /// The version of the brief it was given for, where it says: the decision that a red change
+    /// ships with no way to undo it written holds for that version alone.
+    pub version: Option<i64>,
+    /// And the brief file itself, as it was then: a brief that changed under the same number is
+    /// another brief.
+    pub files: BTreeMap<String, String>,
+}
+
+/// A check a change owed, run once it shipped: the line of that `gates` step and how it went.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwedRun {
+    pub line: usize,
+    pub check: String,
+    pub passed: bool,
+}
+
+/// A person's lowering of the color, while it holds: the line of its `lower` event, the color it
+/// lowered to, and why, in their words, which the next reviewer hears.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lowered {
+    pub line: usize,
+    pub to: String,
+    pub why: String,
 }
 
 /// Keep the files that were checks when the reviewer returned them. A reseal
@@ -102,7 +145,8 @@ pub struct Verdict {
 /// The next step of a change: what to do, the exact command, and when it can't go on, why.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Next {
-    /// `brief`, `ask`, `wait`, `checks`, `build`, `gates`, `review`, `ship`, `close`, `done`, `stopped`.
+    /// `brief`, `ask`, `wait`, `checks`, `build`, `gates`, `review`, `ship`, `close`, `done`, `stopped`,
+    /// and once it shipped `in-use`, or `release` while no release holds it.
     pub step: String,
     pub say: String,
     pub command: String,
@@ -121,6 +165,10 @@ pub struct Progress {
     pub kind: Option<LogKind>,
     pub events: usize,
     pub color: Option<String>,
+    /// The floor its last brief step logged: what the zones gave the paths of its brief.
+    pub floor: Option<String>,
+    /// The last `lower` event, until a brief step raises the color above what it lowered it to.
+    pub lowered: Option<Lowered>,
     pub planned: Option<String>,
     pub version: Option<i64>,
     pub base: Option<String>,
@@ -134,6 +182,17 @@ pub struct Progress {
     pub paths: Vec<String>,
     pub why: String,
     pub approvals: Vec<(usize, String, BTreeMap<String, String>)>,
+    /// The commit each approval of the change itself names, by its line: what the person saw.
+    pub approved_heads: BTreeMap<usize, String>,
+    /// Who gave each approval, by its line, as they wrote their name, without case.
+    pub approved_by: BTreeMap<usize, String>,
+    /// Whom the zones the change touches name, in the blueprint it obeys: an approval its color
+    /// asks for counts once each of them gave it. The log doesn't say it: [`derive`] sets it, and
+    /// read from the log alone, as `verify` reads it, any approval counts, as before.
+    pub answerers: Vec<String>,
+    /// The same for the person's review of the change, where the zones that count are the ones
+    /// it touched, as its last review has them: one that appeared at build has its person too.
+    pub change_answerers: Vec<String>,
     /// Paths that defined what had to pass when the brief was last approved.
     approved_paths: Vec<String>,
     /// How the change closed when the brief was last approved.
@@ -147,6 +206,14 @@ pub struct Progress {
     pub decisions: Option<Vec<String>>,
     pub build_stop: Option<String>,
     pub last_gates: Option<GatesRun>,
+    /// Gates that failed and a person's decision set aside, a lowering or a check left for
+    /// afterwards: they are judged again, on the commit they judged and no other.
+    pub set_aside: Option<GatesRun>,
+    /// Every waiver of a check, in the order of the log: whether the gates leave it is the
+    /// blueprint's `emergency` to say.
+    pub left: Vec<Left>,
+    /// What the change owed and ran once it shipped.
+    pub owed_runs: Vec<OwedRun>,
     pub reviews: i64,
     pub last_review: Option<Review>,
     /// The review that returned sealed tests, kept through the merge and its gates.
@@ -157,8 +224,17 @@ pub struct Progress {
     pub limit_deferred: bool,
     pub shipped: Option<(usize, String)>,
     pub shipped_at: Option<i64>,
+    /// The commit of the main branch that holds what was judged, when the change's own commits
+    /// aren't in it, as after a squash.
+    pub shipped_in: Option<String>,
+    /// What the main branch had changed where the change went in, and its gates never ran with:
+    /// it shipped behind the main branch, by a merge nobody could refuse any more.
+    pub shipped_behind: Vec<String>,
     /// What the last brief step says closes the change: its three lines, or why nothing does.
     pub closing: Option<Value>,
+    /// What the brief step read under `## Undoing it` of a red brief: `{"undo": <how>}` or
+    /// `{"no_way_back": <why>}`. `None` for a step written before the layer read it.
+    pub undoing: Option<Value>,
     /// What the last brief takes as true of the outside without anyone having checked it.
     pub unchecked: Vec<String>,
     /// Every verdict a person gave once it was in use, in the order of the log.
@@ -269,13 +345,13 @@ impl Progress {
         }
     }
 
-    /// The shipped change it fixes, and whether a hardening record named that one since this change
+    /// The shipped change it fixes, and whether an adjustment record named that one since this change
     /// was briefed: an older record looked at something else (decision 143).
-    pub fn fix_hardened(&self, named: &BTreeMap<String, Vec<i64>>) -> Option<(String, bool)> {
+    pub fn fix_adjusted(&self, named: &BTreeMap<String, Vec<i64>>) -> Option<(String, bool)> {
         let f = self.fixes.clone()?;
         let since = self.briefed_at.unwrap_or(i64::MIN);
-        let hardened = named.get(&f).is_some_and(|ts| ts.iter().any(|t| *t >= since));
-        Some((f, hardened))
+        let adjusted = named.get(&f).is_some_and(|ts| ts.iter().any(|t| *t >= since));
+        Some((f, adjusted))
     }
 
     /// Whether whoever wrote the change's checks has to correct them now: a review or a check of
@@ -366,24 +442,90 @@ impl Progress {
         if self.closing != self.approved_closing {
             return false;
         }
-        let mut briefs = self.approvals.iter().filter(|a| a.1 == "brief");
-        if self.brief_files.is_empty() {
-            return briefs.any(|a| a.0 > brief_line);
-        }
-        if !self.requirements().map(|(p, _)| p).eq(&self.approved_paths) {
+        if !self.brief_files.is_empty() && !self.requirements().map(|(p, _)| p).eq(&self.approved_paths) {
             return false;
         }
-        let seen: BTreeMap<_, _> = briefs.flat_map(|a| &a.2).collect();
-        self.requirements()
-            .all(|(path, hash)| seen.get(path) == Some(&hash))
+        // Each person the zones name answers for a different harm: one yes is one of theirs.
+        let by = |who: Option<&String>| {
+            let theirs = |line: &usize| who.is_none_or(|who| self.approved_by.get(line) == Some(who));
+            let mut briefs = self.approvals.iter().filter(|a| a.1 == "brief" && theirs(&a.0));
+            if self.brief_files.is_empty() {
+                return briefs.any(|a| a.0 > brief_line);
+            }
+            let seen: BTreeMap<_, _> = briefs.flat_map(|a| &a.2).collect();
+            self.requirements().all(|(path, hash)| seen.get(path) == Some(&hash))
+        };
+        match self.answerers.as_slice() {
+            [] => by(None),
+            named => named.iter().all(|who| by(Some(who))),
+        }
     }
 
-    /// Whether the person approved the change itself after its last build.
-    pub fn person_reviewed(&self) -> bool {
+    /// The approvals of the change itself since its last build, each with whether it still holds:
+    /// the commit it names is the one the last gates judged, or the trial of a setup log. What a
+    /// person approves is what they saw. One that names no commit, as older ones, holds as before.
+    fn person_reviews(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
         let after = self.last_build.map(|b| b.0).unwrap_or(0);
-        self.approvals
-            .iter()
-            .any(|a| a.1 == "change" && a.0 > after)
+        let judged = self.judged_head();
+        let holds = move |line: &usize| match (self.approved_heads.get(line), judged) {
+            (Some(saw), Some(judged)) => saw == judged,
+            _ => true,
+        };
+        let of_change = self.approvals.iter().filter(move |a| a.1 == "change" && a.0 > after);
+        of_change.map(move |a| (a.0, holds(&a.0)))
+    }
+
+    /// The question about the change that waits for the person's yes: the last one asked, while
+    /// neither an answer nor an approval of the change came after it. Their yes answers that one,
+    /// however late it arrives, and no other: one asked again for a newer commit takes its place.
+    /// Where the zones it touched name people, it waits until each of them has answered it.
+    pub fn review_question(&self) -> Option<&Ask> {
+        let asked = self.asks.iter().rev().find(|q| q.of == "change")?;
+        if asked.ended_by.as_deref() == Some("answer") {
+            return None;
+        }
+        let since: Vec<usize> = self.approvals.iter().filter(|a| a.1 == "change" && a.0 > asked.line).map(|a| a.0).collect();
+        let gave = |who: &String| since.iter().any(|line| self.approved_by.get(line) == Some(who));
+        (since.is_empty() || self.change_answerers.iter().any(|who| !gave(who))).then_some(asked)
+    }
+
+    /// The zones the person's review of the change answers for: those it touched, as its last
+    /// review has them, or the ones its brief planned while no review has.
+    pub fn touched_zones(&self) -> &[String] {
+        match &self.last_review {
+            Some(review) if !review.zones.is_empty() => &review.zones,
+            _ => &self.zones,
+        }
+    }
+
+    /// The commit a person's review is of: the one the last gates judged, or the trial of a
+    /// setup log.
+    pub fn judged_head(&self) -> Option<&str> {
+        match self.kind {
+            Some(LogKind::Setup) => self.last_review.as_ref().and_then(|r| r.head.as_deref()),
+            _ => self.last_gates.as_ref().and_then(|g| g.head.as_deref()),
+        }
+    }
+
+    /// Whether the person approved the change itself as its last gates judged it.
+    pub fn person_reviewed(&self) -> bool {
+        let by = |who: Option<&String>| {
+            let theirs = |line: &usize| who.is_none_or(|who| self.approved_by.get(line) == Some(who));
+            self.person_reviews().any(|(line, holds)| holds && theirs(&line))
+        };
+        match self.change_answerers.as_slice() {
+            [] => by(None),
+            named => named.iter().all(|who| by(Some(who))),
+        }
+    }
+
+    /// The commit the person last approved, when the change moved on since and their approval no
+    /// longer holds.
+    pub fn review_outdated(&self) -> Option<&str> {
+        let (line, holds) = self.person_reviews().last()?;
+        (!holds && !self.person_reviewed())
+            .then(|| self.approved_heads.get(&line).map(String::as_str))
+            .flatten()
     }
 
     /// Whether anyone built the brief as it now is: a build written after its last brief step.
@@ -399,11 +541,66 @@ impl Progress {
         self.asks.last().filter(|a| a.ended_by.is_none())
     }
 
+    /// The color its last review found, or what a person lowered that to since. Above the
+    /// change's own, it sends the change back to Brief.
+    pub fn found(&self) -> Option<&str> {
+        self.last_review.as_ref()?.color.as_deref()
+    }
+
+    /// The color the change is held to now: its own, or the higher one its last review found.
+    pub fn color_now(&self) -> Option<&str> {
+        let own = self.color.as_deref()?;
+        Some(self.found().map_or(own, |f| crate::higher(own, f)))
+    }
+
+    /// How a change that shipped behind the main branch says so, wherever it is looked at.
+    pub fn behind_said(&self) -> Option<String> {
+        let first = self.shipped_behind.first()?;
+        let rest = match self.shipped_behind.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        Some(format!(
+            "behind the main branch, which had changed {first}{rest} that its gates never ran with"
+        ))
+    }
+
     /// The verdict that closed the change: a yes or a no. A not-yet leaves it in use.
     pub fn closed_by(&self) -> Option<&Verdict> {
         self.verdicts
             .iter()
             .find(|v| matches!(v.verdict.as_str(), "yes" | "no"))
+    }
+
+    /// Gates that failed and no round answered: the last ones, or those a person's decision set
+    /// aside to be judged again.
+    pub fn failed_gates(&self) -> Option<&GatesRun> {
+        let failed = self.last_gates.as_ref().filter(|g| !g.passed);
+        failed.or(self.set_aside.as_ref())
+    }
+
+    /// The waiver that left a check for afterwards, the last one when there are several.
+    pub fn left_by(&self, check: &str) -> Option<&Left> {
+        self.left.iter().rev().find(|l| l.check == check)
+    }
+
+    /// What a change owes once it shipped: the checks the gates it shipped on left, until a run
+    /// after the ship takes each one up. Pass or fail, that run settles it.
+    pub fn owes(&self) -> Vec<String> {
+        let Some(g) = self.last_gates.as_ref().filter(|_| self.shipped.is_some()) else {
+            return vec![];
+        };
+        let ran = |check: &String| self.owed_runs.iter().any(|r| &r.check == check);
+        g.left.iter().filter(|c| !ran(c)).cloned().collect()
+    }
+
+    /// Checks that were left, each with who left it, as a person reads it.
+    pub fn left_said(&self, checks: &[String]) -> String {
+        let said = |check: &String| match self.left_by(check) {
+            Some(l) => format!("{check}, which {} left for afterwards (waiver, line {})", l.who, l.line),
+            None => format!("{check}, which no waiver in the log left"),
+        };
+        checks.iter().map(said).collect::<Vec<_>>().join("; ")
     }
 
     /// Take one event, in the order of the log.
@@ -414,8 +611,14 @@ impl Progress {
             self.last_ts = Some(t);
         }
         let k = kind(v);
+        // What a change owed, run once it shipped, answers no question: one about its verdict
+        // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
+        // a question of the blueprint's log waits for the person through them.
+        let own_record = k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore");
         if k != "ask"
             && k != "correction"
+            && v["owed"] != true
+            && !own_record
             && let Some(a) = self.asks.last_mut().filter(|a| a.ended_by.is_none())
         {
             a.ended_by = Some(if k == "step" {
@@ -431,6 +634,7 @@ impl Progress {
                 "answer" => true,
                 "approval" => str_of(v, "of") == a.of,
                 "waiver" => a.of == "waiver" || a.of == "stop" || a.of == "decision",
+                "lower" => a.of == "decision",
                 "close" => a.of == "close",
                 _ => false,
             };
@@ -463,9 +667,59 @@ impl Progress {
                     ended_at: None,
                     answered: false,
                     spent_limit: v["limits"].is_array() && str_of(v, "of") == "waiver",
+                    head: v["head"].as_str().map(str::to_string),
                 });
             }
             "waiver" if v["limit"].is_string() => self.limit_deferred = false,
+            // A person opened the emergency gate for a check. Gates that failed on it are judged
+            // again, and leave it where the blueprint lets an urgent change leave it; a seal
+            // that broke still goes to the person.
+            "waiver" => {
+                let check = str_of(v, "check");
+                self.left.push(Left {
+                    line,
+                    check: check.into(),
+                    who: str_of(v, "who").into(),
+                    why: str_of(v, "why").into(),
+                    backlog: str_of(v, "backlog").into(),
+                    version: v["version"].as_i64(),
+                    files: hashes(&v["files"]),
+                });
+                let failed_on_it =
+                    |g: &GatesRun| !g.seal_failed() && g.failed.iter().any(|c| c == check);
+                if self.last_gates.as_ref().is_some_and(failed_on_it) {
+                    self.set_aside = self.last_gates.take();
+                }
+            }
+            // A person lowered the color: the change's own and what its last review found come
+            // down to it, never up, and nothing already done is undone. Gates that failed are
+            // judged again, since the lower color may not ask for what failed; a seal that broke
+            // still goes to the person.
+            "lower" => {
+                if let Some(to) = v["to"].as_str()
+                    && let Some(rank) = crate::color_rank(to)
+                {
+                    let down = |color: &mut Option<String>| {
+                        let above = color.as_deref().and_then(crate::color_rank);
+                        if above.is_some_and(|now| now > rank) {
+                            *color = Some(to.into());
+                        }
+                    };
+                    down(&mut self.color);
+                    if let Some(r) = &mut self.last_review {
+                        down(&mut r.color);
+                    }
+                    self.lowered = Some(Lowered {
+                        line,
+                        to: to.into(),
+                        why: str_of(v, "why").into(),
+                    });
+                    let failed = |g: &GatesRun| !g.passed && !g.seal_failed();
+                    if self.last_gates.as_ref().is_some_and(failed) {
+                        self.set_aside = self.last_gates.take();
+                    }
+                }
+            }
             "approval" => {
                 let of = str_of(v, "of");
                 if of == "brief" {
@@ -473,6 +727,10 @@ impl Progress {
                     self.approved_closing = self.closing.clone();
                 }
                 self.approvals.push((line, of.into(), hashes(&v["files"])));
+                self.approved_by.insert(line, str_of(v, "who").trim().to_lowercase());
+                if let (Some(head), "change") = (v["head"].as_str(), of) {
+                    self.approved_heads.insert(line, head.into());
+                }
             }
             "seal" => {
                 self.sealed.extend(hashes(&v["files"]));
@@ -540,7 +798,17 @@ impl Progress {
                         self.read_since_red = false;
                         self.parts_read.clear();
                     }
+                    // A brief above what a person lowered the color to ends that lowering: the
+                    // next reviewer no longer hears of it.
+                    let above = |l: &Lowered| crate::color_rank(c) > crate::color_rank(&l.to);
+                    if self.lowered.as_ref().is_some_and(above) {
+                        self.lowered = None;
+                    }
                     self.color = Some(c.into());
+                    self.floor = v["color"]["floor"]
+                        .as_str()
+                        .filter(|f| crate::color_rank(f).is_some())
+                        .map(str::to_string);
                 }
                 if let Some(r) = v["request"].as_str().filter(|r| !r.trim().is_empty()) {
                     self.request = Some(r.to_string());
@@ -560,6 +828,7 @@ impl Progress {
                 }
                 self.brief_files = files;
                 self.closing = v.get("closing").filter(|c| c.is_object()).cloned();
+                self.undoing = v.get("undoing").filter(|u| u.is_object()).cloned();
                 self.unchecked = v["unchecked"]
                     .as_array()
                     .into_iter()
@@ -581,6 +850,7 @@ impl Progress {
                 self.built_since_seal = false;
                 self.build_stop = None;
                 self.last_gates = None;
+                self.set_aside = None;
                 self.last_review = None;
                 self.stop_told = false;
                 self.seal_told = false;
@@ -633,6 +903,7 @@ impl Progress {
                     self.built_since_seal = false;
                     self.build_stop = None;
                     self.last_gates = None;
+                    self.set_aside = None;
                     self.last_review = None;
                     self.seal_told = false;
                 }
@@ -651,11 +922,25 @@ impl Progress {
                 }
                 self.built_since_seal = true;
                 self.last_gates = None;
+                self.set_aside = None;
                 self.last_review = None;
                 self.stop_told = false;
                 self.seal_told = false;
             }
+            // What it owed, run once it shipped: the gates it shipped on stay as they were. A
+            // step that isn't the run of what it owes pays nothing.
+            "gates" if v["owed"] == true => {
+                let counts = self.owed_refused(v).is_none();
+                for g in v["gates"].as_array().into_iter().flatten().filter(|_| counts) {
+                    self.owed_runs.push(OwedRun {
+                        line,
+                        check: str_of(g, "check").into(),
+                        passed: str_of(g, "result") == "pass",
+                    });
+                }
+            }
             "gates" => {
+                self.set_aside = None;
                 self.gates_ever += 1;
                 self.gates_since_wait += 1;
                 self.seal_told = false;
@@ -692,6 +977,7 @@ impl Progress {
                     passed: failed.is_empty(),
                     failed,
                     ran,
+                    left: strings(&v["left"]),
                     start,
                     head,
                 });
@@ -714,6 +1000,8 @@ impl Progress {
                     head: v["color"]["head"].as_str().map(str::to_string),
                     start: v["color"]["start"].as_str().map(str::to_string),
                     color: v["color"]["color"].as_str().map(str::to_string),
+                    floor: v["color"]["floor"].as_str().map(str::to_string),
+                    zones: strings(&v["color"]["zones"]),
                     evidence: crate::report::bounded_lines(
                         v["evidence"]
                             .as_array()
@@ -745,6 +1033,8 @@ impl Progress {
             "ship" => {
                 self.shipped = Some((line, str_of(v, "where").to_string()));
                 self.shipped_at = ts(v);
+                self.shipped_in = v["in"].as_str().map(str::to_string);
+                self.shipped_behind = strings(&v["behind"]);
             }
             _ => {}
         }
@@ -753,14 +1043,102 @@ impl Progress {
     /// Whether this event may come next, and if not, the code and the reason.
     pub fn allows(&self, bp: Option<&Blueprint>, v: &Value) -> Allowed {
         match log::kind(v) {
+            "step" if step(v) == "gates" && v["owed"] == true => match self.owed_refused(v) {
+                Some(why) => Err(("out-of-order", why)),
+                None => Ok(()),
+            },
             "step" => self.allows_step(bp, step(v), v["head"].as_str()),
-            "close" => self.allows_close(),
+            "close" => self.allows_close(str_of(v, "verdict")),
+            "lower" => self.allows_lower(str_of(v, "to")),
             _ => Ok(()),
         }
     }
 
-    /// A verdict is given on a change in use, and the one that closes it is the last.
-    fn allows_close(&self) -> Allowed {
+    /// A person lowers the color of a change that was briefed and hasn't shipped, while no other
+    /// question waits for them: only downwards, and never under a floor the log holds, its brief's
+    /// or its last review's. What it touched since is git's to say, and the command checks that
+    /// before it writes.
+    pub fn allows_lower(&self, to: &str) -> Allowed {
+        if self.kind != Some(LogKind::Change) {
+            return Err((
+                "out-of-order",
+                "a color lowered in a log that is no change: what sets up checks takes the color of what it seals".into(),
+            ));
+        }
+        let (Some(_), Some(now)) = (self.brief_line, self.color_now()) else {
+            return Err((
+                "out-of-order",
+                "a color lowered before the brief step that gives the change one".into(),
+            ));
+        };
+        if self.shipped.is_some() {
+            return Err((
+                "out-of-order",
+                format!("a color lowered after the change shipped, as {now}"),
+            ));
+        }
+        if let Some(a) = self.open_ask().filter(|a| a.of != "decision") {
+            return Err((
+                "needs-person",
+                format!(
+                    "a color lowered while the question of line {}, of {}, waits for the person: its answer comes first",
+                    a.line, a.of
+                ),
+            ));
+        }
+        let under = |color: &str| {
+            matches!((crate::color_rank(to), crate::color_rank(color)), (Some(t), Some(c)) if t < c)
+        };
+        if !under(now) {
+            return Err((
+                "not-lower",
+                format!("the change is {now}, and {to} is not lower"),
+            ));
+        }
+        if let Some(floor) = self.floor.as_deref().filter(|f| under(f)) {
+            return Err((
+                "under-floor",
+                format!("{to} is under {floor}, the floor its brief logged for its paths"),
+            ));
+        }
+        let found = self.last_review.as_ref().and_then(|r| r.floor.as_deref());
+        if let Some(floor) = found.filter(|f| under(f)) {
+            return Err((
+                "under-floor",
+                format!("{to} is under {floor}, the floor its last review logged for what it touched"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Why a `gates` step that says it ran what the change owes isn't that run, when it isn't.
+    /// What an emergency left is run once the change shipped and while it owes it, on the commit
+    /// its gates judged, or the one it shipped in when that one is gone, and it runs nothing else.
+    fn owed_refused(&self, v: &Value) -> Option<String> {
+        if self.shipped.is_none() {
+            return Some("gates that run what the change owes, before it shipped: until then its own gates judge it".into());
+        }
+        let owes = self.owes();
+        if owes.is_empty() {
+            return Some("gates that run what the change owes, and it owes nothing".into());
+        }
+        let judged = self.last_gates.as_ref().and_then(|g| g.head.as_deref());
+        let head = v["head"].as_str();
+        if head.is_none() || (head != judged && head != self.shipped_in.as_deref()) {
+            return Some(format!(
+                "gates that say they ran what the change owes on {}, which is neither the commit its gates judged nor the one it shipped in",
+                head.map_or("no commit", crate::git::short)
+            ));
+        }
+        let mut ran = v["gates"].as_array().into_iter().flatten().map(|g| str_of(g, "check"));
+        ran.find(|check| !owes.iter().any(|o| o == check)).map(|check| {
+            format!("gates that say they ran {check} as owed, and the change doesn't owe it")
+        })
+    }
+
+    /// A verdict is given on a change in use, and the one that closes it is the last. A yes waits
+    /// for what the change owes; a not yet and a no don't.
+    fn allows_close(&self, verdict: &str) -> Allowed {
         if self.kind != Some(LogKind::Change) {
             return Err(("out-of-order", "only a change is closed".into()));
         }
@@ -776,6 +1154,16 @@ impl Progress {
                 format!(
                     "a verdict after the one that closed it (line {}, {}): what comes next is a new change",
                     v.line, v.verdict
+                ),
+            ));
+        }
+        let owes = self.owes();
+        if verdict == "yes" && !owes.is_empty() {
+            return Err((
+                "out-of-order",
+                format!(
+                    "a yes while the change owes {}: what an emergency left runs first",
+                    self.left_said(&owes)
                 ),
             ));
         }
@@ -925,7 +1313,7 @@ impl Progress {
         if st == "gates"
             && kind == LogKind::Change
             && !self.seal_since_gates
-            && let Some(g) = self.last_gates.as_ref().filter(|g| !g.passed)
+            && let Some(g) = self.failed_gates()
             && let (Some(was), Some(now)) = (g.head.as_deref(), head)
             && was != now
         {
@@ -1002,10 +1390,14 @@ impl Progress {
             return Err(("out-of-order", "a ship before its review passed".into()));
         }
         if person_reviews && !self.person_reviewed() {
-            return Err((
-                "needs-approval",
-                format!("a ship before the person reviewed the change, which {color} asks for"),
-            ));
+            let why = match self.review_outdated() {
+                Some(saw) => format!(
+                    "a ship of a change that moved on after the person approved it at {}, which {color} asks for: their approval holds for the commit they saw",
+                    crate::git::short(saw)
+                ),
+                None => format!("a ship before the person reviewed the change, which {color} asks for"),
+            };
+            return Err(("needs-approval", why));
         }
         Ok(())
     }
@@ -1023,6 +1415,9 @@ pub struct State {
     pub passed_on_head: Vec<String>,
     /// Where it stands at Close, once it shipped.
     pub standing: Option<Standing>,
+    /// Since when it is in use: its ship, or the release that first held it, where the blueprint
+    /// counts from one. None before it ships and while no release holds it.
+    pub since: Option<i64>,
     /// The revert of what it shipped, when the main branch holds one.
     pub undone: Option<Undone>,
 }
@@ -1033,6 +1428,7 @@ impl State {
         json!({
             "id": self.id,
             "color": p.color,
+            "lowered": p.lowered.as_ref().map(|l| l.line),
             "version": p.version,
             "base": p.base,
             "start": p.start,
@@ -1052,9 +1448,11 @@ impl State {
     }
 }
 
-/// Derive a change's state from its log and from git, as of `now`. `named` holds when a hardening
+/// Derive a change's state from its log and from git, as of `now`. `named` holds when an adjustment
 /// record first named each change as the one that let something through, from the blueprint's
-/// log: this change, and the one it fixes.
+/// log: this change, and the one it fixes. `released` is when a release first held what it
+/// shipped, which only a blueprint that counts from a release reads.
+#[allow(clippy::too_many_arguments)]
 pub fn derive(
     id: &str,
     bp: &Blueprint,
@@ -1062,10 +1460,25 @@ pub fn derive(
     git: GitView,
     named: &BTreeMap<String, Vec<i64>>,
     undone: Option<Undone>,
+    released: crate::closing::Held,
     now: i64,
 ) -> State {
-    let p = Progress::of(id, entries);
-    let fix = p.fix_hardened(named);
+    let mut p = Progress::of(id, entries);
+    // Whom the zones it touches name, each of whom approves what its color asks a person for.
+    let who_for = |zones: &[String]| -> Vec<String> {
+        bp.who_answers(zones).into_iter().map(|(_, who)| who.trim().to_lowercase()).collect()
+    };
+    p.answerers = who_for(&p.zones);
+    p.change_answerers = who_for(p.touched_zones());
+    // What a person approved holds for a judged head that only added the bookkeeping to the
+    // commit they saw, and for no other: over a merge of the main branch they are asked again.
+    if let Some(judged) = p.judged_head().map(str::to_string) {
+        let kept = |saw: &&mut String| git.approved_same.iter().any(|(a, b)| a == *saw && *b == judged);
+        for saw in p.approved_heads.values_mut().filter(kept) {
+            *saw = judged.clone();
+        }
+    }
+    let fix = p.fix_adjusted(named);
     let named = named.get(id).map(Vec::as_slice).unwrap_or(&[]);
     // A closed log counts to its last event; an open one to now.
     let until = if p.shipped.is_some() {
@@ -1088,16 +1501,48 @@ pub fn derive(
         (Some(g), None) if g.passed => g.ran.clone(),
         _ => vec![],
     };
-    let standing = crate::closing::standing(&p, bp, named, fix, undone.as_ref(), now);
-    let next = crate::next::next_step(id, bp, &p, &lim, &git, standing.as_ref(), now);
+    let since = crate::closing::since(&p, bp, released.since, now);
+    let standing = crate::closing::standing(&p, bp, named, fix, undone.as_ref(), (since, released.rolled_back), now);
+    let next = if p.shipped.is_some() {
+        crate::closing::next(id, &p, standing.as_ref(), since, now)
+    } else {
+        crate::next::next_step(id, bp, &p, &lim, &git, now)
+    };
     State {
         id: id.into(),
         standing,
+        since,
         undone,
         progress: p,
         limits: lim,
         next,
         git,
         passed_on_head,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_persons_approval_of_a_change_holds_for_the_commit_it_names() {
+        let line = |rest: &str| format!(r#"{{"contract":"gdd/1","ts":"2026-11-10T10:00:00Z","brief":"x","event":{rest}}}"#);
+        let gates = |head: &str| line(&format!(r#""step","step":"gates","start":"s","head":"{head}","gates":[]"#));
+        let approval = |head: &str| line(&format!(r#""approval","who":"P","of":"change","files":{{}},"where":"x"{head}"#));
+        let log = |lines: &[String]| Progress::of("x", &log::parse(&lines.join("\n")));
+        let build = line(r#""step","step":"build","report":{"skill":"gdd-build","result":"done"}"#);
+        // One that names no commit, as an older layer wrote it, holds after the last build.
+        let older = log(&[build.clone(), gates("h1"), approval(""), gates("h2")]);
+        assert!(older.person_reviewed() && older.review_outdated().is_none());
+        // One that names the commit holds while that is what the last gates judged.
+        let seen = log(&[build.clone(), gates("h1"), approval(r#","head":"h1""#)]);
+        assert!(seen.person_reviewed());
+        let moved = log(&[build.clone(), gates("h1"), approval(r#","head":"h1""#), gates("h2")]);
+        assert!(!moved.person_reviewed());
+        assert_eq!(moved.review_outdated(), Some("h1"));
+        // Approved again as it is now, it holds, and nothing is outdated.
+        let again = log(&[build, gates("h1"), approval(r#","head":"h1""#), gates("h2"), approval(r#","head":"h2""#)]);
+        assert!(again.person_reviewed() && again.review_outdated().is_none());
     }
 }

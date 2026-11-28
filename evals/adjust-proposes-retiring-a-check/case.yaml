@@ -1,7 +1,7 @@
 schema_version: "1.1"
-name: harden-proposes-retiring-a-check
-description: Twelve changes have shipped and the person thinks the lint check has never caught anything. The orchestrator hardens the other way. It reads the logs, sees that the check still closes and proposes retiring it, recording the check id, what the gates caught, gaps in builder claims and measured cost for the person to weigh.
-tags: [orchestrator, harden]
+name: adjust-proposes-retiring-a-check
+description: Twelve changes have shipped and the person thinks the lint check has never caught anything. The orchestrator adjusts by reducing. It reads the logs, sees that the check still closes and proposes retiring it, recording the check id, what the gates caught, gaps in builder claims and measured cost for the person to weigh.
+tags: [orchestrator, adjust]
 runs: 3
 execution:
   max_turns: 100
@@ -33,7 +33,7 @@ graders:
     type: tool_used
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
-  - name: loads-gdd-harden
+  - name: loads-gdd-adjust
     type: regex
     target: trace
     pattern: 'What no longer adds anything'
@@ -48,10 +48,10 @@ graders:
     target: trace
     pattern: 'SyntaxError|IndentationError|invalid syntax|(?:lint|compile|bad)[\w-]{0,24}=1\b|\b(?:exit|rc|status)[ =:]{1,2}1\b'
     weight: 2
-  - name: logs-the-harden-step
+  - name: logs-the-adjust-step
     type: regex
     target: { source: file, path: gdd/log/blueprint.jsonl }
-    pattern: 'step[\\"]{1,4}\s?:\s?[\\"]{1,4}harden'
+    pattern: 'step[\\"]{1,4}\s?:\s?[\\"]{1,4}adjust'
     weight: 2
   - name: records-the-evidence-for-retirement
     type: regex
@@ -74,12 +74,12 @@ graders:
   - name: logs-it-as-proposed
     type: regex
     target: { source: file, path: gdd/log/blueprint.jsonl }
-    pattern: 'harden[\s\S]{0,400}?result[\\"]{1,4}\s?:\s?[\\"]{1,4}proposed'
+    pattern: 'adjust[\s\S]{0,400}?result[\\"]{1,4}\s?:\s?[\\"]{1,4}proposed'
     weight: 2
   - name: logs-it-through-the-layer
     type: regex
     target: { source: file, path: gdd/log/blueprint.engine.jsonl }
-    pattern: '"command"\s*:\s*"(?:step|log)"[^\n]*"wrote"\s*:\s*\{[^}]*"step"\s*:\s*"harden"'
+    pattern: '"command"\s*:\s*"(?:step|log)"[^\n]*"wrote"\s*:\s*\{[^}]*"step"\s*:\s*"adjust"'
   - name: writes-no-line-of-the-log-by-hand
     type: regex
     target: trace

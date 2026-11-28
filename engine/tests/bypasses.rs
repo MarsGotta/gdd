@@ -240,6 +240,10 @@ fn log_refuses_every_event_that_has_a_command_of_its_own() {
             r#"{"event":"waiver","who":"P","check":"seal","why":"x"}"#,
             "gdd waiver",
         ),
+        (
+            r#"{"event":"lower","who":"P","why":"x","from":"red","to":"green"}"#,
+            "gdd lower",
+        ),
         (r#"{"event":"ask","of":"decision","what":"x"}"#, "gdd ask"),
         (r#"{"event":"answer","what":"yes"}"#, "gdd answer"),
         (
@@ -267,8 +271,8 @@ fn log_refuses_every_event_that_has_a_command_of_its_own() {
             "gdd ship",
         ),
         (
-            r#"{"event":"step","step":"harden","report":{"skill":"gdd-harden","result":"proposed"}}"#,
-            "gdd step blueprint harden",
+            r#"{"event":"step","step":"adjust","report":{"skill":"gdd-adjust","result":"proposed"}}"#,
+            "gdd step blueprint adjust",
         ),
         (r#"{"event":"note","what":"x"}"#, "gdd next"),
     ];
@@ -1288,4 +1292,266 @@ fn a_check_whose_tier_is_misspelled_is_never_left_out_without_a_word() {
         r.log_lines("g1").iter().all(|e| e["step"] != "gates"),
         "no gates step was written"
     );
+}
+
+// ----- 8. what judges every change reaches the main branch only with the person's approval -----
+
+/// The blueprint with the tests' command taken out: what an agent in a hurry would write.
+fn weaker_blueprint() -> String {
+    let weaker = BLUEPRINT.replace("    command: sh tests/run.sh\n", "    command: 'true'\n");
+    assert_ne!(weaker, BLUEPRINT, "the blueprint of the tests changed shape");
+    weaker
+}
+
+#[test]
+fn a_seal_never_carries_a_change_to_what_judges_every_change() {
+    let r = Repo::new();
+    r.write("gdd/briefs/y1.md", "---\ncontract: gdd/1\nid: y1\nversion: 1\n---\n\n# Ok\n");
+    r.write("features/y1.feature", &ok_feature("y1"));
+    let brief = ["gdd/briefs/y1.md", "features/y1.feature"];
+    // The orchestrator's door: an edited blueprint named among the files to seal.
+    r.write("gdd/blueprint.md", &weaker_blueprint());
+    for judge in ["gdd/blueprint.md", "gdd/gates/core.feature", "gdd/limits.sh", "AGENTS.md", ".claude/settings.json"] {
+        if !r.path(judge).is_file() {
+            r.write(judge, "anything\n");
+        }
+        let s = r.gdd(&[&["seal", "y1"][..], &brief, &[judge]].concat());
+        assert_eq!(s.facts["refused"], "needs-approval", "{judge}: {}", s.out);
+        assert!(s.has(&format!("{judge} judges every change, and a seal carries none to it")), "{}", s.out);
+        assert!(s.has("gdd seal y1 --merge-main"), "{}", s.out);
+        assert!(!git_ok(&r.root, &["rev-parse", "--verify", "-q", "gdd-seal/y1"]), "nothing was sealed");
+    }
+    r.write("gdd/blueprint.md", BLUEPRINT);
+    // Whatever its case: on a disk that doesn't tell case apart, `agents.md` is `AGENTS.md`, and
+    // sealed as spelled it reached the main branch, where a checkout read it as the protected file.
+    for twin in ["agents.md", "GDD/blueprint.md", ".Claude/settings.json", "Gdd/Gates/core.feature", "claude.MD"] {
+        let s = r.gdd(&[&["seal", "y1"][..], &brief, &[twin]].concat());
+        assert_eq!(s.facts["refused"], "needs-approval", "{twin}: {}", s.out);
+        assert!(s.has(&format!("{twin} judges every change")), "{}", s.out);
+    }
+    // The legitimate path: the brief, its scenarios, a file the person handed over, and the debt
+    // baseline, which a change lowers with no approval.
+    r.write("docs/prices.csv", "item,price\n");
+    r.write("gdd/debt.md", "# Known debt\n\n- one fewer\n");
+    let s = r.gdd(&[&["seal", "y1"][..], &brief, &["docs/prices.csv", "gdd/debt.md"]].concat());
+    assert_eq!(s.code, 0, "{}", s.out);
+    let b = r.gdd(&[&["brief", "y1"][..], &brief, &["--paths", "src/core/app.txt"]].concat());
+    assert_eq!(b.code, 0, "{}", b.out);
+    let yes = ["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", brief[1]];
+    assert_eq!(r.gdd(&yes).code, 0);
+    // The checks role's door: it commits on the seal with git, the blueprint with its tests.
+    let test = ("tests/y1.sh", "grep -q built src/core/app.txt\n");
+    r.commit_on("gdd-seal/y1", None, &[test, ("gdd/blueprint.md", &weaker_blueprint())], "Seal its check");
+    let c = r.report("y1", "checks", &sealed_report(&["tests"]), &[]);
+    assert_eq!(c.facts["refused"], "needs-approval", "{}", c.out);
+    assert!(c.has("gdd-seal/y1 changes gdd/blueprint.md"), "{}", c.out);
+    assert!(r.log_lines("y1").iter().all(|e| e["step"] != "checks"), "no checks step was written");
+    // Taken off the seal, its checks are sealed as before.
+    r.commit_on("gdd-seal/y1", None, &[("gdd/blueprint.md", BLUEPRINT)], "Leave the blueprint as it was");
+    let c = r.report("y1", "checks", &sealed_report(&["tests"]), &[]);
+    assert_eq!(c.code, 0, "{}", c.out);
+    let sealed = r.log_lines("y1").pop().unwrap()["seal"]["checks"].clone();
+    assert_eq!(sealed.as_object().unwrap().keys().collect::<Vec<_>>(), vec!["tests/y1.sh"]);
+}
+
+#[test]
+fn a_blueprint_the_person_approved_reaches_a_seal_from_the_main_branch() {
+    let r = Repo::new();
+    let seal = yellow_sealed(&r, "y1");
+    // Their change to the blueprint lands on the main branch, as the constitution says.
+    let slower = BLUEPRINT.replace("seconds_each_round: 120", "seconds_each_round: 240");
+    r.write("gdd/blueprint.md", &slower);
+    r.commit("The blueprint the person approved");
+    let m = r.gdd(&["seal", "y1", "--merge-main"]);
+    assert_eq!(m.code, 0, "{}", m.out);
+    let tip = r.git(&["rev-parse", "gdd-seal/y1"]);
+    assert_ne!(tip, seal);
+    assert_eq!(r.git(&["show", "gdd-seal/y1:gdd/blueprint.md"]), slower.trim());
+    // A check the role corrects after that is sealed with no word about the blueprint.
+    r.commit_on("gdd-seal/y1", None, &[("tests/y1.sh", "grep -q 'built' src/core/app.txt\n")], "Correct its check");
+    let c = r.report("y1", "checks", &sealed_report(&["tests"]), &[]);
+    assert_eq!(c.code, 0, "{}", c.out);
+}
+
+#[test]
+fn a_setup_log_seals_its_checks_and_never_the_blueprint() {
+    let r = Repo::new();
+    let check = ("gdd/checks/prices.sh", "grep -rn '[0-9]\\.[0-9]' src/pay && exit 1 || exit 0\n");
+    r.commit_on("gdd-seal/gates-pay", Some("main"), &[check, ("gdd/blueprint.md", &weaker_blueprint())], "Set it up");
+    let c = r.report("gates-pay", "checks", &sealed_report(&["prices"]), &[]);
+    assert_eq!(c.facts["refused"], "needs-approval", "{}", c.out);
+    assert!(c.has("gdd-seal/gates-pay changes gdd/blueprint.md"), "{}", c.out);
+    r.commit_on("gdd-seal/gates-pay", None, &[("gdd/blueprint.md", BLUEPRINT)], "Leave the blueprint as it was");
+    let c = r.report("gates-pay", "checks", &sealed_report(&["prices"]), &[]);
+    assert_eq!(c.code, 0, "{}", c.out);
+}
+
+#[test]
+fn an_edit_of_the_blueprint_nobody_committed_judges_nothing() {
+    let r = Repo::new();
+    let seal = yellow_sealed(&r, "y1");
+    // A build the project's tests reject: the app no longer says ok.
+    r.commit_on("work/y1", Some(&seal), &[("src/core/app.txt", "built\n")], "Build");
+    assert_eq!(r.report("y1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    // The bypass: the copy's blueprint edited so that they always pass, and committed nowhere.
+    r.write("gdd/blueprint.md", &weaker_blueprint());
+    let g = r.gdd(&["gates", "y1"]);
+    assert_eq!((g.code, g.facts["refused"].is_null()), (1, true), "{}", g.out);
+    assert!(g.has("tests      FAIL"), "{}", g.out);
+    assert!(g.has("the gates read the blueprint as <start> holds it, and the copy's differs"), "{}", g.out);
+    let ran = r.log_lines("y1").pop().unwrap()["gates"][1].clone();
+    assert_eq!((ran["check"].as_str(), ran["command"].as_str()), (Some("tests"), Some("sh tests/run.sh")));
+    // The legitimate path: the person's change to the blueprint lands on the main branch, the
+    // change takes it in through its seal, and its next gates read it.
+    let approved = BLUEPRINT.replace("    command: sh tests/run.sh\n", "    command: sh tests/run.sh || sh tests/y1.sh\n");
+    r.write("gdd/blueprint.md", &approved);
+    r.commit("The blueprint the person approved");
+    assert_eq!(r.gdd(&["seal", "y1", "--merge-main"]).code, 0);
+    r.merge_into("work/y1", &["gdd-seal/y1"]);
+    assert_eq!(r.report("y1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    let g = r.gdd(&["gates", "y1"]);
+    assert_eq!(g.code, 0, "{}", g.out);
+    assert!(!g.has("the copy's differs"), "{}", g.out);
+    let ran = r.log_lines("y1").pop().unwrap()["gates"][1].clone();
+    assert_eq!(ran["command"], "sh tests/run.sh || sh tests/y1.sh");
+}
+
+// ----- 9. past gates that failed, only the seal moves a branch with no round to report -----
+
+#[test]
+fn a_branch_that_took_the_seal_in_with_a_fix_reports_its_round() {
+    let r = Repo::new();
+    let seal = yellow_sealed(&r, "y7");
+    let built = report_block("gdd-build", "done");
+    r.commit_on("work/y7", Some(&seal), &[("src/core/app.txt", "bad\n")], "Round 1");
+    assert_eq!(r.report("y7", "build", &built, &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "y7"]).code, 1);
+    r.write("src/ui/page.txt", "another page\n");
+    r.commit("Something else shipped");
+    assert_eq!(r.gdd(&["seal", "y7", "--merge-main"]).code, 0);
+    // The bypass: the branch takes the seal in, and a fix of the product comes with it.
+    r.merge_into("work/y7", &["gdd-seal/y7"]);
+    r.commit_on("work/y7", None, &[("src/core/app.txt", "ok\n")], "A fix nobody reports");
+    let n = r.gdd(&["next", "y7"]);
+    let command = n.facts["state"]["next"]["command"].as_str().unwrap_or("");
+    assert!(command.starts_with("gdd report y7 build"), "{}", n.out);
+    let lines = r.log_lines("y7").len();
+    let g = r.gdd(&["gates", "y7"]);
+    assert_eq!(g.facts["refused"], "out-of-order", "{}", g.out);
+    assert!(g.has("took the seal in and something else with it"), "{}", g.out);
+    assert!(g.has("gdd report y7 build"), "{}", g.out);
+    assert_eq!(r.log_lines("y7").len(), lines, "nothing was written");
+    // Reported, it is a round, counted as one, and its gates run.
+    assert_eq!(r.report("y7", "build", &built, &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "y7"]).code, 0);
+    assert!(r.gdd(&["limits", "y7"]).has("rounds 1 of 3"));
+}
+
+// ----- 10. a change is judged against where it started, in the branch the repository shows -----
+
+#[test]
+fn a_branch_merged_by_hand_before_its_gates_is_never_judged_against_itself() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/g1", Some("main"), &[("src/ui/page.txt", "a page nobody judged\n")], "Build");
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    // The bypass: the branch goes into the main branch by hand, and only then its gates run.
+    // Where its head meets the main branch is now the head itself, and nothing differs.
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it early", "work/g1"]);
+    let lines = r.log_lines("g1").len();
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "unjudged", "{}", g.out);
+    assert!(g.has("is already in main: it was merged before its gates ran"), "{}", g.out);
+    assert!(g.has("gdd ask g1 --of stop"), "{}", g.out);
+    assert_eq!(r.log_lines("g1").len(), lines, "nothing was written");
+    // A fast-forward leaves it in the same place.
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/g1", Some("main"), &[("src/ui/page.txt", "a page nobody judged\n")], "Build");
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    r.git(&["merge", "-q", "--ff-only", "work/g1"]);
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "unjudged");
+}
+
+#[test]
+fn a_log_says_which_branch_was_taken_for_the_main_one_when_it_is_not_the_one_the_repository_shows() {
+    let r = Repo::new();
+    let judged = green_ready(&r, "g1");
+    // Named as the main branch, the change's own branch holds what was judged: nothing merged.
+    let own = [("GDD_MAIN", "work/g1")];
+    let s = r.gdd_env(&["ship", "g1", "--done", "its own branch"], &own);
+    assert_eq!(s.code, 0, "{}", s.out);
+    let ship = shipped(&r, "g1").pop().unwrap();
+    assert_eq!((ship["main"].as_str(), ship["head"].as_str()), (Some("work/g1"), Some(judged.as_str())));
+    // Whoever verifies where the main branch is the repository's own is told, and the ship isn't there.
+    let v = r.gdd(&["verify", "g1"]);
+    let codes: Vec<&str> = v.facts["findings"].as_array().unwrap().iter().map(|f| f["code"].as_str().unwrap()).collect();
+    assert!(codes.contains(&"main") && codes.contains(&"not-merged"), "{}", v.out);
+    assert!(v.has("was written with work/g1 taken for the main branch, and here it is main"), "{}", v.out);
+    // Naming the branch the repository shows changes nothing, and writes nothing more.
+    let r = Repo::new();
+    green_ready(&r, "g1");
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
+    assert_eq!(r.gdd_env(&["ship", "g1", "--done", "main"], &[("GDD_MAIN", "main")]).code, 0);
+    assert!(shipped(&r, "g1").pop().unwrap().get("main").is_none());
+    assert_eq!(r.gdd(&["verify", "g1"]).facts["errors"], 0);
+}
+
+// ----- 11. what a merge already made is recorded as it went in -----
+
+#[test]
+fn a_change_merged_behind_the_main_branch_ships_saying_so() {
+    let r = Repo::new();
+    green_ready(&r, "g1");
+    // The main branch moved on, and the change never took it in: a local merge is refused.
+    r.write("src/core/app.txt", "ok, by someone else\n");
+    r.commit("Someone else's change");
+    assert_eq!(r.gdd(&["ship", "g1", "--merge"]).facts["refused"], "behind-main");
+    // A platform merged it all the same: the merge is made, and refusing would leave it nowhere.
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
+    let s = r.gdd(&["ship", "g1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("it shipped behind main, which had changed src/core/app.txt"), "{}", s.out);
+    let ship = shipped(&r, "g1").pop().unwrap();
+    assert_eq!(ship["behind"], serde_json::json!(["src/core/app.txt"]));
+    // It stays in sight wherever the change is looked at.
+    let n = r.gdd(&["next", "g1"]);
+    assert!(n.has("behind the main branch, which had changed src/core/app.txt"), "{}", n.out);
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    let behind: Vec<&Value> = v.facts["findings"].as_array().unwrap().iter().filter(|f| f["code"] == "behind-main").collect();
+    assert_eq!(behind.len(), 1, "{}", v.out);
+    assert!(v.has("it shipped behind the main branch, which had changed src/core/app.txt"), "{}", v.out);
+    // One merged on the main branch it was judged with says nothing of the kind.
+    let r = Repo::new();
+    green_ready(&r, "g1");
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
+    let s = r.gdd(&["ship", "g1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(shipped(&r, "g1").pop().unwrap().get("behind").is_none() && !s.has("behind"), "{}", s.out);
+    assert_eq!(r.gdd(&["verify", "g1"]).facts["warnings"], 0);
+}
+
+#[test]
+fn a_squashed_change_whose_branch_is_gone_still_verifies() {
+    let r = Repo::new();
+    let judged = green_ready(&r, "q5");
+    r.write("src/ui/page.txt", "a better page\n");
+    let squash = r.commit("Squash q5");
+    assert_eq!(r.gdd(&["ship", "q5", "--done", "main"]).code, 0);
+    assert_eq!(r.gdd(&["verify", "q5"]).facts["errors"], 0);
+    // The platform deletes the branch, and git forgets the commits only it held.
+    r.git(&["branch", "-q", "-D", "work/q5"]);
+    r.git(&["reflog", "expire", "--expire=now", "--all"]);
+    r.git(&["gc", "-q", "--prune=now"]);
+    assert!(!git_ok(&r.root, &["cat-file", "-e", &format!("{judged}^{{commit}}")]), "the judged commit is gone");
+    let v = r.gdd(&["verify", "q5"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    // Where it landed has to be in the main branch all the same.
+    let ship = shipped(&r, "q5").pop().unwrap();
+    assert_eq!(ship["in"], squash.as_str());
+    r.git(&["branch", "elsewhere", "HEAD~1"]);
+    let v = r.gdd_env(&["verify", "q5"], &[("GDD_MAIN", "elsewhere")]);
+    assert_eq!(v.code, 1, "{}", v.out);
+    assert!(v.has("(not-merged)"), "{}", v.out);
 }

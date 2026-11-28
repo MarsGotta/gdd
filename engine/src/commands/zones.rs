@@ -121,12 +121,12 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
     run("color", |out| {
         let project = Project::open(&ctx.root);
         let bp = project.blueprint()?;
-        let (on, list, logged, start, head) = if !paths.is_empty() {
-            let logged = match id {
-                Some(i) => load(ctx, i)?.state.progress.color,
+        let (on, list, progress, start, head) = if !paths.is_empty() {
+            let progress = match id {
+                Some(i) => Some(load(ctx, i)?.state.progress),
                 None => None,
             };
-            ("planned", paths.to_vec(), logged, None, None)
+            ("planned", paths.to_vec(), progress, None, None)
         } else {
             let id = id.ok_or(Fail::usage(
                 "give an id, for what it touched, or --paths, for what it will",
@@ -141,20 +141,22 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
                 format!("the branch of {id}"),
                 format!("no branch for {id} (work/{id}, gdd-build/{id} or build/{id}): pass --branch or --head"),
             ))?;
-            let touched = changes(ctx, &start, &head)?;
+            let touched = touched(ctx, &start, &head)?;
             (
                 "touched",
                 touched,
-                l.state.progress.color.clone(),
+                Some(l.state.progress),
                 Some(start),
                 Some(head),
             )
         };
-        let c = color::color_of(&ctx.root, &bp, &list, None, logged.as_deref(), "")
-            .map_err(Fail::usage)?;
+        let logged = progress.as_ref().and_then(|p| p.color.clone());
+        // What its last review found holds too: the color never comes back under it.
+        let held = progress.as_ref().and_then(|p| p.color_now());
+        let c = color::color_of(&ctx.root, &bp, &list, None, held, "").map_err(Fail::usage)?;
         let rose = logged
             .as_deref()
-            .is_some_and(|l| crate::color_rank(&c.floor) > crate::color_rank(l));
+            .is_some_and(|l| crate::color_rank(&c.color) > crate::color_rank(l));
         out.say(format!(
             "{on}: {} (floor {}){}",
             c.color,

@@ -25,7 +25,7 @@ pub(super) fn flaky_now(entries: &[Entry], head: &str, ran: &[crate::gates::Ran]
 }
 
 /// The checks in quarantine for a change: one the gates of another change found flaky, while fewer
-/// changes than the blueprint's `quarantine` started after that run, and no hardening record named
+/// changes than the blueprint's `quarantine` started after that run, and no adjustment record named
 /// it since.
 pub(super) fn quarantined(project: &Project, bp: &Blueprint, id: &str) -> Vec<String> {
     let Some(n) = bp.quarantine() else {
@@ -53,7 +53,7 @@ pub(super) fn quarantined(project: &Project, bp: &Blueprint, id: &str) -> Vec<St
     }
     let looked: Vec<(String, i64)> = log::events(&project.read_log("blueprint"))
         .into_iter()
-        .filter(|(_, v)| log::is_step(v, "harden"))
+        .filter(|(_, v)| log::is_step(v, "adjust"))
         .filter_map(|(_, v)| Some((str_of(v, "expected_check").to_string(), log::ts(v)?)))
         .collect();
     found

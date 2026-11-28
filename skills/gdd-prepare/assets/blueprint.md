@@ -18,7 +18,7 @@ limits:  # what holds for every color: the caps of one change are under each col
   seconds_each_round: 120  # the checks that run each round, all together: one that takes longer runs before review
   seconds_before_review: 600  # the checks that run before the review, all together
   tokens_per_change: <n, where the environment reports them>
-gates:  # the gates of the project, the same for every change, each one specified in its feature
+gates:  # the gates of the project, each one specified in its feature
   - id: <gate>
     spec: gdd/gates/<gate>.feature
     checks: [<check id>]
@@ -35,6 +35,8 @@ checks:
     cases: each change  # a test for each scenario of the change's brief, seen failing and sealed before anyone builds
     runs: each round
     # passes: <what counts as passing, when exit 0 isn't all of it>
+    # fails_on: ['<what the runner prints when it ran no test>']  # in its output, it fails whatever its exit
+    # timeout: 600  # the seconds it may take before the layer stops it and it fails; 3600 when left out
     # when: [':(glob)<pattern>']  # it applies only to a change that touches these paths
   - id: lint
     type: machine
@@ -73,6 +75,7 @@ checks:
 colors:
   green:
     checks: [seal, tests, lint, secrets]
+    reviewer: when-needed  # a change that stays in green zones and touches nothing that judges ships on these checks alone; any other gets the reviewer's look
     level: light
     limits:
       minutes_per_change: 10  # of work: without the time it waits for a person
@@ -90,7 +93,7 @@ colors:
   red:
     checks: [brief-approval, seal, tests, lint, secrets, review, person-review]
     # readings: 3  # its brief is read in three parts, each by a reader of its own, where one reading is the default
-    level: standard  # its brief, like preparing and hardening, takes the deep level
+    level: standard  # its brief, like preparing and adjusting, takes the deep level
     limits:
       minutes_per_change: 60
       rounds_per_change: 3
@@ -102,18 +105,23 @@ zones:
     paths:
       - ':(glob)<pattern>'
     # gates: gdd/gates/<zone>.feature   # include for the red zone rules approved with the blueprint, or whenever the zone has its own gates
+    # who: <who answers for what can go wrong here, when it isn't each change's author>
 # hidden: <where the hidden examples live, when a color asks for them>
 parallel: 2  # changes open at once; one that plans to touch a file an open change plans to touch waits for it
 provisional: [green, yellow]  # what these colors ask is a proposal until the person decides it, when the first change of each comes
-harden:  # figures that open a proposal of hardening in the backlog once a change ships and one is crossed; what it becomes is the person's
+adjust:  # figures that open an adjustment proposal in the backlog once a change ships and one is crossed; what it becomes is the person's
   sent_back: 3  # changes of one color whose tests a review or a check of planted faults sent back to whoever wrote them
   approved_unchanged: 10  # the latest briefs of one color approved in a row with no correction
   silent_runs: 50  # the latest runs in a row of a machine check that rejected nothing
   explore_after: 10  # changes that touched a zone and shipped since it was last explored
 quarantine: 5  # changes a check that passed and failed on the same commit reports instead of blocking; never on red
+emergency:  # the gate of an urgent change: who opens it, and the machine checks it may leave for afterwards; one not listed is never left
+  who: <who opens it, such as whoever answers for the product>
+  may_leave: []
 closing:
   who: <who gives the verdict on a change in use, such as its author or whoever answers for the product>
   days: 7  # in use with nothing recorded against it, a change that promised nothing closes by itself
+  # from: release  # where the main branch taking a change doesn't put it in use yet: its days count from the first `gdd release` that holds it
 context:
   - file: gdd/context/<file>
     for: [<zone or zone/Rule>]
@@ -141,11 +149,11 @@ flowchart LR
 |---|---|---|---|
 | <check> | <in the person's words> | <every round, or once before the review> | <colors> |
 
-Where a person approves is this project's decision. `brief-approval` on yellow and red, and `person-review` on red, are a proposal: the person, or their team, can remove `brief-approval` from yellow, and then the brief and its scenarios are still written, the person is told in a line what the change will do and nobody waits for them, or add and remove either in `colors`, on any color. Removing one later loosens a gate, so the person approves it. A change goes through its checks in two tiers: each round, the seal, the tests of the change, lint and types and the secret scan, under two minutes together; then once, before the reviewer, what takes longer, such as one browser test of what the change touches when it touches what a person sees, under ten minutes in all. The caps of each color are a start, which the project's logs correct, and a limit that runs out stops the next round, never the gates or the review of a build already finished. A threshold of coverage is in no color at the start: hardening adds it, at its tool's own default, when the tests proved weak. Mutation testing, software's check of planted faults, is in the checks of yellow and red from the start and judges from the first yellow change that has cases, before the review, as a check that only reports, whose survivors the reviewer reads, as the software recipe says; in other areas a check of planted faults comes when hardening asks for it. A check that not every color asks judges only what the change adds or changes: if it judged the whole code, the first change of that color would answer for what the lighter ones shipped. From `platform` up, red can ask for a `hidden` check too: more examples of the same scenarios, kept where the builder's credentials can't read them, a place the front matter names in `hidden`. Anything no zone covers is never green, and it stops no change: when the orchestrator briefs the change, it judges the path against what this blueprint marks as delicate, yellow unless it does what a red zone does, and it asks only when it can't tell.
+Where a person approves is this project's decision. `brief-approval` on yellow and red, and `person-review` on red, are a proposal: the person, or their team, can remove `brief-approval` from yellow, and then the brief and its scenarios are still written, the person is told in a line what the change will do and nobody waits for them, or add and remove either in `colors`, on any color. Removing one later loosens a gate, so the person approves it. A change goes through its checks in two tiers: each round, the seal, the tests of the change, lint and types and the secret scan, under two minutes together; then once, before the reviewer, what takes longer, such as one browser test of what the change touches when it touches what a person sees, under ten minutes in all. The caps of each color are a start, which the project's logs correct, and a limit that runs out stops the next round, never the gates or the review of a build already finished. A threshold of coverage is in no color at the start: adjusting adds it, at its tool's own default, when the tests proved weak. Mutation testing, software's check of planted faults, is in the checks of yellow and red from the start and judges from the first yellow change that has cases, before the review, as a check that only reports, whose survivors the reviewer reads, as the software recipe says; in other areas a check of planted faults comes when adjusting asks for it. A check that not every color asks judges only what the change adds or changes: if it judged the whole code, the first change of that color would answer for what the lighter ones shipped. From `platform` up, red can ask for a `hidden` check too: more examples of the same scenarios, kept where the builder's credentials can't read them, a place the front matter names in `hidden`. Anything no zone covers is never green, and it stops no change: when the orchestrator briefs the change, it judges the path against what this blueprint marks as delicate, yellow unless it does what a red zone does, and it asks only when it can't tell.
 
 ## Emergencies
 
-<What an urgent change may skip, who opens that gate and what it may never skip. A person opens it, it's written to the log as a waiver, and the change goes through what it skipped afterwards.>
+<What an urgent change may leave for afterwards, who opens that gate and what it can never leave, as `emergency` lists it above. A person opens it, it's written to the log as a waiver, and once the change ships it goes through what it left. Say too what holds the harm back meanwhile, such as the way to undo it, what shows the product is back, and who runs what was left.>
 
 ## Closing
 
@@ -157,4 +165,4 @@ Measured on <date>, over <n> changes, before GDD: <time from request to release>
 
 ## What would make us simplify
 
-<The figure that would make this team drop a check, or a question of the reviewer's, as something its logs can count: how many changes it ran on without catching anything real, or what it may cost each one.>
+<The figure that would make this team relax a check or drop it, or drop a question of the reviewer's, as something its logs can count: how many changes it ran on without catching anything real, or what it may cost each one.>

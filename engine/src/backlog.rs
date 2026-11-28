@@ -1,5 +1,6 @@
 //! The backlog, `gdd/backlog.md`: items, each with its expected color and its state, `todo`,
-//! `briefed` or `done`. The contract writes it as a Markdown table; the reader also takes what an
+//! `briefed` or `done`, or `dropped` once a person decided not to build it. The contract writes it
+//! as a Markdown table; the reader also takes what an
 //! agent may write instead: tables under headings of any level (a heading `Phase N` gives the
 //! phase of the items under it), several tables, columns renamed or added, ids in backticks or
 //! bold, or a list of items. What it can't read it names, line by line, instead of skipping it.
@@ -48,7 +49,19 @@ pub struct Backlog {
     pub problems: Vec<Problem>,
 }
 
-pub const STATES: [&str; 3] = ["todo", "briefed", "done"];
+pub const STATES: [&str; 4] = ["todo", "briefed", "done", "dropped"];
+
+/// What comes before the person's reason in the `What` of an item they dropped.
+pub const DROPPED: &str = ". Dropped";
+
+/// What a dropped item was, who dropped it and why, from its `What`: `<what>. Dropped by <who>:
+/// <why>`. One written before the layer asked who has no name: `<what>. Dropped: <why>`.
+pub fn dropped(what: &str) -> Option<(&str, Option<&str>, &str)> {
+    let (was, rest) = what.split_once(DROPPED)?;
+    let (who, why) = rest.split_once(':')?;
+    let who = who.strip_prefix(" by ").map(str::trim).filter(|who| !who.is_empty());
+    Some((was, who, why.trim()))
+}
 
 /// Each field of an item, and the names its column goes by.
 const FIELDS: [(&str, &[&str]); 6] = [
@@ -188,10 +201,10 @@ fn take(b: &mut Backlog, mut item: Item) {
         b.problems.push(Problem {
             line: item.line,
             what: if item.state.is_empty() {
-                format!("{} has no state: todo, briefed or done", item.id)
+                format!("{} has no state: todo, briefed, done or dropped", item.id)
             } else {
                 format!(
-                    "{}'s state \"{}\" is not todo, briefed or done",
+                    "{}'s state \"{}\" is not todo, briefed, done or dropped",
                     item.id, item.state
                 )
             },
@@ -498,21 +511,31 @@ fn set_list(line: &str, column: &str, value: &str) -> Result<String, String> {
             }
         }
     }
+    if column == "what" {
+        // The head ends with what the item is: the new words take its place, without the
+        // parentheses that would read as its fields.
+        let lead = l.head.strip_suffix(l.what.as_str()).unwrap_or(&l.head);
+        let colon = if l.what.is_empty() { ": " } else { "" };
+        l.head = format!("{lead}{colon}{}", value.replace(['(', ')'], ""));
+    }
     let key = |f: &str| list_field(f).map(|(k, _)| k);
     let written = match column {
+        "what" => String::new(),
         "state" => value.to_string(),
         "brief" => format!("brief {value}"),
         "color" => value.to_string(),
         "phase" => format!("phase {value}"),
         _ => return Err(format!("a list item has no {column}")),
     };
+    // A checkbox says done or not: briefed and dropped are said in words, and a word it
+    // contradicts goes.
+    let by_checkbox = column == "state" && l.checkbox.is_some() && matches!(value, "todo" | "done");
     match l.fields.iter().position(|f| key(f) == Some(column)) {
         Some(at) => l.fields[at] = written,
-        None if column == "state" && l.checkbox.is_some() && value != "briefed" => {}
+        None if by_checkbox || column == "what" => {}
         None => l.fields.push(written),
     }
-    // A checkbox says done or not: briefed is said in words, and a word it contradicts goes.
-    if column == "state" && l.checkbox.is_some() && value != "briefed" {
+    if by_checkbox {
         l.fields.retain(|f| key(f) != Some("state"));
     }
     Ok(if l.fields.is_empty() {
@@ -548,7 +571,7 @@ pub fn set(text: &str, id: &str, column: &str, value: &str) -> Result<String, St
                 while row.len() < cols.len() {
                     row.push(String::new());
                 }
-                row[col] = value.to_string();
+                row[col] = value.replace('|', "/");
                 render(&row)
             }
             Form::List => set_list(body, column, value)?,
@@ -689,6 +712,31 @@ mod tests {
         assert!(set(B, "nope", "state", "done").is_err());
     }
 
+    #[test]
+    fn what_a_dropped_item_says_is_read_with_who_dropped_it_and_without() {
+        assert_eq!(dropped("Gift cards. Dropped by Ana: the supplier closed"), Some(("Gift cards", Some("Ana"), "the supplier closed")));
+        assert_eq!(dropped("Gift cards. Dropped: not yet"), Some(("Gift cards", None, "not yet")));
+        assert_eq!(dropped("Gift cards at the checkout"), None);
+    }
+
+    #[test]
+    fn a_dropped_item_is_read_and_written_in_a_table_and_in_a_list() {
+        let t = set(B, "pages", "what", "Pages. Dropped: one | page is enough").unwrap();
+        let t = set(&t, "pages", "state", "dropped").unwrap();
+        assert!(t.contains("| pages | Pages. Dropped: one / page is enough | yellow | 1 | | dropped |\n"));
+        let i = items(&t);
+        assert_eq!(i[2].state, "dropped");
+        assert_eq!(next(&i).unwrap().id, "empty-cart");
+        assert!(read(&t).problems.is_empty());
+        // In a list, the state is said in words, whatever its checkbox says.
+        let t = set(LIST, "standing-checks", "what", "Set up the checks. Dropped: not (yet)").unwrap();
+        let t = set(&t, "standing-checks", "state", "dropped").unwrap();
+        assert!(t.contains("- [ ] `standing-checks`: Set up the checks. Dropped: not yet (red, phase 0, dropped)\n"), "{t}");
+        let i = items(&t);
+        assert_eq!((i[0].state.as_str(), i[0].what.as_str()), ("dropped", "Set up the checks. Dropped: not yet"));
+        assert!(next(&i).is_none());
+    }
+
     const HEADINGS: &str = "# Backlog\n\n## Phase 0\n\n| ID | What | Color | Brief | Status |\n|---|---|---|---|---|\n| **standing-checks** | Set up the checks | Red | | `todo` |\n\n### Fase 1: the shop\n\n| Id | Qué | Color | Brief | Estado | Notes |\n|---|---|---|---|---|---|\n| `catalog-search` | Search | yellow | | todo | soon |\n| Classify Features | Classify | red | | todo | |\n| pages | Pages | yellow | | maybe | |\n| catalog-search | Again | yellow | | todo | |\n";
 
     #[test]
@@ -718,7 +766,7 @@ mod tests {
             said,
             vec![
                 "gdd/backlog.md, line 14: \"Classify Features\" is not an id: lowercase letters, digits and hyphens",
-                "gdd/backlog.md, line 15: pages's state \"maybe\" is not todo, briefed or done",
+                "gdd/backlog.md, line 15: pages's state \"maybe\" is not todo, briefed, done or dropped",
                 "gdd/backlog.md, line 16: catalog-search is an item already, at line 13",
             ]
         );

@@ -3,7 +3,8 @@
 
 use crate::blueprint::Blueprint;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::Duration;
 
 pub const SEAL_COMMAND: &str = "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'";
 
@@ -15,6 +16,13 @@ pub struct Planned {
     pub tier: String,
     /// Why it doesn't run, when it doesn't: its `when` wasn't touched, or it isn't a machine check.
     pub skipped: Option<String>,
+    /// The seconds it may run, from its `timeout` in the blueprint.
+    pub timeout: u64,
+    /// What in its output makes it fail whatever its exit, from its `fails_on` in the blueprint.
+    pub fails_on: Vec<String>,
+    /// Why it fails whatever its command gives, when the layer saw what the command can't: for
+    /// the seal, a path that differs only by case from one it protects.
+    pub fails_for: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,18 +33,72 @@ pub struct Ran {
     pub seconds: Option<f64>,
     pub tail: String,
     pub passed: bool,
+    /// Whether it only reports in this run, by its `state` or in quarantine: what it rejects
+    /// stops nothing.
+    pub reports: bool,
 }
 
 impl Ran {
+    /// How the check came out, the one word the log, the facts and the screen all give: `pass`,
+    /// `fail`, or `reported` for what a check that only reports rejected, which nobody counts as
+    /// a failure.
+    pub fn result(&self) -> &'static str {
+        match (self.passed, self.reports) {
+            (true, _) => "pass",
+            (false, true) => "reported",
+            (false, false) => "fail",
+        }
+    }
+
+    /// Whether it stops the change: it failed, and it doesn't only report.
+    pub fn blocks(&self) -> bool {
+        self.result() == "fail"
+    }
+
+    /// The same run, failed where it exited 0 and its output holds one of the strings the
+    /// blueprint's `fails_on` lists: its tail ends naming the string, so whoever reads a failure
+    /// with exit 0 reads why.
+    pub fn failing_on(mut self, output: &Path, fails_on: &[String]) -> Ran {
+        // Output that is no UTF-8 is read both ways, with a mark for each stray byte and byte by
+        // byte as Latin-1: a string with an accent matches the reading that kept it.
+        let bytes = std::fs::read(output).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        let latin1: String = match &text {
+            std::borrow::Cow::Owned(_) => bytes.iter().map(|byte| *byte as char).collect(),
+            std::borrow::Cow::Borrowed(_) => String::new(),
+        };
+        let holds = |one: &&String| text.contains(one.as_str()) || latin1.contains(one.as_str());
+        if let Some(held) = fails_on.iter().find(|one| self.passed && holds(one)) {
+            let why = format!("its output holds {held:?}, which the blueprint's fails_on says is no pass");
+            self.tail = if self.tail.is_empty() { why } else { format!("{}\n{why}", self.tail) };
+            self.passed = false;
+        }
+        self
+    }
+
+    /// The same run, failed for what the layer saw and its command can't, said at the end of its
+    /// tail.
+    pub fn failing_for(mut self, why: Option<&String>) -> Ran {
+        if let Some(why) = why {
+            self.tail = if self.tail.is_empty() { why.clone() } else { format!("{}\n{why}", self.tail) };
+            self.passed = false;
+        }
+        self
+    }
+
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut entry = serde_json::json!({
             "check": self.check,
             "seconds": self.seconds,
             "command": self.command,
             "exit": self.exit,
             "tail": self.tail,
-            "result": if self.passed { "pass" } else { "fail" },
-        })
+            "result": self.result(),
+        });
+        if self.reports {
+            entry["reports"] = true.into();
+        }
+        entry
     }
 }
 
@@ -88,9 +150,13 @@ pub fn fill(command: &str, f: &Fill) -> Result<String, String> {
     }
 }
 
-/// The first `<...>` in a command that reads as a placeholder: a letter after `<`, then words,
-/// spaces and the punctuation of a sentence, and no `.` or `/`, which a shell redirection to a
-/// file would have.
+/// The first `<...>` in a command that reads as a placeholder nobody filled: a phrase, as the
+/// blueprint's template writes them (`<the command that runs the tests>`), or one of the two
+/// words the layer fills itself, `<start>` and `<base>`, when it had nothing to put there. A
+/// phrase is a letter after `<`, then three words or more, as all the template's are, with the
+/// punctuation of a sentence and no `.` or `/`, which a shell redirection to a file would have.
+/// One word or two are the command's own, such as the tags in `grep -F '<main>' index.html` and
+/// `grep -F '<input disabled>' index.html`.
 pub fn placeholder(command: &str) -> Option<String> {
     let b = command.as_bytes();
     for (i, _) in command.match_indices('<') {
@@ -107,6 +173,7 @@ pub fn placeholder(command: &str) -> Option<String> {
         }
         let inside = &rest[..end];
         if inside.trim_end() == inside
+            && (inside.split_whitespace().count() >= 3 || matches!(inside, "start" | "base"))
             && inside
                 .chars()
                 .all(|c| c.is_alphanumeric() || " ,;:'`()_-".contains(c))
@@ -154,6 +221,9 @@ pub fn plan(
                 command: String::new(),
                 tier: "each round".into(),
                 skipped: Some("the blueprint's checks don't list it".into()),
+                timeout: crate::blueprint::CHECK_TIMEOUT,
+                fails_on: vec![],
+                fails_for: None,
             });
             continue;
         };
@@ -161,10 +231,7 @@ pub fn plan(
             continue;
         }
         let skipped = if !check.when.is_empty() && !touched(&check.when) {
-            Some(format!(
-                "the change touched none of {}",
-                check.when.join(" ")
-            ))
+            Some(format!("{NOT_TOUCHED} {}", check.when.join(" ")))
         } else if id != "seal" && check.command.is_none() {
             Some("it has no command".into())
         } else {
@@ -175,6 +242,9 @@ pub fn plan(
             command: check.command.clone().unwrap_or_default(),
             tier: check.runs.clone(),
             skipped,
+            timeout: check.timeout,
+            fails_on: check.fails_on,
+            fails_for: None,
         });
     }
     // seal first, then each round, then before review, each in the blueprint's order.
@@ -221,47 +291,157 @@ pub fn zone_gate_checks(feature: &str) -> Vec<String> {
     out
 }
 
+/// How the reason a check was left out starts when the change touched none of its `when`: it
+/// didn't apply, which is no check that failed to run.
+pub const NOT_TOUCHED: &str = "the change touched none of";
+
 /// The lines kept of a check that only reports, whose output is the reviewer's map: five would
 /// keep the tool's closing table and lose what survived (decision 150).
 pub const MAP_LINES: usize = 60;
 
-/// Run one check's command with `sh -c` in a directory, standard input closed, its output to a
-/// file, and say what came out in its last `lines` lines.
-pub fn run_check(dir: &Path, check: &str, command: &str, output: &Path, lines: usize) -> Ran {
-    let started = std::time::Instant::now();
-    let file = crate::runs::create_new(output);
-    let status = match file {
-        Ok(f) => {
-            let err = f.try_clone();
-            let mut c = Command::new("sh");
-            c.arg("-c")
-                .arg(command)
-                .current_dir(dir)
-                .stdin(Stdio::null())
-                .stdout(f);
-            match err {
-                Ok(e) => {
-                    c.stderr(e);
-                }
-                Err(_) => {
-                    c.stderr(Stdio::null());
+/// How the output of a check stopped at its timeout ends, after the seconds: whose limit it was.
+pub const PAST_ITS_TIMEOUT: &str = "it ran past its timeout, the check's own key in the blueprint, in seconds (3600 where it gives none)";
+
+/// The same for the blueprint's install, which has no key of its own.
+pub const PAST_AN_INSTALL: &str = "the blueprint's install gets the time of a check with no timeout";
+
+/// The signals that tell the layer itself to stop: a key pressed, the end a tool asks for when
+/// its time runs out, a terminal that went away. A check runs in a group of its own, which none of
+/// them reaches, so while one runs the layer holds them: it stops the check and what it started,
+/// and then goes as the signal asked.
+#[cfg(unix)]
+mod stop {
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    const SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
+
+    /// The signal that came while they were held, or 0.
+    static TOLD: AtomicI32 = AtomicI32::new(0);
+
+    extern "C" fn keep(signal: libc::c_int) {
+        TOLD.store(signal, Ordering::SeqCst);
+    }
+
+    /// Take each signal with `handler`, leaving alone one the layer was started to ignore, as
+    /// under `nohup`.
+    fn take(handler: libc::sighandler_t) {
+        for signal in SIGNALS {
+            // SAFETY: `signal` swaps a handler, and `keep` only stores a number.
+            unsafe {
+                if libc::signal(signal, handler) == libc::SIG_IGN {
+                    libc::signal(signal, libc::SIG_IGN);
                 }
             }
-            c.status()
         }
-        Err(e) => Err(e),
-    };
+    }
+
+    pub fn hold() {
+        take(keep as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+
+    pub fn told() -> bool {
+        TOLD.load(Ordering::SeqCst) != 0
+    }
+
+    /// Give the signals back, and go as the one that came asked.
+    pub fn release() {
+        take(libc::SIG_DFL);
+        let signal = TOLD.load(Ordering::SeqCst);
+        if signal != 0 {
+            // SAFETY: `raise` sends this process the signal, which it now takes as any other does.
+            unsafe { libc::raise(signal) };
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod stop {
+    pub fn hold() {}
+    pub fn told() -> bool {
+        false
+    }
+    pub fn release() {}
+}
+
+/// Run a command to its end, or to `timeout` seconds: then it is stopped, with everything it
+/// started, and there is no status. It is stopped too when the layer itself is told to stop, so
+/// that a tool that ends `gdd` never leaves a check behind.
+fn within(mut c: Command, timeout: u64) -> std::io::Result<Option<ExitStatus>> {
+    // A group of its own, as a launched role has, so that stopping it stops what it started too.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    stop::hold();
+    let ended = (|| {
+        let mut child = c.spawn()?;
+        let pid = child.id();
+        let (ended, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || ended.send(child.wait()));
+        // The seconds gone by are compared, and never added to: no timeout overflows a clock.
+        let started = std::time::Instant::now();
+        // Its end comes at once; the clock and a signal are looked at ten times a second.
+        let status = loop {
+            match wait.recv_timeout(Duration::from_millis(100)) {
+                Ok(status) => break Some(status),
+                Err(_) if stop::told() || started.elapsed().as_secs() >= timeout => break None,
+                Err(_) => {}
+            }
+        };
+        if status.is_none() {
+            crate::launch::kill_group(pid);
+            let _ = wait.recv();
+        }
+        status.transpose()
+    })();
+    stop::release();
+    ended
+}
+
+/// What a check wrote, whatever its encoding: read as bytes and decoded with a mark for each one
+/// that is no UTF-8. Read as text, a run that printed Latin-1 came out empty, and passed with
+/// `Ran 0 tests` in it.
+fn read_lossy(output: &Path) -> String {
+    String::from_utf8_lossy(&std::fs::read(output).unwrap_or_default()).into_owned()
+}
+
+/// Run one check's command with `sh -c` in a directory, standard input closed, its output to a
+/// file, and say what came out in its last `lines` lines. One that runs past `timeout` seconds is
+/// stopped and has failed: its output ends saying so, and `past` says whose limit that was.
+pub fn run_check(
+    dir: &Path,
+    check: &str,
+    command: &str,
+    output: &Path,
+    lines: usize,
+    timeout: u64,
+    past: &str,
+) -> Ran {
+    let started = std::time::Instant::now();
+    let ended = crate::runs::create_new(output).and_then(|f| {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(command).current_dir(dir).stdin(Stdio::null());
+        match f.try_clone() {
+            Ok(e) => c.stderr(e),
+            Err(_) => c.stderr(Stdio::null()),
+        };
+        c.stdout(f);
+        within(c, timeout)
+    });
     let clock = started.elapsed().as_secs_f64();
-    let text = std::fs::read_to_string(output).unwrap_or_default();
-    let (exit, extra) = match status {
-        Ok(s) => (s.code(), String::new()),
-        Err(e) => (None, format!("it could not run: {e}")),
-    };
+    let text = read_lossy(output);
     let seconds = runner_seconds(&text).unwrap_or((clock * 100.0).round() / 100.0);
     let mut t = tail(&text, lines);
-    if !extra.is_empty() {
-        t = extra;
-    }
+    let exit = match ended {
+        Ok(Some(status)) => status.code(),
+        Ok(None) => {
+            let stopped = format!("stopped after {timeout} seconds, with everything it started: {past}");
+            t = if t.is_empty() { stopped } else { format!("{t}\n{stopped}") };
+            None
+        }
+        Err(e) => {
+            t = format!("it could not run: {e}");
+            None
+        }
+    };
     Ran {
         check: check.into(),
         command: command.into(),
@@ -269,6 +449,7 @@ pub fn run_check(dir: &Path, check: &str, command: &str, output: &Path, lines: u
         seconds: Some(seconds),
         tail: t,
         passed: exit == Some(0),
+        reports: false,
     }
 }
 
@@ -334,18 +515,23 @@ mod tests {
             "ls 'tests/a b.sh' 2>&1 < /dev/null"
         );
         assert_eq!(
-            fill("x <head>", &f).unwrap_err(),
-            "<head>",
-            "only what the contract names"
+            fill("x <the head commit>", &f).unwrap_err(),
+            "<the head commit>",
+            "a phrase is a placeholder nobody filled"
         );
         assert!(fill("<lint command from the constitution>", &f).is_err());
-        // Not a hash: <start> stays, and is named.
+        // Not a hash, or no base: <start> and <base> stay, and are named.
         let bad = Fill {
             start: "main; rm -rf x",
             base: None,
             sealed: &[],
         };
         assert_eq!(fill("git diff <start>", &bad).unwrap_err(), "<start>");
+        assert_eq!(fill("git diff <base> HEAD", &bad).unwrap_err(), "<base>");
+        // One word or two that aren't the layer's to fill are the command's own: a tag, most often.
+        for tags in ["grep -F '<main>' a.html", "grep '<div>' a.html", "grep '</main>' a.html", "x <head>", "grep -F '<input disabled>' a.html"] {
+            assert_eq!(fill(tags, &f), Ok(tags.into()));
+        }
         assert_eq!(fill("cat <<EOF > out", &f), Ok("cat <<EOF > out".into()));
         assert_eq!(placeholder("sort <in.txt >out.txt"), None);
     }
@@ -369,9 +555,22 @@ mod tests {
     fn runs_a_command() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("o.txt");
-        let r = run_check(dir.path(), "x", "echo one; echo two >&2; exit 3", &out, 5);
+        let r = run_check(dir.path(), "x", "echo one; echo two >&2; exit 3", &out, 5, 60, "");
         assert_eq!(r.exit, Some(3));
         assert!(!r.passed);
         assert!(r.tail.contains("one") && r.tail.contains("two"));
+    }
+
+    #[test]
+    fn stops_a_command_at_its_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("o.txt");
+        let r = run_check(dir.path(), "x", "echo waiting; sleep 30", &out, 5, 2, PAST_ITS_TIMEOUT);
+        assert_eq!((r.exit, r.passed), (None, false));
+        assert!(r.seconds.unwrap() < 10.0, "{:?}", r.seconds);
+        let (said, stopped) = r.tail.split_once('\n').unwrap();
+        assert_eq!(said, "waiting");
+        assert!(PAST_ITS_TIMEOUT.contains(&crate::blueprint::CHECK_TIMEOUT.to_string()));
+        assert!(stopped.starts_with("stopped after 2 seconds") && stopped.contains("timeout"), "{stopped}");
     }
 }

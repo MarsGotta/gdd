@@ -241,6 +241,21 @@ pub fn read(path: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Whether the journal shows a reviewer at work on this log: a `launch` of the review that went
+/// through and that the layer didn't answer itself, or a review reported, taken or refused. The
+/// log alone doesn't say it when the layer refused the reviewer's report for its shape.
+pub fn reviewer_launched(path: &Path) -> bool {
+    // The role is the argument after the log's id: a change may itself be called `review`.
+    let of_review = |e: &Value| {
+        let args = e["args"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let id = args.iter().position(|a| *a == e["brief"]);
+        id.and_then(|at| args.get(at + 1)).is_some_and(|role| role == "review")
+    };
+    read(path).iter().filter(|e| of_review(e)).any(|e| {
+        e["command"] == "report" || (e["command"] == "launch" && e["refused"].is_null() && e["by"] != "layer")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

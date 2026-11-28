@@ -2,12 +2,12 @@
 
 It is often the first long message the person gets from you, and the one where they decide whether to trust the plan. Write it for them, in their language and their words, as the `gdd` skill's reference on writing to the person says: whole sentences, never notes. Keep it under 250 words: if it doesn't fit, leave out what is in the files, never the words that join the ideas.
 
-Their yes covers what is costly to get wrong: the red zones, with what must never happen there, what an urgent change may skip and who says whether a change helped. What a change of lower risk goes through is `provisional` in the blueprint, and you ask it when the first one comes, as `references/provisional.md` says: here it gets half a sentence in line 4.
+Their yes covers what is costly to get wrong: the red zones, with what must never happen there, what an urgent change may leave for afterwards and who says whether a change helped. What a change of lower risk goes through is `provisional` in the blueprint, and you ask it when the first one comes, as `references/provisional.md` says: here it gets half a sentence in line 4.
 
     Your project is ready for you to approve. Nothing is final and nothing gets built until you do. <One sentence that tells the plan itself: what gets the most care and why.>
 
     Please read:
-    - `gdd/blueprint.md`: <what it is for, in a sentence, with what an urgent change may skip and who says whether a change helped>
+    - `gdd/blueprint.md`: <what it is for, in a sentence, with what an urgent change may leave for afterwards and who says whether a change helped>
     - `gdd/constitution.md`: <the rules of their product, one of them quoted>. Put them in your own words.
     - `gdd/gates/`: what the checks must prove. Please correct any <red zone> rule that doesn't fit.
     - <each other file you wrote, the ones that go together in one line, never `gdd/check.sh` or `gdd/limits.sh` copied as they are: only what you changed in one>
@@ -29,7 +29,7 @@ Filled in for a birdwatching diary:
     Your plan is ready, and nothing gets built until you say yes. In short: whatever touches who can see a sighting gets the most care, with its own tests and a second assistant that tries to break it.
 
     Please read:
-    - `gdd/blueprint.md`: how carefully a change to sharing is checked, with the review you asked for. An urgent fix may skip the slow tests, never the sharing ones, and you judge whether each change helped.
+    - `gdd/blueprint.md`: how carefully a change to sharing is checked, with the review you asked for. An urgent fix may leave the slow tests for afterwards, never the sharing ones, and you judge whether each change helped.
     - `gdd/constitution.md`: the rules that always hold, such as "Only you can see a sighting you marked private." Put them in your own words.
     - `gdd/gates/`: what the automatic tests of every change must prove. Correct any sharing rule that doesn't fit.
     - `gdd/backlog.md`: the first changes, in order.

@@ -5,7 +5,7 @@
 //! time it counts to and the log's id, which says whether the checks are what is built, are given.
 
 use crate::blueprint::Blueprint;
-use crate::log::{any_kv, kind, number_like, result, step, tokens_in, ts};
+use crate::log::{any_kv, kind, number_like, result, step, str_of, tokens_in, ts};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -40,6 +40,10 @@ pub struct Limits {
     pub checks: i64,
     /// Recorded waivers, including old line waivers. Only caps on rounds, time and cost can stop work.
     pub raised: BTreeMap<String, i64>,
+    /// The reports of launched roles, and how many of them gave no tokens: what those launches
+    /// spent is unknown, never zero.
+    pub reports: i64,
+    pub no_tokens: i64,
 }
 
 impl Limits {
@@ -73,7 +77,7 @@ impl Limits {
                 Some(c) => {
                     let raised = if l.raised { ", raised by a waiver" } else { "" };
                     let full = match (l.full, l.tier) {
-                        (true, true) => ", past it: to the backlog for hardening",
+                        (true, true) => ", past it: to the backlog for adjusting",
                         (true, false) => ", no room left",
                         _ => "",
                     };
@@ -99,6 +103,19 @@ impl Limits {
             _ => {}
         }
         out
+    }
+
+    /// What the tokens line can't say, where the blueprint caps them: how many reports gave none.
+    /// It is the layer's own line, beside the counter's, and changes nothing of what the count
+    /// stops or lets through: the layer never guesses a spend.
+    pub fn tokens_unknown(&self) -> Option<String> {
+        self.line("tokens_per_change", "tokens")?;
+        (self.no_tokens > 0).then(|| {
+            format!(
+                "{} of {} role reports gave no tokens: the real spend is unknown, and the cap counts only what was reported",
+                self.no_tokens, self.reports
+            )
+        })
     }
 
     /// The facts of the counter's last line, and what was used of each cap.
@@ -142,6 +159,12 @@ fn gates_cost(v: &Value, late: &[String]) -> (f64, f64, bool) {
     (each, before, late_ran)
 }
 
+/// The step an event counts as. What a change owed and ran once it shipped is no round: it uses
+/// no cap and leaves nothing waiting to be judged.
+fn counted_step(v: &Value) -> &str {
+    if v["owed"] == true { "" } else { step(v) }
+}
+
 /// What a log's events add up to, before any cap is read.
 #[derive(Default)]
 struct Tally {
@@ -159,9 +182,14 @@ struct Tally {
     gates: i64,
     late_runs: i64,
     tokens: i64,
+    reports: i64,
+    no_tokens: i64,
     most_each: f64,
     most_before: f64,
     next_up: String,
+    /// What the last gates failed on, when the seal wasn't part of it: a person's lowering has
+    /// them judge again, and so does the emergency gate a person opens for one of those checks.
+    again: Vec<String>,
     color: String,
     raised: BTreeMap<String, i64>,
 }
@@ -195,7 +223,7 @@ impl Tally {
         {
             self.raised.insert(cap.to_string(), to);
         }
-        let st = step(v);
+        let st = counted_step(v);
         if st == "ship"
             && let Some(t) = t
         {
@@ -203,6 +231,39 @@ impl Tally {
         }
         if st == "brief" && crate::color_rank(result(v)).is_some() {
             self.color = result(v).to_string();
+        }
+        // A person lowered it: its caps are the lower color's from here on, never a higher one's,
+        // and a build whose gates failed waits to be judged again, as a finished build always is.
+        if kind(v) == "lower"
+            && let Some(to) = crate::color_rank(str_of(v, "to"))
+        {
+            if crate::color_rank(&self.color).is_some_and(|held| to < held) {
+                self.color = str_of(v, "to").to_string();
+            }
+            if !self.again.is_empty() {
+                self.next_up = "gates".into();
+                self.again.clear();
+            }
+        }
+        // A person left for afterwards a check those gates failed on: the same build is judged again.
+        if kind(v) == "waiver"
+            && v.get("limit").is_none()
+            && self.again.iter().any(|c| c == str_of(v, "check"))
+        {
+            self.next_up = "gates".into();
+            self.again.clear();
+        }
+        match st {
+            "gates" => {
+                let ran = v["gates"].as_array().into_iter().flatten();
+                let failed = ran.filter(|g| str_of(g, "result") == "fail");
+                self.again = failed.map(|g| str_of(g, "check").to_string()).collect();
+                if self.again.iter().any(|c| c == "seal") {
+                    self.again.clear();
+                }
+            }
+            "brief" | "checks" | "build" | "review" | "ship" => self.again.clear(),
+            _ => {}
         }
         match st {
             "review" => self.fixing_checks = v["fix_role"] == "checks",
@@ -237,7 +298,7 @@ impl Tally {
     /// What an event used, voided or not: a launch, a time sent back, the seconds of its checks
     /// and its tokens.
     fn used(&mut self, v: &Value, late: &[String]) {
-        match step(v) {
+        match counted_step(v) {
             "build" => {
                 self.builds += 1;
                 self.seal_merges += i64::from(v["seal_only"] == true);
@@ -258,6 +319,12 @@ impl Tally {
             _ => {}
         }
         self.tokens += tokens_in(v);
+        // A launched role's report, with its tokens or without them: a step the layer did itself
+        // launched nobody.
+        if matches!(counted_step(v), "checks" | "build" | "review" | "reading") && v["by"] != "layer" {
+            self.reports += 1;
+            self.no_tokens += i64::from(!v["report"]["tokens"].is_number());
+        }
     }
 
     /// The minutes of work up to `now`, or to the ship, without the waits for a person.
@@ -345,6 +412,8 @@ pub fn count_with(
         gates,
         late_runs,
         tokens,
+        reports,
+        no_tokens,
         most_each,
         most_before,
         mut next_up,
@@ -481,6 +550,8 @@ pub fn count_with(
     l.builds = builds;
     l.checks = checks;
     l.raised = raised;
+    l.reports = reports;
+    l.no_tokens = no_tokens;
     l
 }
 
@@ -564,6 +635,37 @@ mod tests {
         assert!(l.stop.contains(&"rounds".to_string()));
         assert!(l.stop.contains(&"sent back by the checks".to_string()));
         assert_eq!(l.judge, "");
+    }
+
+    #[test]
+    fn a_check_left_after_it_failed_has_the_build_judged_again() {
+        let mut e = vec![ev(0, BRIEF), ev(1, CHECKS)];
+        for m in [2, 4, 6, 8] {
+            e.push(ev(m, BUILD));
+            e.push(ev(m + 1, FAIL));
+        }
+        let left = |check: &str| {
+            let waiver = r#""event":"waiver","who":"Person","why":"x","backlog":"b","check":"#;
+            ev(10, &format!("{waiver}\"{check}\""))
+        };
+        // No round is left, and the gates failed on tests: leaving another check changes nothing.
+        e.push(left("lint"));
+        assert_eq!(run(&e, 10).judge, "");
+        e.push(left("tests"));
+        let l = run(&e, 10);
+        assert!(l.stop.is_empty() && l.spent, "{:?}", l.text());
+        assert_eq!(l.judge, "gates");
+    }
+
+    #[test]
+    fn what_a_change_owed_and_ran_once_shipped_uses_no_cap() {
+        let pass = r#""event":"step","step":"gates","gates":[{"check":"tests","seconds":2,"result":"pass"}]"#;
+        let ship = r#""event":"step","step":"ship","where":"main""#;
+        let owed = r#""event":"step","step":"gates","owed":true,"gates":[{"check":"e2e","seconds":900,"result":"fail"}]"#;
+        let shipped = [ev(0, BRIEF), ev(1, CHECKS), ev(2, BUILD), ev(3, pass), ev(4, ship)];
+        let mut owing = shipped.to_vec();
+        owing.push(ev(9, owed));
+        assert_eq!(run(&owing, 9), run(&shipped, 9));
     }
 
     #[test]

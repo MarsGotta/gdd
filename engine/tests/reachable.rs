@@ -54,13 +54,14 @@ fn brief_with_supplied_file(r: &Repo) {
     );
 }
 
-/// The fixture role reports one rejecting run per scenario and one passing run of its suite.
+/// The fixture role reports one rejecting run per scenario, on its correct version made wrong as
+/// red asks, and one passing run of its suite.
 fn checks_report(cases: u32) -> String {
     use serde_json::json;
     let mut proofs = Vec::new();
     for i in 1..=cases {
         proofs.push(json!({"check":"tests","test":format!("example-{i}"),"wrong":"drops one item",
-            "case":"rejects","command":format!("check quantity {i}"),"exit":1,"tail":"one item missing"}));
+            "case":"rejects","on":"wrong","failed":"one item missing","command":format!("check quantity {i}"),"exit":1,"tail":"one item missing"}));
     }
     proofs.push(json!({"check":"tests","case":"passes","command":"check all quantities","exit":0,"tail":"ok"}));
     report_text(

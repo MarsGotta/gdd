@@ -372,6 +372,20 @@ fn report_checks(
             }
         }
     }
+    // What judges every change reaches a seal from the main branch, never from the role: one of
+    // those files that the seal holds otherwise than the main branch does is a change to it.
+    let on_main = |f: &str| git::blob_at(&ctx.root, &git::branch_ref(&main), f);
+    let carried = |f: &&String| {
+        super::sealing::judges_every_change(f) && git::blob_at(&ctx.root, &tip, f) != on_main(f)
+    };
+    if let Some(f) = changed.iter().find(carried) {
+        return Err(super::sealing::judge_in_a_seal(
+            id,
+            f,
+            &format!("gdd-seal/{id} changes {f}"),
+            &format!("the checks role takes it off the seal and seals its checks without it: gdd launch {id} checks"),
+        ));
+    }
     let mut checks = Map::new();
     for f in changed.iter().filter(|f| !p.brief_files.contains_key(*f)) {
         if let Some(h) = git::blob_at(&ctx.root, &tip, f) {
@@ -498,8 +512,16 @@ fn missing_proof(id: &str, why: impl Into<String>) -> Fail {
 struct CheckRuns<'a> {
     rejects: BTreeSet<&'a str>,
     passes: BTreeSet<&'a str>,
+    /// The tests seen rejecting on a correct version made wrong, as red asks: `"on":"wrong"`, and
+    /// in `failed` the expectation that failed, which the tail of that run holds.
+    seen: BTreeSet<&'a str>,
+    /// The tests with a run on the version made wrong that names no expectation its tail holds:
+    /// a test that never started exits with a failure too.
+    unnamed: BTreeSet<&'a str>,
 }
 
+/// The runs of each check among the proofs, and which of its tests were seen failing on a correct
+/// throwaway version made wrong on purpose.
 fn proof_runs<'a>(
     id: &str,
     required: &'a BTreeSet<String>,
@@ -544,6 +566,14 @@ fn proof_runs<'a>(
                         "the rejects proof for {check} needs the test name and the wrong solution it rejects"
                     )));
                 }
+                if field("on") == "wrong" && !field("tail").is_empty() {
+                    let failed = field("failed");
+                    if !failed.is_empty() && field("tail").contains(failed) {
+                        runs.seen.insert(test);
+                    } else {
+                        runs.unnamed.insert(test);
+                    }
+                }
                 runs.rejects.insert(test);
             }
             ("passes", 0) => {
@@ -563,6 +593,7 @@ fn check_proofs(l: &Loaded, id: &str, proofs: &[Value]) -> R<()> {
     let p = &l.state.progress;
     let setup = log_kind(id) == LogKind::Setup;
     let required = required_proofs(l, id)?;
+    let red = !setup && p.color.as_deref() == Some("red");
     let runs = proof_runs(id, &required, proofs)?;
     let zone_trial = id.starts_with("gates-");
     if zone_trial && runs.is_empty() {
@@ -583,7 +614,24 @@ fn check_proofs(l: &Loaded, id: &str, proofs: &[Value]) -> R<()> {
             ));
         }
         scenario_tests += runs.rejects.len();
-        if !setup && p.color.as_deref() != Some("red") {
+        // A wrong solution named from reading the test, with a run on the code as it is, shows
+        // nothing was seen. On red one entry of each test is its run on the version made wrong:
+        // an entry copied from a step logged before that rule is answered by a new one beside it.
+        if red && let Some(test) = runs.rejects.difference(&runs.seen).next() {
+            return Err(missing_proof(
+                id,
+                if runs.unnamed.contains(test) {
+                    format!(
+                        "on red, the rejects proof of each scenario test says in `failed` the expectation that failed, as its tail prints it: the one for {check} {test} has none, or one its tail doesn't hold. A test that never started rejected nothing"
+                    )
+                } else {
+                    format!(
+                        "on red, the rejects proof of each scenario test is its run on a correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in `failed`, the expectation that failed as that tail prints it: the one for {check} {test} isn't"
+                    )
+                },
+            ));
+        }
+        if !setup && !red {
             continue;
         }
         let missing_pass =
@@ -900,7 +948,7 @@ fn report_review(
     let raise = r.color.as_ref().map(|c| c.0.as_str());
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
-            let touched = changes(ctx, &start, h)?;
+            let touched = touched(ctx, &start, h)?;
             let c = color::color_of(
                 &ctx.root,
                 &l.bp,
