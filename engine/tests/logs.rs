@@ -673,3 +673,42 @@ fn metrics_read_external_cost_attention_and_preparation_once() {
     r.write("observations.json", &partial.to_string());
     assert_ne!(r.gdd(&["metrics", "g1", "--observations", file]).code, 0);
 }
+
+#[test]
+fn observations_check_the_shape_of_each_external_reading() {
+    use serde_json::json;
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let file = r.path("observations.json");
+    let metrics = |data: serde_json::Value| {
+        r.write("observations.json", &data.to_string());
+        r.gdd(&["metrics", "g1", "--observations", file.to_str().unwrap(), "--summary"])
+    };
+    let valid = json!({"source":"session", "active_minutes":0, "environment_tokens":null});
+    let nulls = metrics(json!({"changes":{"g1":valid}, "setup":null}));
+    assert_eq!(nulls.code, 0, "{}", nulls.out);
+    assert!(nulls.has("unknown environment tokens, 0 active minutes"), "{}", nulls.out);
+    for row in [
+        json!({"active_minutes":1}),
+        json!({"source":"   ", "active_minutes":1}),
+        json!({"source":"session", "environment_tokens":-1}),
+        json!({"source":"session", "environment_tokens":0.5, "active_minutes":0}),
+        json!({"source":"session", "environment_tokens":1, "active_minutes":"2.5"}),
+        json!({"source":"session", "active_minutes":-1}),
+        json!({"source":"session", "active_minutes":null}),
+        json!({"source":"session", "active_minutes":1, "over_changes":2}),
+    ] {
+        let result = metrics(json!({"changes":{"g1":row}}));
+        assert_eq!(result.code, 2, "{row}: {}", result.out);
+    }
+    for invalid in [
+        json!({}),
+        json!({"changes":null}),
+        json!({"changes":{}, "extra":1}),
+        json!({"changes":{"g1":valid}, "setup":valid}),
+        json!({"changes":{"g1":valid}, "setup":{"source":"session", "active_minutes":1, "over_changes":1.5}}),
+    ] {
+        let result = metrics(invalid.clone());
+        assert_eq!(result.code, 2, "{invalid}: {}", result.out);
+    }
+}

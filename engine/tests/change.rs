@@ -3747,19 +3747,17 @@ fn a_session_observation_only_informs_metrics() {
 }
 
 #[test]
-fn a_retired_session_reading_neither_spends_a_cap_nor_answers_a_question() {
-    let r = Repo::with(&BLUEPRINT.replace("limits:\n  lines_per_change", "limits:\n  tokens_per_change: 100\n  lines_per_change"));
+fn verify_rejects_usage_as_an_unknown_event() {
+    let r = Repo::new();
     let ask = r.gdd(&["ask", "small", "--of", "parts", "Should these ship together?"]);
     assert_eq!(ask.code, 0, "{}", ask.out);
-    let old = serde_json::json!({"contract":"gdd/1", "brief":"small",
-        "ts":r.log_lines("small")[0]["ts"], "event":"usage", "environment_tokens":500,
-        "source":"session export", "tokens":500});
+    let unknown = serde_json::json!({"contract":"gdd/1", "brief":"small",
+        "ts":"2000-01-01T00:00:00Z", "event":"usage", "arbitrary":"anything"});
     let path = "gdd/log/small.jsonl";
-    r.write(path, &format!("{}{old}\n", r.read(path)));
+    r.write(path, &format!("{}{unknown}\n", r.read(path)));
     let checked = r.gdd(&["verify", "small"]);
-    assert_eq!(checked.facts["errors"], 0, "{}", checked.out);
-    let limits = r.gdd(&["limits", "small"]);
-    assert_eq!(limits.code, 0, "{}", limits.out);
-    assert_eq!(limits.facts["caps"]["tokens"]["used"], 0.0);
-    assert_eq!(r.gdd(&["answer", "small", "Together"]).code, 0);
+    assert_eq!(checked.code, 1, "{}", checked.out);
+    assert_eq!(checked.facts["errors"], 1, "{}", checked.out);
+    assert!(checked.has("\"usage\" is not an event of the contract"), "{}", checked.out);
+    assert!(checked.has("time-backwards"), "{}", checked.out);
 }

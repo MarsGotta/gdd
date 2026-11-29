@@ -10,75 +10,68 @@ pub struct MetricsArgs<'a> {
     pub observations: Option<&'a Path>,
 }
 
-/// A separate reading for the whole session, including the orchestrator.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Reading {
-    source: String,
-    environment_tokens: Option<u64>,
-    active_minutes: Option<f64>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Setup {
-    over_changes: std::num::NonZeroUsize,
-    source: String,
-    environment_tokens: Option<u64>,
-    active_minutes: Option<f64>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Observations {
-    changes: std::collections::BTreeMap<String, Reading>,
-    setup: Option<Setup>,
-}
-
-impl Observations {
-    fn read(path: &Path, project: &Project) -> R<Self> {
-        let file = std::fs::File::open(path).map_err(|e| crate::out::io(path, e))?;
-        let data: Self = serde_json::from_reader(file)
-            .map_err(|e| Fail::usage(format!("{}: {e}", path.display())))?;
-        let validate = |id: &str, source: &str, tokens: Option<u64>, minutes: Option<f64>| {
-            if source.trim().is_empty() || minutes.is_some_and(|m| m < 0.0) || (tokens.is_none() && minutes.is_none()) {
-                Err(Fail::usage(format!("{id}: give the source and at least one nonnegative reading")))
-            } else {
-                Ok(())
-            }
-        };
-        for (id, r) in &data.changes {
-            check_id(id)?;
-            if log_kind(id) != LogKind::Change {
-                return Err(Fail::usage(format!("{id}: setup costs belong under setup")));
-            }
-            if !project.has_log(id) {
-                return Err(Fail::usage(format!("{id}: no change log matches this observation")));
-            }
-            validate(id, &r.source, r.environment_tokens, r.active_minutes)?;
-        }
-        if let Some(s) = &data.setup {
-            validate("setup", &s.source, s.environment_tokens, s.active_minutes)?;
-            if data.changes.len() > s.over_changes.get() {
-                return Err(Fail::usage("setup.over_changes must cover the changes receiving a share"));
-            }
-        }
-        Ok(data)
+/// Check the object at each level of an external observations file. A misspelt measurement
+/// would otherwise disappear from the report as if nobody had measured it.
+fn observation_fields(id: &str, value: &Value, names: &[&str]) -> R<()> {
+    let fields = value.as_object().ok_or_else(|| Fail::usage(format!("{id}: expected a JSON object")))?;
+    if let Some(extra) = fields.keys().find(|key| !names.contains(&key.as_str())) {
+        return Err(Fail::usage(format!("{id}: unknown field {extra}")));
     }
+    Ok(())
+}
 
-    fn add_to(&self, t: &mut metrics::Tables) {
-        for row in &mut t.changes {
-            let reading = row["change"].as_str().and_then(|id| self.changes.get(id));
-            let setup = reading.and(self.setup.as_ref());
-            row.insert("measurement_source".into(), json!(reading.map(|r| &r.source)));
-            row.insert("environment_tokens".into(), json!(reading.and_then(|r| r.environment_tokens)));
-            row.insert("active_minutes".into(), json!(reading.and_then(|r| r.active_minutes)));
-            row.insert("setup_source".into(), json!(setup.map(|s| &s.source)));
-            row.insert("setup_over_changes".into(), json!(setup.map(|s| s.over_changes.get())));
-            row.insert("setup_tokens_per_change".into(), json!(setup.and_then(|s| Some(s.environment_tokens? as f64 / s.over_changes.get() as f64))));
-            row.insert("setup_active_minutes_per_change".into(), json!(setup.and_then(|s| Some(s.active_minutes? / s.over_changes.get() as f64))));
-        }
+fn check_reading(id: &str, reading: &Value, fields: &[&str]) -> R<()> {
+    observation_fields(id, reading, fields)?;
+    let tokens = &reading["environment_tokens"];
+    let minutes = &reading["active_minutes"];
+    if !reading["source"].as_str().is_some_and(|s| !s.trim().is_empty())
+        || !(tokens.is_null() || tokens.is_u64())
+        || !(minutes.is_null() || minutes.as_f64().is_some_and(|n| n >= 0.0))
+        || tokens.is_null() && minutes.is_null()
+    {
+        return Err(Fail::usage(format!("{id}: give the source and at least one nonnegative reading; tokens must be a whole number")));
     }
+    Ok(())
+}
+
+/// Join external session measurements only to the rows of the changes they name.
+fn add_observations(path: &Path, project: &Project, tables: &mut metrics::Tables) -> R<()> {
+    let file = std::fs::File::open(path).map_err(|e| crate::out::io(path, e))?;
+    let data: Value = serde_json::from_reader(file)
+        .map_err(|e| Fail::usage(format!("{}: {e}", path.display())))?;
+    observation_fields("observations", &data, &["changes", "setup"])?;
+    let changes = data["changes"].as_object().ok_or_else(|| Fail::usage("observations.changes must be an object keyed by change id"))?;
+    for (id, reading) in changes {
+        check_id(id)?;
+        if log_kind(id) != LogKind::Change {
+            return Err(Fail::usage(format!("{id}: setup costs belong under setup")));
+        }
+        if !project.has_log(id) {
+            return Err(Fail::usage(format!("{id}: no change log matches this observation")));
+        }
+        check_reading(id, reading, &["source", "environment_tokens", "active_minutes"])?;
+    }
+    let setup = &data["setup"];
+    let denominator = if setup.is_null() {
+        None
+    } else {
+        check_reading("setup", setup, &["source", "environment_tokens", "active_minutes", "over_changes"])?;
+        let n = setup["over_changes"].as_u64().and_then(|n| usize::try_from(n).ok());
+        Some(n.filter(|n| *n > 0 && *n >= changes.len())
+            .ok_or_else(|| Fail::usage("setup.over_changes must be a positive whole number covering the changes receiving a share"))?)
+    };
+    for row in &mut tables.changes {
+        let reading = row["change"].as_str().and_then(|id| changes.get(id)).unwrap_or(&Value::Null);
+        let share = denominator.filter(|_| !reading.is_null());
+        row.insert("measurement_source".into(), reading["source"].clone());
+        row.insert("environment_tokens".into(), reading["environment_tokens"].clone());
+        row.insert("active_minutes".into(), json!(reading["active_minutes"].as_f64()));
+        row.insert("setup_source".into(), json!(share.map(|_| &setup["source"])));
+        row.insert("setup_over_changes".into(), json!(share));
+        row.insert("setup_tokens_per_change".into(), json!(share.and_then(|n| Some(setup["environment_tokens"].as_u64()? as f64 / n as f64))));
+        row.insert("setup_active_minutes_per_change".into(), json!(share.and_then(|n| Some(setup["active_minutes"].as_f64()? / n as f64))));
+    }
+    Ok(())
 }
 
 /// The blueprint a change obeyed, which its caps in the tables come from, never the copy's, where
@@ -198,7 +191,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             }
         }
         if let Some(path) = a.observations {
-            Observations::read(path, &project)?.add_to(&mut t);
+            add_observations(path, &project, &mut t)?;
         }
         let counts: Map<String, Value> = metrics::TABLES
             .iter()

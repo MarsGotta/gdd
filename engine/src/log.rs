@@ -23,12 +23,6 @@ impl Entry {
     pub fn event(&self) -> Option<&Value> {
         self.value.as_ref().filter(|v| v.is_object())
     }
-
-    // Earlier layers recorded whole-session readings here. Keep their physical line numbers
-    // for corrections, but a reading neither answers a question nor spends this change's cap.
-    fn change_event(&self) -> Option<(usize, &Value)> {
-        self.event().filter(|v| kind(v) != "usage").map(|v| (self.line, v))
-    }
 }
 
 pub fn parse(text: &str) -> Vec<Entry> {
@@ -89,7 +83,7 @@ pub fn voided_events(entries: &[Entry]) -> Vec<(usize, &Value)> {
     entries
         .iter()
         .filter(|e| void.contains(&e.line))
-        .filter_map(Entry::change_event)
+        .filter_map(|e| e.event().map(|v| (e.line, v)))
         .collect()
 }
 
@@ -165,7 +159,7 @@ pub fn events(entries: &[Entry]) -> Vec<(usize, &Value)> {
     entries
         .iter()
         .filter(|e| !void.contains(&e.line))
-        .filter_map(Entry::change_event)
+        .filter_map(|e| e.event().map(|v| (e.line, v)))
         .collect()
 }
 
@@ -581,9 +575,6 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         }
     }
     let event = str_of(v, "event");
-    if !writing && event == "usage" {
-        return (a.errors, a.warnings);
-    }
     if !event.is_empty() && !EVENTS.contains(&event) {
         a.errors
             .push(format!("{event:?} is not an event of the contract"));
