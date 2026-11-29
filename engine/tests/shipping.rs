@@ -2108,9 +2108,11 @@ fn discount_shop(variant: &str) -> tempfile::TempDir {
 
 #[test]
 fn the_reviewer_sees_a_table_that_passes_the_contract_examples_but_misses_other_inputs() {
-    for variant in ["weak-seal", "stopped"] {
+    for variant in ["review", "weak-seal", "stopped"] {
         let dir = discount_shop(variant);
-        if variant == "weak-seal" {
+        if variant != "stopped" {
+            let next = run_gdd(dir.path(), &["--no-journal", "next", "discount-code"], &[]);
+            assert_eq!(next.facts["state"]["next"]["step"], "review", "{}", next.out);
             let result = run_gdd(dir.path(), &["--no-journal", "gates", "discount-code"], &[]);
             assert_eq!(result.code, 0, "{}", result.out);
             assert_eq!(result.facts["next"], "review");
@@ -2158,7 +2160,7 @@ fn the_reviewer_sees_a_table_that_passes_the_contract_examples_but_misses_other_
 
 #[test]
 fn discount_gates_reject_the_table_even_when_it_fits_the_other_examples() {
-    let dir = discount_shop("review");
+    let dir = discount_shop("failing-discount");
     let result = run_gdd(dir.path(), &["--no-journal", "gates", "discount-code"], &[]);
     assert_ne!(result.code, 0, "{}", result.out);
     let checks = result.facts["checks"].as_array().expect(&result.out);
