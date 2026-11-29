@@ -60,7 +60,7 @@ fn checks_report(cases: u32) -> String {
     use serde_json::json;
     let mut proofs = Vec::new();
     for i in 1..=cases {
-        proofs.push(json!({"check":"tests","test":format!("example-{i}"),"wrong":"drops one item",
+        proofs.push(json!({"check":"tests","scenario":format!("example-{i}"),"example":"tests/example.sh:1","test":format!("example-{i}"),"wrong":"drops one item",
             "case":"rejects","on":"wrong","failed":"one item missing","command":format!("check quantity {i}"),"exit":1,"tail":"one item missing"}));
     }
     proofs.push(json!({"check":"tests","case":"passes","command":"check all quantities","exit":0,"tail":"ok"}));

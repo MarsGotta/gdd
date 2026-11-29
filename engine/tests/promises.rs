@@ -24,7 +24,7 @@ fn red_through_gates(r: &Repo, id: &str, undoing: &str) {
     let yes = ["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &feature, &brief];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on(&format!("gdd-seal/{id}"), None, &[(&format!("tests/{id}.sh"), "true\n")], "Seal");
-    assert_eq!(r.report(id, "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report(id, "checks", &sealed_case(id), &[]).code, 0);
     let start = r.git(&["rev-parse", &format!("gdd-seal/{id}")]);
     r.commit_on(&format!("work/{id}"), Some(&start), &[("src/pay/pay.txt", "pay once\n")], "Pay");
     assert_eq!(r.report(id, "build", &report_block("gdd-build", "done"), &[]).code, 0);
@@ -414,7 +414,7 @@ fn yellow_through_gates(r: &Repo, id: &str) {
     let yes = ["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &format!("features/{id}.feature")];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on(&format!("gdd-seal/{id}"), None, &[(&format!("tests/{id}.sh"), "true\n")], "Seal");
-    assert_eq!(r.report(id, "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report(id, "checks", &sealed_case(id), &[]).code, 0);
     let start = r.git(&["rev-parse", &format!("gdd-seal/{id}")]);
     r.commit_on(&format!("work/{id}"), Some(&start), &[("src/core/app.txt", "ok, built\n")], "Build");
     assert_eq!(r.report(id, "build", &report_block("gdd-build", "done"), &[]).code, 0);
@@ -488,7 +488,7 @@ fn a_builder_still_hears_what_the_last_review_found_after_a_new_brief() {
     assert_eq!(r.gdd(&["seal", "y1", files[0]]).code, 0);
     let b = r.gdd(&[&["brief", "y1"][..], &files, &["--paths", "src/core/app.txt"]].concat());
     assert_eq!(b.code, 0, "{}", b.out);
-    assert_eq!(r.report("y1", "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report("y1", "checks", &sealed_case("y1"), &[]).code, 0);
     // The builder of the next round gets the findings, as the next reviewer does.
     let launch = r.gdd(&["launch", "y1", "build"]);
     let prompt = launch.facts["prompt"].as_str().unwrap_or("").to_string();
@@ -510,7 +510,9 @@ fn red_sealed(r: &Repo, id: &str) {
 }
 
 /// A checks report whose proofs are a rejecting entry as given and a passing one.
-fn checks_report(rejecting: serde_json::Value) -> String {
+fn checks_report(id: &str, mut rejecting: serde_json::Value) -> String {
+    rejecting["scenario"] = json!(format!("{id}-1"));
+    rejecting["example"] = json!(format!("tests/{id}.sh:1"));
     let passing = json!({"check": "tests", "case": "passes", "command": "sh tests/run.sh", "exit": 0, "tail": "ok"});
     report_text("gdd-checks", "sealed", &format!("```json\n{}\n```", json!([rejecting, passing])))
 }
@@ -530,7 +532,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
     // Read from the test and run on the code as it is, as before: on red it is no proof.
     let expectation = json!("expected one charge, got two");
     for lacking in [json!({"failed": expectation}), json!({"on": "code", "failed": expectation}), json!({"on": "wrong", "tail": " ", "failed": " "})] {
-        let c = r.report("r1", "checks", &checks_report(entry(lacking.clone())), &[]);
+        let c = r.report("r1", "checks", &checks_report("r1", entry(lacking.clone())), &[]);
         assert_eq!(c.facts["refused"], "missing-proofs", "{lacking}: {}", c.out);
         assert!(c.has("on red, the rejects proof of each scenario test is its run on a correct throwaway version made wrong"), "{}", c.out);
         assert!(c.has("the one for tests pays once isn't"), "{}", c.out);
@@ -544,7 +546,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
         json!({"on": "wrong", "failed": "  "}),
         json!({"on": "wrong", "tail": never_ran, "failed": expectation}),
     ] {
-        let c = r.report("r1", "checks", &checks_report(entry(lacking.clone())), &[]);
+        let c = r.report("r1", "checks", &checks_report("r1", entry(lacking.clone())), &[]);
         assert_eq!(c.facts["refused"], "missing-proofs", "{lacking}: {}", c.out);
         assert!(
             c.has("on red, the rejects proof of each scenario test says in `failed` the expectation that failed, as its tail prints it: the one for tests pays once has none, or one its tail doesn't hold. A test that never started rejected nothing"),
@@ -554,7 +556,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
         assert!(r.log_lines("r1").iter().all(|e| e["step"] != "checks"), "nothing was logged");
     }
     // Seen failing on the version made wrong, on the expectation it names: that run is its rejecting entry.
-    let c = r.report("r1", "checks", &checks_report(entry(json!({"on": "wrong", "failed": expectation}))), &[]);
+    let c = r.report("r1", "checks", &checks_report("r1", entry(json!({"on": "wrong", "failed": expectation}))), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let proof = r.log_lines("r1").pop().unwrap()["seal"]["proofs"][0].clone();
     assert_eq!((&proof["on"], &proof["failed"]), (&json!("wrong"), &expectation));
@@ -563,7 +565,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
     let yes = ["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", "features/y1.feature"];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on("gdd-seal/y1", None, &[("tests/y1.sh", "true\n")], "Seal");
-    let c = r.report("y1", "checks", &checks_report(entry(json!({}))), &[]);
+    let c = r.report("y1", "checks", &checks_report("y1", entry(json!({}))), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     assert!(!r.gdd(&["launch", "y1", "build"]).has("\"on\":\"wrong\""));
 }
@@ -580,7 +582,7 @@ fn a_red_proof_logged_before_the_rule_is_answered_by_a_run_on_the_version_made_w
         }
         e
     };
-    assert_eq!(r.report("r1", "checks", &checks_report(entry(Some("wrong"))), &[]).code, 0);
+    assert_eq!(r.report("r1", "checks", &checks_report("r1", entry(Some("wrong"))), &[]).code, 0);
     // As a layer before the rule logged it: the entry has no `on`.
     let log = r.read("gdd/log/r1.jsonl");
     let since = ",\"on\":\"wrong\",\"failed\":\"expected one charge\"";
@@ -596,7 +598,7 @@ fn a_red_proof_logged_before_the_rule_is_answered_by_a_run_on_the_version_made_w
     let copied = r.report("r1", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(copied.facts["refused"], "missing-proofs", "{}", copied.out);
     assert!(copied.has("the one for tests pays once isn't"), "{}", copied.out);
-    let seen = r.report("r1", "checks", &checks_report(entry(Some("wrong"))), &[]);
+    let seen = r.report("r1", "checks", &checks_report("r1", entry(Some("wrong"))), &[]);
     assert_eq!(seen.code, 0, "{}", seen.out);
     assert!(seen.has("the checks sealed before stand for this version of the brief"), "{}", seen.out);
 }
@@ -710,7 +712,7 @@ fn a_seal_moved_after_the_log_recorded_it_changes_nothing_the_change_obeys() {
     let yes = ["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", "features/y1.feature"];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on("gdd-seal/y1", None, &[("tests/y1.sh", "true\n")], "Seal its test");
-    assert_eq!(r.report("y1", "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report("y1", "checks", &sealed_case("y1"), &[]).code, 0);
     let sealed = r.git(&["rev-parse", "gdd-seal/y1"]);
     r.commit_on("work/y1", Some(&sealed), &[("src/core/app.txt", "ok, built\n")], "Build");
     assert_eq!(r.report("y1", "build", &report_block("gdd-build", "done"), &[]).code, 0);

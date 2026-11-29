@@ -455,7 +455,7 @@ fn committing(r: &Repo, name: &str, add: &str, file: &str, skill: &str, result: 
     let wt = r.dir.path().join(format!("{name}-wt"));
     let wt = wt.display();
     let report = if skill == "gdd-checks" {
-        sealed_report(&["tests"])
+        sealed_case("c1")
     } else {
         report_block(skill, result)
     };

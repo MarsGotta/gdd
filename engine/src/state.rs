@@ -422,7 +422,7 @@ impl Progress {
         !self.brief_files.is_empty()
     }
 
-    /// Callers read the version they are judging: the seal for proofs, the working copy for metrics.
+    /// Metrics use the list in the brief, or its tags when there is no list.
     pub(crate) fn scenario_count(
         &self,
         id: &str,

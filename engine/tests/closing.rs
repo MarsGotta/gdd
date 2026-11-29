@@ -85,7 +85,7 @@ fn shipped_with_rules(r: &Repo, id: &str, closing: &str, rules: &str) {
         &[(&format!("tests/{id}.sh"), "true\n")],
         "Seal its test",
     );
-    let proofs = "```json\n[{\"check\":\"tests\",\"case\":\"rejects\",\"test\":\"says_ok\",\"wrong\":\"prints nothing\",\"command\":\"sh tests/run.sh\",\"exit\":1,\"tail\":\"FAILED\"}]\n```\n";
+    let proofs = format!("```json\n[{{\"check\":\"tests\",\"case\":\"rejects\",\"test\":\"says_ok\",\"scenario\":\"{id}-1\",\"example\":\"tests/{id}.sh:1\",\"wrong\":\"prints nothing\",\"command\":\"sh tests/run.sh\",\"exit\":1,\"tail\":\"FAILED\"}}]\n```\n");
     let c = r.report(
         id,
         "checks",

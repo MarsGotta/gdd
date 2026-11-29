@@ -85,7 +85,7 @@ fn yellow_sealed(r: &Repo, id: &str) -> String {
         )],
         "Seal its check",
     );
-    let c = r.report(id, "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report(id, "checks", &sealed_case(id), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     r.git(&["rev-parse", &format!("gdd-seal/{id}")])
 }
@@ -910,7 +910,7 @@ fn what_the_reviewer_sent_back_is_not_judged_again_or_voided() {
     );
     refused(
         "checks reported",
-        &r.report("y7", "checks", &sealed_report(&["tests"]), &[]),
+        &r.report("y7", "checks", &sealed_case("y7"), &[]),
         "out-of-order",
         way,
     );
@@ -1342,13 +1342,13 @@ fn a_seal_never_carries_a_change_to_what_judges_every_change() {
     // The checks role's door: it commits on the seal with git, the blueprint with its tests.
     let test = ("tests/y1.sh", "grep -q built src/core/app.txt\n");
     r.commit_on("gdd-seal/y1", None, &[test, ("gdd/blueprint.md", &weaker_blueprint())], "Seal its check");
-    let c = r.report("y1", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("y1", "checks", &sealed_case("y1"), &[]);
     assert_eq!(c.facts["refused"], "needs-approval", "{}", c.out);
     assert!(c.has("gdd-seal/y1 changes gdd/blueprint.md"), "{}", c.out);
     assert!(r.log_lines("y1").iter().all(|e| e["step"] != "checks"), "no checks step was written");
     // Taken off the seal, its checks are sealed as before.
     r.commit_on("gdd-seal/y1", None, &[("gdd/blueprint.md", BLUEPRINT)], "Leave the blueprint as it was");
-    let c = r.report("y1", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("y1", "checks", &sealed_case("y1"), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let sealed = r.log_lines("y1").pop().unwrap()["seal"]["checks"].clone();
     assert_eq!(sealed.as_object().unwrap().keys().collect::<Vec<_>>(), vec!["tests/y1.sh"]);
@@ -1369,7 +1369,7 @@ fn a_blueprint_the_person_approved_reaches_a_seal_from_the_main_branch() {
     assert_eq!(r.git(&["show", "gdd-seal/y1:gdd/blueprint.md"]), slower.trim());
     // A check the role corrects after that is sealed with no word about the blueprint.
     r.commit_on("gdd-seal/y1", None, &[("tests/y1.sh", "grep -q 'built' src/core/app.txt\n")], "Correct its check");
-    let c = r.report("y1", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("y1", "checks", &sealed_case("y1"), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
 }
 

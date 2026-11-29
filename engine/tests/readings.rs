@@ -282,7 +282,7 @@ fn a_yes_that_comes_with_a_gap_open_is_kept_and_the_gap_still_comes_first() {
         &[("tests/m2.sh", "true # gdd:m2-1\n")],
         "Seal",
     );
-    let sealed = r.report("m2", "checks", &sealed_report(&["tests"]), &[]);
+    let sealed = r.report("m2", "checks", &sealed_case("m2"), &[]);
     assert_eq!(sealed.code, 0, "{}", sealed.out);
     // Once the checks role got past it, the gap holds nothing, and a reading that comes late
     // holds nothing either.

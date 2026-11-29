@@ -139,6 +139,7 @@ fn every_fixture_variant_counts_the_same() {
         let dir = tmp.path().join(v);
         let ok = Command::new("bash")
             .arg(repo_root().join("evals/fixtures/shop.sh"))
+            .env("GDD_BIN", BIN)
             .arg(v)
             .arg(&dir)
             .stdin(Stdio::null())

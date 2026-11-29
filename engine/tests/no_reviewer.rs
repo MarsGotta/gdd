@@ -305,7 +305,7 @@ fn a_sealed_brief_gets_the_reviewer() {
     let b = r.gdd(&["brief", "g1", files[0], files[1], "--paths", PAGE]);
     assert_eq!(b.code, 0, "{}", b.out);
     r.commit_on("gdd-seal/g1", None, &[("tests/g1.sh", "true\n")], "Seal its test");
-    let c = r.report("g1", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("g1", "checks", &sealed_case("g1"), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let start = r.git(&["rev-parse", "gdd-seal/g1"]);
     r.commit_on("work/g1", Some(&start), &[(PAGE, "a better page\n")], "Fix the page");

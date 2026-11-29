@@ -490,6 +490,7 @@ struct Rule<'a> {
 struct Feature<'a> {
     rules: BTreeMap<usize, Rule<'a>>,
     scenarios: Vec<Scenario<'a>>,
+    scenario_tags: Vec<Vec<&'a str>>,
 }
 
 /// The rules and the scenarios of a feature file, read line by line. A scenario's block is its
@@ -522,6 +523,10 @@ fn feature(text: &str) -> Feature<'_> {
             continue;
         }
         let heading = line.split_once(':').map(|(key, _)| key);
+        // The id belongs to the tagged scenario even when its heading is in another language.
+        if heading.is_some() && tags.iter().flat_map(|line| line.split_whitespace()).any(|tag| tag.starts_with("@id:")) {
+            result.scenario_tags.push(tags.clone());
+        }
         if matches!(heading, Some("Scenario" | "Scenario Outline" | "Example")) {
             let has_id = tags
                 .iter()
@@ -575,6 +580,21 @@ fn feature(text: &str) -> Feature<'_> {
         tags.clear();
     }
     result
+}
+
+/// The ids and tags on this brief's scenarios, also when their tags span lines.
+pub(super) fn tagged_scenarios(text: &str, id: &str) -> Vec<(String, Vec<String>)> {
+    let brief = format!("@brief:{id}");
+    let mut scenarios = Vec::new();
+    for lines in feature(text).scenario_tags {
+        let tags: Vec<_> = lines.iter().flat_map(|line| line.split_whitespace()).collect();
+        if tags.contains(&brief.as_str())
+            && let Some(id) = tags.iter().find_map(|tag| tag.strip_prefix("@id:"))
+        {
+            scenarios.push((id.to_owned(), tags.into_iter().map(str::to_owned).collect()));
+        }
+    }
+    scenarios
 }
 
 fn changed_feature<'a>(text: &'a str, original: &str) -> Feature<'a> {

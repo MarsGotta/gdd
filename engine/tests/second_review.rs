@@ -220,7 +220,7 @@ fn a_path_that_differs_only_by_case_from_a_file_the_seal_protects_fails_the_seal
     let yes = ["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", "features/y1.feature"];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on("gdd-seal/y1", None, &[("tests/Status.sh", "true\n")], "Seal its test");
-    assert_eq!(r.report("y1", "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report("y1", "checks", &fixture_proofs(&["tests"], Some(("y1-1", "tests/Status.sh:1"))), &[]).code, 0);
     let start = r.git(&["rev-parse", "gdd-seal/y1"]);
     r.commit_on("work/y1", Some(&start), &[("src/core/app.txt", "ok, built\n")], "Build");
     commit_spelled(&r, "work/y1", "tests/status.sh");

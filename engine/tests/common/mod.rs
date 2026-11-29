@@ -480,12 +480,27 @@ pub fn report_block(skill: &str, result: &str) -> String {
 /// A completed checks role in the fixtures. Each named check rejected a bad case, on a correct
 /// version made wrong as red asks, and passed without it.
 pub fn sealed_report(checks: &[&str]) -> String {
+    fixture_proofs(checks, None)
+}
+
+/// Most product fixtures have one scenario and one sealed shell test.
+pub fn sealed_case(id: &str) -> String {
+    fixture_proofs(
+        &["tests"],
+        Some((&format!("{id}-1"), &format!("tests/{id}.sh:1"))),
+    )
+}
+
+pub fn fixture_proofs(checks: &[&str], case: Option<(&str, &str)>) -> String {
     let mut proofs = Vec::new();
     for check in checks {
-        proofs.push(
-            serde_json::json!({"check":check,"test":"expected output","wrong":"returns nothing",
-            "case":"rejects","on":"wrong","failed":"wrong output","command":check,"exit":1,"tail":"wrong output"}),
-        );
+        let mut rejecting = serde_json::json!({"check":check,"test":"expected output","wrong":"returns nothing",
+            "case":"rejects","on":"wrong","failed":"wrong output","command":check,"exit":1,"tail":"wrong output"});
+        if let Some((id, at)) = case {
+            rejecting["scenario"] = serde_json::json!(id);
+            rejecting["example"] = serde_json::json!(at);
+        }
+        proofs.push(rejecting);
         proofs.push(
             serde_json::json!({"check":check,"case":"passes","command":check,"exit":0,"tail":"ok"}),
         );

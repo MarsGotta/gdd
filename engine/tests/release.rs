@@ -53,7 +53,7 @@ fn yellow_shipped(r: &Repo, id: &str) -> Run {
     let yes = ["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &feature];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on(&format!("gdd-seal/{id}"), None, &[(&format!("tests/{id}.sh"), "true\n")], "Seal its test");
-    let proofs = "```json\n[{\"check\":\"tests\",\"case\":\"rejects\",\"test\":\"says_ok\",\"wrong\":\"prints nothing\",\"command\":\"sh tests/run.sh\",\"exit\":1,\"tail\":\"FAILED\"}]\n```\n";
+    let proofs = format!("```json\n[{{\"check\":\"tests\",\"case\":\"rejects\",\"test\":\"says_ok\",\"scenario\":\"{id}-1\",\"example\":\"tests/{id}.sh:1\",\"wrong\":\"prints nothing\",\"command\":\"sh tests/run.sh\",\"exit\":1,\"tail\":\"FAILED\"}}]\n```\n");
     let sealed = format!("Sealed.\n{proofs}{}", report_block("gdd-checks", "sealed"));
     assert_eq!(r.report(id, "checks", &sealed, &[]).code, 0);
     let start = r.git(&["rev-parse", &format!("gdd-seal/{id}")]);

@@ -411,7 +411,7 @@ fn report_checks(
         }
         proofs = previous_proofs;
     }
-    check_proofs(l, id, &proofs)?;
+    check_proofs(l, id, &proofs, &tip, &checks)?;
     if reused {
         out.say(
             "nothing new on the seal: the checks sealed before stand for this version of the brief",
@@ -597,7 +597,13 @@ fn proof_runs<'a>(
     Ok(runs)
 }
 
-fn check_proofs(l: &Loaded, id: &str, proofs: &[Value]) -> R<()> {
+fn check_proofs(
+    l: &Loaded,
+    id: &str,
+    proofs: &[Value],
+    tip: &str,
+    checks: &Map<String, Value>,
+) -> R<()> {
     let p = &l.state.progress;
     let setup = log_kind(id) == LogKind::Setup;
     let required = required_proofs(l, id)?;
@@ -656,20 +662,78 @@ fn check_proofs(l: &Loaded, id: &str, proofs: &[Value]) -> R<()> {
         }
     }
     if !setup && !required.is_empty() {
-        let start = p.start.as_deref().unwrap_or("");
-        let count = p
-            .scenario_count(id, |file| git::show(&l.project.root, start, file))
-            .unwrap_or(0);
-        if scenario_tests < count {
+        let scenarios = sealed_scenarios(l, id);
+        if scenario_tests < scenarios.len() {
             return Err(missing_proof(
                 id,
                 format!(
-                    "the sealed brief lists {count} scenarios but only {scenario_tests} distinct scenario tests have a rejects proof"
+                    "the sealed brief lists {} scenarios but only {scenario_tests} distinct scenario tests have a rejects proof",
+                    scenarios.len()
                 ),
             ));
         }
+        let on_seal = |at: &Value| {
+            let at = at.as_str()?;
+            let (file, _) = at.rsplit_once(':')?;
+            (checks.contains_key(file) || p.checks_sealed.contains_key(file)).then_some(())?;
+            line_in(&l.project.root, Some(tip), at)
+        };
+        for (scenario, tags) in scenarios {
+            let property = tags.iter().any(|tag| tag == "@property");
+            let covered = proofs.iter().any(|proof| {
+                proof["scenario"] == scenario
+                    && proof["case"] == "rejects"
+                    && required.contains(proof["check"].as_str().unwrap_or(""))
+                    && on_seal(&proof["example"]).is_some_and(|example| {
+                        !property || on_seal(&proof["variation"]).is_some_and(|variation| variation != example)
+                    })
+            });
+            if !covered {
+                let more = if property {
+                    " and a different line in `variation` exercising other inputs"
+                } else {
+                    ""
+                };
+                return Err(missing_proof(
+                    id,
+                    format!(
+                        "give `scenario` {scenario} a rejects run citing the sealed test's file:line exercising its literal example in `example`{more}"
+                    ),
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+/// Both a brief's list and the scenarios tagged for it in its sealed features count.
+fn sealed_scenarios(l: &Loaded, id: &str) -> BTreeMap<String, Vec<String>> {
+    let p = &l.state.progress;
+    let start = p.start.as_deref().unwrap_or("");
+    let read = |file: &str| git::show(&l.project.root, start, file);
+    let mut scenarios = BTreeMap::new();
+    if let Some(text) = read(&format!("gdd/briefs/{id}.md"))
+        && let Some((front, _)) = crate::blueprint::split_front_matter(&text)
+        && let Ok(brief) = crate::blueprint::read_yaml(front)
+        && let Some(listed) = brief["scenarios"].as_array()
+    {
+        scenarios.extend(
+            listed
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|id| (id.to_owned(), Vec::new())),
+        );
+    }
+    for file in p
+        .brief_files
+        .keys()
+        .filter(|file| file.starts_with("features/"))
+    {
+        if let Some(text) = read(file) {
+            scenarios.extend(super::brief::tagged_scenarios(&text, id));
+        }
+    }
+    scenarios
 }
 
 /// The checks sealed before, when they still stand for a new version of the brief: since the last

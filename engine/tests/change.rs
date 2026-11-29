@@ -318,7 +318,7 @@ fn a_yellow_change_waits_for_a_yes_and_goes_through_a_fix_round() {
     let c = r.report(
         "y1",
         "checks",
-        &format!("Sealed.\n{}", sealed_report(&["tests"])),
+        &format!("Sealed.\n{}", sealed_case("y1")),
         &[],
     );
     assert_eq!(c.code, 0, "{}", c.out);
@@ -494,7 +494,7 @@ fn a_red_change_stops_on_a_reviewers_stop() {
         &[("tests/r1.sh", "true # gdd:r1-1\n")],
         "Seal",
     );
-    r.report("r1", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("r1", "checks", &sealed_case("r1"), &[]);
     let start = r.git(&["rev-parse", "gdd-seal/r1"]);
     r.commit_on(
         "work/r1",
@@ -557,7 +557,7 @@ fn a_finished_build_with_its_rounds_spent_is_still_judged() {
         "features/y2.feature",
     ]);
     r.commit_on("gdd-seal/y2", None, &[("tests/y2.sh", "true\n")], "Seal");
-    r.report("y2", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("y2", "checks", &sealed_case("y2"), &[]);
     let start = r.git(&["rev-parse", "gdd-seal/y2"]);
     r.commit_on(
         "work/y2",
@@ -697,7 +697,7 @@ fn a_new_version_of_a_brief_needs_new_checks_and_keeps_its_base() {
         "features/y4.feature",
     ]);
     r.commit_on("gdd-seal/y4", None, &[("tests/y4.sh", "true\n")], "Seal");
-    r.report("y4", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("y4", "checks", &sealed_case("y4"), &[]);
     // The brief changes prose only: a new version, no new approval needed, but its checks come up to it.
     let text = r
         .read("gdd/briefs/y4.md")
@@ -736,14 +736,14 @@ fn a_new_version_of_a_brief_needs_new_checks_and_keeps_its_base() {
     );
     // The role finds that what it sealed still covers the new version, and seals nothing new: its
     // checks stand, as they were sealed, and the change goes on to its build.
-    let c = r.report("y4", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("y4", "checks", &sealed_case("y4"), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let lines = r.log_lines("y4");
     let checks = &lines.last().unwrap()["seal"]["checks"];
     assert!(checks["tests/y4.sh"].is_string(), "{checks}");
     assert_eq!(c.facts["next"], "build", "{}", c.out);
     // Once they stand, the same word again is nothing sealed.
-    let again = r.report("y4", "checks", &sealed_report(&["tests"]), &[]);
+    let again = r.report("y4", "checks", &sealed_case("y4"), &[]);
     assert_eq!(again.facts["refused"], "not-sealed", "{}", again.out);
 }
 
@@ -774,7 +774,7 @@ fn checked(r: &Repo, id: &str) {
         &[(test.as_str(), "true\n")],
         "Seal",
     );
-    let c = r.report(id, "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report(id, "checks", &sealed_case(id), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
 }
 
@@ -809,7 +809,7 @@ fn a_later_checks_round_is_pointed_at_the_proofs_it_may_keep() {
     );
     assert!(!prompt.contains("accepted last"), "{prompt}");
     r.commit_on("gdd-seal/kp", None, &[("tests/kp.sh", "true\n")], "Seal");
-    let c = r.report("kp", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("kp", "checks", &sealed_case("kp"), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     new_version(&r, "kp", &["gdd/briefs/kp.md", "features/kp.feature"], &[]);
     let second = r.gdd(&["launch", "kp", "checks"]);
@@ -1158,7 +1158,7 @@ fn checks_sealed_before_a_merge_of_main_still_count_once_their_step_is_voided() 
         &[("tests/y5.sh", "grep -q ok src/core/app.txt # gdd:y5-1\n")],
         "Seal the test of y5",
     );
-    let sealed = format!("Sealed.\n{}", sealed_report(&["tests"]));
+    let sealed = format!("Sealed.\n{}", sealed_case("y5"));
     assert_eq!(r.report("y5", "checks", &sealed, &[]).code, 0);
     let line = r.log_lines("y5").len().to_string();
     let v = r.gdd(&[
@@ -1211,7 +1211,7 @@ fn a_finding_about_a_check_goes_to_the_checks_role_and_the_builder_is_told_of_th
         &[("tests/y7.sh", "true # gdd:y7-1\n")],
         "Seal",
     );
-    r.report("y7", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("y7", "checks", &sealed_case("y7"), &[]);
     let start = r.git(&["rev-parse", "gdd-seal/y7"]);
     r.commit_on(
         "work/y7",
@@ -1284,7 +1284,7 @@ fn a_finding_about_a_check_goes_to_the_checks_role_and_the_builder_is_told_of_th
         &[("tests/y7.sh", "grep -q ok src/core/app.txt # gdd:y7-1\n")],
         "Seal a test that looks",
     );
-    let again = r.report("y7", "checks", &sealed_report(&["tests"]), &[]);
+    let again = r.report("y7", "checks", &sealed_case("y7"), &[]);
     assert_eq!(again.code, 0, "{}", again.out);
     // The builder gets the same finding, and is told the seal already answered it, where the layer
     // can't merge the seal itself.
@@ -1431,7 +1431,7 @@ fn correct_test(r: &Repo, id: &str, extra: &[(&str, &str)]) {
     let mut files = vec![(test.as_str(), "test -s src/core/app.txt")];
     files.extend_from_slice(extra);
     r.commit_on(&format!("gdd-seal/{id}"), None, &files, "Correct the test");
-    let sealed = r.report(id, "checks", &sealed_report(&["tests"]), &[]);
+    let sealed = r.report(id, "checks", &sealed_case(id), &[]);
     assert_eq!(sealed.facts["next"], "build", "{}", sealed.out);
     merge_corrected_seal(r, id);
 }
@@ -2126,7 +2126,7 @@ fn a_product_edit_at_the_round_limit_needs_a_waiver() {
         "Correct the test",
     );
     assert_eq!(
-        r.report("delta", "checks", &sealed_report(&["tests"]), &[])
+        r.report("delta", "checks", &sealed_case("delta"), &[])
             .facts["next"],
         "build"
     );
@@ -2510,7 +2510,7 @@ fn a_build_that_stopped_without_start_goes_again() {
         &[("tests/yv.sh", "true # fixed\n")],
         "Fix the test",
     );
-    let c = r.report("yv", "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report("yv", "checks", &sealed_case("yv"), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     // The next round stops on its branch without merging that tip.
     r.commit_on("work/yv", None, &[("src/core/app.txt", "b\n")], "Round 2");
@@ -3324,9 +3324,9 @@ fn a_change_cut_where_its_builder_stopped_ships_without_the_scenario_it_learned_
         "Seal",
     );
     let proofs = serde_json::json!([
-        {"check": "tests", "test": "gdd:cut-1 it says ok", "wrong": "says nothing", "case": "rejects",
+        {"check": "tests", "scenario":"cut-1","example":"tests/cut-1.sh:1", "test": "gdd:cut-1 it says ok", "wrong": "says nothing", "case": "rejects",
          "command": "sh tests/cut-1.sh", "exit": 1, "tail": "no ok"},
-        {"check": "tests", "test": "gdd:cut-2 it says its age", "wrong": "says nothing", "case": "rejects",
+        {"check": "tests", "scenario":"cut-2","example":"tests/cut-2.sh:1", "test": "gdd:cut-2 it says its age", "wrong": "says nothing", "case": "rejects",
          "command": "sh tests/cut-2.sh", "exit": 1, "tail": "no years"},
     ]);
     let both = report_text("gdd-checks", "sealed", &format!("```json\n{proofs}\n```"));
@@ -3353,7 +3353,7 @@ fn a_change_cut_where_its_builder_stopped_ships_without_the_scenario_it_learned_
     std::fs::write(dir.join("tests/run.sh"), "sh tests/cut-1.sh\n").unwrap();
     git(&dir, &["commit", "-qam", "The age waits for its own change"]);
     r.git(&["worktree", "remove", path]);
-    assert_eq!(r.report("cut", "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report("cut", "checks", &fixture_proofs(&["tests"], Some(("cut-1","tests/cut-1.sh:1"))), &[]).code, 0);
     merge_corrected_seal(&r, "cut");
     let built = r.report("cut", "build", &build_report(""), &[]);
     assert_eq!(built.facts["next"], "gates", "{}", built.out);
@@ -3433,7 +3433,7 @@ fn a_failing_check_of_planted_faults_goes_back_to_whoever_wrote_the_checks() {
     assert!(prompt.contains("a mutant survived"), "{prompt}");
     // The checks role strengthens them, the builder merges the seal, and the gates pass.
     r.commit_on("gdd-seal/m1", None, &[("tests/strong", "the test now looks at what the app says\n")], "Stronger tests");
-    let sealed = r.report("m1", "checks", &sealed_report(&["tests"]), &[]);
+    let sealed = r.report("m1", "checks", &fixture_proofs(&["tests"], Some(("m1-1","tests/strong:1"))), &[]);
     assert_eq!(sealed.code, 0, "{}", sealed.out);
     merge_corrected_seal(&r, "m1");
     let merged = r.report("m1", "build", &report_block("gdd-build", "done"), &[]);
@@ -3575,7 +3575,7 @@ fn a_tests_only_correction_is_merged_by_the_layer_and_keeps_the_earlier_map() {
     let mapped = r.log_lines("lay").len();
     return_test(&r, "lay");
     r.commit_on("gdd-seal/lay", None, &[("tests/lay.sh", "test -s src/core/app.txt")], "Correct the test");
-    let sealed = r.report("lay", "checks", &sealed_report(&["tests"]), &[]);
+    let sealed = r.report("lay", "checks", &sealed_case("lay"), &[]);
     assert_eq!(sealed.facts["next"], "build", "{}", sealed.out);
     let before = r.git(&["rev-parse", "work/lay"]);
     let launch = r.gdd(&["launch", "lay", "build"]);
@@ -3617,7 +3617,7 @@ fn a_failed_map_runs_again_and_a_returning_builder_hears_of_the_merge() {
     assert_eq!(r.gdd(&["gates", "redo"]).facts["next"], "review");
     return_test(&r, "redo");
     r.commit_on("gdd-seal/redo", None, &[("tests/redo.sh", "test -s src/core/app.txt")], "Correct the test");
-    r.report("redo", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("redo", "checks", &sealed_case("redo"), &[]);
     assert!(r.gdd(&["launch", "redo", "build"]).has("No builder runs"));
     let g = r.gdd(&["gates", "redo"]);
     assert_eq!(g.facts["next"], "review", "{}", g.out);
@@ -3639,7 +3639,7 @@ fn the_layer_moves_a_clean_worktree_with_its_merge() {
     gated_change(&r, "wt", "");
     return_test(&r, "wt");
     r.commit_on("gdd-seal/wt", None, &[("tests/wt.sh", "test -s src/core/app.txt")], "Correct the test");
-    r.report("wt", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("wt", "checks", &sealed_case("wt"), &[]);
     let dir = r.dir.path().join("builder");
     r.git(&["worktree", "add", "-q", dir.to_str().unwrap(), "work/wt"]);
     let launch = r.gdd(&["launch", "wt", "build"]);
@@ -3698,7 +3698,7 @@ fn a_change_waits_for_the_gate_its_new_risk_needs() {
     assert!(b.has("waits for gates-core before its gates"), "{}", b.out);
     approved(&r, "y1");
     r.commit_on("gdd-seal/y1", None, &[("tests/y1.sh", "true\n")], "Seal");
-    assert_eq!(r.report("y1", "checks", &sealed_report(&["tests"]), &[]).code, 0);
+    assert_eq!(r.report("y1", "checks", &sealed_case("y1"), &[]).code, 0);
     let start = r.git(&["rev-parse", "gdd-seal/y1"]);
     r.commit_on("work/y1", Some(&start), &[("src/core/app.txt", "it says ok\n")], "Round 1");
     assert_eq!(r.report("y1", "build", &build_report(""), &[]).code, 0);

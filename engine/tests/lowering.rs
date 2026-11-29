@@ -60,7 +60,7 @@ fn checked_and_built(r: &Repo, id: &str) {
     let (test, body) = (format!("tests/{id}.sh"), format!("true # gdd:{id}-1\n"));
     let seal = format!("gdd-seal/{id}");
     r.commit_on(&seal, None, &[(test.as_str(), body.as_str())], "Seal");
-    let c = r.report(id, "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report(id, "checks", &sealed_case(id), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let start = r.git(&["rev-parse", &seal]);
     r.commit_on(&format!("work/{id}"), Some(&start), &[PAGE], "Build");

@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 fn fixture(v: &str, dir: &std::path::Path) {
     let ok = Command::new("bash")
         .arg(repo_root().join("evals/fixtures/shop.sh"))
+        .env("GDD_BIN", BIN)
         .arg(v)
         .arg(dir)
         .stdin(Stdio::null())

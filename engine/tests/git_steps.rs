@@ -162,7 +162,7 @@ fn a_color_that_rose_goes_back_to_brief_whatever_the_verdict() {
             &[("tests/c1.sh", "true # gdd:c1-1\n")],
             "Seal",
         );
-        let sealed = r.report("c1", "checks", &sealed_report(&["tests"]), &[]);
+        let sealed = r.report("c1", "checks", &sealed_case("c1"), &[]);
         assert_eq!(sealed.code, 0, "{verdict}: {}", sealed.out);
         let n = r.gdd(&["next", "c1"]);
         assert_eq!(n.facts["state"]["next"]["step"], "build", "{verdict}: {}", n.out);
@@ -204,7 +204,7 @@ fn a_color_that_rose_comes_before_the_findings_about_a_check() {
         &[("tests/y8.sh", "true # gdd:y8-1\n")],
         "Seal",
     );
-    r.report("y8", "checks", &sealed_report(&["tests"]), &[]);
+    r.report("y8", "checks", &sealed_case("y8"), &[]);
     let start = r.git(&["rev-parse", "gdd-seal/y8"]);
     // The build also touched a red path.
     r.commit_on(

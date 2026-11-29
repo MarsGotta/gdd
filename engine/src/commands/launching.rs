@@ -367,7 +367,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         .unwrap_or_else(|| format!("work/{id}"));
     match role {
         "checks" => s.push(format!(
-            "Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. Seal what you write on gdd-seal/{id}, on top of its tip. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours."
+            "Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal case in `example` (file:line). For @property cite the check over other inputs in `variation`. Seal what you write on gdd-seal/{id}, on top of its tip. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours."
         )),
         "build" => {
             // In three runs of three, the first build beside the standing checks stopped on a check

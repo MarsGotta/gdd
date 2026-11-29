@@ -48,6 +48,7 @@ fn the_standing_checks_of_the_prepared_shop_from_start_to_ship() {
     let dir = tmp.path().join("shop");
     let ok = Command::new("bash")
         .arg(repo_root().join("evals/fixtures/shop.sh"))
+        .env("GDD_BIN", BIN)
         .args(["prepared"])
         .arg(&dir)
         .stdin(Stdio::null())

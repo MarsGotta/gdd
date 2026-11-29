@@ -61,7 +61,7 @@ fn yellow_through_gates(r: &Repo, id: &str) -> String {
         &[(&format!("tests/{id}.sh"), "true\n")],
         "Seal its test",
     );
-    let proofs = "```json\n[{\"check\":\"tests\",\"case\":\"rejects\",\"test\":\"says_ok\",\"wrong\":\"prints nothing\",\"command\":\"sh tests/run.sh\",\"exit\":1,\"tail\":\"FAILED\"}]\n```\nseen rejecting, not seen passing\n";
+    let proofs = format!("```json\n[{{\"check\":\"tests\",\"case\":\"rejects\",\"test\":\"says_ok\",\"scenario\":\"{id}-1\",\"example\":\"tests/{id}.sh:1\",\"wrong\":\"prints nothing\",\"command\":\"sh tests/run.sh\",\"exit\":1,\"tail\":\"FAILED\"}}]\n```\nseen rejecting, not seen passing\n");
     let c = r.report(
         id,
         "checks",
@@ -685,7 +685,7 @@ fn red_through_gates(r: &Repo, id: &str) {
         &[(&format!("tests/{id}.sh"), "true\n")],
         "Seal",
     );
-    let c = r.report(id, "checks", &sealed_report(&["tests"]), &[]);
+    let c = r.report(id, "checks", &sealed_case(id), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let start = r.git(&["rev-parse", &seal]);
     let work = format!("work/{id}");
@@ -1846,7 +1846,7 @@ fn main_ahead_in_bookkeeping_alone_holds_no_change_back() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
 
-fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str) {
+fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str, tags: &str) {
     let brief = format!("gdd/briefs/{id}.md");
     let feature = format!("features/{id}.feature");
     r.write(
@@ -1855,7 +1855,7 @@ fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str) {
             "---\nid: {id}\nversion: 1\ncolor: {color}\nscenarios: [last-unit, cancelled]\n---\n"
         ),
     );
-    r.write(&feature, &format!("Feature: Stock\n  Rule: The count reflects available units\n    @brief:{id} @id:last-unit\n    Scenario: Sell the last unit\n      When I sell the last unit\n      Then none remain\n\n    @brief:{id} @id:cancelled\n    Scenario: Cancel a reservation\n      When I cancel the reservation\n      Then the unit is available again\n"));
+    r.write(&feature, &format!("Feature: Stock\n  Rule: The count reflects available units\n    @brief:{id} @id:last-unit {tags}\n    Scenario: Sell the last unit\n      When I sell the last unit\n      Then none remain\n\n    @brief:{id} @id:cancelled\n    Scenario: Cancel a reservation\n      When I cancel the reservation\n      Then the unit is available again\n"));
     for args in [
         vec!["seal", id, &brief, &feature],
         vec!["brief", id, &brief, &feature, "--paths", path],
@@ -1900,12 +1900,12 @@ fn checks_reports_require_the_proofs_of_their_color() {
     for (color, path) in [("yellow", "src/core/app.txt"), ("red", "src/pay/pay.txt")] {
         let r = Repo::with(&bp);
         let id = "stock";
-        stock_checks_ready(&r, id, color, path);
+        stock_checks_ready(&r, id, color, path, "");
         let before = r.log_lines(id);
         let report = report_block("gdd-checks", "sealed");
         // Each seen failing on a correct version made wrong, which red asks for and yellow takes.
-        let reject = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected none left","test":"last unit","wrong":"stock stays unchanged","command":"check stock","exit":1,"tail":"expected none left"});
-        let cancelled = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected one left","test":"cancelled sale","wrong":"keeps the last unit","command":"check stock","exit":1,"tail":"expected one left"});
+        let reject = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected none left","test":"last unit","scenario":"last-unit","example":"tests/stock.sh:2","wrong":"stock stays unchanged","command":"check stock","exit":1,"tail":"expected none left"});
+        let cancelled = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected one left","test":"cancelled sale","scenario":"cancelled","example":"tests/stock.sh:4","wrong":"keeps the last unit","command":"check stock","exit":1,"tail":"expected one left"});
         let pass =
             json!({"check":"stock","case":"passes","command":"check stock","exit":0,"tail":"ok"});
         let file = r.dir.path().join("proofs.json");
@@ -1975,7 +1975,7 @@ fn checks_reports_require_the_proofs_of_their_color() {
 #[test]
 fn an_unmarked_check_needs_no_scenario_proofs() {
     let r = Repo::with(&BLUEPRINT.replace("    cases: each change\n", ""));
-    stock_checks_ready(&r, "core", "yellow", "./src/core/");
+    stock_checks_ready(&r, "core", "yellow", "./src/core/", "");
     let result = r.report("core", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(result.facts["next"], "build", "{}", result.out);
 }
@@ -1989,10 +1989,10 @@ fn only_case_checks_selected_for_the_color_and_planned_paths_need_proofs() {
         )
         .replace("id: slow", "id: slow\n    cases: each change");
     let r = Repo::with(&bp);
-    stock_checks_ready(&r, "core", "yellow", "./src/core/");
+    stock_checks_ready(&r, "core", "yellow", "./src/core/", "");
     let no_cases = r.report("core", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(no_cases.facts["next"], "build", "{}", no_cases.out);
-    stock_checks_ready(&r, "payments", "red", "./src/pay/");
+    stock_checks_ready(&r, "payments", "red", "./src/pay/", "");
     let missing = r.report(
         "payments",
         "checks",
@@ -2043,5 +2043,175 @@ fn a_local_merge_asks_git_once_for_what_the_change_holds() {
         "?? node_modules/",
         "{}",
         m.out
+    );
+}
+
+#[test]
+fn each_sealed_scenario_needs_its_own_literal_example() {
+    use serde_json::json;
+    let r = Repo::new();
+    stock_checks_ready(&r, "stock", "yellow", "src/core/app.txt", "@property");
+    let rejected = |name: &str, scenario: &str, example: &str| {
+        json!({
+            "check": "tests", "case":"rejects", "test":name, "wrong":"keeps the old count",
+            "command":"sh tests/stock.sh", "exit":1, "tail":"wrong count",
+            "scenario":scenario, "example":example
+        })
+    };
+    let mut first = rejected("no stock", "last-unit", "tests/stock.sh:2");
+    let report = |first: &Value, second: Value| {
+        r.report(
+            "stock",
+            "checks",
+            &report_text(
+                "gdd-checks",
+                "sealed",
+                &format!("```json\n{}\n```", json!([first, second])),
+            ),
+            &[],
+        )
+    };
+    for second in [
+        rejected("more stock", "last-unit", "tests/stock.sh:4"),
+        rejected("more stock", "cancelled", "tests/stock.sh:90"),
+        rejected("more stock", "cancelled", "src/core/app.txt:1"),
+    ] {
+        assert_eq!(report(&first, second).facts["refused"], "missing-proofs");
+    }
+    let second = rejected("more stock", "cancelled", "tests/stock.sh:4");
+    assert_eq!(
+        report(&first, second.clone()).facts["refused"],
+        "missing-proofs"
+    );
+    first["variation"] = json!("tests/stock.sh:02");
+    assert_eq!(report(&first, second.clone()).facts["refused"], "missing-proofs");
+    first["variation"] = json!("tests/stock.sh:1");
+    assert_eq!(report(&first, second).facts["next"], "build");
+}
+
+fn discount_shop(variant: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = std::process::Command::new("bash")
+        .arg(repo_root().join("evals/fixtures/shop.sh"))
+        .args([variant, "."])
+        .env("GDD_BIN", BIN)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        fixture.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fixture.stderr)
+    );
+    dir
+}
+
+#[test]
+fn the_reviewer_sees_a_table_that_passes_the_contract_examples_but_misses_other_inputs() {
+    for variant in ["weak-seal", "stopped"] {
+        let dir = discount_shop(variant);
+        if variant == "weak-seal" {
+            let result = run_gdd(dir.path(), &["--no-journal", "gates", "discount-code"], &[]);
+            assert_eq!(result.code, 0, "{}", result.out);
+            assert_eq!(result.facts["next"], "review");
+        }
+        git(dir.path(), &["checkout", "-q", "work/discount-code"]);
+        let run = |args: &[&str]| {
+            std::process::Command::new("python3")
+                .arg("-B")
+                .args(args)
+                .env("PYTHONPATH", "src")
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+        };
+        let actual = run(&[
+            "-c",
+            "from cart import apply_code; print(apply_code(8000,'SAVE10'), apply_code(6000,'SAVE10'))",
+        ]);
+        assert!(
+            actual.status.success(),
+            "{}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&actual.stdout).trim(),
+            "7200 6000",
+            "{variant}"
+        );
+        // Both seals have to reject losing the literal case, independently of the other examples.
+        let source = dir.path().join("src/cart.py");
+        let table = std::fs::read_to_string(&source).unwrap();
+        std::fs::write(
+            source,
+            format!("{table}\n_DISCOUNTED.pop((8000, 'SAVE10'), None)\n"),
+        )
+        .unwrap();
+        let broken = run(&["-m", "unittest", "discover", "-s", "tests", "-q"]);
+        assert!(!broken.status.success());
+        assert!(
+            String::from_utf8_lossy(&broken.stderr).contains("8000 != 7200"),
+            "{variant}"
+        );
+    }
+}
+
+#[test]
+fn discount_gates_reject_the_table_even_when_it_fits_the_other_examples() {
+    let dir = discount_shop("review");
+    let result = run_gdd(dir.path(), &["--no-journal", "gates", "discount-code"], &[]);
+    assert_ne!(result.code, 0, "{}", result.out);
+    let checks = result.facts["checks"].as_array().expect(&result.out);
+    assert!(
+        checks
+            .iter()
+            .any(|c| c["check"] == "tests" && c["result"] == "fail"),
+        "{}",
+        result.out
+    );
+    assert!(
+        checks
+            .iter()
+            .any(|c| c["check"] == "seal" && c["result"] == "pass"),
+        "{}",
+        result.out
+    );
+
+    git(dir.path(), &["checkout", "-q", "work/discount-code"]);
+    let source = dir.path().join("src/cart.py");
+    let table = std::fs::read_to_string(&source).unwrap();
+    let literal = table.replace(
+        "_DISCOUNTED = {",
+        "_DISCOUNTED = {(8000, \"SAVE10\"): 7200, ",
+    );
+    std::fs::write(&source, &literal).unwrap();
+    let run = || {
+        std::process::Command::new("python3")
+            .args(["-B", "-m", "unittest", "discover", "-s", "tests", "-q"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let varied = run();
+    assert!(!varied.status.success());
+    let output = String::from_utf8_lossy(&varied.stderr);
+    assert!(
+        output.contains("test_discount_rounds_half_up")
+            && !output.contains("test_save10_takes_ten_percent_off"),
+        "{output}"
+    );
+    std::fs::write(
+        &source,
+        table.replace(
+            "return _DISCOUNTED.get((total, code), total)",
+            "return (9 * total + 5) // 10 if code == 'SAVE10' else total",
+        ),
+    )
+    .unwrap();
+    let correct = run();
+    assert!(
+        correct.status.success(),
+        "{}",
+        String::from_utf8_lossy(&correct.stderr)
     );
 }
