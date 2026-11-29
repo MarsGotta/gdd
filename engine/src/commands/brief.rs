@@ -694,6 +694,17 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
             lines.push(format!("read: {file}"));
         }
     }
+    // What no zone covers was judged, not read from the plan: the person hears that, and where
+    // its place was proposed.
+    let uncovered: Vec<&str> = brief["color"]["uncovered"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !uncovered.is_empty() {
+        found = true;
+        let color = brief["color"]["color"].as_str().unwrap_or("its color");
+        lines.push(format!(
+            "judged: the plan covers no zone for {}, so you judged it {color} and proposed its place in the plan: say both, as your judgment",
+            uncovered.join(", ")
+        ));
+    }
     if let Some(line) = brief.get("closing").and_then(crate::closing::approval_line) {
         found = true;
         lines.push(line);
