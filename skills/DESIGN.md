@@ -913,6 +913,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 191. **A waiver's own clock cannot choose the check it owes.** On 29 November 2026 the author asked to close a gap in decision 173: an old approval could appear current if the waiver alone dated itself. Its blob must match the approval at that time. The journal can witness the line, or the time must fit the events around it and the blob stay approved through shipping. Otherwise the gates and verification look to the latest approved blueprint on the main branch. The journal already records the time, line and kind. A payment that falls back to main records that blob per check in its own journal entry, so the next approval cannot turn an earlier correct payment into an error. This uses what the layer knows without claiming to identify who wrote the log.
 
+197. **A parts answer from before named parts can be corrected in place.** On 29 November 2026 the author asked how someone could carry on when an earlier layer had recorded their agreement in words alone. The refusal now names the answer line to void and the command to record the same words with the agreed ids. A new question would repeat a decision the person already made. An explicit empty list still keeps the request whole.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

@@ -193,7 +193,9 @@ fn part_of(l: &Loaded, id: &str, other: &str, retry: &str) -> R<()> {
 }
 
 fn part_not_agreed(id: &str, parent: &str, ask: &state::Ask) -> Fail {
-    let way = if ask.agreed_parts.is_empty() {
+    let way = if let Some(line) = ask.legacy_parts_line {
+        format!("to record the parts the person agreed to, void the old answer with gdd correct {parent} --line {line} --void \"<reason>\", then gdd answer {parent} \"<their words>\" with --part <id> for each agreed part")
+    } else if ask.agreed_parts.is_empty() {
         format!("keep the request whole under {parent}")
     } else {
         format!("brief the agreed parts: {}", ask.agreed_parts.join(", "))

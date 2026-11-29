@@ -264,3 +264,25 @@ fn correcting_the_split_to_whole_reopens_the_parent_only() {
     let part = sealed_brief(&r, "footer");
     assert_eq!(brief(&r, "footer", &part, CORE, &["--part-of", "texts"]).facts["refused"], "part-not-agreed");
 }
+
+#[test]
+fn a_legacy_parts_answer_names_its_correction_before_briefing_a_child() {
+    let r = Repo::new();
+    let words = "Yes, split them like that";
+    assert_eq!(r.gdd(&["ask", "texts", "--of", "parts", "Header and footer?"]).code, 0);
+    let reply = r.gdd(&["answer", "texts", words]);
+    let line = reply.facts["line"].as_u64().unwrap().to_string();
+    let path = "gdd/log/texts.jsonl";
+    let log = r.read(path);
+    assert!(log.contains("\"parts\":[]"));
+    r.write(path, &log.replace(",\"parts\":[]", ""));
+    let files = sealed_brief(&r, "footer");
+    let child = || brief(&r, "footer", &files, CORE, &["--part-of", "texts"]);
+    let refused = child();
+    assert_eq!(refused.facts["refused"], "part-not-agreed");
+    assert!(refused.has(&format!("gdd correct texts --line {line} --void")), "{}", refused.out);
+    assert!(refused.has("gdd answer texts") && refused.has("--part"), "{}", refused.out);
+    assert_eq!(r.gdd(&["correct", "texts", "--line", &line, "--void", "Name the parts agreed in this answer"]).code, 0);
+    assert_eq!(r.gdd(&["answer", "texts", words, "--part", "header", "--part", "footer"]).code, 0);
+    assert_eq!(child().code, 0);
+}

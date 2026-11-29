@@ -56,6 +56,8 @@ pub struct Ask {
     pub answered: bool,
     /// The agreed change ids, empty for a whole request or an answer written before decision 184.
     pub agreed_parts: Vec<String>,
+    /// The answer to correct when it predates named parts.
+    pub legacy_parts_line: Option<usize>,
     pub spent_limit: bool,
     /// The commit an ask of a person's review of the change showed them: their yes is for it.
     pub head: Option<String>,
@@ -651,9 +653,13 @@ impl Progress {
                 self.limit_deferred = true;
             }
             if k == "answer" && a.of == "parts" && str_of(v, "of") == "parts"
-                && v["ask"].as_u64() == Some(a.line as u64) && log::agreed_parts(&v["parts"])
+                && v["ask"].as_u64() == Some(a.line as u64)
             {
-                a.agreed_parts = strings(&v["parts"]);
+                if v.get("parts").is_none() {
+                    a.legacy_parts_line = Some(line);
+                } else if log::agreed_parts(&v["parts"]) {
+                    a.agreed_parts = strings(&v["parts"]);
+                }
             }
             a.answered = match k {
                 "answer" => true,
@@ -692,6 +698,7 @@ impl Progress {
                     ended_at: None,
                     answered: false,
                     agreed_parts: vec![],
+                    legacy_parts_line: None,
                     spent_limit: v["limits"].is_array() && str_of(v, "of") == "waiver",
                     head: v["head"].as_str().map(str::to_string),
                 });
