@@ -324,7 +324,7 @@ pub(super) fn provisional_colors(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
 }
 
 /// The state of an item of the backlog, when the backlog has it.
-fn item_state(ctx: &Ctx, item: &str) -> R<Option<String>> {
+pub(super) fn item_state(ctx: &Ctx, item: &str) -> R<Option<String>> {
     let (_, text) = read_backlog(ctx)?;
     Ok(backlog::items(&text).into_iter().find(|i| i.id == item).map(|i| i.state))
 }

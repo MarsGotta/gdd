@@ -943,8 +943,87 @@ fn a_waiver_follow_up_waits_for_every_check_that_named_it() {
     assert_eq!(done().code, 1);
     assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
     assert_eq!(done().code, 0);
-    // New obligations get an open item so they can still be seen.
+    // Even when the person names the closed follow-up, the new change still owes the check.
     assert_eq!(r.gdd(&["brief", "g2", "--paths", "src/ui/page.txt"]).code, 0);
     let w = r.gdd(&["waiver", "g2", "--who", "Person", "--check", "slow", "--why", "urgent", "--backlog", "later"]);
-    assert_eq!(w.facts["refused"], "out-of-order");
+    assert_eq!(w.code, 0, "{}", w.out);
+    assert_eq!(r.log_lines("g2").last().unwrap()["opened_backlog"], false);
+}
+
+#[test]
+fn waivers_record_the_decision_when_the_board_cannot_take_a_row() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    let board = r.root.join("gdd/backlog.md");
+    let limit = ["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more", "--backlog", "later"];
+    for bytes in ["The work lives in our tracker.\n".as_bytes(), &[0xffu8]] {
+        std::fs::write(&board, bytes).unwrap();
+        for result in [r.gdd(&limit), waive(&r, "g1", "slow")] {
+            assert_eq!(result.code, 0, "{}", result.out);
+        }
+        let events = r.log_lines("g1");
+        let last = &events[events.len() - 2..];
+        assert_eq!(last[0]["limit"], "rounds_per_change");
+        assert_eq!(last[1]["check"], "slow");
+        assert!(last.iter().all(|event| event["event"] == "waiver" && event["opened_backlog"] == false));
+        assert_eq!(std::fs::read(&board).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn an_emergency_still_owes_its_check_when_the_named_item_has_finished() {
+    let flags = tempfile::tempdir().unwrap();
+    for state in ["integrated", "done"] {
+        let r = project(&flags.path().join("slow-fails"));
+        built(&r, "g1");
+        let board = r.read("gdd/backlog.md").replace("A yellow change | yellow | 1 | | todo", &format!("A yellow change | yellow | 1 | | {state}"));
+        r.write("gdd/backlog.md", &board);
+        let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "slow", "--why", "urgent", "--backlog", "y1"]);
+        assert_eq!(w.code, 0, "{}", w.out);
+        assert_eq!(r.log_lines("g1").last().unwrap()["opened_backlog"], false);
+        assert_eq!(r.read("gdd/backlog.md"), board);
+        assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+        shipped(&r, "g1");
+        assert!(r.gdd(&["next", "g1"]).has("it owes slow"));
+        assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    }
+}
+
+#[test]
+fn reserved_project_ids_cannot_receive_waivers_or_open_backlog_rows() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    let board = r.read("gdd/backlog.md");
+    for id in ["blueprint", "adjust-tests", "explore-pages", "harden-tests", "gates-absent", "standing-checks-absent"] {
+        let before = r.log_lines(id);
+        let w = r.gdd(&["waiver", id, "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more", "--backlog", "later"]);
+        assert_eq!(w.facts["refused"], "reserved-id", "{}", w.out);
+        assert_eq!(r.log_lines(id), before);
+        assert_eq!(r.read("gdd/backlog.md"), board);
+    }
+}
+
+#[test]
+fn a_valid_waiver_cannot_create_a_reserved_backlog_item() {
+    let r = Repo::new();
+    let before = r.read("gdd/backlog.md");
+    for item in ["blueprint", "gates-new-check", "adjust-tests"] {
+        let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more", "--backlog", item]);
+        assert_eq!(w.code, 0, "{}", w.out);
+        let log = r.log_lines("g1");
+        assert_eq!(log.last().unwrap()["backlog"], item);
+        assert_eq!(log.last().unwrap()["opened_backlog"], false);
+        assert_eq!(r.read("gdd/backlog.md"), before);
+    }
+}
+
+#[test]
+fn a_waiver_leaves_no_new_row_if_its_log_cannot_be_written() {
+    let r = Repo::new();
+    let board = r.read("gdd/backlog.md");
+    std::fs::create_dir_all(r.root.join("gdd/log/g1.jsonl")).unwrap();
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more", "--backlog", "later"]);
+    assert_ne!(w.code, 0, "{}", w.out);
+    assert_eq!(r.read("gdd/backlog.md"), board);
 }

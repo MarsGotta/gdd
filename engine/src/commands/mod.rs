@@ -430,7 +430,15 @@ fn read_backlog(ctx: &Ctx) -> R<(PathBuf, String)> {
 /// at the same moment the second reads what the first wrote, so what either says it added or set
 /// is in the file. `change` gives the new text, or `None` to leave the file as it is.
 fn change_backlog(root: &Path, change: impl FnOnce(&str) -> R<Option<String>>) -> R<()> {
-    use std::io::{Read, Seek, Write};
+    let (mut file, text) = locked_backlog(root)?;
+    if let Some(new) = change(&text)? {
+        write_backlog(root, &mut file, &new)?;
+    }
+    Ok(())
+}
+
+fn locked_backlog(root: &Path) -> R<(std::fs::File, String)> {
+    use std::io::Read;
     let path = root.join("gdd/backlog.md");
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -438,17 +446,18 @@ fn change_backlog(root: &Path, change: impl FnOnce(&str) -> R<Option<String>>) -
         .open(&path)
         .map_err(|_| Fail::missing("gdd/backlog.md", "gdd/backlog.md is missing"))?;
     let io = |e| crate::out::io(&path, e);
-    // The lock goes when the file closes, at the end of this function.
     file.lock().map_err(io)?;
     let mut text = String::new();
     file.read_to_string(&mut text).map_err(io)?;
-    let Some(new) = change(&text)? else {
-        return Ok(());
-    };
+    Ok((file, text))
+}
+
+fn write_backlog(root: &Path, file: &mut std::fs::File, text: &str) -> R<()> {
+    use std::io::{Seek, Write};
     file.rewind()
-        .and_then(|_| file.set_len(0))
-        .and_then(|_| file.write_all(new.as_bytes()))
-        .map_err(io)
+        .and_then(|_| file.write_all(text.as_bytes()))
+        .and_then(|_| file.set_len(text.len() as u64))
+        .map_err(|e| crate::out::io(&root.join("gdd/backlog.md"), e))
 }
 
 /// Refuse where there is no git repository, saying what needed one.

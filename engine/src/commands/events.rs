@@ -903,6 +903,12 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
         let l = load(ctx, id)?;
+        // Setup has its own caps once the item or its work exists.
+        let known_setup = log_kind(id) == LogKind::Setup
+            && (!l.entries.is_empty() || super::brief::item_state(ctx, id).ok().flatten().is_some());
+        if !known_setup {
+            check_product_id(id)?;
+        }
         let leaves = w.limit.is_none() && l.bp.check(w.check).is_some();
         // The decision that a change ships with no way to undo it written: red alone waits for it.
         let undoing = w.limit.is_none() && w.check == super::shipping::UNDOING;
@@ -949,9 +955,16 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             m.insert("files".into(), held.map_or(Value::Null, |blob| json!({ brief: blob })));
         }
         let mut ev = new_event(id, "waiver", &time::now_string(), m);
-        ev["opened_backlog"] = json!(false);
-        let mut line = 0;
-        if l.project.path("gdd/backlog.md").is_file() {
+        // The log carries the decision even when the board lives elsewhere. Hold the row lock
+        // through the append so another waiver cannot take credit for this follow-up.
+        let root = &l.project.root;
+        let mut board = if state::product_id(w.backlog) && l.project.path("gdd/backlog.md").is_file() {
+            locked_backlog(root).ok()
+        } else {
+            None
+        };
+        let mut opened = false;
+        if let Some((file, text)) = &mut board {
             let item = backlog::Item {
                 id: w.backlog.into(),
                 what: super::items::waiver_what(id, &ev),
@@ -959,28 +972,24 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 state: "todo".into(),
                 ..backlog::Item::default()
             };
-            change_backlog(&l.project.root, |text| {
-                // Decide who opened this item under the same lock as the row itself.
-                let existing = backlog::items(text).into_iter().find(|i| i.id == item.id);
-                if leaves && existing.as_ref().is_some_and(|i| matches!(i.state.as_str(), "done" | "dropped" | "integrated")) {
-                    return Err(Fail::refuse(
-                        "out-of-order",
-                        format!("{} already left the work to do: it cannot hold a new debt", item.id),
-                        "name an open or new item with --backlog",
-                    ));
+            if let Ok(new) = backlog::add(text, &item) {
+                match write_backlog(root, file, &new) {
+                    Ok(()) => opened = true,
+                    Err(_) => { let _ = write_backlog(root, file, text); }
                 }
-                let new = if existing.is_none() {
-                    Some(backlog::add(text, &item).map_err(|e| Fail::missing("gdd/backlog.md", e))?)
-                } else {
-                    None
-                };
-                ev["opened_backlog"] = json!(new.is_some());
-                line = write(&l, id, &ev)?;
-                Ok(new)
-            })?;
-        } else {
-            line = write(&l, id, &ev)?;
+            }
         }
+        ev["opened_backlog"] = json!(opened);
+        let line = match write(&l, id, &ev) {
+            Ok(line) => line,
+            Err(error) => {
+                if opened && let Some((file, original)) = &mut board {
+                    write_backlog(root, file, original)?;
+                }
+                return Err(error);
+            }
+        };
+        drop(board);
         out.say(format!("wrote the waiver, line {line}"));
         if undoing {
             out.say(format!(
@@ -994,7 +1003,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 w.check
             ));
         }
-        if ev["opened_backlog"] == true {
+        if opened {
             if undoing {
                 out.say(format!("added {} to the backlog, which keeps their decision in sight", w.backlog));
             } else {
