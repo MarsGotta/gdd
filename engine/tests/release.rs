@@ -494,6 +494,36 @@ fn a_backlog_item_only_says_done_when_its_change_is_in_use() {
 }
 
 #[test]
+fn a_no_before_first_use_is_a_withdrawal_even_after_a_later_release() {
+    let r = from_a_release();
+    let before = r.git(&["rev-parse", "main"]);
+    green_shipped(&r, "g1");
+    assert_eq!(verdict(&r, "g1", "no").code, 0);
+    let summary = || r.gdd(&["metrics", "--all", "--summary"]);
+    let first = summary();
+    assert!(first.has("0 no") && first.has("1 withdrawn before use"), "{}", first.out);
+    assert_eq!(metrics_row(&r, "g1")["verdict"], "no");
+    assert_eq!(metrics_row(&r, "g1")["withdrawn_before_use"], true);
+    assert_eq!(r.gdd(&["release"]).code, 0);
+    assert!(metrics_row(&r, "g1")["days_to_verdict"].is_null());
+
+    // The next change reached people before the rollback: the person's no counts as a verdict.
+    green_shipped(&r, "g2");
+    assert_eq!(r.gdd(&["release"]).code, 0);
+    assert_eq!(r.gdd(&["release", "--at", &before]).code, 0);
+    assert_eq!(verdict(&r, "g2", "no").code, 0);
+    let both = summary();
+    assert!(both.has("1 no") && both.has("1 withdrawn before use"), "{}", both.out);
+    // Older logs kept only the person's words. Their no keeps its historical meaning.
+    let mut old = r.log_lines("g1");
+    old.last_mut().unwrap().as_object_mut().unwrap().remove("before_use");
+    let lines: String = old.iter().map(|event| format!("{event}\n")).collect();
+    r.write("gdd/log/g1.jsonl", &lines);
+    assert!(summary().has("2 no"));
+
+}
+
+#[test]
 fn backlog_done_recovers_an_item_after_its_release() {
     let r = from_a_release();
     green_shipped(&r, "g1");

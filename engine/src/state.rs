@@ -143,6 +143,8 @@ pub struct Verdict {
     pub line: usize,
     /// `yes`, `not-yet` or `no`.
     pub verdict: String,
+    /// The layer recorded this no before any release held the change.
+    pub before_use: bool,
     pub who: String,
     pub ts: Option<i64>,
 }
@@ -759,6 +761,7 @@ impl Progress {
             "close" => self.verdicts.push(Verdict {
                 line,
                 verdict: str_of(v, "verdict").into(),
+                before_use: v["verdict"] == "no" && v["before_use"] == true,
                 who: str_of(v, "who").into(),
                 ts: t,
             }),

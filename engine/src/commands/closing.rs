@@ -116,6 +116,11 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         if let Some(ask) = l.state.progress.open_ask().filter(|q| q.of == "close") {
             fields.push(("ask", json!(ask.line)));
         }
+        let before_use = verdict == "no" && l.bp.closes_from_release()
+            && l.state.released.since.is_none() && !l.state.released.rolled_back;
+        if before_use {
+            fields.push(("before_use", json!(true)));
+        }
         let ev = new_event(id, "close", &time::now_string(), obj(fields));
         let line = write(&l, id, &ev)?;
         let p = &l.state.progress;
@@ -134,7 +139,9 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
                 "wrote their not yet, line {line}: {id} stays in use and in sight. Nothing else to do, and don't ask again until they come back to it"
             ),
         });
-        if verdict == "no" {
+        if before_use {
+            out.say("No release had put this change in use. The summary counts it as withdrawn before use.");
+        } else if verdict == "no" {
             out.say("A no has two ways out. Propose the one you'd take, for a yes, and do nothing before it:");
             out.say("  it works as written but didn't help: a new request in the backlog (gdd backlog add <item> --what \"<what the person gets>\" --color <color>), or nothing, if they accept it as it is");
             out.say("  it broke a rule or did harm: the fix is a normal change (load gdd-brief), and an adjustment proposal, because a gate should have caught it (load gdd-adjust)");

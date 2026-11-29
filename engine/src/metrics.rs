@@ -668,10 +668,11 @@ fn change_row(
             "verdict",
             json!(p.verdicts.last().map(|v| v.verdict.clone())),
         ),
+        ("withdrawn_before_use", json!(p.closed_by().is_some_and(|v| v.before_use))),
         (
             "days_to_verdict",
             // From when it came into use: its ship, or the release that first held it.
-            match (p.closed_by().and_then(|v| v.ts), state.since) {
+            match (p.closed_by().filter(|v| !v.before_use).and_then(|v| v.ts), state.since) {
                 (Some(closed), Some(since)) => json!((closed - since).max(0) / crate::closing::DAY),
                 _ => Value::Null,
             },
@@ -1128,15 +1129,18 @@ fn ask_lines(out: &mut Vec<String>, t: &Tables) {
 fn close_lines(out: &mut Vec<String>, changes: &[&Row]) {
     let count =
         |column: &str, word: &str| changes.iter().filter(|r| r[column] == json!(word)).count();
-    let verdicts = crate::closing::VERDICTS.map(|v| count("verdict", v));
+    let withdrawn = changes.iter().filter(|r| r["withdrawn_before_use"] == true).count();
+    let verdicts = crate::closing::VERDICTS.map(|v| {
+        changes.iter().filter(|r| r["withdrawn_before_use"] != true && r["verdict"] == v).count()
+    });
     // Shipped where the blueprint counts from a release, and no release holds them yet.
     let unreleased = count("close", "unreleased");
     let in_use = count("close", "waiting") + count("close", "quiet");
-    if in_use + unreleased + verdicts.iter().sum::<usize>() == 0 {
+    if in_use + unreleased + withdrawn + verdicts.iter().sum::<usize>() == 0 {
         return;
     }
     out.push(format!(
-        "in use: {} waiting for a verdict, {} closing by themselves{}; last verdicts: {} yes, {} not yet, {} no",
+        "in use: {} waiting for a verdict, {} closing by themselves{}; last verdicts: {} yes, {} not yet, {} no{}",
         count("close", "waiting"),
         count("close", "quiet"),
         match unreleased {
@@ -1145,7 +1149,8 @@ fn close_lines(out: &mut Vec<String>, changes: &[&Row]) {
         },
         verdicts[0],
         verdicts[1],
-        verdicts[2]
+        verdicts[2],
+        if withdrawn > 0 { format!(", {withdrawn} withdrawn before use") } else { String::new() }
     ));
 }
 
