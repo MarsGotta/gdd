@@ -321,6 +321,26 @@ fn zones_find_a_pathspec_that_matches_nothing_and_what_no_zone_covers() {
     assert!(!uncovered.contains(&"src/ui/page.txt"));
 }
 
+/// A green zone that leaves the payments out and a red zone that holds them: `gdd zones` reads each
+/// zone after its own exclusions, as `gdd color` does, and the two agree that the red zone covers
+/// them.
+#[test]
+fn zones_and_color_agree_on_a_path_one_zone_leaves_out_and_another_holds() {
+    let bp = BLUEPRINT
+        .replace("      - ':(glob)src/ui/**'\n", "      - ':(glob)src/ui/**'\n      - ':(exclude,glob)src/ui/pay/**'\n")
+        .replace("      - ':(glob)src/pay/**'\n", "      - ':(glob)src/pay/**'\n      - ':(glob)src/ui/pay/**'\n");
+    let r = Repo::with(&bp);
+    r.write("src/ui/pay/fare.txt", "1\n");
+    r.commit("A fare");
+    let z = r.gdd(&["zones"]);
+    assert_eq!(z.code, 0, "{}", z.out);
+    assert_eq!(z.facts["uncovered"], serde_json::json!([".gitignore"]), "{}", z.out);
+    // An exclusion says what it leaves out of its own zone, not what it would match alone.
+    assert!(z.has("zone ui: :(exclude,glob)src/ui/pay/** leaves out 1 tracked files"), "{}", z.out);
+    let c = r.gdd(&["color", "--paths", "src/ui/pay/fare.txt"]);
+    assert_eq!((&c.facts["zones"], &c.facts["uncovered"]), (&serde_json::json!(["pay"]), &serde_json::json!([])), "{}", c.out);
+}
+
 #[test]
 fn blueprint_preview_finds_a_server_zone_its_checks_never_reach() {
     let bp = BLUEPRINT

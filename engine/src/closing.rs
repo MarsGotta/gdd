@@ -37,7 +37,7 @@ pub fn read(body: &str) -> Result<Value, String> {
             .lines()
             .find_map(|l| l.trim().strip_prefix(label))
             .map(str::trim)
-            .filter(|v| !v.is_empty() && !(v.starts_with('<') && v.ends_with('>')))
+            .filter(|v| !v.is_empty() && crate::gates::unfilled(v).is_none())
     };
     let three = ["Expected:", "Signal:", "Where:"].map(value);
     match (value("Nothing to close:"), three) {
@@ -112,6 +112,12 @@ fn shipped_commits(entries: &[Entry]) -> Vec<String> {
     .collect()
 }
 
+/// The commit a log says the change went into the main branch with: where it landed, when its
+/// own commits aren't there, or the head it shipped with, or the one its gates passed on.
+pub fn shipped_in(entries: &[Entry]) -> Option<String> {
+    shipped_commits(entries).pop()
+}
+
 /// The revert of what a log shipped, when the main branch holds one.
 pub fn undone(reverts: &Reverts, entries: &[Entry]) -> Option<Undone> {
     reverts.of(&shipped_commits(entries)).cloned()
@@ -145,24 +151,53 @@ pub fn withdrawn(reverts: &Reverts, entries: &[Entry]) -> Option<Withdrawn> {
     Some(Withdrawn { chain })
 }
 
-/// Where a shipped change stands against the releases of the blueprint's log. What is in use is
-/// what the last release holds.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// Where a shipped change stands against the releases of the blueprint's log. A release's `where`
+/// names a place, and what is in use at a place is what its last release holds: a change is in
+/// use while the last release of one place holds it. The releases that name no place are one
+/// place of their own, so a project that never names one has one place, its last release.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Held {
-    /// Since when it is in use: the time of the first release of the run of releases, up to the
-    /// last one, whose head holds what it shipped. `None` while the last release doesn't.
+    /// Since when it is in use: the time of the first release, of any place, of the run of
+    /// releases up to the last one during which one place's last release held what it shipped.
+    /// `None` while no place's does.
     pub since: Option<i64>,
     /// The line of that release in the blueprint's log: two written in the same second are two.
     pub line: Option<usize>,
-    /// A release held it and the last one doesn't: it was rolled back, and is in use again from
-    /// the next release that holds it.
+    /// A place's last release held it and none does now: it was rolled back, and is in use again
+    /// from the next release that holds it.
     pub rolled_back: bool,
+    /// The places whose last release holds it, and those whose last release doesn't, by name;
+    /// `None` is where the releases name no place.
+    pub at: Vec<Option<String>>,
+    pub not_at: Vec<Option<String>>,
+}
+
+impl Held {
+    /// Where it is in use and where it isn't, in a line, once a release names a place.
+    pub fn places_said(&self) -> Option<String> {
+        if self.at.iter().chain(&self.not_at).all(Option::is_none) {
+            return None;
+        }
+        let list = |places: &[Option<String>]| {
+            let named = places.iter().map(|p| p.as_deref().unwrap_or("(no --where)"));
+            named.collect::<Vec<_>>().join(", ")
+        };
+        let mut said = vec![];
+        if !self.at.is_empty() {
+            said.push(format!("in use at {}", list(&self.at)));
+        }
+        if !self.not_at.is_empty() {
+            said.push(format!("the last release at {} doesn't hold it", list(&self.not_at)));
+        }
+        Some(said.join("; "))
+    }
 }
 
 /// Which release put what a log shipped in use, which `holds` asks git: one whose head holds the
 /// commit it shipped in, whether that step was written before the `ship` step or after it, and
 /// not its revert, unless that head holds the revert of the revert too. A later release that
-/// doesn't hold it takes it out of use.
+/// doesn't hold it takes it out of use at its place, and out of use once no place's last release
+/// holds it.
 pub fn released(
     blueprint_log: &[Entry],
     entries: &[Entry],
@@ -183,15 +218,22 @@ pub fn released(
         None => at >= shipped,
     };
     let mut held = Held::default();
+    // Whether the last release of each place holds it.
+    let mut places: BTreeMap<Option<String>, bool> = BTreeMap::new();
     for (line, v) in log::events(blueprint_log).into_iter().filter(|(_, v)| log::is_step(v, "release")) {
         let (Some(at), Some(head)) = (log::ts(v), v["head"].as_str()) else {
             continue;
         };
-        if !holds_it(at, head) {
+        let place = v["where"].as_str().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+        places.insert(place, holds_it(at, head));
+        if !places.values().any(|holds| *holds) {
             held = Held { rolled_back: held.rolled_back || held.since.is_some(), ..Held::default() };
         } else if held.since.is_none() {
-            held = Held { since: Some(at), line: Some(line), rolled_back: false };
+            held = Held { since: Some(at), line: Some(line), ..Held::default() };
         }
+    }
+    for (place, holds) in places {
+        if holds { held.at.push(place) } else { held.not_at.push(place) }
     }
     held
 }
@@ -523,6 +565,27 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_in_use_while_the_last_release_of_one_place_holds_it() {
+        let release = |day: &str, head: &str, place: &str| {
+            let place = if place.is_empty() { String::new() } else { format!(r#","where":"{place}""#) };
+            format!(r#"{{"contract":"gdd/1","ts":"2026-11-{day}T10:00:00Z","event":"step","step":"release","head":"{head}"{place}}}"#)
+        };
+        let change = log::parse(r#"{"contract":"gdd/1","ts":"2026-11-08T10:00:00Z","event":"step","step":"ship","where":"main","head":"new"}"#);
+        let holds = |_: &str, head: &str| head == "new";
+        let day = |d: &str| crate::time::parse(&format!("2026-11-{d}T10:00:00Z"));
+        // A release that names no place is a place of its own, beside the named ones.
+        let releases = log::parse(&[release("09", "new", "a"), release("10", "old", "b"), release("11", "old", "")].join("\n"));
+        let held = released(&releases, &change, None, holds);
+        assert_eq!((held.since, held.rolled_back), (day("09"), false));
+        assert_eq!((held.at, held.not_at.clone()), (vec![Some("a".into())], vec![None, Some("b".into())]));
+        assert_eq!(released(&releases, &change, None, holds).places_said().unwrap(), "in use at a; the last release at (no --where), b doesn't hold it");
+        // With no place named, the last release is the one place, and nothing is said of places.
+        let unnamed = log::parse(&[release("09", "new", ""), release("10", "old", "")].join("\n"));
+        let held = released(&unnamed, &change, None, holds);
+        assert_eq!((held.since, held.rolled_back, held.places_said()), (None, true, None));
+    }
+
+    #[test]
     fn a_release_holds_a_change_when_its_head_holds_where_it_landed() {
         let line = |ts: &str, rest: &str| {
             format!(r#"{{"contract":"gdd/1","ts":"2026-11-{ts}T10:00:00Z","event":"step",{rest}}}"#)
@@ -532,8 +595,9 @@ mod tests {
         let ship = r#""step":"ship","where":"main","head":"judged","in":"landed""#;
         let change = log::parse(&line("10", ship));
         let day = |d: &str| crate::time::parse(&format!("2026-11-{d}T10:00:00Z"));
+        // Which places hold it is the test above's: here there is one, the releases that name none.
         let since = |releases: &[Entry], change: &[Entry], w: Option<&Withdrawn>, holds: &dyn Fn(&str, &str) -> bool| {
-            released(releases, change, w, holds)
+            Held { at: vec![], not_at: vec![], ..released(releases, change, w, holds) }
         };
         // The first release whose head holds where it landed, and its line in the log.
         let later = since(&releases, &change, None, &|c, head| c == "landed" && head != "r0");

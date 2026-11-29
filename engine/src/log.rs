@@ -342,6 +342,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("ask", Int, May),
             ("limit", Str, May),
             ("to", NumberLike, May),
+            // Of the emergency gate: the blob of the approved blueprint it was opened on.
+            ("blueprint", Str, May),
         ],
         ("lower", _) => vec![
             ("who", Str, Must),

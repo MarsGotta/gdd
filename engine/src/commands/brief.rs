@@ -134,6 +134,47 @@ pub(super) fn provisional_colors(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
     colors
 }
 
+/// The state of an item of the backlog, when the backlog has it.
+fn item_state(ctx: &Ctx, item: &str) -> R<Option<String>> {
+    let (_, text) = read_backlog(ctx)?;
+    Ok(backlog::items(&text).into_iter().find(|i| i.id == item).map(|i| i.state))
+}
+
+/// A change whose brief waits for a gate the person dropped goes back to a new version of its
+/// brief: dropping the gate settled nothing of the risk the change brings, and releases nothing.
+pub(super) fn dropped_wait(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Next> {
+    let p = &l.state.progress;
+    if log_kind(id) != LogKind::Change || p.shipped.is_some() || p.brief_stopped.is_some() {
+        return None;
+    }
+    let item = p.waits_for.as_deref()?;
+    let why = super::items::dropped(ctx, item)?;
+    Some(state::Next {
+        step: "brief".into(),
+        blocked: Some("waits-for".into()),
+        say: format!(
+            "{item}, the gate {id} waited for, was dropped {why}. That settles nothing of the risk {id} brings: it goes back to a new version of its brief"
+        ),
+        command: without_its_gate(id, p.color_now() == Some("red")),
+    })
+}
+
+/// The way on for a change whose wait for a gate would end without the gate, as gdd-brief's
+/// references/new-risk.md says: another gate, or stopping the change, and where it isn't red,
+/// going on without it, its color raised and the gap written in its brief. What is red never goes
+/// without its gate.
+fn without_its_gate(id: &str, red: bool) -> String {
+    let way = format!(
+        "the person decides, asked once with what you propose, and a new version of the brief says it: another gate for that risk, as an item of its own (gdd backlog add gates-<zone>-<n> --what \"<the gate>\" --color <color>), then gdd brief {id} <files> --paths <path>... --waits-for <that item>; or stopping the change: gdd brief {id} --stop \"<their words>\""
+    );
+    if red {
+        return format!("{way}. What is red never goes without its gate");
+    }
+    format!(
+        "{way}; or, if they'd rather not wait, going on without it: write under \"What it won't do yet\" that no gate covers that risk, and gdd brief {id} <files> --paths <path>... --color <the color that risk asks> --waits-for none"
+    )
+}
+
 /// What a change briefed alongside the standing checks waits for before its gates: the checks, and
 /// once they hold, taking them in before its first gates run, so that nothing gets through without
 /// them (decision 140). A change briefed once they held waits for nothing here.
@@ -144,13 +185,10 @@ pub(super) fn standing_hold(ctx: &Ctx, l: &Loaded, id: &str) -> R<Option<state::
     }
     // The gate a risk it brings needs, which its brief said it waits for (decision 146).
     if let Some(item) = &p.waits_for {
-        let (_, text) = read_backlog(ctx)?;
-        let state = backlog::items(&text)
-            .into_iter()
-            .find(|i| &i.id == item)
-            .map(|i| i.state);
-        // A gate the person dropped holds nothing: the change no longer waits for it.
-        if !matches!(state.as_deref(), Some("done" | "dropped")) {
+        if let Some(back) = dropped_wait(ctx, l, id) {
+            return Ok(Some(back));
+        }
+        if item_state(ctx, item)?.as_deref() != Some("done") {
             return Ok(Some(state::Next {
                 step: "wait".into(),
                 blocked: Some("waits-for".into()),
@@ -672,6 +710,18 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                     provisional_way(&c.color),
                     retry_commands().1
                 ),
+            ));
+        }
+        // On red, a change that waits for its gate goes on only with it: never `--waits-for none`.
+        if let Some(item) = l.state.progress.waits_for.as_deref()
+            && a.waits_for == Some("none")
+            && c.color == "red"
+            && item_state(ctx, item)?.as_deref() != Some("done")
+        {
+            return Err(Fail::refuse(
+                "out-of-order",
+                format!("{id} is red, and what is red never goes without its gate: --waits-for none would let it go without {item}"),
+                without_its_gate(id, true),
             ));
         }
         // A file the log already holds with this content stays valid: only what is new is checked.

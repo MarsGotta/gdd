@@ -85,8 +85,11 @@ fn what_is_built_or_being_built_is_never_dropped() {
     assert_eq!(state_of(&r, "g1").as_deref(), Some("dropped"));
 }
 
+/// Dropping the gate a change waited for settles nothing of the risk it brings: the change goes
+/// back to a new version of its brief, which says what it waits for now, or, where it isn't red,
+/// that it goes on without it (gdd-brief's references/new-risk.md).
 #[test]
-fn a_change_no_longer_waits_for_a_gate_the_person_dropped() {
+fn a_gate_the_person_dropped_releases_nothing_a_change_waited_for() {
     let r = Repo::new();
     let gate = ["backlog", "add", "gates-ui", "--what", "The pages' own gate", "--color", "green"];
     assert_eq!(r.gdd(&gate).code, 0);
@@ -96,14 +99,58 @@ fn a_change_no_longer_waits_for_a_gate_the_person_dropped() {
     assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
     assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "waits-for");
     assert_eq!(drop_item(&r, "gates-ui", &[]).code, 0);
+    let dropped = "gates-ui, the gate g1 waited for, was dropped by Person, in their words: we sell no gift cards any more";
     let g = r.gdd(&["gates", "g1"]);
-    assert_eq!(g.code, 0, "{}", g.out);
+    assert_eq!(g.facts["refused"], "waits-for", "{}", g.out);
+    assert!(g.has(dropped), "{}", g.out);
+    let n = r.gdd(&["next", "g1"]);
+    assert_eq!(n.facts["state"]["next"]["step"], "brief", "{}", n.out);
+    assert!(n.has(dropped) && n.has("it goes back to a new version of its brief"), "{}", n.out);
+    let way = n.facts["state"]["next"]["command"].as_str().unwrap().to_string();
+    assert!(way.contains("--waits-for <that item>") && way.contains("gdd brief g1 --stop"), "{way}");
+    assert!(way.contains("--waits-for none") && way.contains("What it won't do yet"), "{way}");
+    // Not red, it may go on without the gate, in a new version of its brief.
+    let on = r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt", "--waits-for", "none"]);
+    assert_eq!(on.code, 0, "{}", on.out);
+    assert_ne!(r.gdd(&["next", "g1"]).facts["state"]["next"]["step"], "brief");
     // And no new change is told to wait for it, or that it goes ahead of it.
     let wrong = r.gdd(&["brief", "g2", "--paths", "src/ui/page.txt", "--waits-for", "gates-ui"]);
     assert_eq!(wrong.code, 2, "{}", wrong.out);
     let b = r.gdd(&["brief", "g2", "--paths", "src/ui/other.txt"]);
     assert_eq!(b.code, 0, "{}", b.out);
     assert_eq!(b.facts["setup_ahead"], json!([]), "{}", b.out);
+}
+
+/// What is red never goes without its gate: once the gate it waited for is dropped, its way on is
+/// another gate or stopping it, and `--waits-for none` is refused with that same way on, as it is
+/// while the gate is still to come.
+#[test]
+fn what_is_red_never_goes_without_the_gate_it_waited_for() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["backlog", "add", "gates-pay", "--what", "The payments' own gate", "--color", "red"]).code, 0);
+    let files = ["gdd/briefs/r1.md", "features/r1.feature"];
+    r.write(files[0], "---\ncontract: gdd/1\nid: r1\nversion: 1\n---\n\n# Pay\n");
+    r.write(files[1], &ok_feature("r1"));
+    assert_eq!(r.gdd(&[&["seal", "r1"][..], &files].concat()).code, 0);
+    let brief = |more: &[&str]| r.gdd(&[&["brief", "r1"][..], more, &["--paths", "src/pay/pay.txt"]].concat());
+    assert_eq!(brief(&[&files[..], &["--waits-for", "gates-pay"]].concat()).code, 0);
+    let without = brief(&["--waits-for", "none"]);
+    assert_eq!(without.facts["refused"], "out-of-order", "{}", without.out);
+    assert!(without.has("r1 is red, and what is red never goes without its gate"), "{}", without.out);
+    assert_eq!(drop_item(&r, "gates-pay", &[]).code, 0);
+    let n = r.gdd(&["next", "r1"]);
+    assert_eq!(n.facts["state"]["next"]["step"], "brief", "{}", n.out);
+    assert!(n.has("gates-pay, the gate r1 waited for, was dropped by Person"), "{}", n.out);
+    let way = n.facts["state"]["next"]["command"].as_str().unwrap().to_string();
+    assert!(way.contains("--waits-for <that item>") && way.contains("gdd brief r1 --stop"), "{way}");
+    assert!(!way.contains("--waits-for none"), "{way}");
+    let without = brief(&["--waits-for", "none"]);
+    assert_eq!(without.facts["refused"], "out-of-order", "{}", without.out);
+    assert!(without.has(&format!("instead: {way}")), "{}", without.out);
+    // Another gate takes its place, and the change waits for that one.
+    assert_eq!(r.gdd(&["backlog", "add", "gates-pay-2", "--what", "Another gate for the payments", "--color", "red"]).code, 0);
+    assert_eq!(brief(&["--waits-for", "gates-pay-2"]).code, 0);
+    assert_eq!(r.gdd(&["next", "r1"]).facts["state"]["next"]["step"], "reading");
 }
 
 #[test]

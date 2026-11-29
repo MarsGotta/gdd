@@ -401,6 +401,39 @@ fn a_release_of_an_older_commit_rolls_back_what_it_does_not_hold() {
     assert_eq!(close_of(&later(&r, start, 17, &["next", "g2"])), "closed");
 }
 
+/// `--where` names a place, and what is in use at each is what its last release holds: a change is
+/// in use while the last release of one place holds it, rolled back only once none does, and its
+/// days count from the first release, of any place, that held it. `gdd next` and `gdd close` say
+/// where it is in use.
+#[test]
+fn a_change_is_in_use_while_the_last_release_of_one_place_holds_it() {
+    let (r, start) = (from_a_release(), gdd::time::now());
+    let before = r.git(&["rev-parse", "main"]);
+    green_shipped(&r, "g1");
+    let at = |days: i64, args: &[&str]| later(&r, start, days, args);
+    assert_eq!(at(0, &["release", "--where", "site-a"]).facts["in_use"], json!(["g1"]));
+    // The older version released at another place takes it out of use nowhere: site A runs it.
+    assert_eq!(at(1, &["release", "--where", "site-b", "--at", &before]).code, 0);
+    let n = at(1, &["next", "g1"]);
+    assert_eq!(close_of(&n), "quiet", "{}", n.out);
+    let where_ = "in use at site-a; the last release at site-b doesn't hold it";
+    assert!(n.has(where_), "{}", n.out);
+    assert_eq!((&n.facts["in_use_at"], &n.facts["not_in_use_at"]), (&json!(["site-a"]), &json!(["site-b"])), "{}", n.out);
+    assert!(at(1, &["close", "g1"]).has(where_));
+    // Site B takes the new version: its days still count from site A's release.
+    assert_eq!(at(2, &["release", "--where", "site-b"]).facts["in_use"], json!([]));
+    assert!(at(2, &["next", "g1"]).has("in use at site-a, site-b"));
+    assert_eq!(close_of(&at(8, &["next", "g1"])), "closed");
+    // Rolled back only once the last release of no place holds it.
+    assert_eq!(at(3, &["release", "--where", "site-a", "--at", &before]).code, 0);
+    assert_eq!(close_of(&at(3, &["next", "g1"])), "quiet");
+    assert_eq!(at(4, &["release", "--where", "site-b", "--at", &before]).code, 0);
+    let n = at(4, &["next", "g1"]);
+    assert_eq!(close_of(&n), "unreleased", "{}", n.out);
+    assert!(n.has("so it was rolled back") && n.has("the last release at site-a, site-b doesn't hold it"), "{}", n.out);
+    assert_eq!(at(5, &["release", "--where", "site-b"]).facts["in_use"], json!(["g1"]));
+}
+
 /// A revert that was itself reverted is no revert: the main branch brought the content back, a
 /// release that holds it puts the change in use, and a yes is taken.
 #[test]

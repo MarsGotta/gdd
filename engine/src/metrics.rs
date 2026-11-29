@@ -41,6 +41,9 @@ pub struct Input<'a> {
     pub journal: &'a [Value],
     pub git: ChangeGit,
     pub scenarios: Option<i64>,
+    /// The blueprint the change obeyed, which its caps and tiers come from: the project's when
+    /// `None`.
+    pub obeyed: Option<&'a Blueprint>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -114,15 +117,16 @@ fn cap_keys() -> [(&'static str, &'static str, &'static str); 6] {
 /// Build every table from the changes given. `named` is when an adjustment record first named
 /// each change, from the blueprint's log, which may not be among the inputs.
 pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64>>, now: i64) -> Tables {
-    let late: Vec<String> = bp
-        .checks()
-        .into_iter()
-        .filter(|c| c.before_review())
-        .map(|c| c.id)
-        .collect();
     let mut t = Tables::default();
     for input in inputs {
         let id = input.id;
+        let obeyed = input.obeyed.unwrap_or(bp);
+        let late: Vec<String> = obeyed
+            .checks()
+            .into_iter()
+            .filter(|c| c.before_review())
+            .map(|c| c.id)
+            .collect();
         let events = log::events(input.entries);
         let layer = crate::journal::lines_written(input.journal, input.entries);
         let state = crate::state::derive(
@@ -132,7 +136,7 @@ pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64
             GitView::default(),
             named,
             input.git.reverted.clone().flatten(),
-            input.git.released,
+            input.git.released.clone(),
             now,
         );
         let mut n = Totals::default();
@@ -146,7 +150,7 @@ pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64
         if log_kind(id) != LogKind::Blueprint {
             t.changes
                 .push({
-                    let mut row = change_row(bp, input, &events, &layer, &state, &n, now);
+                    let mut row = change_row(obeyed, input, &events, &layer, &state, &n, now);
                     // A record counts once the fix was briefed: an older one looked at another thing.
                     row.insert(
                         "fix_adjusted".into(),
@@ -519,7 +523,8 @@ fn engine_rows(rows: &mut Vec<Row>, n: &mut Totals, journal: &[Value]) {
     }
 }
 
-/// The row of a change: its color, its size, its caps and what its other rows add up to.
+/// The row of a change: its color, its size, its caps and what its other rows add up to. `bp` is
+/// the blueprint the change obeyed.
 fn change_row(
     bp: &Blueprint,
     input: &Input,

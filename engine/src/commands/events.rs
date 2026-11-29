@@ -643,8 +643,10 @@ fn theirs(flag: &str, value: &str, decision: &str, again: &str) -> R<String> {
 
 /// A waiver of a check of the blueprint opens the emergency gate for it: in a change that was
 /// briefed and hasn't shipped, and only for a check the blueprint's `emergency` lets an urgent
-/// change leave. What it may leave is set beforehand, never when the urgency comes.
-fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<()> {
+/// change leave. What it may leave is set beforehand, never when the urgency comes. Returns the
+/// blob of that blueprint, the one the person last approved, which the waiver keeps: what is
+/// left is paid afterwards with the check as that blueprint has it.
+fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<String> {
     let p = &l.state.progress;
     let out_of_order = if p.kind != Some(LogKind::Change) {
         Some("a log that sets up checks leaves none of them for afterwards")
@@ -668,7 +670,7 @@ fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<()> {
             "what an urgent change may leave is set beforehand, in Prepare, with the person's yes (load gdd-prepare): until the blueprint lists it, on the main branch, the check runs",
         ));
     }
-    super::gating::approved_blueprint(ctx, &l.project, true).map(|_| ())
+    super::gating::approved_blueprint(ctx, &l.project, true)
 }
 
 pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
@@ -720,9 +722,8 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 way_on(&l, id),
             ));
         }
-        if leaves {
-            check_emergency(ctx, &l, id, w.check)?;
-        } else if w.limit.is_some() && l.state.progress.shipped.is_some() {
+        let left_under = if leaves { Some(check_emergency(ctx, &l, id, w.check)?) } else { None };
+        if !leaves && w.limit.is_some() && l.state.progress.shipped.is_some() {
             return Err(Fail::refuse(
                 "out-of-order",
                 "the change already shipped: a limit is raised for work still to do, and it has none",
@@ -735,6 +736,10 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             ("why", json!(why)),
             ("backlog", json!(w.backlog)),
         ]);
+        // The blueprint the person approved, by its blob: what is left is paid with its check.
+        if let Some(blob) = left_under {
+            m.insert("blueprint".into(), json!(blob));
+        }
         if let (Some(lim), Some(to)) = (w.limit, w.to) {
             if let Some(a) = l.state.progress.open_ask().filter(|a| a.of == "waiver") {
                 m.insert("ask".into(), json!(a.line));

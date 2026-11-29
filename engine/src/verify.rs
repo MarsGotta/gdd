@@ -556,9 +556,13 @@ impl GitCheck<'_> {
     }
 
     /// What a change owes runs on the commit its gates judged: on the one it shipped in only
-    /// once the repository no longer holds that one.
+    /// once the repository no longer holds that one. And each check of it runs as the blueprint
+    /// its waiver names has it, where the waiver names one.
     fn owed(&mut self, line: usize, v: &Value, p: &Progress) {
         use crate::git;
+        if v["owed"] == true {
+            self.owed_as_waived(line, v, p);
+        }
         let judged = p.last_gates.as_ref().and_then(|g| g.head.as_deref());
         let head = v["head"].as_str();
         if v["owed"] == true
@@ -575,6 +579,34 @@ impl GitCheck<'_> {
                     git::short(judged)
                 ),
             );
+        }
+    }
+
+    /// An owed step ran each check with the command the blueprint its waiver names gives it,
+    /// filled as the gates fill it. A waiver written before names none, and a blueprint this
+    /// repository doesn't hold can't be read: neither is held to anything here.
+    fn owed_as_waived(&mut self, line: usize, v: &Value, p: &Progress) {
+        let project = crate::project::Project::open(self.root);
+        let sealed: Vec<String> = p.sealed.keys().cloned().collect();
+        let base = p.base.as_deref().filter(|b| crate::git::commit_of(self.root, b).is_some());
+        let fill = crate::gates::Fill { start: str_of(v, "start"), base, sealed: &sealed };
+        for ran in v["gates"].as_array().into_iter().flatten() {
+            let check = str_of(ran, "check");
+            let Some(bp) = p.left_by(check).and_then(|w| w.blueprint.as_deref()).and_then(|b| project.blueprint_blob(b)) else {
+                continue;
+            };
+            let owed = bp.check(check).and_then(|c| c.command).and_then(|c| crate::gates::fill(&c, &fill).ok());
+            if let Some(owed) = owed.filter(|owed| owed != str_of(ran, "command")) {
+                self.found.push(
+                    line,
+                    "error",
+                    "owed",
+                    format!(
+                        "it ran {check} as owed with {}, and its waiver was given for {owed}, the check as the blueprint it names has it",
+                        str_of(ran, "command")
+                    ),
+                );
+            }
         }
     }
 

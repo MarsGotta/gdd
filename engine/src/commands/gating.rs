@@ -521,6 +521,30 @@ fn leave(
     Ok(left)
 }
 
+/// The blueprint a check an emergency left is paid from: the one the person had approved when
+/// they opened the gate for it, which its waiver names by its blob, whatever the main branch holds
+/// now, a check removed since included, so the debt is paid with the question it left. A waiver
+/// written before names none: its check comes from the main branch's blueprint, which has to be
+/// the one the person last approved, never from the copy, where an edit nobody approved would pay
+/// the debt with another command, nor from an older blueprint the change carries.
+fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<Option<Blueprint>> {
+    let Some(blob) = l.state.progress.left_by(check).and_then(|w| w.blueprint.clone()) else {
+        approved_blueprint(ctx, &l.project, false)?;
+        return Ok(main_blueprint(ctx));
+    };
+    match l.project.blueprint_blob(&blob) {
+        Some(bp) => Ok(Some(bp)),
+        None => Err(Fail::missing(
+            format!("the blueprint {blob}"),
+            format!(
+                "{id} owes {check}, left under the blueprint {}, which this repository doesn't hold: fetch it first. Until then {id} takes no yes, and a person's no still closes it: {}",
+                git::short(&blob),
+                crate::closing::verdict_command(id)
+            ),
+        )),
+    }
+}
+
 /// What a change owes once it shipped: the checks an emergency left, each one by its id, run on
 /// the commit its gates judged and in the same kind of place. It is no round and uses no cap.
 /// Pass or fail, the change owes nothing after it: a check that fails counts against it, as a
@@ -545,13 +569,14 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
         Some(_) => "the commit its gates judged",
         None => "the commit it shipped in, since the one its gates judged is gone",
     };
-    // Each check comes, by its id, from the main branch's blueprint, which has to be the one
-    // the person last approved: never from the copy, where an edit nobody approved would pay the
-    // debt with another command, nor from an older blueprint the change carries.
-    approved_blueprint(ctx, &l.project, false)?;
-    let bp = main_blueprint(ctx);
     let mut plan = vec![];
-    for check in &owes {
+    let mut install = None;
+    for (n, check) in owes.iter().enumerate() {
+        let bp = owed_from(ctx, l, id, check)?;
+        // They were left under one approved blueprint as a rule: its install is the first one's.
+        if n == 0 {
+            install = bp.as_ref().and_then(Blueprint::install);
+        }
         let known = bp.as_ref().and_then(|b| b.check(check)).filter(|c| c.kind == "machine");
         let timeout = known.as_ref().map_or(crate::blueprint::CHECK_TIMEOUT, |c| c.timeout);
         let fails_on = known.as_ref().map_or(vec![], |c| c.fails_on.clone());
@@ -579,7 +604,6 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
     }
     let start = p.last_gates.as_ref().map_or(String::new(), |g| g.start.clone());
     let commands = fill_commands(ctx, l, id, &start, &plan)?;
-    let install = bp.as_ref().and_then(Blueprint::install);
     // Nothing stops the rest here: every check it owes runs, whatever another one gives, since
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.

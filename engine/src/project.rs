@@ -48,6 +48,11 @@ impl Project {
             .and_then(|text| Blueprint::parse(&text).ok())
     }
 
+    /// A blueprint by its blob, as a waiver of the emergency gate names the one it was opened on.
+    pub fn blueprint_blob(&self, blob: &str) -> Option<Blueprint> {
+        crate::git::blob_text(&self.root, blob).and_then(|text| Blueprint::parse(&text).ok())
+    }
+
     pub fn log_rel(id: &str) -> String {
         format!("gdd/log/{id}.jsonl")
     }
@@ -192,7 +197,7 @@ pub fn read_undoing(body: &str) -> Result<serde_json::Value, String> {
             head.eq_ignore_ascii_case(label).then(|| line[label.len()..].trim().to_string())
         };
         let said = lines.iter().find_map(|line| after(line));
-        said.filter(|said| prose_words(said) >= 1)
+        said.filter(|said| prose_words(said) >= 1 && crate::gates::unfilled(said).is_none())
     };
     match (value("Undo:"), value("No way back:")) {
         (Some(how), None) => Ok(serde_json::json!({"undo": how})),

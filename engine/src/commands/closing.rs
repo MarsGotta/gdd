@@ -30,12 +30,13 @@ fn in_use(l: &Loaded, id: &str) -> R<Standing> {
     }
 }
 
-/// A line of the person's, as a flag gives it: one line, and no placeholder left in it.
+/// A line of the person's, as a flag gives it: one line, and no placeholder left in it, read as
+/// a brief file's lines are (`gates::unfilled`).
 pub(super) fn one_line(flag: &str, value: Option<&str>) -> R<Option<String>> {
     let Some(value) = value.map(str::trim) else {
         return Ok(None);
     };
-    if value.is_empty() || value.contains('\n') || value.starts_with('<') {
+    if value.is_empty() || value.contains('\n') || gates::unfilled(value).is_some() {
         return Err(Fail::usage(format!(
             "{flag} is one line, with no placeholder left in it"
         )));
@@ -156,6 +157,10 @@ fn look(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
             time::waited(now - p.shipped_at.unwrap_or(now))
         ),
     });
+    if let Some(said) = l.state.released.places_said() {
+        out.say(said);
+        out.fact("in_use_at", json!(l.state.released.at));
+    }
     // A revert is something seen, from where whoever built it can't write alone.
     if let Some(u) = &l.state.undone {
         out.say(format!(

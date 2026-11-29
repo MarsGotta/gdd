@@ -184,6 +184,18 @@ pub fn placeholder(command: &str) -> Option<String> {
     None
 }
 
+/// The placeholder a line of the person's still holds, read as a check's command is: what
+/// `placeholder` finds, or a line that is nothing but one `<...>`, as the templates' shortest are
+/// (`<why>`, `<how>`). The flags that take their words, a brief's `## Closing it` and its
+/// `## Undoing it` all read it here, so a line that starts with `<` and says something, such as
+/// `< 200 ms at the 95th percentile`, holds none.
+pub fn unfilled(line: &str) -> Option<String> {
+    let line = line.trim();
+    let inside = line.strip_prefix('<').and_then(|l| l.strip_suffix('>'));
+    let whole = inside.is_some_and(|i| i.starts_with(char::is_alphabetic) && !i.contains(['<', '>']));
+    placeholder(line).or_else(|| whole.then(|| line.to_string()))
+}
+
 /// The `seal` check's command for a change, with its `<start>` and its sealed paths from the log,
 /// each quoted for `sh`, which runs it.
 pub fn seal_command(bp: &Blueprint, start: &str, sealed: &[String]) -> String {
@@ -534,6 +546,16 @@ mod tests {
         }
         assert_eq!(fill("cat <<EOF > out", &f), Ok("cat <<EOF > out".into()));
         assert_eq!(placeholder("sort <in.txt >out.txt"), None);
+    }
+
+    #[test]
+    fn a_line_of_the_persons_holds_a_placeholder_as_a_command_does_or_is_one() {
+        for left in ["<why>", " <how it is undone> ", "it waits on <the service it calls first>", "<start>"] {
+            assert!(unfilled(left).is_some(), "{left:?}");
+        }
+        for filled in ["< 200 ms at the 95th percentile", "<200 ms", "fewer than 5 calls, < 1 a day", "the <main> tag shows", "p95 < 200 and > 100"] {
+            assert_eq!(unfilled(filled), None, "{filled:?}");
+        }
     }
 
     #[test]

@@ -39,6 +39,11 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
         l.state.next = state::Next { step: "dropped".into(), say, command, blocked: None };
         return Ok(l);
     }
+    // The gate it waited for was dropped: whatever step it was at, its brief comes first again.
+    if let Some(back) = brief::dropped_wait(ctx, &l, id) {
+        l.state.next = back;
+        return Ok(l);
+    }
     // While the standing checks are set up, one change of the product goes alongside them.
     if l.state.next.step == "brief"
         && log_kind(id) == LogKind::Change
@@ -188,6 +193,12 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         // Said from its first step on: written late, it is a new version of the brief.
         if let Some(why) = shipping::no_way_back(&l, id).filter(|why| !s.next.say.starts_with(why)) {
             out.say(format!("{why}. Before it gets there: {}", shipping::way_back_or_decision(&l, id)));
+        }
+        // Where releases name places, where it is in use and where it isn't.
+        if let Some(said) = s.released.places_said() {
+            out.say(said);
+            out.fact("in_use_at", json!(s.released.at));
+            out.fact("not_in_use_at", json!(s.released.not_at));
         }
         // Where it waits for a person, who answers for the zones it touches.
         if s.next.blocked.as_deref() == Some("needs-person")

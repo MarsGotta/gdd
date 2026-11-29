@@ -587,6 +587,49 @@ fn a_first_brief_with_files_needs_the_brief_that_says_how_it_closes() {
     }
 }
 
+/// A signal such as `< 200 ms at the 95th percentile` is the person's line, not a placeholder:
+/// the flags, a brief's `## Closing it` and its `## Undoing it` read a placeholder as a check's
+/// command does, a phrase inside `<...>`, or a line that is nothing but one `<...>`.
+#[test]
+fn a_line_that_starts_with_less_than_is_no_placeholder() {
+    let r = Repo::new();
+    let signal = "< 200 ms at the 95th percentile";
+    let promise = |signal: &str| {
+        let promise = ["--expected", "the page opens sooner", "--signal", signal, "--where", "the load monitor"];
+        r.gdd(&[&["brief", "g1", "--paths", "src/ui/page.txt", "--request", "Open the page sooner"][..], &promise].concat())
+    };
+    for template in ["<what will show it, from where the builder can't write>", "<signal>", "the <time the page takes to open>"] {
+        let left = promise(template);
+        assert_eq!(left.code, 2, "{template}: {}", left.out);
+        assert!(left.has("--signal is one line, with no placeholder left in it"), "{}", left.out);
+    }
+    let b = promise(signal);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(r.log_lines("g1").pop().unwrap()["closing"]["signal"], signal);
+    // A brief file's `## Closing it` reads it the same way.
+    let phrase = brief_with(&r, "y1", "Expected: a\nSignal: the <time the page takes to open>\nWhere: c\n");
+    assert_eq!(phrase.facts["refused"], "closing-form", "{}", phrase.out);
+    let b = brief_with(&r, "y1", &format!("Expected: it opens sooner\nSignal: {signal}\nWhere: the load monitor\n"));
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(r.log_lines("y1").pop().unwrap()["closing"]["signal"], signal);
+    // And so does a red brief's `## Undoing it`.
+    let undo = |line: &str| {
+        let r = Repo::new();
+        let closing = "## Closing it\n\nNothing to close: it promises nothing to whoever uses it\n";
+        r.write_as_it_is("gdd/briefs/r1.md", &format!("---\ncontract: gdd/1\nid: r1\nversion: 1\n---\n\n# Pay\n\n## Undoing it\n\n{line}\n\n{closing}"));
+        r.write("features/r1.feature", &ok_feature("r1"));
+        let files = ["gdd/briefs/r1.md", "features/r1.feature"];
+        assert_eq!(r.gdd(&[&["seal", "r1"][..], &files].concat()).code, 0);
+        let b = r.gdd(&[&["brief", "r1"][..], &files, &["--paths", "src/pay/pay.txt"]].concat());
+        (b, r.log_lines("r1").pop().map(|e| e["undoing"].clone()))
+    };
+    let (left, _) = undo("Undo: revert <the merge commit of the change>");
+    assert_eq!(left.facts["refused"], "undoing-form", "{}", left.out);
+    let (b, undoing) = undo("Undo: < 5 minutes: turn the flag off");
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(undoing, Some(serde_json::json!({"undo": "< 5 minutes: turn the flag off"})));
+}
+
 #[test]
 fn where_no_approval_is_due_the_person_still_hears_how_it_closes() {
     let r = Repo::with(&BLUEPRINT.replace(

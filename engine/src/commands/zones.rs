@@ -234,7 +234,8 @@ pub fn zones_cmd(ctx: &Ctx) -> Out {
         let r = color::zones(&ctx.root, &bp)
             .map_err(|e| Fail::missing("the files the zones' pathspecs match", e))?;
         for (z, spec, n) in &r.counts {
-            out.say(format!("zone {z}: {spec} matches {n} tracked files"));
+            let does = if color::excludes(spec) { "leaves out" } else { "matches" };
+            out.say(format!("zone {z}: {spec} {does} {n} tracked files"));
         }
         for (z, spec) in &r.empty {
             out.say(format!("the zone {z}'s {spec} matches no tracked file: a path that doesn't exist, or a pattern written wrong"));

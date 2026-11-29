@@ -424,6 +424,83 @@ fn what_it_owes_runs_as_the_approved_blueprint_has_it() {
     assert!(step["gates"][0]["command"].as_str().unwrap().starts_with("test ! -e"), "{step}");
 }
 
+/// The approved blueprint with `slow` as `edit` leaves it, committed to the main branch, and the
+/// person's approval of it: what the team decided after the urgent change shipped.
+fn approved_since(r: &Repo, flag: &Path, edit: &str) {
+    let slow = format!("  - id: slow\n    type: machine\n    command: test ! -e '{}'\n", flag.display());
+    let now = match edit {
+        "loosened" => r.read("gdd/blueprint.md").replace(&slow, &slow.replace(&format!("test ! -e '{}'", flag.display()), "'true'")),
+        _ => r
+            .read("gdd/blueprint.md")
+            .replace(&format!("{slow}    runs: before review\n    when: [':(glob)src/ui/**']\n"), "")
+            .replace(", slow,", ",")
+            .replace("may_leave: [slow]", "may_leave: []"),
+    };
+    assert_ne!(now, r.read("gdd/blueprint.md"), "{edit}");
+    r.write("gdd/blueprint.md", &now);
+    r.commit(&format!("The team {edit} slow"));
+    approve_blueprint(r);
+}
+
+/// What an emergency left is paid with the question it left: the check as the blueprint the person
+/// had approved when they opened the gate, which the waiver names by its blob. Loosened or removed
+/// since, approved and on the main branch, the check runs as it was, and `gdd verify` holds an
+/// owed step to that command.
+#[test]
+fn what_it_owes_is_paid_with_the_check_its_waiver_was_given_for() {
+    for edit in ["loosened", "removed"] {
+        let flags = tempfile::tempdir().unwrap();
+        let flag = flags.path().join("slow-fails");
+        let r = project(&flag);
+        let approved = r.git(&["rev-parse", "main:gdd/blueprint.md"]);
+        shipped_owing(&r, "g1");
+        let waiver = r.log_lines("g1").into_iter().find(|e| e["event"] == "waiver").unwrap();
+        assert_eq!(waiver["blueprint"], approved.as_str(), "{waiver}");
+        std::fs::write(&flag, "").unwrap();
+        approved_since(&r, &flag, edit);
+        let g = r.gdd(&["gates", "g1"]);
+        assert_eq!((g.code, &g.facts["owed"], &g.facts["passed"]), (1, &json!(true), &json!(false)), "{edit}: {}", g.out);
+        let step = steps(&r, "g1", "gates").pop().unwrap();
+        assert!(step["gates"][0]["command"].as_str().unwrap().starts_with("test ! -e"), "{step}");
+        assert_eq!(r.gdd(&["verify", "g1"]).facts["errors"], json!(0));
+        // An owed step whose command isn't the one owed is an error.
+        let mut lines = r.log_lines("g1");
+        lines.last_mut().unwrap()["gates"][0]["command"] = json!("true");
+        r.write("gdd/log/g1.jsonl", &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+        let v = r.gdd(&["verify", "g1"]);
+        assert!(v.code == 1 && v.has("it ran slow as owed with true, and its waiver was given for test ! -e"), "{edit}: {}", v.out);
+    }
+}
+
+/// A waiver written before waivers named their blueprint is paid as it was: from the main branch's
+/// blueprint, the one the person last approved.
+#[test]
+fn a_waiver_written_before_is_paid_from_the_main_branch() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    as_written_before(&r, "g1");
+    std::fs::write(&flag, "").unwrap();
+    approved_since(&r, &flag, "loosened");
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["passed"]), (0, &json!(true)), "{}", g.out);
+    let r = project(&flag);
+    shipped_owing(&r, "g2");
+    as_written_before(&r, "g2");
+    approved_since(&r, &flag, "removed");
+    assert_eq!(r.gdd(&["gates", "g2"]).facts["refused"], "bad-blueprint");
+}
+
+/// A change's log as a layer wrote it before waivers named the blueprint they were given under.
+fn as_written_before(r: &Repo, id: &str) {
+    let mut lines = r.log_lines(id);
+    for l in lines.iter_mut().filter(|l| l["event"] == "waiver") {
+        l.as_object_mut().unwrap().remove("blueprint");
+    }
+    r.write(&format!("gdd/log/{id}.jsonl"), &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+}
+
 /// A gates step written by hand to say the debt is paid pays nothing: on another commit, or
 /// naming a check the change doesn't owe, it is an error and the change still owes.
 #[test]
@@ -472,15 +549,17 @@ fn a_change_that_carries_a_blueprint_nobody_approved_leaves_nothing() {
     assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
 }
 
-/// What it owes runs only with the commands of a blueprint the person approved: an approval
-/// that no longer counts, or a main branch nobody approved once the judged commit is gone,
-/// runs nothing.
+/// What it owes runs only with the commands of a blueprint the person approved. Its waiver names
+/// the one they had approved, and a main branch nobody approved pays nothing with a weaker check.
+/// A waiver written before names none: there an approval that no longer counts, or a main branch
+/// nobody approved once the judged commit is gone, runs nothing.
 #[test]
 fn what_it_owes_runs_only_from_a_blueprint_the_person_approved() {
     let flags = tempfile::tempdir().unwrap();
     let flag = flags.path().join("slow-fails");
     let r = project(&flag);
     shipped_owing(&r, "g1");
+    as_written_before(&r, "g1");
     let approval = r.log_lines("blueprint").iter().position(|l| l["event"] == "approval").unwrap() + 1;
     assert_eq!(r.gdd(&["correct", "blueprint", "--line", &approval.to_string(), "--void", "not theirs"]).code, 0);
     let g = r.gdd(&["gates", "g1"]);
@@ -489,16 +568,25 @@ fn what_it_owes_runs_only_from_a_blueprint_the_person_approved() {
     approve_blueprint(&r);
     assert_eq!(r.gdd(&["gates", "g1"]).facts["passed"], true);
 
-    let r = project(&flag);
-    squashed_owing(&r, "g2");
-    branch_gone(&r, "g2");
-    std::fs::write(&flag, "").unwrap();
-    r.write("gdd/blueprint.md", &with_slow_always_passing(&r, &flag));
-    r.commit("Tidy the blueprint");
-    let g = r.gdd(&["gates", "g2"]);
-    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
-    assert!(g.has("the blueprint in main is not the one the person last approved"), "{}", g.out);
-    assert!(steps(&r, "g2", "gates").iter().all(|s| s["owed"] != true));
+    for before in [true, false] {
+        let r = project(&flag);
+        squashed_owing(&r, "g2");
+        branch_gone(&r, "g2");
+        if before {
+            as_written_before(&r, "g2");
+        }
+        std::fs::write(&flag, "").unwrap();
+        r.write("gdd/blueprint.md", &with_slow_always_passing(&r, &flag));
+        r.commit("Tidy the blueprint");
+        let g = r.gdd(&["gates", "g2"]);
+        if !before {
+            assert_eq!((g.code, &g.facts["passed"]), (1, &json!(false)), "{}", g.out);
+            continue;
+        }
+        assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+        assert!(g.has("the blueprint in main is not the one the person last approved"), "{}", g.out);
+        assert!(steps(&r, "g2", "gates").iter().all(|s| s["owed"] != true));
+    }
 }
 
 /// A project whose blueprint the person approved twice: first with a `slow` that always passes
@@ -569,14 +657,20 @@ fn an_older_approved_blueprint_opens_nothing_and_pays_nothing() {
     assert!(g.has("the commit these gates judge, is not the one the person last approved"), "{}", g.out);
 
     // Shipped owing under the last approval, its judged commit gone, and a branch at the older
-    // blueprint named as the main one.
+    // blueprint named as the main one: a waiver written before runs nothing, and one that names
+    // its blueprint runs the check as the last approval has it.
     squashed_owing(&r, "g2");
     branch_gone(&r, "g2");
     std::fs::write(&flag, "").unwrap();
     r.git(&["branch", "old", &old]);
+    let named = r.log_lines("g2");
+    as_written_before(&r, "g2");
     let g = r.gdd_env(&["gates", "g2"], &[("GDD_MAIN", "old")]);
     assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
     assert!(g.has("the blueprint in old is not the one the person last approved"), "{}", g.out);
+    r.write("gdd/log/g2.jsonl", &named.iter().map(|l| format!("{l}\n")).collect::<String>());
+    let g = r.gdd_env(&["gates", "g2"], &[("GDD_MAIN", "old")]);
+    assert_eq!((g.code, &g.facts["passed"]), (1, &json!(false)), "{}", g.out);
 }
 
 /// An approval typed with another spelling of the blueprint's path is the same approval.

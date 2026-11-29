@@ -101,6 +101,9 @@ pub struct Left {
     /// And the brief file itself, as it was then: a brief that changed under the same number is
     /// another brief.
     pub files: BTreeMap<String, String>,
+    /// Where it opened the emergency gate: the blob of the blueprint the person had approved
+    /// then, whose check is what the change owes. A waiver written before has none.
+    pub blueprint: Option<String>,
 }
 
 /// A check a change owed, run once it shipped: the line of that `gates` step and how it went.
@@ -687,6 +690,7 @@ impl Progress {
                     backlog: str_of(v, "backlog").into(),
                     version: v["version"].as_i64(),
                     files: hashes(&v["files"]),
+                    blueprint: v["blueprint"].as_str().filter(|b| log::is_hash(b)).map(str::to_string),
                 });
                 let failed_on_it =
                     |g: &GatesRun| !g.seal_failed() && g.failed.iter().any(|c| c == check);
@@ -1424,6 +1428,9 @@ pub struct State {
     pub since: Option<i64>,
     /// The revert of what it shipped, when the main branch holds one.
     pub undone: Option<Undone>,
+    /// Where the blueprint counts from a release: which release put it in use, and at which places
+    /// the last release holds it.
+    pub released: crate::closing::Held,
 }
 
 impl State {
@@ -1517,6 +1524,7 @@ pub fn derive(
         standing,
         since,
         undone,
+        released,
         progress: p,
         limits: lim,
         next,

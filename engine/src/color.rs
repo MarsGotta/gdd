@@ -90,6 +90,24 @@ pub(crate) fn planned_paths(
     Ok(stands)
 }
 
+/// What each zone holds of some files, each zone matched on its own: a zone's exclusions take a
+/// file out of that zone, never out of another one that holds it. The classifier and `gdd zones`
+/// both read it, so the two agree on what no zone covers.
+fn zone_hits(
+    bp: &Blueprint,
+    matching: impl Fn(&[String]) -> Result<Vec<String>, String>,
+) -> Result<Vec<(String, Vec<String>)>, String> {
+    let mut hits = vec![];
+    // A zone with no paths holds nothing: given no pathspec, git would match every file.
+    for z in bp.zones().into_iter().filter(|z| !z.paths.is_empty()) {
+        let hit = matching(&z.paths)?;
+        if !hit.is_empty() {
+            hits.push((z.id, hit));
+        }
+    }
+    Ok(hits)
+}
+
 /// Put each path in the zones whose pathspecs git matches it to, and list what no zone covers.
 /// A folder is in every zone that holds one of its files, and it is covered only when all of them
 /// are.
@@ -100,17 +118,14 @@ pub fn sort_paths(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Sorte
     all.dedup();
     let mut zones: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut covered: Vec<String> = vec![];
-    for z in bp.zones() {
-        let hit = crate::git::match_paths(root, &all, &z.paths)?;
-        if !hit.is_empty() {
-            let given: Vec<String> = stands
-                .iter()
-                .filter(|(_, files)| files.iter().any(|f| hit.contains(f)))
-                .map(|(p, _)| p.clone())
-                .collect();
-            covered.extend(hit);
-            zones.insert(z.id.clone(), given);
-        }
+    for (zone, hit) in zone_hits(bp, |specs| crate::git::match_paths(root, &all, specs))? {
+        let given: Vec<String> = stands
+            .iter()
+            .filter(|(_, files)| files.iter().any(|f| hit.contains(f)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        covered.extend(hit);
+        zones.insert(zone, given);
     }
     let uncovered = stands
         .iter()
@@ -174,7 +189,8 @@ pub fn color_of(
 }
 
 /// What `gdd zones` finds: each pathspec that matches no tracked file, and each tracked file no
-/// zone covers.
+/// zone covers. `counts` gives, for a pathspec that takes files in, the tracked files it matches,
+/// and for one that leaves them out, the files it takes out of its zone (`excludes`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ZoneReport {
     pub empty: Vec<(String, String)>,
@@ -182,25 +198,42 @@ pub struct ZoneReport {
     pub counts: Vec<(String, String, usize)>,
 }
 
+/// Whether a pathspec leaves files out rather than taking them in: `:!`, `:^` or the `exclude`
+/// magic word.
+pub fn excludes(spec: &str) -> bool {
+    let magic = spec.strip_prefix(":(").and_then(|s| s.split_once(')')).map(|(m, _)| m);
+    spec.starts_with(":!")
+        || spec.starts_with(":^")
+        || magic.is_some_and(|m| m.split(',').any(|w| w.trim() == "exclude"))
+}
+
 pub fn zones(root: &Path, bp: &Blueprint) -> Result<ZoneReport, String> {
     let mut r = ZoneReport::default();
-    let mut all_specs = vec![];
     for z in bp.zones() {
+        let taken: Vec<String> = z.paths.iter().filter(|s| !excludes(s)).cloned().collect();
+        let held = match z.paths.iter().any(|s| excludes(s)) {
+            true => crate::git::ls_files(root, &taken)?.len(),
+            false => 0,
+        };
         for spec in &z.paths {
-            let hit = crate::git::ls_files(root, std::slice::from_ref(spec))?;
-            if hit.is_empty() {
-                r.empty.push((z.id.clone(), spec.clone()));
-            }
-            r.counts.push((z.id.clone(), spec.clone(), hit.len()));
-            all_specs.push(spec.clone());
+            let count = if excludes(spec) {
+                let with = [taken.clone(), vec![spec.clone()]].concat();
+                held.saturating_sub(crate::git::ls_files(root, &with)?.len())
+            } else {
+                let hit = crate::git::ls_files(root, std::slice::from_ref(spec))?.len();
+                if hit == 0 {
+                    r.empty.push((z.id.clone(), spec.clone()));
+                }
+                hit
+            };
+            r.counts.push((z.id.clone(), spec.clone(), count));
         }
     }
     let tracked = crate::git::ls_files(root, &[])?;
-    let covered = if all_specs.is_empty() {
-        vec![]
-    } else {
-        crate::git::ls_files(root, &all_specs)?
-    };
+    let covered: Vec<String> = zone_hits(bp, |specs| crate::git::ls_files(root, specs))?
+        .into_iter()
+        .flat_map(|(_, hit)| hit)
+        .collect();
     r.uncovered = tracked
         .into_iter()
         .filter(|f| !covered.contains(f))

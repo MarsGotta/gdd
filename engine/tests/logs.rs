@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use gdd::blueprint::Blueprint;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
 fn fixture(v: &str, dir: &std::path::Path) {
@@ -290,6 +290,49 @@ fn metrics_tables_on_a_logged_project() {
     let first: Value = serde_json::from_str(j.out.lines().next().unwrap()).unwrap();
     assert_eq!(first["schema"], "gdd-metrics/2");
     assert_eq!(first["table"], "changes");
+}
+
+/// The minutes a change's row says it was allowed, as `gdd metrics` gives them.
+fn minutes_allowed(dir: &std::path::Path, id: &str) -> Value {
+    let m = run_gdd(dir, &["metrics", id, "--format", "jsonl"], &[("GDD_NO_JOURNAL", "1")]);
+    assert_eq!(m.code, 0, "{}", m.out);
+    let rows = m.out.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let row = rows.into_iter().find(|v| v["table"] == "changes" && v["change"] == id).unwrap();
+    row["minutes_allowed"].clone()
+}
+
+/// The caps a change's row gives are the ones it obeyed: never the copy's, and once it shipped,
+/// those of the blueprint the main branch held where it went in, whatever it says since.
+#[test]
+fn metrics_give_a_change_the_caps_it_obeyed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("logged");
+    fixture("logged", &dir);
+    assert_eq!(minutes_allowed(&dir, "change-04"), json!(120));
+    let blueprint = dir.join("gdd/blueprint.md");
+    let copy = std::fs::read_to_string(&blueprint).unwrap();
+    std::fs::write(&blueprint, copy.replace("minutes_per_change: 120", "minutes_per_change: 30")).unwrap();
+    assert_eq!(minutes_allowed(&dir, "change-04"), json!(120), "an edit of the copy rewrites no history");
+    // A change the layer shipped, and one in flight, under the blueprint's 600 minutes for green.
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/g1", Some("main"), &[("src/ui/page.txt", "a better page\n")], "Build");
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    assert_eq!(r.report("g1", "review", &r.review_pass("g1", "green", ""), &[]).code, 0);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
+    assert_eq!(r.gdd(&["ship", "g1", "--done", "main"]).code, 0);
+    assert_eq!(r.gdd(&["brief", "g2", "--paths", "src/ui/other.txt"]).code, 0);
+    let fewer = r.read("gdd/blueprint.md").replace("      minutes_per_change: 600\n      rounds_per_change: 1\n", "      minutes_per_change: 30\n      rounds_per_change: 1\n");
+    assert_ne!(fewer, r.read("gdd/blueprint.md"));
+    r.write("gdd/blueprint.md", &fewer);
+    for (id, when) in [("g1", "edited in the copy"), ("g2", "edited in the copy")] {
+        assert_eq!(minutes_allowed(&r.root, id), json!(600), "{id}, {when}");
+    }
+    r.commit("Fewer minutes for green");
+    for (id, when) in [("g1", "it shipped under 600"), ("g2", "it started under 600")] {
+        assert_eq!(minutes_allowed(&r.root, id), json!(600), "{id}: {when}");
+    }
 }
 
 #[test]

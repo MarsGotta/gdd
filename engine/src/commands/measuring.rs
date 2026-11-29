@@ -9,6 +9,18 @@ pub struct MetricsArgs<'a> {
     pub summary: bool,
 }
 
+/// The blueprint a change obeyed, which its caps in the tables come from, never the copy's, where
+/// an edit nobody committed would rewrite history: the one every other command reads for it, and
+/// once it shipped, the one the main branch held where it went in, whatever it holds since. `None`
+/// where git holds none, as for a blueprint never committed.
+fn obeyed(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], p: &state::Progress) -> Option<Blueprint> {
+    if p.shipped.is_some() {
+        let landed = crate::closing::shipped_in(entries).and_then(|commit| project.blueprint_at(&commit));
+        return landed.or_else(|| main_blueprint(ctx));
+    }
+    judging_blueprint(ctx, project, id, entries, &GitView::of(&ctx.root, id, None, None))
+}
+
 pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
     run("metrics", |out| {
         let project = Project::open(&ctx.root);
@@ -36,6 +48,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             let journal = crate::journal::read(&project.journal_path(id));
             let p = state::Progress::of(id, &entries);
             let mut cg = metrics::ChangeGit::default();
+            let obeyed = use_git.then(|| obeyed(ctx, &project, id, &entries, &p)).flatten();
             if use_git {
                 let head = p
                     .last_gates
@@ -69,17 +82,18 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             let scenarios = p
                 .scenario_count(id, |file| std::fs::read_to_string(project.path(file)).ok())
                 .map(|n| n as i64);
-            stash.push((id.clone(), entries, journal, cg, scenarios));
+            stash.push((id.clone(), entries, journal, cg, scenarios, obeyed));
         }
         let named = crate::closing::named(&blueprint_log);
         let inputs: Vec<metrics::Input> = stash
             .iter()
-            .map(|(id, e, j, g, s)| metrics::Input {
+            .map(|(id, e, j, g, s, o)| metrics::Input {
                 id,
                 entries: e,
                 journal: j,
                 git: g.clone(),
                 scenarios: *s,
+                obeyed: o.as_ref(),
             })
             .collect();
         let mut t = metrics::tables(&bp, &inputs, &named, time::now());
@@ -98,6 +112,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
                             journal: &j,
                             git: Default::default(),
                             scenarios: None,
+                            obeyed: None,
                         }],
                         &named,
                         time::now(),

@@ -284,6 +284,12 @@ pub fn show(root: &Path, commit: &str, path: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// The text of a blob by its hash, or `None` when the repository doesn't hold it.
+pub fn blob_text(root: &Path, blob: &str) -> Option<String> {
+    let o = run(root, &["cat-file", "blob", "--end-of-options", blob]).ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
 /// The bytes of a path at a commit, or `None`.
 pub fn blob_bytes(root: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
     let spec = format!("{commit}:{path}");
