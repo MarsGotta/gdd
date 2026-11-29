@@ -248,6 +248,12 @@ def main():
         return 2
 
     scenario_proof_examples(SKILLS / "gdd-checks" / "SKILL.md")
+    person = SKILLS / "gdd/references/person.md"
+    glossary = person.read_text(encoding="utf-8")
+    for tag in ("@property", "@preserve"):
+        if not re.search(rf"^\| `{tag}` \| [^|@]+ \|$", glossary, re.M):
+            problem(person, f"give {tag} its own plain-language explanation in the table")
+
     found = templates()
     report = found.pop("report", "")
     role_reports = {"gdd-build": found.pop("build-report", ""), "gdd-review": found.pop("review-report", "")}

@@ -29,6 +29,8 @@ Before you send it, read it as someone who never saw the method, and ask yoursel
 | red, yellow, green, a zone | "the delicate parts" |
 | a backlog item, a job, a task, a piece | "a change", the method's own word: each thing that gets added or modified, which is made, checked and put in by itself. Say that the first time, and keep to the word |
 | the brief, its scenarios | "what the change has to do" |
+| `@preserve` | "This needs to keep working the way it does today." |
+| `@property` | "We’ll also check that this holds for other values." |
 | sealed | "fixed, so nobody building it can change them" |
 | a builder, a reviewer, a role or an assistant at work | nothing while they work; "a second assistant tried to break it", when it matters. Say it is an assistant, so nobody takes it for a person |
 | a check that passed | what it proved, and only when something went in or failed |
