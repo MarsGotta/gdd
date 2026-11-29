@@ -931,6 +931,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 200. **Historical color follows the gates when the start holds no blueprint.** On 29 November 2026 the author asked why a shipped change lost its color when its gates had used the working copy. The query now uses that same fallback and names it in the output. The blueprint the main branch holds today governs closing and may differ from the copy.
 
+202. **The brief decides which scenarios a change owes.** On 29 November 2026 the author asked to restore the explicit list after a feature kept tags from an earlier version. Counting both sources brought a retired scenario back into the change. Proofs, review evidence and metrics now use the distinct ids in the sealed brief's list, including a count of zero for an empty list. Feature tags supply the ids when the list is absent and the case text and proof tags for the scenarios selected.
+
 203. **External readings have one place in the metrics input.** On 29 November 2026 the author asked to remove the exception for an experimental log event that never shipped. A line of that kind had passed verification even with arbitrary fields and an earlier timestamp. The ordinary log checks apply again. Metrics reads external observations from JSON and validates their fields and units when joining them to a change.
 
 204. **A waiver names a product item for its follow-up.** On 29 November 2026 the author asked for a usage error when `--backlog` names the project, setup work or a proposal. Earlier the command recorded the waiver and silently skipped that row. The layer now asks for a product id before writing either file. A valid id still works when the team keeps its board elsewhere.

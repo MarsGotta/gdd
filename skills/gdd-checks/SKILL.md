@@ -18,7 +18,7 @@ Use your own worktree inside the project. If git cannot add it, clone the projec
 
 ## What you get
 
-The brief and its feature files in `features/`, already committed on `gdd-seal/<id>` and approved by the person when its color asks for it. Read each scenario with its rule where it has one. A rule marked `@assumed` gets its tests through its scenarios. An `@question` has no case to test. After preparing or adjusting you get the standing checks to set up instead, which have their own section below. Also the blueprint, for what the color asks for and the id of each check, the constitution, for the commands, and `<base>`, the commit of the main branch the change starts from.
+Read the brief and its `features/` files at `gdd-seal/<id>`, approved by the person when the color asks for it. Use the brief's `scenarios` list, even if empty. Without one, use scenarios tagged for this change. Read each with its rule where it has one. Test `@assumed` rules through their scenarios. An `@question` has no case. For setup after preparing or adjusting, read the standing checks section below. The blueprint gives each check's id and what the color asks for, the constitution gives the commands, and `<base>` is the main branch commit the change starts from.
 
 When a change's color rose and you're adding the checks of its new color, work from the base and don't read what the builder already wrote: a check written with the code in sight ends up agreeing with the code.
 

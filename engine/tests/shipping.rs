@@ -2048,6 +2048,38 @@ fn a_local_merge_asks_git_once_for_what_the_change_holds() {
 }
 
 #[test]
+fn reports_require_only_the_scenarios_in_the_explicit_brief_list() {
+    let r = Repo::new();
+    let brief = "gdd/briefs/status.md";
+    let feature = "features/status.feature";
+    let older = ok_feature("status").replace("status-1", "older").replace("It says ok", "Earlier case");
+    r.write(feature, &older);
+    r.commit("Earlier version with a tagged scenario");
+    r.write(brief, "---\nscenarios: [status-1]\n---\n");
+    r.write(feature, &format!("{older}    @brief:status @id:status-1\n    Scenario: Current case\n      When I read the status\n      Then I see ok\n"));
+    for args in [
+        vec!["seal", "status", brief, feature],
+        vec!["brief", "status", brief, feature, "--paths", "src/core/app.txt"],
+        vec!["approve", "status", "--of", "brief", "--who", "Owner", "--where", "conversation", feature],
+    ] {
+        let step = r.gdd(&args);
+        assert_eq!(step.code, 0, "{}", step.out);
+    }
+    let seal = r.commit_on("gdd-seal/status", None, &[("tests/status.sh", "true # gdd:status-1\n")], "Seal current case");
+    let checks = r.report("status", "checks", &sealed_case("status"), &[]);
+    assert_eq!(checks.facts["next"], "build", "{}", checks.out);
+    r.commit_on("work/status", Some(&seal), &[("src/core/app.txt", "current status: ok\n")], "Build");
+    let built = r.report("status", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let gates = r.gdd(&["gates", "status"]);
+    assert_eq!(gates.facts["next"], "review", "{}", gates.out);
+    let launch = r.gdd(&["launch", "status", "review"]);
+    let prompt = launch.facts["prompt"].as_str().expect(&launch.out);
+    assert!(prompt.contains("Scenario @id:status-1"), "{prompt}");
+    assert!(!prompt.contains("Scenario @id:older"), "{prompt}");
+}
+
+#[test]
 fn each_sealed_scenario_needs_its_own_literal_example() {
     use serde_json::json;
     let r = Repo::new();

@@ -625,6 +625,9 @@ pub(super) fn scenarios(
         let Some(text) = read(file) else { continue };
         for scenario in feature(&text, true).scenarios {
             let Some(case) = scenario.tags().find_map(|tag| tag.strip_prefix("@id:")) else { continue };
+            if listed && !result.contains_key(case) {
+                continue;
+            }
             if scenario.for_brief(id).unwrap_or_else(|| result.get(case).is_some_and(|s| s.text.is_empty())) {
                 let tags = scenario.tags().map(str::to_owned).collect();
                 result.insert(case.to_owned(), ScenarioSpec { tags, text: scenario.block.join("\n") });

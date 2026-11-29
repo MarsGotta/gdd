@@ -739,7 +739,7 @@ fn check_proofs(
     Ok(())
 }
 
-/// Both a brief's list and the scenarios tagged for it in its sealed features count.
+/// The scenarios required by the brief, read from the change's recorded seal.
 pub(super) fn sealed_scenarios(l: &Loaded, id: &str) -> BTreeMap<String, super::brief::ScenarioSpec> {
     let p = &l.state.progress;
     let start = p.start.as_deref().unwrap_or("");
