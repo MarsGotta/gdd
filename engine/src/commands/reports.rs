@@ -575,8 +575,7 @@ fn proof_runs<'a>(
                     )));
                 }
                 if field("on") == "wrong" && !field("tail").is_empty() {
-                    let failed = field("failed");
-                    if !failed.is_empty() && field("tail").contains(failed) {
+                    if failed_assertion(proof) {
                         runs.seen.insert(test);
                     } else {
                         runs.unnamed.insert(test);
@@ -595,6 +594,29 @@ fn proof_runs<'a>(
         }
     }
     Ok(runs)
+}
+
+fn failed_assertion(proof: &Value) -> bool {
+    let failed = proof["failed"].as_str().unwrap_or("").trim();
+    !failed.is_empty()
+        && proof["tail"]
+            .as_str()
+            .is_some_and(|tail| tail.contains(failed))
+}
+
+/// For a preserved outcome the role ran the same case twice before the change was built.
+fn characterized(proofs: &[Value], reject: &Value, base: Option<&str>) -> bool {
+    reject["on"] == "wrong"
+        && failed_assertion(reject)
+        && base.is_some_and(|base| {
+            proofs.iter().any(|pass| {
+                pass["case"] == "passes"
+                    && pass["on"] == base
+                    && ["scenario", "test", "check", "command"]
+                        .iter()
+                        .all(|key| pass[key] == reject[key])
+            })
+        })
 }
 
 fn check_proofs(
@@ -680,12 +702,16 @@ fn check_proofs(
         };
         for (scenario, tags) in scenarios {
             let property = tags.iter().any(|tag| tag == "@property");
+            let preserve = tags.iter().any(|tag| tag == "@preserve");
             let covered = proofs.iter().any(|proof| {
                 proof["scenario"] == scenario
                     && proof["case"] == "rejects"
                     && required.contains(proof["check"].as_str().unwrap_or(""))
+                    && (!preserve || characterized(proofs, proof, p.base.as_deref()))
                     && on_seal(&proof["example"]).is_some_and(|example| {
-                        !property || on_seal(&proof["variation"]).is_some_and(|variation| variation != example)
+                        !property
+                            || on_seal(&proof["variation"])
+                                .is_some_and(|variation| variation != example)
                     })
             });
             if !covered {
@@ -694,10 +720,15 @@ fn check_proofs(
                 } else {
                     ""
                 };
+                let baseline = if preserve {
+                    "; @preserve also needs this test passing with `on` set to the base commit and the same command rejecting a disposable deviation with `on: wrong` and its failed assertion in `failed`"
+                } else {
+                    ""
+                };
                 return Err(missing_proof(
                     id,
                     format!(
-                        "give `scenario` {scenario} a rejects run citing the sealed test's file:line exercising its literal example in `example`{more}"
+                        "give `scenario` {scenario} a rejects run citing the sealed test's file:line exercising its literal example in `example`{more}{baseline}"
                     ),
                 ));
             }

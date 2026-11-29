@@ -2215,3 +2215,111 @@ fn discount_gates_reject_the_table_even_when_it_fits_the_other_examples() {
         String::from_utf8_lossy(&correct.stderr)
     );
 }
+
+#[test]
+fn a_yellow_preservation_case_runs_on_the_base_and_rejects_a_drift() {
+    use serde_json::json;
+    let r = Repo::new();
+    r.write(
+        "src/core/total.sh",
+        "echo $((500 * ${1:-0} + 125 * ${2:-0}))\n",
+    );
+    let base = r.commit("An existing total in cents");
+    let files = ["gdd/briefs/refactor.md", "features/refactor.feature"];
+    r.write(
+        files[0],
+        "# Simplify the total without changing the results\n",
+    );
+    r.write(files[1], "Feature: Total\n  Rule: Totals stay the same\n    @preserve @brief:refactor @id:totals\n    Scenario: Empty and occupied\n      When I total an empty cart and a cart with two items and one accessory\n      Then I get 0 and 1125 cents\n");
+    for args in [
+        vec!["seal", "refactor", files[0], files[1]],
+        vec![
+            "brief",
+            "refactor",
+            files[0],
+            files[1],
+            "--paths",
+            "src/core/total.sh",
+        ],
+        vec![
+            "approve",
+            "refactor",
+            "--of",
+            "brief",
+            "--who",
+            "Owner",
+            "--where",
+            "conversation",
+            files[1],
+        ],
+    ] {
+        let res = r.gdd(&args);
+        assert_eq!(res.code, 0, "{}", res.out);
+    }
+    let script = r#"test "$(sh src/core/total.sh)" = 0 || { echo 'expected 0'; exit 1; }
+test "$(sh src/core/total.sh 2 1)" = 1125 || { echo 'expected 1125'; exit 1; }
+echo '0 and 1125'
+"#;
+    r.commit_on(
+        "gdd-seal/refactor",
+        None,
+        &[("tests/total.sh", script)],
+        "Seal characterization",
+    );
+    let scratch = r.dir.path().join("characterization");
+    r.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        scratch.to_str().unwrap(),
+        "gdd-seal/refactor",
+    ]);
+    let run = || {
+        std::process::Command::new("sh")
+            .arg("tests/total.sh")
+            .current_dir(&scratch)
+            .output()
+            .unwrap()
+    };
+    let clean = run();
+    assert!(clean.status.success());
+    std::fs::write(scratch.join("src/core/total.sh"), "echo 0\n").unwrap();
+    let wrong = run();
+    assert!(!wrong.status.success());
+    let pass = json!({"scenario":"totals","check":"tests","test":"total","case":"passes","on":base,
+        "command":"sh tests/total.sh","exit":clean.status.code(),"tail":String::from_utf8_lossy(&clean.stdout).trim()});
+    let reject = json!({"scenario":"totals","example":"tests/total.sh:2","check":"tests","test":"total",
+        "case":"rejects","on":"wrong","wrong":"always returns zero","failed":"expected 1125",
+        "command":"sh tests/total.sh","exit":wrong.status.code(),"tail":String::from_utf8_lossy(&wrong.stdout).trim()});
+    let report = |proofs: Value| {
+        r.report(
+            "refactor",
+            "checks",
+            &report_text("gdd-checks", "sealed", &format!("```json\n{proofs}\n```")),
+            &[],
+        )
+    };
+    assert_eq!(report(json!([pass])).facts["refused"], "missing-proofs");
+    assert_eq!(report(json!([reject])).facts["refused"], "missing-proofs");
+    for key in ["test", "on", "command", "scenario"] {
+        let mut other = pass.clone();
+        other[key] = json!("elsewhere");
+        assert_eq!(
+            report(json!([reject, other])).facts["refused"],
+            "missing-proofs",
+            "{key}"
+        );
+    }
+    let mut crash = reject.clone();
+    crash["tail"] = json!("could not start");
+    assert_eq!(
+        report(json!([pass, crash])).facts["refused"],
+        "missing-proofs"
+    );
+    assert_eq!(report(json!([pass, reject])).facts["next"], "build");
+    assert_eq!(
+        r.git(&["show", "gdd-seal/refactor:src/core/total.sh"]),
+        r.git(&["show", "main:src/core/total.sh"])
+    );
+}
