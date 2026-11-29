@@ -438,6 +438,15 @@ fn synthetic_logs_count_the_same() {
         ],
     ));
     cases.push((
+        "usage-while-waiting".into(),
+        tpl.replace("tokens_per_change: <n, where the environment reports them>", "tokens_per_change: 200"),
+        vec![
+            ev(0, brief, false),
+            ev(1, ask, false),
+            ev(30, r#""event":"usage","environment_tokens":200,"source":"session ledger","tokens":190"#, false),
+        ],
+    ));
+    cases.push((
         "open".into(),
         tpl.clone(),
         vec![

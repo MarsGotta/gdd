@@ -277,7 +277,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 9] = [
+pub const EVENTS: [&str; 10] = [
     "approval",
     "waiver",
     "lower",
@@ -285,6 +285,7 @@ pub const EVENTS: [&str; 9] = [
     "step",
     "answer",
     "correction",
+    "usage",
     "seal",
     "close",
 ];
@@ -365,6 +366,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("to", OneOf(&crate::COLORS), Must),
             ("floor", OneOf(&crate::COLORS), Writes),
         ],
+        ("usage", _) => vec![("environment_tokens", Int, Must), ("source", Str, Must), ("tokens", Int, Must)],
         ("ask", _) => vec![
             ("of", OneOf(&ASK_OF), Must),
             ("what", Str, Must),
@@ -589,6 +591,15 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             need
         };
         a.check(key, t, need, obj.get(key), "");
+    }
+    if event == "usage" {
+        let total = v["environment_tokens"].as_i64();
+        let delta = v["tokens"].as_i64();
+        if !matches!((delta, total), (Some(d), Some(t)) if d >= 0 && d <= t)
+            || str_of(v, "source").trim().is_empty()
+        {
+            a.errors.push("a usage reading needs a source and nonnegative tokens within the environment total".into());
+        }
     }
     if is_step(v, "adjust") {
         let reduction = matches!(v["action"].as_str(), Some("relax" | "retire"));

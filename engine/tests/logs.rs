@@ -615,3 +615,41 @@ fn a_checks_trial_is_added_after_an_item_of_the_product() {
         listed.out
     );
 }
+
+#[test]
+fn metrics_read_external_cost_attention_and_preparation_once() {
+    let r = Repo::new();
+    let brief = r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let observations = r.path("observations.json");
+    let file = observations.to_str().unwrap();
+    let readings = serde_json::json!({
+        "changes": {"g1": {"environment_tokens": 120, "active_minutes": 2.5, "source": "session export and timer"}},
+        "setup": {"over_changes": 4, "environment_tokens": 200, "active_minutes": 12, "source": "setup session"}
+    });
+    r.write("observations.json", &readings.to_string());
+    let m = r.gdd(&["metrics", "g1", "--observations", file, "--summary"]);
+    assert_eq!(m.code, 0, "{}", m.out);
+    assert!(m.has("120 environment tokens") && m.has("2.5 active minutes") && m.has("50 tokens") && m.has("3 active minutes"), "{}", m.out);
+    let dir = r.path("tables");
+    let m = r.gdd(&["metrics", "g1", "--observations", file, "--out", dir.to_str().unwrap()]);
+    assert_eq!(m.code, 0, "{}", m.out);
+    let table: serde_json::Value = serde_json::from_str(&r.read("tables/changes.json")).unwrap();
+    let row = &table["rows"][0];
+    assert_eq!(row["environment_tokens"], 120);
+    assert_eq!(row["active_minutes"], 2.5);
+    assert_eq!(row["setup_over_changes"], 4);
+    assert_eq!(row["setup_tokens_per_change"], 50.0);
+    let mut partial = readings.clone();
+    partial["changes"]["g1"].as_object_mut().unwrap().remove("active_minutes");
+    r.write("observations.json", &partial.to_string());
+    assert!(r.gdd(&["metrics", "--observations", file, "--summary"]).has("unknown active minutes"));
+    let mut typo = partial.clone();
+    typo["changes"]["typo"] = typo["changes"]["g1"].clone();
+    r.write("observations.json", &typo.to_string());
+    let rejected = r.gdd(&["metrics", "--all", "--observations", file]);
+    assert!(rejected.code != 0 && rejected.has("typo"), "{}", rejected.out);
+    partial["setup"]["over_changes"] = 0.into();
+    r.write("observations.json", &partial.to_string());
+    assert_ne!(r.gdd(&["metrics", "g1", "--observations", file]).code, 0);
+}

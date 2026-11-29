@@ -40,7 +40,7 @@ Every cap a row gives, the `_allowed` columns, and the tiers of its checks come 
 | sent_back_checks_*, sent_back_review_* | count | gates that failed, reviews that said `fix`, against `fix_rounds_per_gate` |
 | minutes_used, minutes_allowed, minutes_raised | minutes | against `minutes_per_change` |
 | runs_before_review_* | count | gates runs that ran a check whose `runs` is `before review` |
-| tokens_used, tokens_allowed, tokens_raised | tokens | every `tokens` of the log, against `tokens_per_change` when it has one. A report that gave none adds nothing, so it is what was reported and never the whole spend: `gdd limits <id>` says how many reports gave none, and the summary counts the steps missing them |
+| tokens_used, tokens_allowed, tokens_raised | tokens | every `tokens` of the log, against `tokens_per_change` when it has one. includes the previously uncounted portion of each live environment reading. Subsequent measured rounds add their cost even when no newer environment total is available |
 | seconds_each_round_most, seconds_before_review_most, and their _allowed | seconds | the slowest run of each tier of checks, against its tier |
 | waivers, lowerings, asks, asks_answered | count | events of the log: `lowerings` counts its `lower` events, each a person lowering its color |
 | gates_runs, gates_first_try | count, bool | the first `gates` step passed |
@@ -62,6 +62,7 @@ Every cap a row gives, the `_allowed` columns, and the tiers of its checks come 
 | stop_reason | code | `cap-spent`, `review-stop`, `seal-broken`, `cannot` |
 | next | step | the next step the tool derives |
 | tokens | tokens | the sum of the steps' `report.tokens` |
+| latest_environment_tokens, latest_environment_source, latest_environment_line | tokens, text, line or null | the last cumulative reading recorded between rounds, its source and the line it covered. It includes role costs through that point and can precede the final session total |
 | role_seconds | seconds | the sum of the steps' `report.seconds` |
 | suspect_times | count | role steps written in the same second as the step before |
 | verify_errors, verify_warnings | count | `gdd verify` of the log, without git, with the journal telling the layer's own lines apart |
@@ -104,6 +105,23 @@ change; ts; command; args (as journaled, free text as `<text>`); exit; ms; wrote
 
 A launch records tokens only when its environment reports them, read by an adapter chosen by the launched program (`--adapter` overrides it). A step's `tokens` is fresh input plus cache writes plus output; cache reads are kept apart in the journal, because a long session repeats them on every turn. The steps table also gives `tokens_read`, the round’s input including cache reads and writes. Codex already includes cached input in its input total. Claude reports fresh input, cache reads and cache writes separately. A Codex build or checks step keeps the thread id and cumulative readings. The first reading in a new thread counts in full. Later rounds subtract the previous reading for that role in the same thread. The steps and engine tables give the resulting round counts. An intervening step with no thread record or a counter that went backwards leaves the affected count null. Older steps can lack these measurements.
 
+## Whole-environment cost and active attention
+
+Pass `--observations <file>` to join a session export and a person's timed work to the same changes in any output format. For example:
+
+```json
+{
+  "changes": {
+    "one-change": {"environment_tokens": 120, "active_minutes": 2.5, "source": "session export and timer"}
+  },
+  "setup": {"environment_tokens": 200, "active_minutes": 12, "over_changes": 4, "source": "Prepare session"}
+}
+```
+
+`environment_tokens` is the whole environment's total for that change, including the orchestrator and the roles. Keep one token definition across the comparison. `active_minutes` counts the person's time working on the change. Record a source for each reading or pair. Omit a missing reading. The corresponding column is null and the summary says unknown. The role-token and question-wait columns retain their own units and scope.
+
+Setup uses the same units. Agree a positive whole denominator before comparing changes. Each listed change receives the setup cost divided by that denominator, even when only one id is selected for export. The example adds 50 tokens and 3 active minutes to the direct cost of each listed change. The change row keeps both shares, the denominator and the sources in separate columns. The optional input is read for this report. A live cap includes the uncounted part of each whole-session reading recorded with `limits --environment-tokens`, then counts later role reports as they arrive. A project with no pre-GDD sample records the comparator as unavailable until it has a comparable change run outside GDD.
+
 ## The summary
 
 `gdd metrics --all --summary` answers the following from the selected logs and journals.
@@ -118,7 +136,7 @@ A launch records tokens only when its environment reports them, read by an adapt
 ## What it can answer, and what it can't
 
 - **Layer calls per change.** Read `changes.invocations` for the change id. It counts one journal entry for an explicit `next`, one for a launch that both runs and reports, and two for a manual `launch` followed by `report`. Printing the next command after a write adds zero. To see where the calls went, group that change's `engine` rows by `command`. Calls without a change id belong to the project journal. Waits in the calling tool can only be counted in its trace.
-- **Cost and turns.** The role totals use the steps’ reports. The journal records calls, refusals and the model’s usage breakdown. The orchestrator's own tokens and turns are invisible to the tool: it never sees the conversation that calls it. A benchmark measures those from outside and joins them by change id.
+- **Cost and turns.** The role totals use the steps’ reports. The journal records calls, refusals and the model’s usage breakdown. The orchestrator's own tokens and turns are invisible to the tool: it never sees the conversation that calls it. The environment can export a total that includes them. Join it by change id with `--observations`.
 - **No run stuck or voided by bookkeeping.** Roles that never started or timed out, and every refusal with its reason, are in `engine`; changes stopped and why in `changes`.
 - **Every log passing verify.** `verify_errors` and `verify_warnings` per change; `gdd verify --all` gives the same with git as well.
 - **Time and scenarios.** Minutes of work per change and per step, waits for the person apart, the minutes after the gates first all passed, and the scenarios of each brief.

@@ -90,7 +90,7 @@ Each try goes in the `prepare` step's `--probe`: its command, exit code and last
 
 ## The baseline and the limits
 
-Before the first change, write the baseline in the blueprint with the person, from the project's own history: how long a change takes from request to release, how often it stops someone and what slips through. A new project has no history: say so there, and take the baseline from its first changes. Then ask what figure would make the team drop a gate, and write it under it.
+With the person, record the project's pre-GDD baseline: request to release, interruptions, active minutes, cost and what slipped through. Without history, mark it unavailable or agree a comparable change to run without GDD. Early GDD changes show a trend. Write what result would lead the team to drop a gate.
 
 Set each color's caps from the wait they accept. Start with the template, then adjust from the logs. Above `lines_per_change`, tell the reviewer and note the size in the summary. Keep going.
 

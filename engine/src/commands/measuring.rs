@@ -7,6 +7,78 @@ pub struct MetricsArgs<'a> {
     pub format: &'a str,
     pub out: Option<&'a Path>,
     pub summary: bool,
+    pub observations: Option<&'a Path>,
+}
+
+/// A separate reading for the whole session, including the orchestrator.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reading {
+    source: String,
+    environment_tokens: Option<u64>,
+    active_minutes: Option<f64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setup {
+    over_changes: std::num::NonZeroUsize,
+    source: String,
+    environment_tokens: Option<u64>,
+    active_minutes: Option<f64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observations {
+    changes: std::collections::BTreeMap<String, Reading>,
+    setup: Option<Setup>,
+}
+
+impl Observations {
+    fn read(path: &Path, project: &Project) -> R<Self> {
+        let file = std::fs::File::open(path).map_err(|e| crate::out::io(path, e))?;
+        let data: Self = serde_json::from_reader(file)
+            .map_err(|e| Fail::usage(format!("{}: {e}", path.display())))?;
+        let validate = |id: &str, source: &str, tokens: Option<u64>, minutes: Option<f64>| {
+            if source.trim().is_empty() || minutes.is_some_and(|m| m < 0.0) || (tokens.is_none() && minutes.is_none()) {
+                Err(Fail::usage(format!("{id}: give the source and at least one nonnegative reading")))
+            } else {
+                Ok(())
+            }
+        };
+        for (id, r) in &data.changes {
+            check_id(id)?;
+            if log_kind(id) != LogKind::Change {
+                return Err(Fail::usage(format!("{id}: setup costs belong under setup")));
+            }
+            if !project.has_log(id) {
+                return Err(Fail::usage(format!("{id}: no change log matches this observation")));
+            }
+            validate(id, &r.source, r.environment_tokens, r.active_minutes)?;
+        }
+        if let Some(s) = &data.setup {
+            validate("setup", &s.source, s.environment_tokens, s.active_minutes)?;
+            if data.changes.len() > s.over_changes.get() {
+                return Err(Fail::usage("setup.over_changes must cover the changes receiving a share"));
+            }
+        }
+        Ok(data)
+    }
+
+    fn add_to(&self, t: &mut metrics::Tables) {
+        for row in &mut t.changes {
+            let reading = row["change"].as_str().and_then(|id| self.changes.get(id));
+            let setup = reading.and(self.setup.as_ref());
+            row.insert("measurement_source".into(), json!(reading.map(|r| &r.source)));
+            row.insert("environment_tokens".into(), json!(reading.and_then(|r| r.environment_tokens)));
+            row.insert("active_minutes".into(), json!(reading.and_then(|r| r.active_minutes)));
+            row.insert("setup_source".into(), json!(setup.map(|s| &s.source)));
+            row.insert("setup_over_changes".into(), json!(setup.map(|s| s.over_changes.get())));
+            row.insert("setup_tokens_per_change".into(), json!(setup.and_then(|s| Some(s.environment_tokens? as f64 / s.over_changes.get() as f64))));
+            row.insert("setup_active_minutes_per_change".into(), json!(setup.and_then(|s| Some(s.active_minutes? / s.over_changes.get() as f64))));
+        }
+    }
 }
 
 /// The blueprint a change obeyed, which its caps in the tables come from, never the copy's, where
@@ -121,6 +193,9 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
                 }
             }
         }
+        if let Some(path) = a.observations {
+            Observations::read(path, &project)?.add_to(&mut t);
+        }
         let counts: Map<String, Value> = metrics::TABLES
             .iter()
             .map(|n| (n.to_string(), json!(t.get(n).len())))
@@ -171,6 +246,18 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             }
         }
         if a.summary {
+            if a.observations.is_none() {
+                out.say("whole-environment tokens, active human minutes and setup share: unknown (supply --observations)");
+            } else {
+                for r in t.changes.iter().filter(|r| r["kind"] == "change") {
+                    let show = |field: &str| r[field].as_f64().map(|n| n.to_string()).unwrap_or_else(|| "unknown".into());
+                    out.say(format!(
+                        "{}: {} environment tokens, {} active minutes; setup share over {} changes: {} tokens, {} active minutes",
+                        r["change"].as_str().unwrap_or_default(), show("environment_tokens"), show("active_minutes"),
+                        show("setup_over_changes"), show("setup_tokens_per_change"), show("setup_active_minutes_per_change")
+                    ));
+                }
+            }
             for l in metrics::summary(&t) {
                 out.say(l);
             }

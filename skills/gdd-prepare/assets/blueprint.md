@@ -161,7 +161,7 @@ Where a person approves is this project's decision. `brief-approval` on yellow a
 
 ## Baseline
 
-Measured on <date>, over <n> changes, before GDD: <time from request to release>, <stops per change>, <what slipped through>.
+Measured on <date>, over <n> changes, before GDD: <time from request to release>, <stops and active human minutes per change>, <environment cost>, <what slipped through>. If there is no comparison from outside GDD, write “unavailable”. Agree how many changes share the cost of Prepare.
 
 ## What would make us simplify
 

@@ -3728,3 +3728,45 @@ fn a_change_waits_for_the_gate_its_new_risk_needs() {
     let g = r.gdd(&["gates", "y1"]);
     assert_eq!(g.facts["next"], "review", "{}", g.out);
 }
+
+#[test]
+fn a_live_environment_reading_caps_the_next_round_and_counts_later_role_spend() {
+    let r = Repo::with(&BLUEPRINT.replace("limits:\n  lines_per_change", "limits:\n  tokens_per_change: 100\n  lines_per_change"));
+    let reading = |id, n| r.gdd(&["limits", id, "--environment-tokens", n, "--source", "session ledger"]);
+    for id in ["small", "spent"] {
+        assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]).code, 0);
+    }
+    let first = reading("small", "40");
+    assert_eq!(first.facts["caps"]["tokens"]["used"], 40.0, "{}", first.out);
+    let lines = r.log_lines("small");
+    assert_eq!(lines.last().unwrap()["source"], "session ledger");
+    assert_eq!(reading("small", "40").code, 0);
+    assert_eq!(r.log_lines("small"), lines);
+    r.commit_on("work/small", Some("main"), &[("src/ui/page.txt", "updated\n")], "Build");
+    let built = r.report("small", "build", &build_report(""), &["--tokens", "65"]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    assert_eq!(r.gdd(&["limits", "small"]).facts["caps"]["tokens"]["used"], 105.0);
+    let stale = reading("small", "50");
+    assert_eq!(stale.code, 2, "{}", stale.out);
+    let updated = reading("small", "110");
+    assert_eq!(updated.facts["caps"]["tokens"]["used"], 110.0);
+    assert_eq!(updated.facts["judge"], "gates");
+    assert_eq!(r.gdd(&["gates", "small"]).code, 0);
+    assert_eq!(r.gdd(&["launch", "small", "review"]).code, 0);
+    let metrics = r.gdd(&["metrics", "small", "--format", "json"]);
+    let data: serde_json::Value = serde_json::from_str(metrics.out.rsplit_once("\ngdd ").unwrap().0).unwrap();
+    let row = &data["tables"]["changes"][0];
+    assert_eq!(row["tokens"], 65);
+    assert_eq!(row["latest_environment_tokens"], 110);
+    assert_eq!(row["latest_environment_source"], "session ledger");
+    assert_eq!(row["latest_environment_line"], updated.facts["line"]);
+    assert_eq!(r.gdd(&["ask", "spent", "--of", "decision", "Keep this title?"]).code, 0);
+    let spent = reading("spent", "100");
+    assert_eq!(spent.facts["refused"], "cap-spent", "{}", spent.out);
+    assert_eq!(r.gdd(&["answer", "spent", "Keep it"]).code, 0);
+    assert_eq!(r.gdd(&["launch", "spent", "build"]).facts["refused"], "cap-spent");
+    assert_eq!(r.gdd(&["verify", "spent"]).facts["errors"], 0);
+    let log = r.read("gdd/log/spent.jsonl");
+    r.write("gdd/log/spent.jsonl", &log.replace("\"environment_tokens\":100", "\"environment_tokens\":99"));
+    assert_eq!(r.gdd(&["verify", "spent"]).code, 1);
+}
