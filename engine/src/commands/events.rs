@@ -891,6 +891,9 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             out.say("note: a reviewer's stop is never waived: it gets a fix and a new review");
         }
         check_id(w.backlog)?;
+        if !state::product_id(w.backlog) {
+            return Err(Fail::usage(format!("--backlog needs a product item id. {} is reserved for the project", w.backlog)));
+        }
         // A waiver is the person's to give, never the agent's: who they are and their words.
         let limit = match (w.limit, w.to) {
             (Some(cap), Some(to)) => format!(" --limit {cap} --to {to}"),
@@ -958,7 +961,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         // The log carries the decision even when the board lives elsewhere. Hold the row lock
         // through the append so another waiver cannot take credit for this follow-up.
         let root = &l.project.root;
-        let mut board = if state::product_id(w.backlog) && l.project.path("gdd/backlog.md").is_file() {
+        let mut board = if l.project.path("gdd/backlog.md").is_file() {
             locked_backlog(root).ok()
         } else {
             None

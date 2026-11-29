@@ -931,6 +931,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 200. **Historical color follows the gates when the start holds no blueprint.** On 29 November 2026 the author asked why a shipped change lost its color when its gates had used the working copy. The query now uses that same fallback and names it in the output. The blueprint the main branch holds today governs closing and may differ from the copy.
 
+204. **A waiver names a product item for its follow-up.** On 29 November 2026 the author asked for a usage error when `--backlog` names the project, setup work or a proposal. Earlier the command recorded the waiver and silently skipped that row. The layer now asks for a product id before writing either file. A valid id still works when the team keeps its board elsewhere.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

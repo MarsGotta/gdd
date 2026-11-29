@@ -149,11 +149,6 @@ fn round_needs_room(id: &str, lim: &Limits, then: Next) -> Next {
 pub fn cap_spent(id: &str, lim: &Limits) -> Next {
     let mut spent = Vec::new();
     let mut grants = std::collections::BTreeMap::new();
-    let backlog = if log_kind(id) == LogKind::Change {
-        "<item>"
-    } else {
-        id
-    };
     for line in lim
         .lines
         .iter()
@@ -172,7 +167,7 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
             "fix_rounds_per_gate" => used.to_string(),
             _ => "<agreed amount>".into(),
         };
-        waivers.push(format!("gdd waiver {id} --who <person> --check {key} --why \"<their words>\" --backlog {backlog} --limit {key} --to {to}"));
+        waivers.push(format!("gdd waiver {id} --who <person> --check {key} --why \"<their words>\" --backlog <item> --limit {key} --to {to}"));
     }
     let (advice, proposal) = if id == "standing-checks" {
         (

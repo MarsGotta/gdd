@@ -103,7 +103,7 @@ fn a_setup_log_gets_a_fix_round_after_its_trials_stop() {
         "--why",
         "ship it anyway",
         "--backlog",
-        id,
+        "retry-checks",
     ]);
     assert_eq!(w.facts["refused"], "out-of-order", "{}", w.out);
     assert_eq!(blocked_of(&next_of(&r, id)), "review-stop");
@@ -211,7 +211,7 @@ fn a_spent_cap_on_the_standing_checks_asks_the_person_at_once() {
     );
     assert!(
         n.has(&format!(
-            "gdd waiver {id} --who <person> --check rounds_per_change --why \"<their words>\" --backlog {id} --limit rounds_per_change --to 2"
+            "gdd waiver {id} --who <person> --check rounds_per_change --why \"<their words>\" --backlog <item> --limit rounds_per_change --to 2"
         )),
         "{}",
         n.out
@@ -243,7 +243,7 @@ fn a_spent_cap_on_the_standing_checks_asks_the_person_at_once() {
         "--why",
         "Yes",
         "--backlog",
-        id,
+        "retry-checks",
         "--limit",
         "rounds_per_change",
         "--to",

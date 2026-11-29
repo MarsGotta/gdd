@@ -1034,16 +1034,19 @@ fn reserved_project_ids_cannot_receive_waivers_or_open_backlog_rows() {
 }
 
 #[test]
-fn a_valid_waiver_cannot_create_a_reserved_backlog_item() {
+fn a_reserved_waiver_backlog_is_a_usage_error() {
     let r = Repo::new();
-    let before = r.read("gdd/backlog.md");
-    for item in ["blueprint", "gates-new-check", "adjust-tests"] {
-        let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more", "--backlog", item]);
-        assert_eq!(w.code, 0, "{}", w.out);
-        let log = r.log_lines("g1");
-        assert_eq!(log.last().unwrap()["backlog"], item);
-        assert_eq!(log.last().unwrap()["opened_backlog"], false);
-        assert_eq!(r.read("gdd/backlog.md"), before);
+    let board = r.read("gdd/backlog.md");
+    let log = r.log_lines("g1");
+    for item in ["blueprint", "standing-checks", "standing-checks-tests", "gates-new-check",
+                 "adjust-tests", "explore-pages", "harden-tests"] {
+        let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "rounds_per_change",
+                        "--limit", "rounds_per_change", "--to", "4", "--why", "one more", "--backlog", item]);
+        assert_eq!(w.code, 2, "{}", w.out);
+        assert_eq!(w.facts["reason"], "usage", "{}", w.out);
+        assert!(w.has("--backlog") && w.has("reserved") && w.has(item), "{}", w.out);
+        assert_eq!(r.log_lines("g1"), log);
+        assert_eq!(r.read("gdd/backlog.md"), board);
     }
 }
 
