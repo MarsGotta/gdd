@@ -594,22 +594,26 @@ impl GitCheck<'_> {
         for ran in v["gates"].as_array().into_iter().flatten() {
             let check = str_of(ran, "check");
             let waived = p.left_by(check);
-            let Some(blob) = waived.and_then(|w| w.blueprint.as_deref()) else {
+            let Some((waiver, blob)) = waived.and_then(|w| Some((w, w.blueprint.as_deref()?))) else {
                 continue;
             };
             // A blob the person's approval didn't name then is no blueprint they approved.
-            let approved = waived.and_then(|w| w.ts).and_then(|ts| project.approved_blob_at(ts));
-            if approved.as_deref() != Some(blob) {
-                self.found.push(
-                    line,
-                    "error",
-                    "owed",
-                    format!(
+            let judged = p.last_gates.as_ref().and_then(|g| g.head.as_deref());
+            match project.waiver_approval(waiver, judged) {
+                crate::project::WaiverApproval::Confirmed(_) => {}
+                crate::project::WaiverApproval::Unconfirmed => {
+                    self.found.push(line, "error", "owed", format!(
                         "the waiver of {check} names the blueprint {}, which no approval of the person named when it was written: what it owes is paid from the main branch's approved blueprint",
                         crate::git::short(blob)
-                    ),
-                );
-                continue;
+                    ));
+                    continue;
+                }
+                crate::project::WaiverApproval::Unresolved(why) => {
+                    self.found.push(line, "error", "owed", format!(
+                        "the historical approval of {check} cannot be confirmed: {why}"
+                    ));
+                    continue;
+                }
             }
             let Some(bp) = project.blueprint_blob(blob) else {
                 continue;
