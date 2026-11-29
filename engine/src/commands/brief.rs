@@ -701,7 +701,7 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     if !found {
         return None;
     }
-    let mut guidance = vec!["Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. Name each file, and end with one question they can answer with a yes.".to_string()];
+    let mut guidance = vec!["Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. Say that nothing is built until their yes, give each scenario a line of its own, name each file, and end with one question they can answer with a yes.".to_string()];
     if lines.iter().any(|line| line.starts_with("unchecked: ")) {
         guidance.push("Mark each 'unchecked' as something you took as true of the outside without seeing it.".into());
     }
