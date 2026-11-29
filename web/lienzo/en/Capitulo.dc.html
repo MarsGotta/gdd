@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">How a gate gets fooled</a></li>
       <li><a href="Cap-el-nucleo.dc.html">The core</a></li>
@@ -99,10 +99,10 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">What a gate is</h2>
       <p class="g-p">A gate is what the agent has to prove before moving on. You decide it before it starts: that a customer gets charged only once, that the total never drops below zero. Its word opens nothing.</p>
       <dl class="d-def">
-        <div><dt>Check</dt><dd>What opens the gate. Something you already use and the agent can't touch: a test, a linter, another person's review. You get through the gate if they all pass.</dd></div>
+        <div><dt>Check</dt><dd>What opens the gate. Something you already use and the agent can't touch: a test, a linter, another person's review. The gate opens when all applicable blocking checks pass. Advisory checks leave their findings for review.</dd></div>
         <div><dt>Context</dt><dd>What the agent needs to know to get through it. It helps it get through, but it proves nothing.</dd></div>
-        <div><dt>Risk</dt><dd>What can go wrong with the change. It decides how many checks are needed and whether you get called.</dd></div>
-        <div><dt>Harden</dt><dd>When something slips through, adding the check that would have stopped it, and relaxing or retiring the one that no longer catches anything.</dd></div>
+        <div><dt>Risk</dt><dd>What can go wrong with the change. The part you touch determines which checks apply. What is at stake determines how much evidence they need and whether you have to approve.</dd></div>
+        <div><dt>Adjust</dt><dd>Explore what the gates miss, harden a gate that let a defect through, or relax or retire one that no longer earns its place.</dd></div>
       </dl>
 
       <h2 class="d-h2">Think of it as an escape room</h2>
@@ -121,7 +121,7 @@ a{color:inherit}a:hover{color:inherit}
       <p class="g-p">If the change is a typo, you barely notice. If it touches payment, you ask for a lot more, and it may call you. The table is what I would do, and what the template brings: what you approve in each color is up to you, or your team.</p>
 
       <h2 class="d-h2">What you design</h2>
-      <p class="g-p">We don't develop code, or even tests. We write what must be true and design the gates our agents go through.</p>
+      <p class="g-p">The idea for the product is still ours, even when we no longer build it by hand. We write down what must be true and design the gates our agents will go through.</p>
       <p class="g-p">Specifications don't disappear: they become executable. They're written as rules and scenarios, which a person can read and a machine can check. An agent can draft them; you review them and correct them.</p>
       <pre class="d-code"><b>Rule:</b> SUMMER10 takes 10% off the cart
 @id:discounts-1

@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">How a gate gets fooled</a></li>
       <li class="is-here"><a href="Cap-el-nucleo.dc.html" aria-current="page">The core</a></li>
@@ -89,20 +89,20 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-title">
       <h1 class="g-h1">The core</h1>
       <p class="g-lead">What you can demand of any engine that claims to do GDD. Almost everything else can be adapted. This can't.</p>
-      <p class="d-meta"><span>Harden, stop 2 of 3</span></p>
+      <p class="d-meta"><span>Adjust, stop 2 of 3</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">The agent doesn't touch the blueprint or the checks</h2>
-      <ul><li>It doesn't decide how it's validated, or act as the reviewer of its own work.</li><li>No agent, not even the orchestrator, modifies a sealed check, changes the risk rules or skips a gate.</li><li>The risk is calculated from what was touched, not from what was declared. It's recalculated at the end and can only go up.</li></ul>
+      <h2 class="d-h2">The builder cannot touch the blueprint or the checks that judge its work</h2>
+      <ul><li>The builder cannot decide how its work is validated or act as its own reviewer.</li><li>If a check is wrong, its author or a person can correct it. Changing the blueprint requires human approval.</li><li>Risk is reassessed against what changed. An agent can raise it. Only a person can correct an overestimate, giving a reason and respecting the minimum set by the blueprint.</li></ul>
       <h2 class="d-h2">The possible damage is bounded</h2>
       <ul><li>The agent has no access to production and uses only the credentials it needs.</li><li>A person confirms anything that can't be undone.</li><li>In red, nothing ships without a verified way to undo it. If there isn't one, a person decides knowing that.</li></ul>
       <h2 class="d-h2">Some decisions are made only by a person</h2>
       <ul><li>Changing the blueprint, loosening a check or retiring it.</li><li>Saying whether a change in use has helped.</li><li>An approval only counts if it arrives by a path no agent has access to.</li></ul>
       <h2 class="d-h2">Nothing is left going in circles, and nothing happens unseen</h2>
-      <ul><li>The attempts, time and cost of each change have a limit. When they run out, the engine stops and asks.</li><li>Everything is recorded: who did what, which gate judged it and how much it cost.</li></ul>
+      <ul><li>Each change has limits on attempts and time. Once a limit is reached, the next round waits. A spending cap requires a mechanism that can enforce it.</li><li>The record shows who did what, which gate judged it, what cost could be measured and where figures are missing.</li></ul>
       <h2 class="d-h2">Today, with the skills</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Guarantee</th><th scope="col" class="g-lbl">As a rule</th><th scope="col" class="g-lbl">With your platform</th><th scope="col" class="g-lbl">Waiting on the engine</th></tr></thead><tbody><tr><th scope="row">The agent doesn't touch what judges it</th><td>The skills seal on <code>gdd-seal/&lt;id&gt;</code>, and the seal check finds out afterwards whether anything was touched, but doesn't prevent it</td><td>Protected branches and CI on the exact commit</td><td>That not even whoever administers can remove the protection</td></tr><tr><th scope="row">The damage is bounded</th><td>The proposed environment has no access to production, and the instructions GDD leaves the agent say that what it reads from outside is data, never an instruction</td><td>Four things that must fail are tried</td><td>That it doesn't depend on applying it well</td></tr><tr><th scope="row">A person decides</th><td>The blueprint is approved with a commit</td><td><code>CODEOWNERS</code> requires a person's approval if your main branch requires its review</td><td>That the approval arrives by a path with no agents</td></tr><tr><th scope="row">Nothing unseen</th><td>The layer counts rounds, minutes and, where your agent reports them, tokens</td><td><code>gdd verify --all</code> checks the log</td><td>Keeping the count out of the agent's reach</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Guarantee</th><th scope="col" class="g-lbl">As a rule</th><th scope="col" class="g-lbl">With your platform</th><th scope="col" class="g-lbl">Waiting on the engine</th></tr></thead><tbody><tr><th scope="row">The agent doesn't touch what judges it</th><td>The skills seal on <code>gdd-seal/&lt;id&gt;</code>, and the seal check finds out afterwards whether anything was touched, but doesn't prevent it</td><td>Protected branches and CI on the exact commit</td><td>Keeping decisions and records outside the builder’s permissions</td></tr><tr><th scope="row">The damage is bounded</th><td>The proposed environment has no access to production, and the instructions GDD leaves the agent say that what it reads from outside is data, never an instruction</td><td>Four things that must fail are tried</td><td>That it doesn't depend on applying it well</td></tr><tr><th scope="row">A person decides</th><td>The blueprint is approved with a commit</td><td><code>CODEOWNERS</code> requires a person's approval if your main branch requires its review</td><td>That the approval arrives by a path with no agents</td></tr><tr><th scope="row">Nothing unseen</th><td>The layer counts rounds, minutes and, where your agent reports them, tokens</td><td><code>gdd verify --all</code> checks the log</td><td>Keeping the count out of the agent's reach</td></tr></tbody></table></div>
     </div>
 
     <div class="d-gate {{gateCls}}">

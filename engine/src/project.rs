@@ -1,10 +1,26 @@
 //! A project's files, where the contract puts them.
 
 use crate::blueprint::Blueprint;
-use crate::log::Entry;
+use crate::log::{self, Entry};
 use crate::out::{Fail, R};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum WaiverApproval<'a> {
+    Confirmed(&'a str),
+    Unconfirmed,
+    Unresolved(&'static str),
+}
+
+fn is_blueprint_approval(entry: &Entry) -> bool {
+    entry.event().is_some_and(|v| log::kind(v) == "approval" && log::str_of(v, "of") == "blueprint")
+}
+
+fn approved_blob(entry: &Entry) -> Option<&str> {
+    let files = entry.event()?["files"].as_object()?;
+    files.iter().find(|(path, _)| path.trim_start_matches("./") == "gdd/blueprint.md")?.1.as_str()
+}
 
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -65,28 +81,52 @@ impl Project {
         self.log_path(id).is_file()
     }
 
-    /// The entries of a change's log, or none when it has no log yet.
-    /// The blob of `gdd/blueprint.md` the person's approval of the blueprint named at a moment:
-    /// the newest approval written then, unless it was voided. A blob a log line names counts as
-    /// the approved blueprint only where this gives it: a line typed by hand names any.
-    pub fn approved_blob_at(&self, ts: i64) -> Option<String> {
+    /// The latest approval, even when it names no blob. Voiding it never reinstates its predecessor.
+    pub(crate) fn last_blueprint_approval(&self) -> Option<(usize, Option<String>)> {
         let entries = self.read_log("blueprint");
-        let voided = crate::log::voided(&entries);
-        let newest = entries.iter().rev().find(|e| {
-            e.event().is_some_and(|v| {
-                crate::log::kind(v) == "approval"
-                    && crate::log::str_of(v, "of") == "blueprint"
-                    && crate::log::ts(v).is_some_and(|at| at <= ts)
-            })
-        })?;
-        if voided.contains(&newest.line) {
-            return None;
-        }
-        let files = newest.event()?["files"].as_object()?;
-        let (_, blob) = files.iter().find(|(path, _)| path.trim_start_matches("./") == "gdd/blueprint.md")?;
-        blob.as_str().map(str::to_string)
+        let last = entries.iter().rfind(|e| is_blueprint_approval(e))?;
+        (!log::voided(&entries).contains(&last.line)).then(|| (last.line, approved_blob(last).map(str::to_string)))
     }
 
+    /// Check the recorded approval against the separate, append-only blueprint log. In old logs
+    /// the two clocks resolve only seconds: the judged commit can corroborate a genuine tie.
+    pub(crate) fn waiver_approval<'a>(&self, waiver: &'a crate::state::Left, judged: Option<&str>) -> WaiverApproval<'a> {
+        use WaiverApproval::*;
+        let (Some(ts), Some(blob)) = (waiver.ts, waiver.blueprint.as_deref()) else { return Unconfirmed };
+        let entries = self.read_log("blueprint");
+        let voided = log::voided(&entries);
+        let mut before = None;
+        let mut same_second = Vec::new();
+        for e in entries.iter().filter(|e| is_blueprint_approval(e)) {
+            let at = e.event().and_then(log::ts);
+            if at.is_some_and(|t| t < ts) {
+                before = Some(e);
+                same_second.clear();
+            } else if at == Some(ts) {
+                same_second.push(e);
+            }
+        }
+        let candidates: Vec<_> = before.into_iter().chain(same_second).collect();
+        let matches = |e: &Entry| !voided.contains(&e.line) && approved_blob(e) == Some(blob);
+        if let Some(line) = waiver.blueprint_approval {
+            let Some(approval) = candidates.iter().find(|e| e.line == line && !voided.contains(&line)) else {
+                return Unresolved("its recorded blueprint approval is missing, voided or does not apply at the time of the waiver");
+            };
+            return if approved_blob(approval) == Some(blob) { Confirmed(blob) } else { Unconfirmed };
+        }
+        if !candidates.iter().any(|e| matches(e)) {
+            return Unconfirmed;
+        }
+        if candidates.iter().all(|e| matches(e)) {
+            return Confirmed(blob);
+        }
+        if judged.and_then(|head| crate::git::blob_at(&self.root, head, "gdd/blueprint.md")).as_deref() == Some(blob) {
+            return Confirmed(blob);
+        }
+        Unresolved("different approvals coincide with this older waiver and its judged commit does not confirm which blueprint it names")
+    }
+
+    /// The entries of a change's log, or none when it has no log yet.
     pub fn read_log(&self, id: &str) -> Vec<Entry> {
         std::fs::read_to_string(self.log_path(id))
             .map(|t| crate::log::parse(&t))

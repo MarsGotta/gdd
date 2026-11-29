@@ -35,8 +35,12 @@ fn unapproved(flag: &Path, may_leave: &str) -> Repo {
 
 /// The person approves the blueprint as the copy holds it.
 fn approve_blueprint(r: &Repo) {
+    approve_blueprint_at(r, &[]);
+}
+
+fn approve_blueprint_at(r: &Repo, env: &[(&str, &str)]) {
     let yes = ["approve", "blueprint", "--of", "blueprint", "--version", "1", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
-    let a = r.gdd(&yes);
+    let a = r.gdd_env(&yes, env);
     assert_eq!(a.code, 0, "{}", a.out);
 }
 
@@ -426,7 +430,7 @@ fn what_it_owes_runs_as_the_approved_blueprint_has_it() {
 
 /// The approved blueprint with `slow` as `edit` leaves it, committed to the main branch, and the
 /// person's approval of it: what the team decided after the urgent change shipped.
-fn approved_since(r: &Repo, flag: &Path, edit: &str) {
+fn approved_since(r: &Repo, flag: &Path, edit: &str, env: &[(&str, &str)]) {
     let slow = format!("  - id: slow\n    type: machine\n    command: test ! -e '{}'\n", flag.display());
     let now = match edit {
         "loosened" => r.read("gdd/blueprint.md").replace(&slow, &slow.replace(&format!("test ! -e '{}'", flag.display()), "'true'")),
@@ -439,7 +443,7 @@ fn approved_since(r: &Repo, flag: &Path, edit: &str) {
     assert_ne!(now, r.read("gdd/blueprint.md"), "{edit}");
     r.write("gdd/blueprint.md", &now);
     r.commit(&format!("The team {edit} slow"));
-    approve_blueprint(r);
+    approve_blueprint_at(r, env);
 }
 
 /// What an emergency left is paid with the question it left: the check as the blueprint the person
@@ -457,7 +461,10 @@ fn what_it_owes_is_paid_with_the_check_its_waiver_was_given_for() {
         let waiver = r.log_lines("g1").into_iter().find(|e| e["event"] == "waiver").unwrap();
         assert_eq!(waiver["blueprint"], approved.as_str(), "{waiver}");
         std::fs::write(&flag, "").unwrap();
-        approved_since(&r, &flag, edit);
+        let approval = waiver["blueprint_approval"].as_u64().unwrap() as usize;
+        assert_eq!(r.log_lines("blueprint")[approval - 1]["files"]["gdd/blueprint.md"], approved.as_str());
+        // The clock cannot order these two events. Their approval reference does.
+        approved_since(&r, &flag, edit, &[("GDD_NOW", waiver["ts"].as_str().unwrap())]);
         let g = r.gdd(&["gates", "g1"]);
         assert_eq!((g.code, &g.facts["owed"], &g.facts["passed"]), (1, &json!(true), &json!(false)), "{edit}: {}", g.out);
         let step = steps(&r, "g1", "gates").pop().unwrap();
@@ -470,6 +477,51 @@ fn what_it_owes_is_paid_with_the_check_its_waiver_was_given_for() {
         let v = r.gdd(&["verify", "g1"]);
         assert!(v.code == 1 && v.has("it ran slow as owed with true, and its waiver was given for test ! -e"), "{edit}: {}", v.out);
     }
+}
+
+/// A historical waiver names a blob, but no approval line. When two versions share its second,
+/// the original judged commit can confirm that blob. Without it, neither version wins by accident.
+#[test]
+fn an_old_waiver_with_tied_approvals_needs_corroboration() {
+    for keep_judged in [true, false] {
+        let flags = tempfile::tempdir().unwrap();
+        let flag = flags.path().join("slow-fails");
+        let r = project(&flag);
+        squashed_owing(&r, "g1");
+        let mut lines = r.log_lines("g1");
+        let waiver = lines.iter_mut().find(|v| v["event"] == "waiver").unwrap();
+        waiver.as_object_mut().unwrap().remove("blueprint_approval");
+        approved_since(&r, &flag, "loosened", &[("GDD_NOW", waiver["ts"].as_str().unwrap())]);
+        r.write("gdd/log/g1.jsonl", &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+        if !keep_judged {
+            branch_gone(&r, "g1");
+        }
+        std::fs::write(&flag, "").unwrap();
+        let g = r.gdd(&["gates", "g1"]);
+        if keep_judged {
+            assert_eq!((g.code, &g.facts["passed"]), (1, &json!(false)), "{}", g.out);
+            assert_eq!(r.gdd(&["verify", "g1"]).facts["errors"], json!(0));
+        } else {
+            assert_eq!(g.facts["refused"], "ambiguous-approval", "{}", g.out);
+            assert!(steps(&r, "g1", "gates").iter().all(|s| s["owed"] != true));
+        }
+    }
+}
+
+/// An approval invalidated after the change shipped cannot authorize a different check in its place.
+#[test]
+fn a_voided_waiver_approval_keeps_the_check_owed() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    let waiver = r.log_lines("g1").into_iter().find(|v| v["event"] == "waiver").unwrap();
+    let line = waiver["blueprint_approval"].as_u64().unwrap().to_string();
+    approved_since(&r, &flag, "loosened", &[]);
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &line, "--void", "recorded in error"]).code, 0);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.facts["refused"], "ambiguous-approval", "{}", g.out);
+    assert!(steps(&r, "g1", "gates").iter().all(|s| s["owed"] != true));
 }
 
 /// A waiver whose blob no approval of the person named, as a line typed by hand can have, pays
@@ -510,13 +562,13 @@ fn a_waiver_written_before_is_paid_from_the_main_branch() {
     shipped_owing(&r, "g1");
     as_written_before(&r, "g1");
     std::fs::write(&flag, "").unwrap();
-    approved_since(&r, &flag, "loosened");
+    approved_since(&r, &flag, "loosened", &[]);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!((g.code, &g.facts["passed"]), (0, &json!(true)), "{}", g.out);
     let r = project(&flag);
     shipped_owing(&r, "g2");
     as_written_before(&r, "g2");
-    approved_since(&r, &flag, "removed");
+    approved_since(&r, &flag, "removed", &[]);
     assert_eq!(r.gdd(&["gates", "g2"]).facts["refused"], "bad-blueprint");
 }
 
@@ -525,6 +577,7 @@ fn as_written_before(r: &Repo, id: &str) {
     let mut lines = r.log_lines(id);
     for l in lines.iter_mut().filter(|l| l["event"] == "waiver") {
         l.as_object_mut().unwrap().remove("blueprint");
+        l.as_object_mut().unwrap().remove("blueprint_approval");
     }
     r.write(&format!("gdd/log/{id}.jsonl"), &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
 }

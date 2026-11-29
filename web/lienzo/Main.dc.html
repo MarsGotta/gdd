@@ -332,23 +332,23 @@ a{color:inherit}a:hover{color:inherit}
 <header class="g-blue g-hero" data-gdd-sheet>
 <div class="g-wrap">
   <nav class="g-nav" aria-label="Principal">
-    <a class="g-brand" href="https://gate-driven.dev/">
+    <a class="g-brand" href="Main.dc.html">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pl" style="stroke-width: 3" d="M1 21.5h5M18.5 21.5H23"></path><path class="pl" style="stroke-width: 2" d="M6 21.5V4"></path><path class="pl" style="stroke-width: 1.3" d="M6 4a15 17.5 0 0 1 12.5 17.5"></path></svg>
       <span>Gate-Driven Development</span>
     </a>
-    <a class="g-navl" href="https://gate-driven.dev/documentacion/">Documentación</a>
-    <a class="g-navl" href="https://gate-driven.dev/manifiesto/">Manifiesto</a>
+    <a class="g-navl" href="Docs.dc.html">Documentación</a>
+    <a class="g-navl" href="Manifiesto.dc.html">Manifiesto</a>
     <a class="g-navl" href="https://gate-driven.dev/en/" lang="en" hreflang="en">English</a>
     <button type="button" class="g-icbtn" aria-label="Cambiar entre claro y oscuro" onClick="{{toggleScheme}}"><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 18a6 6 0 0 0 0-12v12z"></path></svg></button>
-    <a class="g-btn g-btn--sm" href="https://gate-driven.dev/documentacion/empieza/">Empieza</a>
+    <a class="g-btn g-btn--sm" href="Cap-empieza.dc.html">Empieza</a>
   </nav>
 
   <div class="g-plan">
     <div class="g-room">
       <h1 class="g-h1 g-room__h"><span>Tu agente dice «hecho».</span> <span>La puerta comprueba si es verdad.</span></h1>
-        <p class="g-lead">Gate-Driven Development (GDD) es una forma de crear productos de calidad con agentes de IA sin supervisarlos paso a paso. Antes de que el agente empiece, decides qué tiene que ser verdad. Para pasar, tiene que demostrarlo ante algo que él no puede tocar.</p>
+        <p class="g-lead">Gate-Driven Development (GDD) es una forma de desarrollar productos con agentes de IA sin supervisarlos paso a paso. Antes de que el agente empiece, decides qué tiene que ser verdad. Para pasar, tiene que demostrarlo ante algo que él no puede tocar.</p>
         <div class="g-cta">
-          <a class="g-btn" href="https://gate-driven.dev/documentacion/empieza/">Empieza con tus agentes <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+          <a class="g-btn" href="Cap-empieza.dc.html">Empieza con tus agentes <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link" href="#recorrido">Míralo en marcha <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg></a>
         </div>
     </div>
@@ -367,7 +367,7 @@ a{color:inherit}a:hover{color:inherit}
         <span><span class="g-lbl">Comprobación</span><span class="g-chk__st"><span class="lk-idle">cerrada</span><span class="lk-fail">no pasa</span><span class="lk-pass">pasa</span></span></span>
       </span>
       <span class="g-agent"><span class="g-say">«hecho»</span><span class="g-dot"></span></span>
-      <span class="g-caj"><span>Manifiesto v0.12</span><span>Borrador para revisión</span></span>
+      <span class="g-caj"><span>Manifiesto v1.0</span><span>Borrador para revisión</span></span>
     </div>
     <button type="button" class="g-ghost g-pause" aria-pressed="{{paused}}" onClick="{{togglePause}}">
       <svg class="g-ic when-off" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"></rect><rect x="6" y="4" width="4" height="16" rx="1"></rect></svg>
@@ -443,13 +443,13 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-wall g-wall--r"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
   <div class="g-in">
   <div class="g-body">
-    <div class="g-side"><h2 class="g-h2">Una puerta es lo que hay que demostrar antes de seguir.</h2><blockquote class="g-quote">No desarrollamos el código, ni siquiera los tests. Escribimos qué tiene que ser cierto y diseñamos las puertas por las que pasarán nuestros agentes.</blockquote></div>
+    <div class="g-side"><h2 class="g-h2">Una puerta es lo que hay que demostrar antes de seguir.</h2><blockquote class="g-quote">La idea del producto sigue siendo nuestra, pero ya no lo construimos a mano. Escribimos qué tiene que ser cierto y diseñamos las puertas por las que pasarán nuestros agentes.</blockquote></div>
     <div class="g-main">
       <ol class="g-how">
         <li><span class="g-num">1</span><div><h3 class="g-h3">Antes de empezar, decides qué tiene que ser verdad.</h3><p class="g-p">Que un cobro se haga una sola vez. Que un total nunca sea negativo. Lo escribes tú, antes de que el agente toque nada.</p></div></li>
         <li><span class="g-num">2</span><div><h3 class="g-h3">Lo demuestra algo que el agente no puede tocar.</h3><p class="g-p">Un test, un linter o la revisión de otra persona: cosas que ya usas y que no dependen de lo que diga el agente.</p></div></li>
         <li><span class="g-num">3</span><div><h3 class="g-h3">A más riesgo, más comprobaciones.</h3><p class="g-p">Si el cambio es una errata, casi ni te enteras. Si toca el cobro, le pides más, y puede que te llame.</p></div></li>
-        <li><span class="g-num">4</span><div><h3 class="g-h3">Lo que se cuela, se blinda.</h3><p class="g-p">Añades la comprobación que lo habría parado. Por ahí ya no vuelve a entrar. La que ya no aporta, la rebajas o la retiras.</p></div></li>
+        <li><span class="g-num">4</span><div><h3 class="g-h3">Lo que se cuela, se blinda.</h3><p class="g-p">Añades la comprobación que lo habría parado. La que ya no aporta, la rebajas o la retiras.</p></div></li>
       </ol>
     </div>
   </div>
@@ -556,7 +556,7 @@ a{color:inherit}a:hover{color:inherit}
           <tr><td>Revisas cada diff, o ninguno.</td><td>Revisas lo que tu plano marca como delicado. Con la plantilla, en un cambio verde, nada.</td></tr>
           <tr><td>«Hecho» es lo que dice el agente.</td><td>«Hecho» es lo que ha pasado la comprobación.</td></tr>
           <tr><td>Las reglas viven en el prompt, y el agente puede ignorarlas.</td><td>Una regla solo cuenta si algo la comprueba.</td></tr>
-          <tr><td>El mismo fallo vuelve en otro cambio.</td><td>Lo que se cuela se convierte en comprobación y no vuelve a entrar.</td></tr>
+          <tr><td>El mismo fallo vuelve en otro cambio.</td><td>Una comprobación intenta reproducir el fallo y bloquea esa regresión.</td></tr>
           <tr><td>Nadie sabe bien quién aprobó qué.</td><td>De cada cambio responde su autor. La IA nunca responde por ti.</td></tr>
         </tbody>
       </table>
@@ -572,7 +572,7 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
   <div class="g-in">
   <div class="g-body">
-    <div class="g-side"><h2 class="g-h2">GDD ordena lo que ya funciona.</h2><p class="g-p">Controles fuera del agente, exigencia según el riesgo y una persona donde importa. GDD le pone a eso un lenguaje común, una prueba para saber si una puerta vale y un recorrido.</p><p><a class="g-link" href="https://gate-driven.dev/documentacion/de-donde-viene/">Todas las fuentes, con sus enlaces <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
+    <div class="g-side"><h2 class="g-h2">GDD ordena lo que ya funciona.</h2><p class="g-p">Controles fuera del agente, exigencia según el riesgo y una persona donde importa. GDD le pone a eso un lenguaje común, una prueba para saber si una puerta vale y un recorrido.</p><p><a class="g-link" href="Cap-de-donde-viene.dc.html">Todas las fuentes, con sus enlaces <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
     <div class="g-main">
       <figure class="g-chart">
         <h3 class="g-h3">Pedirle que no hiciera trampas no cambió nada.</h3>
@@ -628,7 +628,7 @@ a{color:inherit}a:hover{color:inherit}
     </table>
   </div>
   <div class="g-notes">
-    <p class="g-p"><strong>TDD cabe dentro de GDD,</strong> que añade quién escribe qué, cuánta exigencia pide cada riesgo y qué hacer con lo que se cuela. <a class="g-src" href="https://gate-driven.dev/documentacion/y-tdd/">¿Y TDD?</a></p>
+    <p class="g-p"><strong>TDD cabe dentro de GDD,</strong> que añade quién escribe qué, cuánta exigencia pide cada riesgo y qué hacer con lo que se cuela. <a class="g-src" href="Cap-y-tdd.dc.html">¿Y TDD?</a></p>
     <p class="g-p"><strong>Con SDD comparte la especificación,</strong> pero aquí es corta y ejecutable (reglas y unos pocos escenarios en Dado, Cuando, Entonces) y lo que decide es la puerta.</p>
   </div>
   </div>
@@ -642,37 +642,38 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-in">
   <div class="g-top">
     <h2 class="g-h2">Una regla, siete principios, cinco momentos.</h2>
-    <p class="g-lead">Todo GDD cabe en una página. Estos son los cinco momentos por los que pasa el trabajo, desde el primer día hasta que algo se cuela.</p>
+    <p class="g-lead">Cada cambio se encarga, se ejecuta y se cierra. Vuelves a Preparar y a Ajustar cuando lo que necesita trabajo son las propias puertas.</p>
   </div>
   <ol class="g-mom">
     <li><h3 class="g-h3">Preparar</h3><p class="g-p">Escribes el plano y construyes las primeras puertas. Intentas burlarlas a propósito, y las demás llegan cuando un cambio las necesita.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Encargar</h3><p class="g-p">Reglas, unos pocos escenarios y una primera estimación del riesgo.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
+    <li><h3 class="g-h3">Encargar</h3><p class="g-p">Acuerdas las reglas, los escenarios y el riesgo. Si el cambio promete algo a quien lo usa, decides dónde mirar después.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Ejecutar</h3><p class="g-p">El agente cruza las puertas una a una. Si se atasca, se para y pregunta.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Cerrar</h3><p class="g-p">Con el cambio ya en uso, una persona comprueba si sirvió.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Blindar</h3><p class="g-p">Lo que se coló se convierte en comprobación, y lo que ya no aporta se rebaja o se retira. El plano cambia y se vuelve a Preparar.</p></li>
+    <li><h3 class="g-h3">Cerrar</h3><p class="g-p">Cuando el cambio llega a sus destinatarios, quien responde del producto decide si sirvió.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
+    <li><h3 class="g-h3">Ajustar</h3><p class="g-p">Exploras lo que ninguna puerta mira, blindas lo que se escapó y rebajas o retiras lo que ya no compensa. Tú apruebas los cambios en el plano.</p></li>
   </ol>
   <div class="g-two">
     <div>
       <h3 class="g-h3">Los siete principios</h3>
       <ol class="g-prin">
-        <li><b>1</b><span>Las puertas van primero, y nadie se las salta, tampoco tú.</span></li>
+        <li><b>1</b><span>Cada puerta se decide antes de construir el cambio que la necesita.</span></li>
         <li><b>2</b><span>Una puerta que nunca cierra no es una puerta.</span></li>
         <li><b>3</b><span>A cada puerta, su contexto.</span></li>
         <li><b>4</b><span>Las puertas se pasan con hechos, no con palabras.</span></li>
         <li><b>5</b><span>Quien cruza la puerta no decide cómo se valida.</span></li>
-        <li><b>6</b><span>Más riesgo, más comprobaciones, y tu aprobación solo donde importa.</span></li>
-        <li><b>7</b><span>Las puertas con grietas se blindan.</span></li>
+        <li><b>6</b><span>Las puertas se adaptan a la naturaleza y a la sensibilidad de cada cambio.</span></li>
+        <li><b>7</b><span>A las puertas también se les piden hechos.</span></li>
       </ol>
     </div>
     <div>
       <h3 class="g-h3">Una puerta vale si respondes que sí cuatro veces</h3>
       <ul class="g-test">
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Se decidió antes de que el agente empezara?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Quedó decidido qué tenía que demostrar el cambio antes de empezar a construirlo?</span></li>
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Se comprueba sin fiarse de lo que diga el agente?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Está fuera del alcance del agente, de modo que tocarla no le sirva?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Se la ha visto rechazar algo mal hecho, real o puesto a propósito?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Están fuera del alcance de quien construye el criterio, la ejecución que cuenta y la evidencia que abre la puerta?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿La has visto rechazar un caso incorrecto por la razón prevista y dejar pasar uno correcto?</span></li>
       </ul>
-      <p><a class="g-link" href="https://gate-driven.dev/manifiesto/">Leer el manifiesto <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p>
+      <p><a class="g-link" href="Manifiesto.dc.html">Leer el manifiesto <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p>
+      <p><a class="g-link" href="Metodo.dc.html">Cómo aplicar el método</a></p>
     </div>
   </div>
   </div>
@@ -691,24 +692,25 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="g-h1">Pon la primera puerta hoy.</h2>
       <p class="g-lead">Instala las skills y haz tu primer cambio en cinco pasos, con tus agentes y con lo que ya hay en tu repositorio.</p>
       <div class="g-cta">
-        <a class="g-btn" href="https://gate-driven.dev/documentacion/empieza/">Empieza con tus agentes <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+        <a class="g-btn" href="Cap-empieza.dc.html">Empieza con tus agentes <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
       </div>
     </div>
     <svg class="g-end__d" viewBox="0 0 300 250" aria-hidden="true"><path class="pl" style="stroke-width: 10" d="M0 240H60M240 240H300"></path><path class="pl" style="stroke-width: 3" d="M60 240V60"></path><path class="pl" style="stroke-width: 1" d="M60 60A180 180 0 0 1 240 240"></path></svg>
   </div>
   <div class="g-more">
-    <a href="https://gate-driven.dev/documentacion/empieza-hoy/"><strong>Una puerta a mano <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>GDD sin skills, con lo que ya hay en el repositorio.</span></a>
-    <a href="https://gate-driven.dev/documentacion/manos-a-la-obra/"><strong>Manos a la obra <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Cuatro puertas y cuatro cambios, de menos a más riesgo.</span></a>
-    <a href="https://gate-driven.dev/documentacion/"><strong>Documentación <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Empieza por la idea y sigue hasta donde te haga falta.</span></a>
+    <a href="Cap-empieza-hoy.dc.html"><strong>Una puerta a mano <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>GDD sin skills, con lo que ya hay en el repositorio.</span></a>
+    <a href="Cap-manos-a-la-obra.dc.html"><strong>Manos a la obra <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Cuatro puertas y cuatro cambios, de menos a más riesgo.</span></a>
+    <a href="Docs.dc.html"><strong>Documentación <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Empieza por la idea y sigue hasta donde te haga falta.</span></a>
   </div>
   <div class="g-foot">
     <ul>
-      <li><a href="https://gate-driven.dev/manifiesto/">Manifiesto</a></li>
-      <li><a href="https://gate-driven.dev/articulo/">Artículo</a></li>
-      <li><a href="https://gate-driven.dev/manifiesto-gdd-v0.12.pdf">Manifiesto en PDF</a></li>
+      <li><a href="Manifiesto.dc.html">Manifiesto</a></li>
+      <li><a href="Metodo.dc.html">El método</a></li>
+      <li><a href="Articulo.dc.html">Artículo</a></li>
+      <li><a href="/manifiesto-gdd-v1.0.pdf">Manifiesto en PDF</a></li>
       <li><a href="https://github.com/MarsGotta/t-minus">T-minus, en GitHub</a></li>
     </ul>
-    <p>Manifiesto v0.12, borrador para revisión. Su motor, T-minus, está en desarrollo. Textos bajo <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, código bajo MIT.</p>
+    <p>Manifiesto v1.0, borrador para revisión. Su motor, T-minus, está en desarrollo. Textos bajo <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, código bajo MIT.</p>
   </div>
   </div>
 </div>

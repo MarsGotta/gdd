@@ -17,7 +17,7 @@ Translate from Spanish to American English. The reader is a developer or product
 | Spanish | English |
 |---|---|
 | puerta | gate (in the physical escape-room story or a floor plan drawing, "door" is fine where "gate" would sound wrong) |
-| comprobación (how a gate is validated; a gate has one or several, and it is passed only if all pass) | check |
+| comprobación (how a gate is validated; a gate has one or several, and it opens when all applicable blocking checks pass; advisory checks inform review) | check |
 | contexto (what you give the agent so it can get through a gate; it helps, and it proves nothing) | context |
 | contexto transversal (what the agent always carries, at every gate) | cross-cutting context |
 | contexto limpio (only the cross-cutting context, its gate's and what the previous gate generated; no other agent's conversation) | clean context |
@@ -59,7 +59,7 @@ Translate from Spanish to American English. The reader is a developer or product
 | Encargar | Brief |
 | Ejecutar | Execute |
 | Cerrar (the moment; also cerrar un cambio, el cierre) | Close (close a change, a closing) |
-| Blindar | Harden |
+| Ajustar (the fifth moment; blindar is one action within it) | Adjust |
 | Gherkin, CI, PR, linter, escape room | unchanged |
 | kit | kit, only in the T-minus part (chapters The engine and The kits) and in the name "Spec Kit"; elsewhere "ready-made rules" |
 | sale, salir (un cambio) | ships, ship |
@@ -106,7 +106,7 @@ Online store (tienda online), discount codes (códigos de descuento), `VERANO10`
 
 ## Sentences with a fixed translation
 
-The site looks these up, so when they appear use exactly this English.
+The following lines also appear in historical articles. For the 1.0 manifesto and method, use their canonical English source files in manifesto/.
 
 | Spanish | English |
 |---|---|
@@ -119,7 +119,7 @@ The site looks these up, so when they appear use exactly this English.
 | Lo que no se puede deshacer nunca es verde. | What can't be undone is never green. |
 | Esta versión todavía no trae datos propios. | This version doesn't bring its own data yet. |
 | Este manifiesto es la referencia. | This manifesto is the reference. |
-| v0.12 · borrador para revisión | v0.12 · draft for review |
+| 1.0 · borrador para revisión | 1.0 · draft for review |
 | Antes de que el agente empiece, decides qué tiene que demostrar. | Before the agent starts, you decide what it has to prove. |
 | Lo comprueban cosas que ya conoces, como tests, linters o una revisión, y el agente no puede tocarlas. | It is checked by things you already know, like tests, linters or a review, and the agent can't touch them. |
 | Cuanto más delicado es el cambio, más comprobaciones tiene que pasar, y solo te llama cuando hace falta tu criterio. | The more delicate the change, the more checks it has to pass, and it only calls you when your judgment is needed. |

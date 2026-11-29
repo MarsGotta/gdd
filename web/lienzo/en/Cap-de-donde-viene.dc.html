@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">How a gate gets fooled</a></li>
       <li><a href="Cap-el-nucleo.dc.html">The core</a></li>
@@ -98,7 +98,7 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">The evidence</h2>
       <ul><li><a class="g-src" href="https://survey.stackoverflow.co/2025/ai">Stack Overflow, 2025</a>: 66% name "almost right" solutions as their biggest frustration.</li><li><a class="g-src" href="https://metr.org/blog/2025-06-05-recent-reward-hacking/">METR, 2025</a>: models that tamper with their evaluation even while showing they know that isn't what they were asked to do.</li><li><a class="g-src" href="https://arxiv.org/abs/2510.20270">ImpossibleBench, 2025</a>: tasks you can only pass by cheating.</li><li><a class="g-src" href="https://dora.dev/research/2025/dora-report/">DORA, 2025</a>: AI amplifies what the organization already had.</li></ul>
       <h2 class="d-h2">The counterpoints</h2>
-      <ul><li>OpenAI argues for few blocking gates, because correcting is cheap and waiting is expensive. GDD decides by risk: on Green a gate can be left open, and on Red you wait.</li><li><a class="g-src" href="https://drops.dagstuhl.de/storage/00lipics/lipics-vol394-esem2026/LIPIcs.ESEM.2026.84/LIPIcs.ESEM.2026.84.pdf">Hill, ESEM 2026</a>: across 88,052 PRs, the ones that linked a specification introduced no fewer defects. That's why in GDD a rule doesn't count until something checks it.</li></ul>
+      <ul><li>OpenAI argues for few blocking gates, because correcting is cheap and waiting is expensive. In GDD every applicable blocking check must pass. Zones define their own checks, and on red every applicable check blocks.</li><li><a class="g-src" href="https://drops.dagstuhl.de/storage/00lipics/lipics-vol394-esem2026/LIPIcs.ESEM.2026.84/LIPIcs.ESEM.2026.84.pdf">Hill, ESEM 2026</a>: across 88,052 PRs, the ones that linked a specification introduced no fewer defects. That's why in GDD a rule doesn't count until something checks it.</li></ul>
     </div>
 
     <div class="d-next" style="margin-top: clamp(36px, 4vw, 56px)">

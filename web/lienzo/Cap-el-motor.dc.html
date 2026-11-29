@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">Cómo se engaña una puerta</a></li>
       <li><a href="Cap-el-nucleo.dc.html">El núcleo</a></li>
@@ -88,15 +88,15 @@ a{color:inherit}a:hover{color:inherit}
   <main class="d-main">
     <div class="d-title">
       <h1 class="g-h1">El motor</h1>
-      <p class="g-lead">Lo que una puerta hecha a mano no puede garantizar, y cuándo hace falta un motor.</p>
+      <p class="g-lead">Qué puede hacer cumplir un motor y cómo comprobar sus límites en tu configuración.</p>
       <p class="d-meta"><span>T-minus, en desarrollo, parada 1 de 2</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">Lo que falta sin motor</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Lo que falta</th><th scope="col" class="g-lbl">Lo que tienes hoy</th><th scope="col" class="g-lbl">Por qué no basta</th></tr></thead><tbody><tr><th scope="row">Límites por cambio</th><td>La capa suma intentos, tiempo y tokens</td><td>Está al alcance del agente que la ejecuta.</td></tr><tr><th scope="row">Nada se afloja sin aprobación</th><td>Ramas protegidas y <code>CODEOWNERS</code>, si los aplicas en tu plataforma</td><td>Quien administra puede quitar la protección.</td></tr><tr><th scope="row">Registro completo</th><td>La capa lo anota y CI comprueba que esté entero</td><td>CI ve si está roto, no si falta algo que nunca se apuntó.</td></tr><tr><th scope="row">Orden de las puertas</th><td>La capa rechaza pasos fuera de orden</td><td>La capa se puede saltar. CI no, pero llega al final.</td></tr></tbody></table></div>
-      <p class="g-p">Vale cualquier motor que cumpla estas garantías, también uno propio.</p>
-      <h2 class="d-h2">Cuándo hace falta</h2>
+      <h2 class="d-h2">Qué hay que comprobar</h2>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Lo que falta</th><th scope="col" class="g-lbl">Lo que tienes hoy</th><th scope="col" class="g-lbl">Por qué no basta</th></tr></thead><tbody><tr><th scope="row">Límites por cambio</th><td>La capa cuenta intentos, tiempo y los tokens que recibe</td><td>Una medición parcial deja gasto desconocido. Para imponer un tope hace falta un control efectivo del gasto.</td></tr><tr><th scope="row">Nada se afloja sin aprobación</th><td>Ramas protegidas y <code>CODEOWNERS</code>, si los aplicas en tu plataforma</td><td>Quien administra puede quitar la protección.</td></tr><tr><th scope="row">Registro completo</th><td>La capa lo anota y CI comprueba que esté entero</td><td>CI ve si está roto, no si falta algo que nunca se apuntó.</td></tr><tr><th scope="row">Orden de las puertas</th><td>La capa rechaza pasos fuera de orden</td><td>La capa se puede saltar. CI no, pero llega al final.</td></tr></tbody></table></div>
+      <p class="g-p">Verifica los permisos efectivos en cada puerta. Un motor también necesita proteger el criterio, la ejecución y la evidencia frente a quien construye.</p>
+      <h2 class="d-h2">Cuándo ayuda un motor</h2>
       <ul><li>Cuando hay varios agentes o muchos cambios a la vez.</li><li>Cuando hay que demostrar lo que pasó.</li><li>Cuando medir si GDD compensa tiene que apoyarse en algo que ningún agente haya podido tocar.</li><li>Cuando no hay CI debajo, algo habitual fuera del software.</li></ul>
       <p class="g-p">No hace falta el primer día.</p>
       <h2 class="d-h2">Con T-minus</h2>
@@ -106,13 +106,13 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Antes de cruzar: ¿Se cumple el núcleo entero de GDD con permisos, ramas protegidas y CI?</h2>
+        <h2 class="g-h3">Antes de cruzar: ¿Basta con activar CI para demostrar que quien construye no controla la comprobación?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Sí</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">No es eso. Cubren buena parte, pero no todo: quien administra el repositorio todavía puede aflojarlos.</p>
-        <p class="g-p when-open" aria-live="polite">Eso es. Cubren buena parte, pero no todo: quien administra el repositorio todavía puede aflojarlos.</p>
+        <p class="g-p when-wrong" aria-live="polite">No es eso. Revisa quién puede cambiar el criterio, quién controla la ejecución que cuenta y quién puede sustituir sus resultados.</p>
+        <p class="g-p when-open" aria-live="polite">Eso es. Revisa quién puede cambiar el criterio, quién controla la ejecución que cuenta y quién puede sustituir sus resultados.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-los-kits.dc.html">Siguiente: Los kits <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-los-kits.dc.html">Seguir sin responder <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

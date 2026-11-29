@@ -442,20 +442,20 @@ pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
 /// approval, which the main branch has to hold, and the copy too where a check is left. An agent
 /// that commits another blueprint, names another branch as the main one or voids that approval
 /// opens nothing: no older approval stands in for the last.
-pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<String> {
+pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<(usize, String)> {
     let main = git::main_branch(&ctx.root);
     let in_copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
     let on_main = git::blob_at(&ctx.root, &git::branch_ref(&main), "gdd/blueprint.md");
-    let (wrong, way) = match last_approval(project).flatten() {
+    let (wrong, way) = match project.last_blueprint_approval().and_then(|(line, blob)| Some((line, blob?))) {
         None => (
             "the blueprint has no approval of the person's that counts now".to_string(),
             APPROVE_BLUEPRINT.to_string(),
         ),
-        Some(approved) if in_copy_too && in_copy.as_ref() != Some(&approved) => (
+        Some((_, approved)) if in_copy_too && in_copy.as_ref() != Some(&approved) => (
             "the blueprint in this copy is not the one the person last approved".to_string(),
             APPROVE_BLUEPRINT.to_string(),
         ),
-        Some(approved) if on_main.as_ref() != Some(&approved) => (
+        Some((_, approved)) if on_main.as_ref() != Some(&approved) => (
             format!("the blueprint in {main} is not the one the person last approved"),
             format!("the blueprint they approved reaches {main} as any change to it does, shipped with their yes; then run this again"),
         ),
@@ -497,7 +497,7 @@ fn leave(
         let Some(w) = l.state.progress.left_by(&p.check) else {
             continue;
         };
-        let approved = approved_blueprint(ctx, &l.project, true)?;
+        let (_, approved) = approved_blueprint(ctx, &l.project, true)?;
         if git::blob_at(&ctx.root, head, "gdd/blueprint.md").as_ref() != Some(&approved) {
             let main = git::main_branch(&ctx.root);
             return Err(Fail::refuse(
@@ -531,21 +531,29 @@ fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<Option<Blueprint
     // A blob counts only where the person's approval of the blueprint named it when the waiver
     // was written: one no approval names pays from the main branch's approved blueprint, as a
     // waiver written before does, and `gdd verify` says so.
-    let waived = l.state.progress.left_by(check);
-    let approved = |blob: &String| {
-        waived.and_then(|w| w.ts).and_then(|ts| l.project.approved_blob_at(ts)).as_ref() == Some(blob)
+    use crate::project::WaiverApproval;
+    let p = &l.state.progress;
+    let waived = p.left_by(check);
+    let judged = p.last_gates.as_ref().and_then(|g| g.head.as_deref());
+    let blob = match waived.map(|w| l.project.waiver_approval(w, judged)) {
+        Some(WaiverApproval::Confirmed(blob)) => blob,
+        Some(WaiverApproval::Unresolved(why)) => return Err(Fail::refuse(
+            "ambiguous-approval",
+            format!("{id} owes {check}: {why}"),
+            format!("tell the person that {check} is still owed. Recover its approval history and judged commit where available; no replacement check ran"),
+        )),
+        _ => {
+            approved_blueprint(ctx, &l.project, false)?;
+            return Ok(main_blueprint(ctx));
+        }
     };
-    let Some(blob) = waived.and_then(|w| w.blueprint.clone()).filter(approved) else {
-        approved_blueprint(ctx, &l.project, false)?;
-        return Ok(main_blueprint(ctx));
-    };
-    match l.project.blueprint_blob(&blob) {
+    match l.project.blueprint_blob(blob) {
         Some(bp) => Ok(Some(bp)),
         None => Err(Fail::missing(
             format!("the blueprint {blob}"),
             format!(
                 "{id} owes {check}, left under the blueprint {}, which this repository doesn't hold: fetch it first. Until then {id} takes no yes, and a person's no still closes it: {}",
-                git::short(&blob),
+                git::short(blob),
                 crate::closing::verdict_command(id)
             ),
         )),

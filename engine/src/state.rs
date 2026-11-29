@@ -104,6 +104,8 @@ pub struct Left {
     /// Where it opened the emergency gate: the blob of the blueprint the person had approved
     /// then, whose check is what the change owes. A waiver written before has none.
     pub blueprint: Option<String>,
+    /// Its approval line in the blueprint log, recorded even when successive approvals share a second.
+    pub blueprint_approval: Option<usize>,
     /// When it was written: the blob above counts only if the person's approval then named it.
     pub ts: Option<i64>,
 }
@@ -693,6 +695,7 @@ impl Progress {
                     version: v["version"].as_i64(),
                     files: hashes(&v["files"]),
                     blueprint: v["blueprint"].as_str().filter(|b| log::is_hash(b)).map(str::to_string),
+                    blueprint_approval: v["blueprint_approval"].as_u64().map(|n| n as usize),
                     ts: log::ts(v),
                 });
                 let failed_on_it =

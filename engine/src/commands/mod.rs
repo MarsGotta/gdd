@@ -295,24 +295,6 @@ fn changed_tests(l: &Loaded, head: &str) -> Option<Vec<String>> {
     crate::judged::changed_tests(&l.project.root, &l.state.id, &l.state.progress, head)
 }
 
-/// The blueprint's last approval: the newest approval of the blueprint in its log, whatever came
-/// before it. `None` when there is none, or a correction voided that line: no older approval
-/// stands in for it. Otherwise the blob of `gdd/blueprint.md` it names, when it names one; the
-/// path typed as `./gdd/blueprint.md` is the same file.
-fn last_approval(project: &Project) -> Option<Option<String>> {
-    let entries = project.read_log("blueprint");
-    let of_blueprint = |v: &Value| log::kind(v) == "approval" && str_of(v, "of") == "blueprint";
-    let mut events = entries.iter().filter_map(|e| Some((e.line, e.event()?)));
-    let (line, newest) = events.rfind(|(_, v)| of_blueprint(v))?;
-    if log::voided(&entries).contains(&line) {
-        return None;
-    }
-    let is_blueprint = |path: &str| path.trim_start_matches("./") == "gdd/blueprint.md";
-    let files = newest["files"].as_object();
-    let named = files.and_then(|f| f.iter().find(|(path, _)| is_blueprint(path)));
-    Some(named.and_then(|(_, blob)| blob.as_str().map(str::to_string)))
-}
-
 /// What records the person's approval of the blueprint as the copy holds it.
 const APPROVE_BLUEPRINT: &str = "show the person the blueprint as it is and ask for their yes (gdd ask blueprint --of blueprint \"<what changed, in a line>\"), then record it: gdd approve blueprint --of blueprint --version <n> --who <person> --where <conversation, commit or pull request> gdd/blueprint.md";
 

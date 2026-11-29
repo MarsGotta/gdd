@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">Cómo se engaña una puerta</a></li>
       <li><a href="Cap-el-nucleo.dc.html">El núcleo</a></li>
@@ -96,6 +96,7 @@ a{color:inherit}a:hover{color:inherit}
       <p class="g-p">Una puerta a mano es una comprobación obligatoria antes de fusionar, montada con protección de ramas, CI, tests y <code>CODEOWNERS</code>. No necesita herramientas nuevas. Que bloquee de verdad, y no solo avise, depende de tu plan: sin ramas protegidas ni rulesets, de pago en los repositorios privados de GitHub, CI avisa pero no bloquea.</p>
       <h2 class="d-h2">Tu primera puerta</h2>
       <ol class="d-ol"><li value="1">Crea la rama <code>comprobacion/&lt;cambio&gt;</code> desde <code>main</code> y guarda en ella los tests aprobados, que puede redactar otro agente. En esa rama solo escribes tú.</li><li value="2">Crea la rama <code>&lt;cambio&gt;</code> desde la de comprobaciones, para el agente. Puede añadir tests, pero no cambiar ni borrar los aprobados, ni tocar <code>package.json</code> o el CI.</li><li value="3">Si necesita tocar esos archivos, se para y te lo pide. El cambio lo haces tú, en la rama de comprobaciones.</li><li value="4">Añade el workflow <code>sello</code>, que compara las dos ramas, y el workflow <code>puertas</code>, que ejecuta los tests.</li><li value="5">Marca en <code>CODEOWNERS</code> las rutas delicadas, incluido el propio CI.</li><li value="6">En los ajustes, exige pull request en <code>main</code>, que pasen <code>sello</code> y <code>puerta</code>, atadas a GitHub Actions, y la revisión de propietarios. Descarta las aprobaciones al entrar un push nuevo. Y que ni quien administra el repositorio se salte la regla.</li><li value="7">Crea un ruleset sobre <code>comprobacion/**/*</code> que solo te deje crear y escribir a ti.</li><li value="8">Dale al agente sus propias credenciales, sin permiso para tocar workflows.</li></ol>
+      <p class="g-p">Antes de confiar en la puerta, prueba un cobro incorrecto y otro válido. El primero debe fallar por la razón prevista y el segundo debe pasar. Comprueba qué cuenta podría cambiar el criterio, la ejecución o el resultado.</p>
       <h2 class="d-h2">Los archivos</h2>
       <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Archivo</th><th scope="col" class="g-lbl">Qué hace</th></tr></thead><tbody><tr><th scope="row"><code>.github/workflows/sello.yml</code></th><td>Compara la rama del agente con la de comprobaciones y bloquea los cambios no permitidos.</td></tr><tr><th scope="row"><code>.github/workflows/puertas.yml</code></th><td>Instala con <code>npm ci</code> y ejecuta <code>npm test</code>.</td></tr><tr><th scope="row"><code>CODEOWNERS</code></th><td>Da propietario a <code>/pagos/</code>, <code>/.github/</code> y <code>/CODEOWNERS</code>.</td></tr></tbody></table></div>
       <h2 class="d-h2">Qué garantiza, y qué no</h2>

@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">How a gate gets fooled</a></li>
       <li><a href="Cap-el-nucleo.dc.html">The core</a></li>
@@ -93,32 +93,32 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">1. Gates come first, and nobody skips them, not even you</h2>
-      <p class="g-p">If you define the check after you see the result, you check what the agent did, not what you needed. Emergencies have a gate of their own, decided in advance.</p>
-      <h2 class="d-h2">2. A gate that never closes is not a gate</h2>
-      <p class="g-p">A new check has to fail for the right reason and catch wrong solutions. A test that also passes with <code>return 40</code> is hollow.</p>
-      <h2 class="d-h2">3. To each gate, its context</h2>
-      <p class="g-p">Give each gate only what it needs. More context proves nothing, and what goes along on every call has to be short: a context file for the whole repository raises the cost without helping.</p>
-      <h2 class="d-h2">4. You get through a gate with facts, not words</h2>
-      <p class="g-p">Saying "done" isn't enough. An agent that gets stuck stops and asks, and its attempts, its time and its cost have a cap.</p>
+      <h2 class="d-h2">1. Decide what a gate requires before work starts on the change that needs it</h2>
+      <p class="g-p">Agree what the change must demonstrate while you can still choose the criteria without seeing the solution. You can build the gate alongside the change. An independent check must cover a new risk before delivery. For high-risk or regulated work, the gate itself must be proven first.</p>
+      <h2 class="d-h2">2. A gate has to close</h2>
+      <p class="g-p">Try an expired coupon and a valid one. The check should reject the first because it has expired and apply the discount to the second. If it rejects both, it also prevents a valid purchase.</p>
+      <h2 class="d-h2">3. Give each gate the context it needs</h2>
+      <p class="g-p">Give the builder the specification, design and data needed for the work. Validating the result takes an agreed rule and evidence that the change meets it.</p>
+      <h2 class="d-h2">4. Getting through a gate takes evidence</h2>
+      <p class="g-p">The gate opens once the agreed checks pass. If attempts or time run out, the agent stops and asks. The blueprint defines the emergency gate. A person opens it, and the record shows which checks are still due.</p>
       <h2 class="d-h2">5. Whoever goes through the gate doesn't decide how it's validated</h2>
-      <p class="g-p">The agent doesn't edit the tests that judge it. If it thinks a check is wrong, it stops and says so. Whoever wrote the check or a person fixes it.</p>
-      <h2 class="d-h2">6. More risk, more checks, and your approval only where it matters</h2>
-      <p class="g-p">Risk decides, not the size of the change. A person reviews only where the blueprint asks for it.</p>
-      <h2 class="d-h2">7. Gates with cracks get hardened</h2>
-      <p class="g-p">Everything that slips through, whether an incident or a rollback, becomes a check. A gate that no longer catches anything is relaxed or retired, with evidence.</p>
+      <p class="g-p">The builder cannot change the tests that judge its work or approve its own result. If a check is wrong, its author or a person corrects it.</p>
+      <h2 class="d-h2">6. Gates reflect the nature and sensitivity of each change</h2>
+      <p class="g-p">A piece of writing needs a reader. A calculation needs examples with known results. The nature of the change determines what to check. The potential harm determines how much to ask for and where a person takes part.</p>
+      <h2 class="d-h2">7. Gates have to earn their place, too</h2>
+      <p class="g-p">Look at what a gate caught, what slipped through and what it cost to run. Before relaxing or retiring it, check what would still catch the fault that matters.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Before you cross: A new test also passes with <code>return 40</code>. Is it a gate?</h2>
+        <h2 class="g-h3">Before you cross: A check rejects every coupon, including a valid one. Can you trust it to decide which discounts to apply?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Yes</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">That's not it. It's hollow. A gate has to close, and for the right reason.</p>
-        <p class="g-p when-open" aria-live="polite">That's it. It's hollow. A gate has to close, and for the right reason.</p>
+        <p class="g-p when-wrong" aria-live="polite">Look at the valid coupon: the check should let the customer use it.</p>
+        <p class="g-p when-open" aria-live="polite">Exactly. You need to see the valid coupon accepted as well as the expired one rejected.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-los-momentos.dc.html">Next: The five moments <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-los-momentos.dc.html">Go on without answering <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

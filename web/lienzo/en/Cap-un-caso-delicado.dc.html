@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">How a gate gets fooled</a></li>
       <li><a href="Cap-el-nucleo.dc.html">The core</a></li>
@@ -96,7 +96,7 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">Before you start</h2>
       <ul><li>CI required to merge.</li><li><code>payments/</code> and CI itself marked as delicate in <code>CODEOWNERS</code>, and the main branch requires review by their owners.</li><li>The agent, with its own credentials and no access to production.</li></ul>
       <h2 class="d-h2">The seven steps</h2>
-      <ol class="d-ol"><li value="1"><strong>You decide what has to pass.</strong> You ask an agent for rules and scenarios, read them and correct them.</li></ol>
+      <ol class="d-ol"><li value="1"><strong>You decide what has to pass.</strong> With the agent, you write the coupon rules and examples for €50 and €80 baskets. You want customers to be able to redeem the coupon at checkout. You agree to look in the payment records for completed orders where the coupon was redeemed for the expected amount.</li></ol>
       <pre class="d-code">Rule: SUMMER10 takes 10% off the cart
 
   @id:discounts-1
@@ -104,7 +104,7 @@ a{color:inherit}a:hover{color:inherit}
     Given a €50 cart
     When I apply the code SUMMER10
     Then I pay €45</pre>
-      <ol class="d-ol"><li value="2"><strong>An agent writes the cases.</strong> In another session it turns the scenarios into tests. You check that they fail because the discount is missing, not because of a broken import, and you save them on a branch the agent can't modify.</li><li value="3"><strong>Another agent gets through the gate.</strong> Its brief: make the tests pass without touching them, stop if it thinks they're wrong and use two rounds of CI.</li><li value="4"><strong>The gate closes.</strong> CI fails on the €80 test: the solution was tailored to the first one. The error goes back to the agent. In the second round they pass.</li><li value="5"><strong>You look only where it matters.</strong> Because it touches <code>payments/</code>, the pull request asks for your approval. You check that it can be undone and approve.</li><li value="6"><strong>You look at whether it helped.</strong> A few days later, the agent shows you how many paid orders carry a code. You give your verdict.</li><li value="7"><strong>If something slips through, you harden.</strong> Someone stacks two codes and the total comes out negative. You add the rule "the total never drops below €0," with its scenario and its test.</li></ol>
+      <ol class="d-ol"><li value="2"><strong>An agent writes the cases.</strong> In another session it turns the scenarios into tests. You try them against a faulty calculation and against the correct totals of €45 and €72. You check which case they reject and keep the tests out of the builder’s reach.</li><li value="3"><strong>Another agent gets through the gate.</strong> Its brief: make the tests pass without touching them, stop if it thinks they're wrong and use two rounds of CI.</li><li value="4"><strong>The gate closes.</strong> CI fails on the €80 test: the solution was tailored to the first one. The error goes back to the agent. In the second round they pass.</li><li value="5"><strong>You look only where it matters.</strong> Because it touches <code>payments/</code>, the pull request asks for your approval. You check that it can be undone and approve.</li><li value="6"><strong>You look at whether it helped.</strong> Once customers can use the coupon, you check the payment records for the signal you agreed on. If nobody has placed an order using the code yet, you can say “not yet”.</li><li value="7"><strong>If something slips through, you harden.</strong> Someone stacks two codes and the total comes out negative. You add the rule "the total never drops below €0," with its scenario and its test.</li></ol>
       <h2 class="d-h2">In short</h2>
       <p class="g-p">You read rules and scenarios, give one approval, look at whether it helped and add one test. You don't review every step or install anything.</p>
     </div>
