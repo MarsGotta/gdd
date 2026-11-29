@@ -1596,24 +1596,27 @@ fn the_orchestrators_own_steps() {
         .into_iter()
         .filter(|e| e["event"] == "step")
         .collect();
-    assert_eq!(lines[0]["report"]["skill"], "gdd-prepare");
-    assert_eq!(lines[0]["report"]["result"], "proposed");
+    // The research step the helper recorded comes first, with no report.
+    assert_eq!(lines[0]["step"], "research");
+    assert!(lines[0].get("report").is_none(), "{}", lines[0]);
+    assert_eq!(lines[1]["report"]["skill"], "gdd-prepare");
+    assert_eq!(lines[1]["report"]["result"], "proposed");
     assert_eq!(
-        lines[0]["files"],
+        lines[1]["files"],
         serde_json::json!(["gdd/blueprint.md", "gdd/backlog.md"])
     );
-    assert_eq!(lines[0]["probe"][0]["exit"], 1);
-    assert_eq!(lines[1]["change"], "y1");
-    assert_eq!(lines[1]["scenario"], Value::Null);
-    assert_eq!(lines[1]["expected_check"], "tests");
-    assert_eq!(lines[1]["caught_by"], "review");
+    assert_eq!(lines[1]["probe"][0]["exit"], 1);
+    assert_eq!(lines[2]["change"], "y1");
+    assert_eq!(lines[2]["scenario"], Value::Null);
+    assert_eq!(lines[2]["expected_check"], "tests");
+    assert_eq!(lines[2]["caught_by"], "review");
     assert!(
         r.gdd(&["metrics", "--all", "--summary"])
             .has("tests | review | 1")
     );
-    assert_eq!(lines[2]["reviewer"]["model"], "model-b");
-    assert_eq!(lines[2]["caught"], 2);
-    assert_eq!(lines[2]["missed"], serde_json::json!(["q2"]));
+    assert_eq!(lines[3]["reviewer"]["model"], "model-b");
+    assert_eq!(lines[3]["caught"], 2);
+    assert_eq!(lines[3]["missed"], serde_json::json!(["q2"]));
     let v = r.gdd(&["verify", "blueprint"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
     assert_eq!(

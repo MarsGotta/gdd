@@ -3140,6 +3140,9 @@ fn preparing_asks_what_the_gates_should_read() {
     let next = r.gdd(&["next"]);
     assert!(next.has("the person's answer about what the gates should read: No, nothing"), "{}", next.out);
     assert_eq!(next.facts["context_answer"], "No, nothing", "{}", next.out);
+    // What was looked up comes next, before any proposal.
+    assert_eq!(propose().facts["refused"], "research-unrecorded");
+    assert_eq!(r.gdd(&["step", "blueprint", "research", "--none", "the person knows the area"]).code, 0);
     assert_eq!(propose().code, 0);
     let yes = approve();
     assert_eq!(yes.code, 0, "{}", yes.out);
@@ -3162,6 +3165,7 @@ fn the_blueprints_approval_waits_for_the_context_question() {
     let context = r.gdd(&["ask", "blueprint", "--of", "context", "Is there a design to follow?"]);
     assert_eq!(context.code, 0, "{}", context.out);
     assert_eq!(r.gdd(&["answer", "blueprint", "Here is the design"]).code, 0);
+    assert_eq!(r.gdd(&["step", "blueprint", "research", "--none", "the person knows the area"]).code, 0);
     let again = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Do you approve it?"]);
     assert_eq!(again.code, 0, "{}", again.out);
 }
@@ -3175,6 +3179,8 @@ fn before_a_blueprint_next_names_the_context_question() {
     let n = run_gdd(dir.path(), &["next"], &[]);
     assert_eq!(n.facts["blueprint"], "missing", "{}", n.out);
     assert!(n.has("gdd ask blueprint --of context"), "{}", n.out);
+    assert_eq!(n.facts["research"], "unrecorded", "{}", n.out);
+    assert!(n.has("gdd step blueprint research --none"), "{}", n.out);
 }
 
 /// With `parallel` in the blueprint, a change starts alongside the open ones while there is room

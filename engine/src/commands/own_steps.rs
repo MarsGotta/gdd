@@ -1,4 +1,4 @@
-//! The orchestrator's own steps in the blueprint's log: prepare, adjust, exam and explore.
+//! The orchestrator's own steps in the blueprint's log: research, prepare, adjust, exam and explore.
 
 use super::*;
 
@@ -73,6 +73,92 @@ pub struct StepArgs {
     /// explore: how many findings it brought back.
     #[arg(long)]
     pub found: Option<i64>,
+    /// research: a copy under gdd/context/ of what was read, with its source: and date: filled;
+    /// one --source takes several.
+    #[arg(long = "source", num_args = 1..)]
+    pub sources: Vec<String>,
+    /// research: why nothing was looked up, in three words or more: nothing needed it, or no page
+    /// would open.
+    #[arg(long)]
+    pub none: Option<String>,
+}
+
+/// How a copy of what was looked up starts, as gdd-prepare's `assets/context.md` has it.
+const CONTEXT_FORM: &str = "keep each source as a copy under gdd/context/ that starts as gdd-prepare's assets/context.md does, its front matter filled between two lines of ---: source: <the URL, or where it came from> and date: <the day it was read, YYYY-MM-DD>. Then record the step again";
+
+/// What Prepare looked up before proposing the blueprint, each copy by its blob as the working
+/// copy holds it, or why nothing was: one of the two.
+fn research_fields(ctx: &Ctx, a: &StepArgs, ev: &mut Value) -> R<()> {
+    match (a.sources.is_empty(), a.none.as_deref()) {
+        (false, None) => {
+            let sources = a.sources.iter().map(|p| context_copy(ctx, p)).collect::<R<Vec<_>>>()?;
+            ev["sources"] = json!(sources);
+        }
+        (true, Some(why)) => ev["none"] = json!(nothing_looked_up(why)?),
+        _ => {
+            return Err(Fail::usage(format!(
+                "a research step takes one of its two forms: {}",
+                super::events::RESEARCH
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// One source: a file under `gdd/context/` whose front matter says where it came from and the day
+/// it was read, neither left as the template has it.
+fn context_copy(ctx: &Ctx, given: &str) -> R<Value> {
+    let unfit = |lacks: &str| Fail::refuse("bad-source", format!("{given} {lacks}"), CONTEXT_FORM);
+    let path = given.trim_start_matches("./");
+    let under = path
+        .strip_prefix("gdd/context/")
+        .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")));
+    if !under {
+        return Err(unfit("is not a copy under gdd/context/, where what was looked up is kept"));
+    }
+    let text = std::fs::read_to_string(ctx.root.join(path))
+        .map_err(|_| unfit("is not a file in the working copy"))?;
+    let front = crate::blueprint::split_front_matter(&text)
+        .and_then(|(front, _)| crate::blueprint::read_yaml(front).ok())
+        .filter(Value::is_object)
+        .ok_or_else(|| unfit("has no front matter with its source: and its date:"))?;
+    let filled = |key: &str| -> R<String> {
+        let said = match &front[key] {
+            Value::Null => String::new(),
+            Value::String(s) => s.trim().to_string(),
+            other => other.to_string(),
+        };
+        if said.is_empty() {
+            return Err(unfit(&format!("has no {key}:")));
+        }
+        if crate::gates::unfilled(&said).is_some() {
+            return Err(unfit(&format!("has {key}: {said}, which is still the template's placeholder")));
+        }
+        Ok(said)
+    };
+    let (source, date) = (filled("source")?, filled("date")?);
+    // A day of the calendar, written as the template asks: it reads back the same.
+    let day = time::parse(&format!("{date}T00:00:00Z")).map(time::format);
+    if !day.is_some_and(|d| d.starts_with(&date)) {
+        return Err(unfit(&format!("has date: {date}, which is not a date written YYYY-MM-DD")));
+    }
+    let blob = git::hash_object(&ctx.root, path).map_err(|_| unfit("is not a file in the working copy"))?;
+    Ok(json!({"path": path, "blob": blob, "source": source, "date": date}))
+}
+
+/// Why nothing was looked up, in the person's words or the agent's: one line of three words or
+/// more, which says whether nothing needed it or no page would open.
+fn nothing_looked_up(why: &str) -> R<String> {
+    let why = why.trim();
+    let words = why.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+    if words >= 3 && !why.contains('\n') && crate::gates::unfilled(why).is_none() {
+        return Ok(why.to_string());
+    }
+    Err(Fail::refuse(
+        "bad-reason",
+        format!("--none takes why nothing was looked up, one line of three words or more, and {why:?} isn't that"),
+        "say which, in the person's words or yours: that nothing needed looking up (a person who knows the area and asked for nothing), or that no page would open (and what was tried): gdd step blueprint research --none \"<why nothing was looked up>\"",
+    ))
 }
 
 fn json_list(text: &Option<String>, what: &str, keys: &[&str]) -> R<Value> {
@@ -180,7 +266,7 @@ fn explore_fields(bp: &Blueprint, a: &StepArgs, ev: &mut Value) -> R<()> {
     Ok(())
 }
 
-/// The orchestrator's own steps, `prepare`, `adjust`, `exam` and `explore`, in the shapes of the contract,
+/// The orchestrator's own steps, `research`, `prepare`, `adjust`, `exam` and `explore`, in the shapes of the contract,
 /// so nobody composes a whole report by hand. They go to the blueprint's log. The name older
 /// layers gave `adjust` is still taken, and written as `adjust`.
 pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
@@ -205,16 +291,18 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
             obj(vec![("step", json!(st))]),
         );
         match st {
+            "research" => research_fields(ctx, a, &mut ev)?,
             "prepare" => {
                 super::events::context_asked(&l)?;
+                super::events::research_recorded(&l)?;
                 prepare_fields(ctx, a, &mut ev)?
             }
             "adjust" => adjust_fields(a, &mut ev)?,
             "exam" => exam_fields(a, &mut ev)?,
             "explore" => explore_fields(&l.bp, a, &mut ev)?,
-            _ => return Err(Fail::usage("the step is prepare, adjust, exam or explore")),
+            _ => return Err(Fail::usage("the step is research, prepare, adjust, exam or explore")),
         }
-        if st != "exam" {
+        if !matches!(st, "exam" | "research") {
             let skill = if st == "explore" { "gdd-review".to_string() } else { format!("gdd-{st}") };
             ev["report"] = report_obj(
                 &skill,
@@ -234,6 +322,14 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
         out.say(format!(
             "wrote the {st} step to gdd/log/blueprint.jsonl, line {line}, round {round}"
         ));
+        for s in ev["sources"].as_array().into_iter().flatten() {
+            out.say(format!("  {} {}", str_of(s, "path"), str_of(s, "blob")));
+        }
+        if let Some(why) = ev["none"].as_str() {
+            out.act(format!(
+                "tell the person, in the message that asks for their approval, that nothing was looked up and why ({why}), and mark what you propose from memory as such"
+            ));
+        }
         out.fact("line", line);
         out.fact("round", round);
         Ok(())

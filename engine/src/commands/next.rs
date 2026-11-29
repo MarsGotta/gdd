@@ -238,6 +238,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     if !project.has_blueprint() {
         out.say("there is no gdd/blueprint.md: the next moment is Prepare, with gdd-prepare. With your first proposal, ask the person what the gates should read, such as a design or a prototype to follow, documents or the MCP servers of their tools, before any prepare step: gdd ask blueprint --of context \"<the question, in a line>\"");
         out.fact("blueprint", "missing");
+        say_research(out);
         return Ok(());
     }
     // A copy that doesn't parse stops no overview where the main branch holds one that does.
@@ -352,6 +353,18 @@ fn show_blueprint_approval(project: &Project, bp: &Blueprint, out: &mut Out) {
     };
     out.say(approved.clone());
     out.fact("blueprint", approved);
+    if events::research_owed(&entries) {
+        say_research(out);
+    }
+}
+
+/// Before the question of the blueprint's first approval, what Prepare looked up, or why nothing.
+fn say_research(out: &mut Out) {
+    out.say(format!(
+        "nothing says yet what was looked up before the blueprint was proposed. Before the question of its approval, and before any prepare step, record it: {}",
+        events::RESEARCH
+    ));
+    out.fact("research", "unrecorded");
 }
 
 fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut Out) {

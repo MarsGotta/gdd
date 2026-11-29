@@ -391,12 +391,15 @@ impl Repo {
         self.gdd(&args)
     }
 
-    /// The person was asked what the gates should read, and answered, as preparing needs.
+    /// The person was asked what the gates should read, and answered, and the log says that
+    /// nothing was looked up, as proposing the blueprint needs.
     pub fn context_answered(&self) {
         let asked = self.gdd(&["ask", "blueprint", "--of", "context", "Is there a design or a document the gates should read?"]);
         assert_eq!(asked.code, 0, "{}", asked.out);
         let answered = self.gdd(&["answer", "blueprint", "Nothing yet"]);
         assert_eq!(answered.code, 0, "{}", answered.out);
+        let researched = self.gdd(&["step", "blueprint", "research", "--none", "the test project needs nothing looked up"]);
+        assert_eq!(researched.code, 0, "{}", researched.out);
     }
 
     pub fn log_lines(&self, id: &str) -> Vec<Value> {

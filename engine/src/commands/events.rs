@@ -65,6 +65,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             format!("gdd step blueprint {st} ..."),
         ),
         ("step", "release") => ("a release step".into(), crate::closing::RELEASE.into()),
+        ("step", "research") => ("a research step".into(), RESEARCH.into()),
         _ => return None,
     };
     Some((what, command))
@@ -199,6 +200,31 @@ pub(super) fn context_asked(l: &Loaded) -> R<()> {
     ))
 }
 
+/// Both forms of the research step: what was looked up, or why nothing was.
+pub(super) const RESEARCH: &str = "gdd step blueprint research --source gdd/context/<file>..., each a copy of what was read with its source: and date:; or, when nothing needed looking up or no page would open, gdd step blueprint research --none \"<why nothing was looked up>\"";
+
+/// Whether the blueprint's log still owes the research step: no approval of the blueprint in it,
+/// a voided one not counting, and no `research` step.
+pub(super) fn research_owed(entries: &[Entry]) -> bool {
+    let events = log::events(entries);
+    let approved = events.iter().any(|(_, v)| log::kind(v) == "approval" && str_of(v, "of") == "blueprint");
+    !approved && !events.iter().any(|(_, v)| log::is_step(v, "research"))
+}
+
+/// Before the blueprint is first proposed or approved, Prepare recorded what it looked up about
+/// what the product's sector asks, or why nothing was: what is proposed from memory is said. Once
+/// the person approved a blueprint, an Adjust or a later Prepare goes on without it.
+pub(super) fn research_recorded(l: &Loaded) -> R<()> {
+    if l.state.progress.kind != Some(LogKind::Blueprint) || !research_owed(&l.entries) {
+        return Ok(());
+    }
+    Err(Fail::refuse(
+        "research-unrecorded",
+        "the blueprint's log doesn't say what was looked up before proposing it (what the product's sector asks and the tools for its stack, as gdd-prepare's references/research.md says), nor why nothing was",
+        format!("record it first: {RESEARCH}"),
+    ))
+}
+
 fn check_question(l: &Loaded, id: &str, of: &str) -> R<()> {
     let p = &l.state.progress;
     let kind = log_kind(id);
@@ -229,7 +255,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
     let p = &l.state.progress;
     match of {
         "levels" => check_levels_question(l, id),
-        "blueprint" if kind == LogKind::Blueprint => context_asked(l),
+        "blueprint" if kind == LogKind::Blueprint => context_asked(l).and_then(|()| research_recorded(l)),
         "decision" | "waiver" if p.open_ask().is_some_and(|a| a.spent_limit) => Err(Fail::refuse(
             "needs-person",
             "one question about the spent limit is already waiting",
@@ -486,6 +512,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         let l = load(ctx, id)?;
         if a.of == "blueprint" {
             context_asked(&l)?;
+            research_recorded(&l)?;
         }
         // A change is approved as it was judged: its files as its judged head holds them, which
         // the orchestrator's copy, on the main branch, may not have at all. Where a question

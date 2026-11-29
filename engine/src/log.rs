@@ -288,9 +288,9 @@ pub const EVENTS: [&str; 9] = [
     "seal",
     "close",
 ];
-pub const STEPS: [&str; 12] = [
+pub const STEPS: [&str; 13] = [
     "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
-    "explore", "release",
+    "explore", "release", "research",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
 pub const ASK_OF: [&str; 11] = [
@@ -451,6 +451,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
         ],
         // What the main branch holds at `head` is in use, and where, when someone said.
         ("step", "release") => vec![("head", Str, Must), ("where", Str, May)],
+        // What Prepare looked up, each copy in gdd/context/ by its blob, or why nothing was.
+        ("step", "research") => vec![("sources", Arr, May), ("none", Str, May)],
         _ => vec![],
     }
 }
@@ -610,7 +612,20 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             }
         }
     }
-    if event == "step" && !matches!(step, "gates" | "ship" | "exam" | "release") {
+    if is_step(v, "research") {
+        match (obj.get("sources").and_then(Value::as_array), obj.get("none")) {
+            (Some(sources), None) if !sources.is_empty() => {
+                for (i, s) in sources.iter().enumerate() {
+                    for key in ["path", "blob", "source", "date"] {
+                        a.check(key, T::Str, Need::Must, s.get(key), &format!("sources[{i}]."));
+                    }
+                }
+            }
+            (None, Some(_)) if !obj.contains_key("sources") => {}
+            _ => a.errors.push("a research step has its sources or why nothing was looked up (none), one of the two".into()),
+        }
+    }
+    if event == "step" && !matches!(step, "gates" | "ship" | "exam" | "release" | "research") {
         match obj.get("report") {
             Some(r) if r.is_object() => {
                 for (key, t, need) in REPORT {

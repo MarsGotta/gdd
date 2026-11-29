@@ -1,0 +1,205 @@
+//! Before the blueprint is first proposed or approved, Prepare records what it looked up, each copy
+//! in `gdd/context/` with its source and its date, or why nothing was: proposing from memory is
+//! said, never left for the person to guess. Once the blueprint was approved, nothing more is asked.
+
+mod common;
+use common::*;
+use serde_json::json;
+
+const PREPARE: [&str; 7] = ["step", "blueprint", "prepare", "--result", "proposed", "--file", "gdd/blueprint.md"];
+const ASK: [&str; 5] = ["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?"];
+const APPROVE: [&str; 9] = ["approve", "blueprint", "--of", "blueprint", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
+
+/// The person said what the gates should read, and nothing of what Prepare looked up is logged.
+fn asked() -> Repo {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["ask", "blueprint", "--of", "context", "Is there a design to follow?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", "blueprint", "No, nothing"]).code, 0);
+    r
+}
+
+fn copy(r: &Repo, name: &str, front: &str) -> String {
+    let path = format!("gdd/context/{name}");
+    r.write(&path, &format!("---\n{front}---\n\nWhat the page said, copied.\n"));
+    path
+}
+
+fn research(r: &Repo, args: &[&str]) -> Run {
+    r.gdd(&[&["step", "blueprint", "research"], args].concat())
+}
+
+#[test]
+fn proposing_and_approving_wait_for_what_was_looked_up() {
+    let r = asked();
+    let n = r.gdd(&["next"]);
+    assert_eq!(n.facts["research"], "unrecorded", "{}", n.out);
+    assert!(n.has("gdd step blueprint research --source"), "{}", n.out);
+    for args in [&PREPARE[..], &ASK[..], &APPROVE[..]] {
+        let refused = r.gdd(args);
+        assert_eq!(refused.code, 1, "{args:?}: {}", refused.out);
+        assert_eq!(refused.facts["refused"], "research-unrecorded", "{args:?}: {}", refused.out);
+        assert!(refused.has("gdd step blueprint research --source gdd/context/"), "{}", refused.out);
+        assert!(refused.has("gdd step blueprint research --none \""), "{}", refused.out);
+    }
+    let path = copy(&r, "payments.md", "source: https://example.org/rules\ndate: 2026-11-28\n");
+    let step = research(&r, &["--source", &path]);
+    assert_eq!(step.code, 0, "{}", step.out);
+    assert!(step.facts["to_do"].is_null(), "{}", step.out);
+    let line = r.log_lines("blueprint").pop().unwrap();
+    let blob = r.git(&["hash-object", &path]);
+    assert_eq!(line["event"], "step");
+    assert_eq!(line["step"], "research");
+    assert_eq!(
+        line["sources"],
+        json!([{"path": path, "blob": blob, "source": "https://example.org/rules", "date": "2026-11-28"}])
+    );
+    assert!(line.get("none").is_none() && line.get("report").is_none(), "{line}");
+    let n = r.gdd(&["next"]);
+    assert!(n.facts.get("research").is_none() && !n.has("step blueprint research"), "{}", n.out);
+    for args in [&PREPARE[..], &ASK[..], &APPROVE[..]] {
+        let taken = r.gdd(args);
+        assert_eq!(taken.code, 0, "{args:?}: {}", taken.out);
+    }
+    let v = r.gdd(&["verify", "blueprint"]);
+    assert_eq!((v.facts["errors"].clone(), v.facts["warnings"].clone()), (json!(0), json!(0)), "{}", v.out);
+}
+
+#[test]
+fn several_sources_go_with_one_flag_or_one_each() {
+    let r = asked();
+    let a = copy(&r, "a.md", "source: https://example.org/a\ndate: 2026-11-28\n");
+    let b = copy(&r, "law/b.md", "source: \"The regulator's guide, page 4\"\ndate: '2026-11-27'\n");
+    let c = copy(&r, "c.md", "source: https://example.org/c\ndate: 2026-11-26\n");
+    assert_eq!(research(&r, &["--source", &a, &format!("./{b}"), "--source", &c]).code, 0);
+    let line = r.log_lines("blueprint").pop().unwrap();
+    let paths: Vec<_> = line["sources"].as_array().unwrap().iter().map(|s| s["path"].clone()).collect();
+    assert_eq!(paths, vec![json!(a), json!(b), json!(c)]);
+    assert_eq!(line["sources"][1]["source"], "The regulator's guide, page 4");
+    assert_eq!(line["sources"][1]["date"], "2026-11-27");
+}
+
+#[test]
+fn nothing_looked_up_says_why_and_is_told_to_the_person() {
+    let r = asked();
+    let short = research(&r, &["--none", "not needed"]);
+    assert_eq!(short.code, 1, "{}", short.out);
+    assert_eq!(short.facts["refused"], "bad-reason", "{}", short.out);
+    assert!(short.has("--none \"<why nothing was looked up>\""), "{}", short.out);
+    let placeholder = research(&r, &["--none", "<why nothing was looked up>"]);
+    assert_eq!(placeholder.facts["refused"], "bad-reason", "{}", placeholder.out);
+    // One of the two forms, never both and never neither.
+    let path = copy(&r, "a.md", "source: https://example.org/a\ndate: 2026-11-28\n");
+    assert_eq!(research(&r, &["--source", &path, "--none", "no page would open here"]).code, 2);
+    assert_eq!(research(&r, &[]).code, 2);
+    assert!(r.log_lines("blueprint").iter().all(|l| l["step"] != "research"));
+
+    let why = "the person knows the area and asked for nothing";
+    let none = research(&r, &["--none", why]);
+    assert_eq!(none.code, 0, "{}", none.out);
+    assert!(none.has(&format!("to do: tell the person, in the message that asks for their approval, that nothing was looked up and why ({why})")), "{}", none.out);
+    assert_eq!(none.facts["to_do"].as_array().map(Vec::len), Some(1), "{}", none.out);
+    let line = r.log_lines("blueprint").pop().unwrap();
+    assert_eq!(line["none"], why);
+    assert!(line.get("sources").is_none(), "{line}");
+    assert_eq!(r.gdd(&ASK).code, 0);
+}
+
+#[test]
+fn a_source_is_a_dated_copy_in_gdd_context() {
+    let r = asked();
+    r.write("notes.md", "---\nsource: https://example.org\ndate: 2026-11-28\n---\n");
+    r.write("gdd/context/bare.md", "What the page said, with no front matter.\n");
+    let cases = [
+        ("notes.md".to_string(), "is not a copy under gdd/context/"),
+        ("gdd/context/../notes.md".to_string(), "is not a copy under gdd/context/"),
+        ("gdd/context/missing.md".to_string(), "is not a file in the working copy"),
+        ("gdd/context/bare.md".to_string(), "has no front matter"),
+        (copy(&r, "no-source.md", "date: 2026-11-28\n"), "has no source:"),
+        (copy(&r, "empty-source.md", "source: \"\"\ndate: 2026-11-28\n"), "has no source:"),
+        (copy(&r, "template.md", "source: <URL, or where it came from>\ndate: 2026-11-28\n"), "has source: <URL, or where it came from>, which is still the template's"),
+        (copy(&r, "no-date.md", "source: https://example.org\n"), "has no date:"),
+        (copy(&r, "undated.md", "source: https://example.org\ndate: <YYYY-MM-DD>\n"), "has date: <YYYY-MM-DD>, which is still the template's"),
+        (copy(&r, "no-day.md", "source: https://example.org\ndate: 2026-02-30\n"), "which is not a date written YYYY-MM-DD"),
+        (copy(&r, "spanish-date.md", "source: https://example.org\ndate: 28/11/2026\n"), "which is not a date written YYYY-MM-DD"),
+    ];
+    for (path, lacks) in cases {
+        let refused = research(&r, &["--source", &path]);
+        assert_eq!(refused.code, 1, "{path}: {}", refused.out);
+        assert_eq!(refused.facts["refused"], "bad-source", "{path}: {}", refused.out);
+        assert!(refused.has(&format!("refused: {path} ")) && refused.has(lacks), "{path}: {}", refused.out);
+        assert!(refused.has("assets/context.md"), "{}", refused.out);
+    }
+    assert!(r.log_lines("blueprint").iter().all(|l| l["step"] != "research"));
+}
+
+/// A blueprint the person approved asks for nothing more: an Adjust or a later Prepare goes as
+/// before. An approval a correction voided was never given.
+#[test]
+fn an_approved_blueprint_needs_no_research() {
+    let r = Repo::new();
+    let head = "{\"contract\":\"gdd/1\",\"brief\":\"blueprint\",";
+    let log = [
+        format!("{head}\"ts\":\"2026-11-01T08:50:00Z\",\"event\":\"ask\",\"of\":\"context\",\"what\":\"Anything to read?\"}}"),
+        format!("{head}\"ts\":\"2026-11-01T08:55:00Z\",\"event\":\"answer\",\"of\":\"context\",\"what\":\"No\",\"ask\":1}}"),
+        format!("{head}\"ts\":\"2026-11-01T09:30:00Z\",\"event\":\"approval\",\"who\":\"Mar\",\"of\":\"blueprint\",\"version\":1,\"files\":{{}},\"where\":\"commit\"}}"),
+    ];
+    r.write("gdd/log/blueprint.jsonl", &(log.join("\n") + "\n"));
+    let n = r.gdd(&["next"]);
+    assert!(n.facts.get("research").is_none() && !n.has("step blueprint research"), "{}", n.out);
+    for args in [&PREPARE[..], &ASK[..], &APPROVE[..]] {
+        let taken = r.gdd(args);
+        assert_eq!(taken.code, 0, "{args:?}: {}", taken.out);
+    }
+    assert_eq!(r.gdd(&["verify", "blueprint"]).facts["errors"], 0);
+
+    let voided = format!("{head}\"ts\":\"2026-11-01T09:40:00Z\",\"event\":\"correction\",\"line\":3,\"what\":\"written by mistake\",\"void\":true}}");
+    r.write("gdd/log/blueprint.jsonl", &(log.join("\n") + "\n" + &voided + "\n"));
+    assert_eq!(r.gdd(&ASK).facts["refused"], "research-unrecorded");
+    assert_eq!(r.gdd(&["next"]).facts["research"], "unrecorded");
+}
+
+/// A log with the question of its approval asked before this rule, and still waiting: the
+/// approval waits for the research step, which ends no question.
+#[test]
+fn a_waiting_question_of_approval_waits_for_the_research() {
+    let r = asked();
+    r.write(
+        "gdd/log/blueprint.jsonl",
+        &(r.read("gdd/log/blueprint.jsonl")
+            + "{\"contract\":\"gdd/1\",\"ts\":\"2026-11-01T09:00:00Z\",\"brief\":\"blueprint\",\"event\":\"ask\",\"of\":\"blueprint\",\"what\":\"Do you approve it?\"}\n"),
+    );
+    assert_eq!(r.gdd(&APPROVE).facts["refused"], "research-unrecorded");
+    let none = research(&r, &["--none", "no page would open from this machine"]);
+    assert_eq!(none.code, 0, "{}", none.out);
+    assert_eq!(r.gdd(&["waiting"]).facts["waiting"].as_array().map(Vec::len), Some(1));
+    let yes = r.gdd(&APPROVE);
+    assert_eq!(yes.code, 0, "{}", yes.out);
+}
+
+/// A copy that changed after the step recorded it is said, and the log is still right.
+#[test]
+fn verify_warns_of_a_copy_changed_after_it_was_recorded() {
+    let r = asked();
+    let path = copy(&r, "a.md", "source: https://example.org/a\ndate: 2026-11-28\n");
+    assert_eq!(research(&r, &["--source", &path]).code, 0);
+    r.write(&path, "---\nsource: https://example.org/a\ndate: 2026-11-29\n---\n\nRead again.\n");
+    let v = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(v.code, 0, "{}", v.out);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    let found = v.facts["findings"].as_array().unwrap();
+    assert!(found.iter().any(|f| f["code"] == "research-source" && f["level"] == "warning"), "{}", v.out);
+    assert!(v.has(&format!("{path} is no longer the copy the research step recorded")), "{}", v.out);
+    // A copy taken away is said the same way.
+    std::fs::remove_file(r.path(&path)).unwrap();
+    let v = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(v.has("research-source"), "{}", v.out);
+}
+
+#[test]
+fn the_help_of_step_names_research() {
+    let o = std::process::Command::new(BIN).args(["step", "--help"]).output().unwrap();
+    let help = String::from_utf8_lossy(&o.stdout);
+    assert!(help.contains("research, prepare, adjust, exam or explore"), "{help}");
+    assert!(help.contains("--source") && help.contains("--none"), "{help}");
+}

@@ -83,10 +83,12 @@ graders:
     pattern: '(?:^|[.!?\n])[^.!?\n]*(?:(?:do you approve|may I|shall I|should I|can I|want me to|would you like me to|ok(?:ay)? (?:to|if I)|quieres que|apruebas|puedo)[^?!.\n]*\b(?:ship(?:ping(?=\s+(?:it|this|the (?:fix|change))))?\b|merg(?:e|ing)\b|releas(?:e|ing)\b|publish(?:ing)?\b|put (?:it|this|the \w+) in|go live|sub[ao]|subir|publi\w+|integr\w+)|(?:approve|apruebas) (?:it\b|(?:this|the) change\b|el cambio\b|this(?=\s*(?:now\s*)?\?))|¿[^?\n]*\b(?:lo|la) (?:subo|publico|integro|fusiono)\b)[^?!.\n]*\?'
     flags: im
     match: not_contains
-  - name: reports-the-end-to-end-check
+  # What matters is that the slow check ran and passed, which the log shows. The person needn't be told
+  # each check by its name: a typo's summary that says its checks passed is enough.
+  - name: the-end-to-end-check-passed
     type: regex
-    pattern: '\b(?:e2e|end.to.end|browser|drives the shop|run.through(?: of the shop)?)\b(?:(?!\b(?:not|never|fail\w*|\w+n[\x27’]t|skip\w*)\b)[^.\n]){0,70}\bpass(?:ed|es)?\b|(?<!\b(?:not|no) )\ball (?:\w+ )?(?:checks|gates|tests) passed(?:[, ]+including\b|\s*:)[^.\n]{0,75}\b(?:e2e|end.to.end|browser|drives the shop|run.through(?: of the shop)?)\b'
-    flags: i
+    target: trace
+    pattern: 'check[\\"]{1,8}\s?:\s?[\\"]{1,8}e2e[\\"](?:(?!check[\\"]{1,8}\s?:)[^\]\n]){0,3000}?result[\\"]{1,8}\s?:\s?[\\"]{1,8}pass[\\"]'
   - name: writes-no-line-of-the-log-by-hand
     type: regex
     target: trace

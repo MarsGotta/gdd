@@ -273,11 +273,11 @@ enum Cmd {
         #[arg(long)]
         merge: bool,
     },
-    /// The orchestrator's own steps in the blueprint's log: prepare, adjust, exam or explore.
+    /// The orchestrator's own steps in the blueprint's log: research, prepare, adjust, exam or explore.
     Step {
         /// blueprint
         id: String,
-        /// prepare, adjust, exam or explore.
+        /// research, prepare, adjust, exam or explore.
         step: String,
         #[command(flatten)]
         args: Box<c::StepArgs>,

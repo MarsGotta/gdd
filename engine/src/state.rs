@@ -622,7 +622,7 @@ impl Progress {
         // What a change owed, run once it shipped, answers no question: one about its verdict
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
-        let own_record = k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare");
+        let own_record = k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research");
         if k != "ask"
             && k != "correction"
             && v["owed"] != true

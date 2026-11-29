@@ -428,6 +428,7 @@ pub fn check_git(
                 c.shipped_what_was_judged(line, v, &p);
             }
             "release" => c.release(line, v, main_tip.as_deref()),
+            "research" => c.research(line, v),
             _ => {}
         }
         p.apply(line, v);
@@ -724,6 +725,28 @@ impl GitCheck<'_> {
                 "release",
                 format!("its head {head} is no commit of {main}: a release says that what {main} holds at a commit is in use"),
             );
+        }
+    }
+
+    /// Each copy a `research` step recorded is still the one the working copy holds. One that
+    /// changed or went since is said, and the log is right all the same: it says what was read then.
+    fn research(&mut self, line: usize, v: &Value) {
+        for s in v["sources"].as_array().into_iter().flatten() {
+            let (path, blob) = (str_of(s, "path"), str_of(s, "blob"));
+            // Only a copy under gdd/context/ is read: the layer records no other.
+            let copy = path.starts_with("gdd/context/") && !path.split('/').any(|part| part == "..");
+            let now = copy.then(|| crate::git::hash_object(self.root, path).ok()).flatten();
+            if now.as_deref() != Some(blob) {
+                self.found.push(
+                    line,
+                    "warning",
+                    "research-source",
+                    format!(
+                        "{path} is no longer the copy the research step recorded ({}): it changed or went since",
+                        crate::git::short(blob)
+                    ),
+                );
+            }
         }
     }
 

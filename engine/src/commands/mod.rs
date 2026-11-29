@@ -388,7 +388,7 @@ fn way_on(l: &Loaded, id: &str) -> String {
     }
     if n.step == "done" {
         if l.state.progress.kind == Some(LogKind::Blueprint) {
-            return "the blueprint's log has steps of its own: gdd step blueprint <prepare, adjust or exam>, gdd ask blueprint, gdd approve blueprint".into();
+            return "the blueprint's log has steps of its own: gdd step blueprint <research, prepare, adjust, exam or explore>, gdd ask blueprint, gdd approve blueprint".into();
         }
         return format!(
             "{id} shipped and is closed: anything more is a new change, with an id of its own (gdd brief <new id> --paths <path>...)"

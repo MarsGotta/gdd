@@ -34,7 +34,7 @@ What `gdd next` doesn't hand you:
 | A manually launched role ends | `gdd report <id> <step> <file>`, with the file its launch named, never a copy of yours: `--model`, `--seconds`, `--tokens` and `--tokens-read` when measured, `--closed f1=fixed` for findings a later round settles |
 | Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>` |
 | It fixes what a change shipped | `--fixes <that change>` on its `gdd brief`; `gdd color <id> --paths <path>...` names a recent change its paths share. |
-| Your own `prepare`, `adjust`, `exam` or `explore` | `gdd step blueprint <that step>`, with the flags its skill gives |
+| Your own `research`, `prepare`, `adjust`, `exam` or `explore` | `gdd step blueprint <that step>`, with the flags its skill gives |
 | A line of a log is wrong | `gdd correct <id> --line <n> "<what was wrong>"`, with `--void` when it must not count |
 | The person declares an emergency | `gdd waiver`, as `references/person.md` says, for a check the blueprint's `emergency` lists. Theirs to ask for, never yours to propose. Once shipped, `gdd gates <id>` runs it |
 | The person lowers a change's color | `gdd lower <id> --to <color> --who <person> --why "<their words>"`. Theirs to ask for, never yours to propose: you only raise a color. Under what its zones give, it is Prepare |
