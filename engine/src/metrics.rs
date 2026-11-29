@@ -629,11 +629,7 @@ fn change_row(
         r.insert(format!("{col}_allowed"), json!(line.and_then(|l| l.cap)));
     }
     let count = |event: &str| events.iter().filter(|(_, v)| kind(v) == event).count();
-    let usage = events.iter().rfind(|(_, v)| kind(v) == "usage");
     let extra = vec![
-        ("latest_environment_tokens", json!(usage.map(|(_, v)| &v["environment_tokens"]))),
-        ("latest_environment_source", json!(usage.map(|(_, v)| &v["source"]))),
-        ("latest_environment_line", json!(usage.map(|(line, _)| line))),
         ("waivers", json!(count("waiver"))),
         ("lowerings", json!(count("lower"))),
         ("reviews_to_checks", reviews_to_checks(id, events)),

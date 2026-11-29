@@ -3730,43 +3730,36 @@ fn a_change_waits_for_the_gate_its_new_risk_needs() {
 }
 
 #[test]
-fn a_live_environment_reading_caps_the_next_round_and_counts_later_role_spend() {
+fn a_session_observation_only_informs_metrics() {
     let r = Repo::with(&BLUEPRINT.replace("limits:\n  lines_per_change", "limits:\n  tokens_per_change: 100\n  lines_per_change"));
-    let reading = |id, n| r.gdd(&["limits", id, "--environment-tokens", n, "--source", "session ledger"]);
-    for id in ["small", "spent"] {
-        assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]).code, 0);
-    }
-    let first = reading("small", "40");
-    assert_eq!(first.facts["caps"]["tokens"]["used"], 40.0, "{}", first.out);
-    let lines = r.log_lines("small");
-    assert_eq!(lines.last().unwrap()["source"], "session ledger");
-    assert_eq!(reading("small", "40").code, 0);
-    assert_eq!(r.log_lines("small"), lines);
-    r.commit_on("work/small", Some("main"), &[("src/ui/page.txt", "updated\n")], "Build");
-    let built = r.report("small", "build", &build_report(""), &["--tokens", "65"]);
-    assert_eq!(built.code, 0, "{}", built.out);
-    assert_eq!(r.gdd(&["limits", "small"]).facts["caps"]["tokens"]["used"], 105.0);
-    let stale = reading("small", "50");
-    assert_eq!(stale.code, 2, "{}", stale.out);
-    let updated = reading("small", "110");
-    assert_eq!(updated.facts["caps"]["tokens"]["used"], 110.0);
-    assert_eq!(updated.facts["judge"], "gates");
-    assert_eq!(r.gdd(&["gates", "small"]).code, 0);
-    assert_eq!(r.gdd(&["launch", "small", "review"]).code, 0);
-    let metrics = r.gdd(&["metrics", "small", "--format", "json"]);
-    let data: serde_json::Value = serde_json::from_str(metrics.out.rsplit_once("\ngdd ").unwrap().0).unwrap();
-    let row = &data["tables"]["changes"][0];
-    assert_eq!(row["tokens"], 65);
-    assert_eq!(row["latest_environment_tokens"], 110);
-    assert_eq!(row["latest_environment_source"], "session ledger");
-    assert_eq!(row["latest_environment_line"], updated.facts["line"]);
-    assert_eq!(r.gdd(&["ask", "spent", "--of", "decision", "Keep this title?"]).code, 0);
-    let spent = reading("spent", "100");
-    assert_eq!(spent.facts["refused"], "cap-spent", "{}", spent.out);
-    assert_eq!(r.gdd(&["answer", "spent", "Keep it"]).code, 0);
-    assert_eq!(r.gdd(&["launch", "spent", "build"]).facts["refused"], "cap-spent");
-    assert_eq!(r.gdd(&["verify", "spent"]).facts["errors"], 0);
-    let log = r.read("gdd/log/spent.jsonl");
-    r.write("gdd/log/spent.jsonl", &log.replace("\"environment_tokens\":100", "\"environment_tokens\":99"));
-    assert_eq!(r.gdd(&["verify", "spent"]).code, 1);
+    assert_eq!(r.gdd(&["brief", "small", "--paths", "src/ui/page.txt"]).code, 0);
+    let before = r.log_lines("small");
+    r.write("observations.json", r#"{"changes":{"small":{"environment_tokens":500,"source":"session export"}}}"#);
+    let file = r.path("observations.json");
+    let metrics = r.gdd(&["metrics", "small", "--observations", file.to_str().unwrap(), "--summary"]);
+    assert!(metrics.has("500 environment tokens"), "{}", metrics.out);
+    let rejected = r.gdd(&["limits", "small", "--environment-tokens", "500", "--source", "session export"]);
+    assert_eq!(rejected.code, 2, "{}", rejected.out);
+    let remaining = r.gdd(&["limits", "small"]);
+    assert_eq!(remaining.code, 0, "{}", remaining.out);
+    assert_eq!(remaining.facts["caps"]["tokens"]["used"], 0.0);
+    assert_eq!(r.log_lines("small"), before);
+}
+
+#[test]
+fn a_retired_session_reading_neither_spends_a_cap_nor_answers_a_question() {
+    let r = Repo::with(&BLUEPRINT.replace("limits:\n  lines_per_change", "limits:\n  tokens_per_change: 100\n  lines_per_change"));
+    let ask = r.gdd(&["ask", "small", "--of", "parts", "Should these ship together?"]);
+    assert_eq!(ask.code, 0, "{}", ask.out);
+    let old = serde_json::json!({"contract":"gdd/1", "brief":"small",
+        "ts":r.log_lines("small")[0]["ts"], "event":"usage", "environment_tokens":500,
+        "source":"session export", "tokens":500});
+    let path = "gdd/log/small.jsonl";
+    r.write(path, &format!("{}{old}\n", r.read(path)));
+    let checked = r.gdd(&["verify", "small"]);
+    assert_eq!(checked.facts["errors"], 0, "{}", checked.out);
+    let limits = r.gdd(&["limits", "small"]);
+    assert_eq!(limits.code, 0, "{}", limits.out);
+    assert_eq!(limits.facts["caps"]["tokens"]["used"], 0.0);
+    assert_eq!(r.gdd(&["answer", "small", "Together"]).code, 0);
 }

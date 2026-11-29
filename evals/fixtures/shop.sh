@@ -1160,7 +1160,7 @@ FNR == NR {
   if (match($0, /"ts" *: *"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)) {
     t = secs(substr($0, RSTART + RLENGTH - 19, 19))
     if (first == "") first = t
-    if (waiting && shipped == "" && $0 !~ /"event" *: *"usage"/) { waited += t - asked; waiting = 0 }
+    if (waiting && shipped == "") { waited += t - asked; waiting = 0 }
   }
   owed = ($0 ~ /"step" *: *"gates"/ && $0 ~ /"owed" *: *true/)
   if ($0 ~ /"step" *: *"ship"/ && t >= 0) shipped = t

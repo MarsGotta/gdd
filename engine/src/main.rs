@@ -225,15 +225,7 @@ enum Cmd {
         went: Vec<String>,
     },
     /// What the blueprint's limits still allow a change, as gdd/limits.sh counts it.
-    Limits {
-        id: String,
-        /// Between rounds, the measured total for this change across its whole environment.
-        #[arg(long, requires = "source", value_parser = clap::value_parser!(i64).range(0..))]
-        environment_tokens: Option<i64>,
-        /// Where the cumulative reading came from, in the same units as the token cap.
-        #[arg(long, requires = "environment_tokens")]
-        source: Option<String>,
-    },
+    Limits { id: String },
     /// Integrity of the logs, for CI: exit 1 on an error.
     Verify {
         ids: Vec<String>,
@@ -608,9 +600,7 @@ fn main() {
             };
             ("report", Some(id.clone()), out)
         }
-        Cmd::Limits { id, environment_tokens, source } => (
-            "limits", Some(id.clone()), c::limits_cmd(&ctx, id, environment_tokens.zip(source.as_deref()))
-        ),
+        Cmd::Limits { id } => ("limits", Some(id.clone()), c::limits_cmd(&ctx, id)),
         Cmd::Verify { ids, all, no_git } => (
             "verify",
             if ids.len() == 1 {
@@ -754,7 +744,6 @@ fn main() {
             "--command",
             "--done",
             "--request",
-            "--source",
             "--expected",
             "--signal",
             "--stop",

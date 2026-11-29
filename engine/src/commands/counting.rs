@@ -22,32 +22,7 @@ pub(super) fn size_warning(l: &Loaded) -> Option<String> {
     ))
 }
 
-/// A whole-change reading already includes every report through this line. Add only what the
-/// counter hadn't seen. Voiding a role round never refunds the tokens it used.
-fn record_usage(ctx: &Ctx, id: &str, total: i64, source: &str) -> R<Option<usize>> {
-    let source = source.trim();
-    if source.is_empty() || source.contains('\n') || total < 0 {
-        return Err(Fail::usage("give a nonnegative cumulative token reading and its source in one line"));
-    }
-    let l = load(ctx, id)?;
-    let mut events = l.entries.iter().filter_map(Entry::event);
-    if let Some(last) = events.clone().rfind(|v| log::kind(v) == "usage")
-        && last["environment_tokens"] == total && last["source"] == source
-    {
-        return Ok(None);
-    }
-    let used = events.try_fold(0i64, |sum, v| sum.checked_add(log::tokens_in(v)))
-        .ok_or_else(|| Fail::usage("the token count is out of range"))?;
-    if total < used {
-        return Err(Fail::usage(format!("the reading is {total} tokens but the change already accounts for {used}: use the whole change's cumulative reading")));
-    }
-    let ev = new_event(id, "usage", &time::now_string(), obj(vec![
-        ("environment_tokens", json!(total)), ("source", json!(source)), ("tokens", json!(total - used)),
-    ]));
-    write(&l, id, &ev).map(Some)
-}
-
-pub fn limits_cmd(ctx: &Ctx, id: &str, reading: Option<(i64, &str)>) -> Out {
+pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
     run("limits", |out| {
         check_id(id)?;
         check_refs(ctx)?;
@@ -58,12 +33,6 @@ pub fn limits_cmd(ctx: &Ctx, id: &str, reading: Option<(i64, &str)>) -> Out {
                 format!("gdd/log/{id}.jsonl"),
                 format!("gdd/log/{id}.jsonl is missing"),
             ));
-        }
-        if let Some((total, source)) = reading
-            && let Some(line) = record_usage(ctx, id, total, source)?
-        {
-            out.say(format!("recorded {total} environment tokens through line {line}, from {source}"));
-            out.fact("line", line);
         }
         let entries = project.read_log(id);
         // The caps of a change in flight are those of the blueprint its gates read.
@@ -77,11 +46,7 @@ pub fn limits_cmd(ctx: &Ctx, id: &str, reading: Option<(i64, &str)>) -> Out {
             out.say(t);
         }
         if let Some(unknown) = lim.tokens_unknown() {
-            if entries.iter().any(|e| e.event().is_some_and(|v| log::kind(v) == "usage")) {
-                out.say(format!("{} of {} role reports gave no tokens; the cap includes measured environment usage through the last reading", lim.no_tokens, lim.reports));
-            } else {
-                out.say(unknown);
-            }
+            out.say(unknown);
             out.fact("tokens_unreported", json!({"reports": lim.no_tokens, "of": lim.reports}));
         }
         let skipped = entries

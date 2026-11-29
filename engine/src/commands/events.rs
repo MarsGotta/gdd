@@ -19,10 +19,6 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
                 "gdd waiver {id} --who <person> --check <check or limit> --why \"<why>\" --backlog <item>"
             ),
         ),
-        ("usage", _) => (
-            "an environment token reading".into(),
-            format!("gdd limits {id} --environment-tokens <total> --source \"<where it was measured>\""),
-        ),
         ("lower", _) => (
             "a person's lowering of a color".into(),
             format!("gdd lower {id} --to <color> --who <person> --why \"<their words>\""),

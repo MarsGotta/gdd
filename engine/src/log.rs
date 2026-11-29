@@ -23,6 +23,12 @@ impl Entry {
     pub fn event(&self) -> Option<&Value> {
         self.value.as_ref().filter(|v| v.is_object())
     }
+
+    // Earlier layers recorded whole-session readings here. Keep their physical line numbers
+    // for corrections, but a reading neither answers a question nor spends this change's cap.
+    fn change_event(&self) -> Option<(usize, &Value)> {
+        self.event().filter(|v| kind(v) != "usage").map(|v| (self.line, v))
+    }
 }
 
 pub fn parse(text: &str) -> Vec<Entry> {
@@ -83,7 +89,7 @@ pub fn voided_events(entries: &[Entry]) -> Vec<(usize, &Value)> {
     entries
         .iter()
         .filter(|e| void.contains(&e.line))
-        .filter_map(|e| e.event().map(|v| (e.line, v)))
+        .filter_map(Entry::change_event)
         .collect()
 }
 
@@ -159,7 +165,7 @@ pub fn events(entries: &[Entry]) -> Vec<(usize, &Value)> {
     entries
         .iter()
         .filter(|e| !void.contains(&e.line))
-        .filter_map(|e| e.event().map(|v| (e.line, v)))
+        .filter_map(Entry::change_event)
         .collect()
 }
 
@@ -277,7 +283,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 10] = [
+pub const EVENTS: [&str; 9] = [
     "approval",
     "waiver",
     "lower",
@@ -285,7 +291,6 @@ pub const EVENTS: [&str; 10] = [
     "step",
     "answer",
     "correction",
-    "usage",
     "seal",
     "close",
 ];
@@ -376,7 +381,6 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("to", OneOf(&crate::COLORS), Must),
             ("floor", OneOf(&crate::COLORS), Writes),
         ],
-        ("usage", _) => vec![("environment_tokens", Int, Must), ("source", Str, Must), ("tokens", Int, Must)],
         ("ask", _) => vec![
             ("of", OneOf(&ASK_OF), Must),
             ("what", Str, Must),
@@ -577,6 +581,9 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         }
     }
     let event = str_of(v, "event");
+    if !writing && event == "usage" {
+        return (a.errors, a.warnings);
+    }
     if !event.is_empty() && !EVENTS.contains(&event) {
         a.errors
             .push(format!("{event:?} is not an event of the contract"));
@@ -601,15 +608,6 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             need
         };
         a.check(key, t, need, obj.get(key), "");
-    }
-    if event == "usage" {
-        let total = v["environment_tokens"].as_i64();
-        let delta = v["tokens"].as_i64();
-        if !matches!((delta, total), (Some(d), Some(t)) if d >= 0 && d <= t)
-            || str_of(v, "source").trim().is_empty()
-        {
-            a.errors.push("a usage reading needs a source and nonnegative tokens within the environment total".into());
-        }
     }
     if is_step(v, "adjust") {
         let reduction = matches!(v["action"].as_str(), Some("relax" | "retire"));

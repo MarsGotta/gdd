@@ -78,7 +78,6 @@ impl Findings<'_> {
 
 /// Every line is an event of the contract, whole and in its shape.
 fn shapes(f: &mut Findings, id: &str, entries: &[Entry]) {
-    let mut tokens = 0i64;
     for e in entries {
         if e.blank {
             f.push(e.line, "warning", "blank", "an empty line".into());
@@ -91,10 +90,6 @@ fn shapes(f: &mut Findings, id: &str, entries: &[Entry]) {
             }
             for x in warnings {
                 f.push(e.line, "warning", "shape", x);
-            }
-            tokens = tokens.saturating_add(log::tokens_in(v));
-            if kind(v) == "usage" && v["environment_tokens"].as_i64() != Some(tokens) {
-                f.push(e.line, "error", "usage", format!("the environment reading differs from the {tokens} tokens accounted for through this line"));
             }
             let b = str_of(v, "brief");
             if !b.is_empty() && b != id {

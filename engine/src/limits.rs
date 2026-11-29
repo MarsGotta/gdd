@@ -203,7 +203,7 @@ impl Tally {
             if self.first.is_none() {
                 self.first = Some(t);
             }
-            if self.waiting && self.shipped.is_none() && kind(v) != "usage" {
+            if self.waiting && self.shipped.is_none() {
                 self.waited += t - self.asked;
                 self.waiting = false;
             }
@@ -318,7 +318,7 @@ impl Tally {
             }
             _ => {}
         }
-        self.tokens = self.tokens.saturating_add(tokens_in(v));
+        self.tokens += tokens_in(v);
         // A launched role's report, with its tokens or without them: a step the layer did itself
         // launched nobody.
         if matches!(counted_step(v), "checks" | "build" | "review" | "reading") && v["by"] != "layer" {

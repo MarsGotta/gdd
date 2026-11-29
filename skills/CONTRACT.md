@@ -285,7 +285,7 @@ FNR == NR {
   if (match($0, /"ts" *: *"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)) {
     t = secs(substr($0, RSTART + RLENGTH - 19, 19))
     if (first == "") first = t
-    if (waiting && shipped == "" && $0 !~ /"event" *: *"usage"/) { waited += t - asked; waiting = 0 }
+    if (waiting && shipped == "") { waited += t - asked; waiting = 0 }
   }
   owed = ($0 ~ /"step" *: *"gates"/ && $0 ~ /"owed" *: *true/)
   if ($0 ~ /"step" *: *"ship"/ && t >= 0) shipped = t
@@ -393,6 +393,8 @@ A path no zone covers is never green: green is only what the person marked as gr
 A color query with a change id reads the blueprint the change obeys, for both planned and touched paths. After ship, when the log records the commits that were judged, `gdd color <id>` reads the blueprint at their start and compares those commits. If the start has no readable blueprint, it uses the working copy as the gates do. Without an id the path preview identifies the working copy as its source.
 
 The baseline in the blueprint gives measurements from before GDD, or says they are unavailable. A comparison run without GDD records its scope. The first changes with GDD can show a trend. Agree how many changes share Prepare's cost before comparing costs per change.
+
+A retired `usage` line remains readable. It leaves the change and its limits untouched.
 
 `gdd metrics --observations <file>` optionally joins external readings to the selected change rows. The JSON object contains `changes` keyed by product id, each with a `source` and either or both of `environment_tokens` and `active_minutes`. Optional `setup` carries the same readings and a positive whole `over_changes` covering the listed changes. Each listed change gets one equal share. Unmeasured values are unknown. These readings supplement the report and do not change the counters in an existing log.
 
@@ -832,8 +834,6 @@ One JSON object per line, appended by the layer when each step closes and never 
 
 `ask` is the orchestrator starting to wait for a person, written at that moment. Its `of` uses the word of the `approval` that will answer it, or `waiver`, `decision`, `parts`, `levels`, `context`, `stop` or `close`, which a `close` event answers. `parts` proposes parts for a change's request, in its log before its first brief, once; its answer is an answer, whatever it says. `context` is what the gates should read, asked before the blueprint is proposed: the layer writes neither a `prepare` step nor the approval of the blueprint before an answer to it is in the blueprint log, and having nothing is an answer. What a person answers about the orchestrator working at the available level goes to the blueprint log: an `ask` with the current `levels` and what they were told, and its linked answer, which applies to the project while the levels match. A role still runs on the model its level names. Counting them says how often a change stops a person, and the time to the next event says how long each wait lasted. When the next event is the person's own words and no approval, waiver or verdict, it is an `answer`, never for a question of `close`, which only a `close` event answers: what they said, the `of` of the question and, in `ask`, the line of the `ask` it answers. One question waits in a log at a time: while an `ask` is the last event of a log, the layer refuses one of another kind there (`one-question`), and names in `also_waiting` the ones that wait in other logs, which hold nothing back. The question that asks for the blueprint's first approval, and one that asks for a brief's approval where its color asks for it, come with the whole message as a file (`--message`): the layer counts it, refuses one over 250 words for the blueprint, 200 for a brief and 250 for a red one (`too-long`), and keeps the count in `words`.
 
-Between rounds, after the preceding reports are in, an environment that meters the whole change can give `gdd limits <id> --environment-tokens <total> --source "<where measured>"`. Use the units of `report.tokens`, including the orchestrator. The `usage` event keeps `environment_tokens` as the cumulative reading, `source` and `tokens` as the difference from everything already counted through the line, including voided rounds. Repeating the latest reading adds nothing. A lower reading cannot reduce spend. Later reports add their own tokens, and a spent cap still lets a finished build be judged. Taking a reading leaves an open question waiting.
-
 A line is never edited. A `correction` names the `line` it corrects and `what` was wrong, and with `void` set to `true` that line decides nothing more for the change. What it used still counts against the caps: a voided round is a round, in the layer and in `gdd/limits.sh`, which reads no correction and counts the whole line. A line that sent the change back is never voided, because that would waive it: a review that said `fix` or `stop`, and gates that found what judges the change touched. Neither is any line of a change that shipped, except a `close` written wrong: voiding it leaves the change in use, waiting for the right verdict.
 
 What the `gates` step says of a check means the same in the method's texts, in every skill and in the layer:
@@ -892,7 +892,6 @@ A `reading` step is a reviewer reading a brief before anyone builds it: on red, 
 ```json
 {"contract":"gdd/1","ts":"<UTC time>","brief":"<id>","event":"approval","who":"<person>","of":"<brief, change, blueprint, gates or debt>","version":1,"files":{"<path>":"<git blob hash>"},"head":"<the commit they saw, in an approval of a change>","ask":16,"where":"<pull request URL, commit, or conversation>"}
 {"contract":"gdd/1","ts":"<UTC time>","brief":"<id>","event":"waiver","who":"<person>","check":"<check id, or the limit>","why":"<reason>","backlog":"<item id>","limit":"<the key of the cap it raises, such as minutes_per_change, when it waives a limit>","to":"<that cap's new value for this change, as a number>","blueprint":"<the blob of the approved blueprint, when it opens the emergency gate>"}
-{"contract":"gdd/1","ts":"<UTC time>","brief":"<id>","event":"usage","environment_tokens":120,"source":"<the meter of the whole change>","tokens":30}
 {"contract":"gdd/1","ts":"<UTC time>","brief":"<id>","event":"lower","who":"<person>","why":"<their words>","from":"<the color it was held to>","to":"<the lower color>","floor":"<what its zones give>"}
 {"contract":"gdd/1","ts":"<UTC time>","brief":"<id>","event":"ask","of":"<brief, change, blueprint, gates, debt, waiver, decision, parts, levels, context, stop or close>","what":"<one line>","words":180}
 {"contract":"gdd/1","ts":"<UTC time>","brief":"<id>","event":"answer","of":"<the of of the ask it answers>","what":"<their words>","ask":3}
