@@ -893,6 +893,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 181. **The question of the blueprint's first approval waits for its proposal.** In one run of three of the evals, Prepare asked for the yes without the `prepare` step in the log: the skill said to write it "when you close", which can be read as after the yes, and the run that waits for the person never got there. The layer now refuses that question until a `prepare` step is in the log (`proposal-unrecorded`), as it refuses it until the research step, and `gdd next` says it. The person approves the proposal the log holds, with its files.
 
+187. **The color of a change reads the blueprint its gates read.** On 29 November 2026 the author asked why editing a draft could send a change back to Brief in `color` while `next` still sent it to review. A query with an id now uses the same blueprint as `next` during the change. After ship, `color <id>` reads the start and head its gates judged, even when a later blueprint governs Close or the work branch is gone. Prepare can still try the draft by leaving out the id. The preview names the working copy, without another command or flag.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

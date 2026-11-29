@@ -182,41 +182,47 @@ pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
 
 pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
     run("color", |out| {
-        let project = Project::open(&ctx.root);
-        let bp = project.blueprint()?;
-        let (on, list, progress, start, head) = if !paths.is_empty() {
-            let progress = match id {
-                Some(i) => Some(load(ctx, i)?.state.progress),
-                None => None,
-            };
-            ("planned", paths.to_vec(), progress, None, None)
+        let change = id.map(|i| load(ctx, i)).transpose()?;
+        let progress = change.as_ref().map(|l| &l.state.progress);
+        // After ship the live branch can move or disappear, and Close reads today's blueprint.
+        let judged = change.as_ref()
+            .filter(|l| l.state.progress.shipped.is_some() && paths.is_empty()
+                && ctx.head.is_none() && ctx.branch.is_none())
+            .and_then(shipping::judged_commit)
+            .filter(|(start, _)| !start.is_empty());
+        let bp = match (change.as_ref(), &judged) {
+            (Some(l), Some((start, _))) => &l.project.blueprint_at(start).ok_or_else(||
+                Fail::missing(format!("the blueprint at {start}"), "the blueprint used to judge this change is unavailable"))?,
+            (Some(l), None) => &l.bp,
+            (None, _) => {
+                out.say("preview with the working-copy blueprint");
+                &Project::open(&ctx.root).blueprint()?
+            }
+        };
+        let (on, list, start, head) = if !paths.is_empty() {
+            ("planned", paths.to_vec(), None, None)
+        } else if let Some((start, head)) = &judged {
+            ("touched", touched(ctx, start, head)?, Some(start.as_str()), Some(head.as_str()))
         } else {
-            let id = id.ok_or(Fail::usage(
+            let l = change.as_ref().ok_or(Fail::usage(
                 "give an id, for what it touched, or --paths, for what it will",
             ))?;
-            let l = load(ctx, id)?;
-            let start = l.state.progress.start.clone().ok_or(Fail::refuse(
+            let id = &l.state.id;
+            let start = l.state.progress.start.as_deref().ok_or(Fail::refuse(
                 "out-of-order",
                 format!("{id} has no brief step: no <start>"),
                 format!("gdd brief {id} ..."),
             ))?;
-            let head = l.state.git.head.clone().ok_or(Fail::missing(
+            let head = l.state.git.head.as_deref().ok_or(Fail::missing(
                 format!("the branch of {id}"),
                 format!("no branch for {id} (work/{id}, gdd-build/{id} or build/{id}): pass --branch or --head"),
             ))?;
-            let touched = touched(ctx, &start, &head)?;
-            (
-                "touched",
-                touched,
-                Some(l.state.progress),
-                Some(start),
-                Some(head),
-            )
+            ("touched", touched(ctx, start, head)?, Some(start), Some(head))
         };
-        let logged = progress.as_ref().and_then(|p| p.color.clone());
+        let logged = progress.and_then(|p| p.color.clone());
         // What its last review found holds too: the color never comes back under it.
-        let held = progress.as_ref().and_then(|p| p.color_now());
-        let c = color::color_of(&ctx.root, &bp, &list, None, held, "").map_err(Fail::usage)?;
+        let held = progress.and_then(|p| p.color_now());
+        let c = color::color_of(&ctx.root, bp, &list, None, held, "").map_err(Fail::usage)?;
         let rose = logged
             .as_deref()
             .is_some_and(|l| crate::color_rank(&c.color) > crate::color_rank(l));
@@ -233,7 +239,7 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
                 String::new()
             }
         ));
-        if let (Some(s), Some(h)) = (&start, &head) {
+        if let (Some(s), Some(h)) = (start, head) {
             out.say(format!(
                 "what changed from {} to {}",
                 git::short(s),
@@ -257,8 +263,8 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
                 .collect();
             files.sort();
             files.dedup();
-            preview(out, &ctx.root, &bp, &c, &files)?;
-            if super::brief::provisional_colors(ctx, &bp).contains(&c.color) {
+            preview(out, &ctx.root, bp, &c, &files)?;
+            if super::brief::provisional_colors(ctx, bp).contains(&c.color) {
                 out.say(format!(
                     "{}: {}, before its brief",
                     super::brief::provisional_said(&c.color),
@@ -266,9 +272,9 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
                 ));
                 out.fact("provisional", true);
             }
-            super::alongside::say(ctx, &bp, id, paths, out);
+            super::alongside::say(ctx, bp, id, paths, out);
             // Whether the request is one thing or parts is decided before its brief is written.
-            if let (Some(i), Some(p)) = (id, &progress)
+            if let (Some(i), Some(p)) = (id, progress)
                 && log_kind(i) == LogKind::Change
                 && p.brief_line.is_none()
                 && c.color != "green"
@@ -288,7 +294,7 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
             // go ahead of; a change going alongside them does (decision 140).
             let trying = id.is_none() && super::brief::standing_pending(ctx).unwrap_or(false);
             if id.is_none_or(|i| log_kind(i) == LogKind::Change) && !trying {
-                super::brief::setup_ahead(ctx, &bp, &c, &files, out);
+                super::brief::setup_ahead(ctx, bp, &c, &files, out);
             }
         }
         out.fact("on", on);

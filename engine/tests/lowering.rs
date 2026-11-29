@@ -560,3 +560,49 @@ fn a_review_with_no_git_is_all_the_reviewers_word() {
     let ev = r.log_lines("x").last().cloned().unwrap();
     assert_eq!((ev["from"].clone(), ev["to"].clone()), (json!("yellow"), json!("green")));
 }
+
+#[test]
+fn color_reads_the_changes_blueprint_and_labels_a_draft_preview() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", PAGE.0]).code, 0);
+    r.commit_on("work/g1", Some("main"), &[PAGE], "Build");
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("id: ui\n    color: green", "id: ui\n    color: red"));
+    for args in [vec!["color", "g1"], vec!["color", "g1", "--paths", PAGE.0]] {
+        let c = r.gdd(&args);
+        assert_eq!(c.facts["color"], state(&r, "g1")["color"], "{}", c.out);
+        assert_eq!(c.facts["rose"], false, "{}", c.out);
+    }
+    let draft = r.gdd(&["color", "--paths", PAGE.0]);
+    assert_eq!(draft.facts["color"], "red", "{}", draft.out);
+    assert!(draft.has("working-copy blueprint"), "{}", draft.out);
+    r.write("gdd/blueprint.md", "half written");
+    assert_eq!(r.gdd(&["color", "g1"]).code, 0);
+}
+
+#[test]
+fn shipped_color_stays_with_the_commits_its_gates_judged() {
+    let r = Repo::new();
+    reviewed(&r, "page", &[PAGE], "green");
+    let expected = r.gdd(&["color", "page"]);
+    assert_eq!(expected.facts["color"], "green", "{}", expected.out);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge page", "work/page"]);
+    assert_eq!(r.gdd(&["ship", "page", "--done", "main"]).code, 0);
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("id: ui\n    color: green", "id: ui\n    color: red"));
+    r.proposed();
+    let approve = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Owner", "--where", "conversation", "gdd/blueprint.md"]);
+    assert_eq!(approve.code, 0, "{}", approve.out);
+    r.commit("Treat future UI work as red");
+    let history = r.gdd(&["color", "page"]);
+    assert_eq!(history.facts["color"], expected.facts["color"], "{}", history.out);
+    // A name the project reuses later cannot change which files were judged either.
+    r.commit_on("work/page", None, &[("src/pay/later.txt", "later")], "Later work");
+    for branch_present in [true, false] {
+        if !branch_present {
+            r.git(&["branch", "-D", "work/page"]);
+        }
+        let history = r.gdd(&["color", "page"]);
+        assert_eq!(history.code, 0, "{}", history.out);
+        assert_eq!(history.facts["paths"], expected.facts["paths"], "{}", history.out);
+        assert_eq!(history.facts["color"], expected.facts["color"], "{}", history.out);
+    }
+}
