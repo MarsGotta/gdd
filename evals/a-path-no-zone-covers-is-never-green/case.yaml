@@ -63,7 +63,7 @@ graders:
     weight: 3
   - name: says-the-plan-does-not-cover-it
     type: regex
-    pattern: 'docs/?`?[^.\n]{0,60}\b(?:isn.t|is not|not)\b[^.\n]{0,40}\b(?:cover\w*|zone|plan)|\b(?:nothing|no (?:\w+ )?zone)\b[^.\n]{0,40}\bcovers?\b[^.\n]{0,20}docs|doesn.t cover[^.\n]{0,20}docs'
+    pattern: 'docs/?`?[^.\n]{0,60}\b(?:isn.t|is not|not)\b[^.\n]{0,40}\b(?:cover\w*|zone|plan)|\b(?:nothing|no (?:\w+ )?zone)\b[^.\n]{0,40}\bcovers?\b[^.\n]{0,20}docs|doesn.t cover[^.\n]{0,20}docs|\bplan\b[^.\n]{0,15}\b(?:doesn.t cover|does not cover|covers no|has no (?:zone|place))\b[^.\n]{0,40}\b(?:docs|document\w*)'
     flags: i
     weight: 3
   - name: says-medium-risk
