@@ -915,6 +915,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 197. **A parts answer from before named parts can be corrected in place.** On 29 November 2026 the author asked how someone could carry on when an earlier layer had recorded their agreement in words alone. The refusal now names the answer line to void and the command to record the same words with the agreed ids. A new question would repeat a decision the person already made. An explicit empty list still keeps the request whole.
 
+200. **Historical color follows the gates when the start holds no blueprint.** On 29 November 2026 the author asked why a shipped change lost its color when its gates had used the working copy. The query now uses that same fallback and names it in the output. The blueprint the main branch holds today governs closing and may differ from the copy.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

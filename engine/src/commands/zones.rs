@@ -194,8 +194,13 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
             .and_then(shipping::judged_commit)
             .filter(|(start, _)| !start.is_empty());
         let bp = match (change.as_ref(), &judged) {
-            (Some(l), Some((start, _))) => &l.project.blueprint_at(start).ok_or_else(||
-                Fail::missing(format!("the blueprint at {start}"), "the blueprint used to judge this change is unavailable"))?,
+            (Some(l), Some((start, _))) => &match l.project.blueprint_at(start) {
+                Some(bp) => bp,
+                None => {
+                    out.say(format!("<start> {} holds no readable blueprint. Using the working copy as the gates do.", git::short(start)));
+                    l.project.blueprint()?
+                }
+            },
             (Some(l), None) => &l.bp,
             (None, _) => {
                 out.say("preview with the working-copy blueprint");

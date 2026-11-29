@@ -606,3 +606,23 @@ fn shipped_color_stays_with_the_commits_its_gates_judged() {
         assert_eq!(history.facts["color"], expected.facts["color"], "{}", history.out);
     }
 }
+
+#[test]
+fn shipped_color_uses_the_copy_when_the_judged_start_has_no_blueprint() {
+    let r = Repo::new();
+    r.git(&["rm", "--cached", "gdd/blueprint.md"]);
+    r.git(&["commit", "-qm", "Leave the blueprint in the working copy"]);
+    // Keep the copy across the branch checkouts that build the change.
+    r.write(".git/info/exclude", "gdd/blueprint.md\n");
+    reviewed(&r, "page", &[PAGE], "green");
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge page", "work/page"]);
+    assert_eq!(r.gdd(&["ship", "page", "--done", "main"]).code, 0);
+    // Close now reads a red main, but the fallback the gates used is the working copy.
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("id: ui\n    color: green", "id: ui\n    color: red"));
+    r.git(&["add", "-f", "gdd/blueprint.md"]);
+    r.git(&["commit", "-qm", "Add the next blueprint"]);
+    r.write("gdd/blueprint.md", BLUEPRINT);
+    let history = r.gdd(&["color", "page"]);
+    assert_eq!(history.code, 0, "{}", history.out);
+    assert_eq!(history.facts["color"], "green", "{}", history.out);
+}
