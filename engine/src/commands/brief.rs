@@ -91,6 +91,11 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, color: &str, retry: &str, out: 
     if let Some(other) = a.part_of {
         part_of(l, id, other, retry)?;
     }
+    if let Some(ask) = p.asks.iter().find(|ask| ask.of == "parts" && !ask.agreed_parts.is_empty())
+        && !ask.agreed_parts.iter().any(|part| part == id)
+    {
+        return Err(part_not_agreed(id, id, ask));
+    }
     let kept = match (super::events::parts_answer(l), one_thing, a.part_of) {
         (Some((line, _)), _, _) => json!({"asked": line}),
         (None, Some(why), _) => json!({"one_thing": why}),
@@ -110,14 +115,14 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, color: &str, retry: &str, out: 
 /// The three ways a first brief says how it took its request.
 fn parts_ways(id: &str, retry: &str) -> String {
     format!(
-        "one of the three, as gdd-brief's references/proposing-parts.md says: propose parts to the person, gdd ask {id} --of parts \"<the proposal, in a line>\", record their answer, whatever it is, with gdd answer {id} \"<their words>\", then brief; or, when it is one thing, say why: {retry} --one-thing \"<why it is one thing>\"; or, for one of the parts a question in another change's log proposed and the person answered: {retry} --part-of <the change whose log holds their answer>"
+        "one of the three, as gdd-brief's references/proposing-parts.md says: propose parts to the person, gdd ask {id} --of parts \"<the proposal, in a line>\", record their answer, whatever it is, with gdd answer {id} \"<their words>\", with --part <id> for each agreed part only on a clear yes, then brief; or, when it is one thing, say why: {retry} --one-thing \"<why it is one thing>\"; or, for one of the parts a question in another change's log proposed and the person answered: {retry} --part-of <the change whose log holds their answer>"
     )
 }
 
 /// What `gdd color` tells the orchestrator before it writes the brief of a change above green.
 pub(super) fn parts_first(id: &str) -> String {
     format!(
-        "before you write its brief, decide whether the request is one thing or holds several things of value to whoever uses the product, as gdd-brief's \"One request, one change\" says: propose parts to the person, gdd ask {id} --of parts \"<the proposal, in a line>\", and record their answer, whatever it is, with gdd answer {id} \"<their words>\"; or, when it is one thing, its first brief says why, --one-thing \"<why it is one thing>\"; or, for one of the parts a question in another change's log proposed and the person answered, --part-of <the change whose log holds their answer>. Its first brief is refused without one of the three, unless it fixes a shipped change"
+        "before you write its brief, decide whether the request is one thing or holds several things of value to whoever uses the product, as gdd-brief's \"One request, one change\" says: propose parts to the person, gdd ask {id} --of parts \"<the proposal, in a line>\", and record their answer, whatever it is, with gdd answer {id} \"<their words>\" with --part <id> for each agreed part only on a clear yes; or, when it is one thing, its first brief says why, --one-thing \"<why it is one thing>\"; or, for one of the parts a question in another change's log proposed and the person answered, --part-of <the change whose log holds their answer>. Its first brief is refused without one of the three, unless it fixes a shipped change"
     )
 }
 
@@ -126,7 +131,7 @@ fn parts_wait(id: &str, open: &state::Ask, then: &str) -> Fail {
     Fail::refuse(
         "needs-person",
         format!("the question of parts of line {} waits for the person, in the log of {id}: {}", open.line, open.what),
-        format!("record their answer, whatever it is: gdd answer {id} \"<their words>\". Then: {then}"),
+        format!("record their answer, whatever it is: gdd answer {id} \"<their words>\". On a clear yes add --part <id> for each agreed part. Then: {then}"),
     )
 }
 
@@ -152,8 +157,12 @@ fn part_of(l: &Loaded, id: &str, other: &str, retry: &str) -> R<()> {
         if let Some(open) = q.open_ask().filter(|a| a.of == "parts") {
             return Err(parts_wait(other, open, &format!("{retry} --part-of {other}")));
         }
-        if q.asks.iter().any(|a| a.of == "parts" && a.answered) {
-            return Ok(());
+        if let Some(ask) = q.asks.iter().rev().find(|ask| ask.of == "parts" && ask.answered) {
+            return if ask.agreed_parts.iter().any(|part| part == id) {
+                Ok(())
+            } else {
+                Err(part_not_agreed(id, other, ask))
+            };
         }
     }
     Err(Fail::refuse(
@@ -161,6 +170,15 @@ fn part_of(l: &Loaded, id: &str, other: &str, retry: &str) -> R<()> {
         format!("--part-of names the change whose log holds the person's answer to a question of parts, and the log of {other} holds no answer to a question of parts"),
         parts_ways(id, retry),
     ))
+}
+
+fn part_not_agreed(id: &str, parent: &str, ask: &state::Ask) -> Fail {
+    let way = if ask.agreed_parts.is_empty() {
+        format!("keep the request whole under {parent}")
+    } else {
+        format!("brief the agreed parts: {}", ask.agreed_parts.join(", "))
+    };
+    Fail::refuse("part-not-agreed", format!("the answer to line {} in {parent} names no part {id}", ask.line), way)
 }
 
 /// The three flags of a promise, in the order `BriefArgs::promise` holds them.

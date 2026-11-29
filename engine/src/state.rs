@@ -46,6 +46,8 @@ pub struct Ask {
     pub ended_at: Option<i64>,
     /// Whether what answered it was the answer it asked for: its approval, a waiver, an answer.
     pub answered: bool,
+    /// The agreed change ids, empty for a whole request or an answer written before decision 184.
+    pub agreed_parts: Vec<String>,
     pub spent_limit: bool,
     /// The commit an ask of a person's review of the change showed them: their yes is for it.
     pub head: Option<String>,
@@ -640,6 +642,11 @@ impl Progress {
             if a.spent_limit && k == "answer" {
                 self.limit_deferred = true;
             }
+            if k == "answer" && a.of == "parts" && str_of(v, "of") == "parts"
+                && v["ask"].as_u64() == Some(a.line as u64) && log::agreed_parts(&v["parts"])
+            {
+                a.agreed_parts = strings(&v["parts"]);
+            }
             a.answered = match k {
                 "answer" => true,
                 "approval" => str_of(v, "of") == a.of,
@@ -676,6 +683,7 @@ impl Progress {
                     ended_by: None,
                     ended_at: None,
                     answered: false,
+                    agreed_parts: vec![],
                     spent_limit: v["limits"].is_array() && str_of(v, "of") == "waiver",
                     head: v["head"].as_str().map(str::to_string),
                 });

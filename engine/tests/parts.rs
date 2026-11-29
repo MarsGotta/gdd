@@ -113,7 +113,7 @@ fn part_of_names_a_change_whose_question_of_parts_was_answered() {
     let waits = brief(&r, "y1", &files, CORE, &["--part-of", "search"]);
     assert_eq!(waits.facts["refused"], "needs-person", "{}", waits.out);
     assert!(waits.has("gdd answer search \"<their words>\""), "{}", waits.out);
-    assert_eq!(r.gdd(&["answer", "search", "Yes"]).code, 0);
+    assert_eq!(r.gdd(&["answer", "search", "Yes", "--part", "search", "--part", "y1"]).code, 0);
     for wrong in [&["--part-of", "Not an id"][..], &["--part-of", "search", "--one-thing", "the person asked for it whole"][..]] {
         assert_eq!(brief(&r, "y1", &files, CORE, wrong).code, 2, "{wrong:?}");
     }
@@ -167,7 +167,8 @@ fn green_a_fix_and_a_later_version_need_nothing() {
 #[test]
 fn the_metrics_say_how_each_first_brief_took_its_request() {
     let r = Repo::new();
-    parts_answered(&r, "y1", "Yes");
+    assert_eq!(r.gdd(&["ask", "y1", "--of", "parts", "Two parts?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", "y1", "Yes", "--part", "y1", "--part", "y3"]).code, 0);
     for (id, extra) in [("y1", &[][..]), ("y2", &["--one-thing", ONE_THING][..]), ("y3", &["--part-of", "y1"][..])] {
         let files = sealed_brief(&r, id);
         assert_eq!(brief(&r, id, &files, CORE, extra).code, 0, "{id}");
@@ -220,4 +221,46 @@ fn the_color_of_a_change_says_to_decide_its_parts_before_its_brief_is_written() 
         assert_eq!(quiet.code, 0, "{args:?}: {}", quiet.out);
         assert!(!quiet.has("one thing or holds several") && quiet.facts.get("parts").is_none(), "{args:?}: {}", quiet.out);
     }
+}
+
+#[test]
+fn only_the_parts_named_in_the_answer_can_be_briefed() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "footer");
+    for (parent, words) in [("texts", "No. Quiero que ambos textos se entreguen juntos"), ("pages", "Ja, diese beiden")] {
+        assert_eq!(r.gdd(&["ask", parent, "--of", "parts", "Two parts?"]).code, 0);
+        let mut args = vec!["answer", parent, words];
+        if parent == "pages" {
+            args.extend(["--part", "header", "--part", "footer"]);
+        }
+        assert_eq!(r.gdd(&args).code, 0);
+        let result = brief(&r, "footer", &files, CORE, &["--part-of", parent]);
+        if parent == "texts" {
+            assert_eq!(result.facts["refused"], "part-not-agreed", "{}", result.out);
+            assert!(r.log_lines("footer").iter().all(|line| line["step"] != "brief"));
+            let whole = sealed_brief(&r, parent);
+            assert_eq!(brief(&r, parent, &whole, CORE, &[]).code, 0);
+        } else {
+            assert_eq!(result.code, 0, "{}", result.out);
+            let extra = sealed_brief(&r, "extra");
+            let denied = brief(&r, "extra", &extra, CORE, &["--part-of", parent]);
+            assert_eq!(denied.facts["refused"], "part-not-agreed", "{}", denied.out);
+        }
+    }
+}
+
+#[test]
+fn correcting_the_split_to_whole_reopens_the_parent_only() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "texts");
+    assert_eq!(r.gdd(&["ask", "texts", "--of", "parts", "Two parts?"]).code, 0);
+    let answer = r.gdd(&["answer", "texts", "Those two", "--part", "header", "--part", "footer"]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    assert_eq!(brief(&r, "texts", &files, CORE, &[]).facts["refused"], "part-not-agreed");
+    let line = answer.facts["line"].to_string();
+    assert_eq!(r.gdd(&["correct", "texts", "--void", "--line", &line, "Keep the request whole"]).code, 0);
+    assert_eq!(r.gdd(&["answer", "texts", "Both at once"]).code, 0);
+    assert_eq!(brief(&r, "texts", &files, CORE, &[]).code, 0);
+    let part = sealed_brief(&r, "footer");
+    assert_eq!(brief(&r, "footer", &part, CORE, &["--part-of", "texts"]).facts["refused"], "part-not-agreed");
 }

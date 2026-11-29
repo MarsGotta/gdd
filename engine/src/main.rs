@@ -51,7 +51,13 @@ enum Cmd {
         message: Option<String>,
     },
     /// The person's answer to the open question, in their words.
-    Answer { id: String, words: String },
+    Answer {
+        id: String,
+        words: String,
+        /// For an agreed split, repeat once for each agreed change id. Omit to keep it whole.
+        #[arg(long = "part")]
+        parts: Vec<String>,
+    },
     /// The person's approval, with each file's blob hash as they saw it.
     Approve {
         id: String,
@@ -404,7 +410,7 @@ fn main() {
         Cmd::Next { id } => ("next", id.clone(), c::next(&ctx, id.as_deref())),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),
         Cmd::Ask { id, of, what, message } => ("ask", Some(id.clone()), c::ask(&ctx, id, of, what, message.as_deref())),
-        Cmd::Answer { id, words } => ("answer", Some(id.clone()), c::answer(&ctx, id, words)),
+        Cmd::Answer { id, words, parts } => ("answer", Some(id.clone()), c::answer(&ctx, id, words, parts)),
         Cmd::Close {
             id,
             verdict,

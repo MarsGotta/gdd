@@ -559,7 +559,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
     })
 }
 
-pub fn answer(ctx: &Ctx, id: &str, words: &str) -> Out {
+pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String]) -> Out {
     run_change(ctx, id, "answer", |out| {
         let l = load(ctx, id)?;
         let Some(a) = l.state.progress.open_ask().cloned() else {
@@ -589,7 +589,10 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str) -> Out {
                 "For an extra attempt, use gdd waiver {id}. To defer, record the person's choice to wait."
             )));
         }
-        let ev = new_event(
+        if !parts.is_empty() && a.of != "parts" {
+            return Err(Fail::usage("--part belongs to the answer to a question of parts"));
+        }
+        let mut ev = new_event(
             id,
             "answer",
             &time::now_string(),
@@ -599,6 +602,9 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str) -> Out {
                 ("ask", json!(a.line)),
             ]),
         );
+        if a.of == "parts" {
+            ev["parts"] = json!(parts);
+        }
         let line = write(&l, id, &ev)?;
         let waited = a.ts.map(|t| time::now() - t).unwrap_or(0);
         out.say(format!(

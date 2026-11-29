@@ -321,6 +321,16 @@ fn parts_form(v: &Value) -> bool {
     }
 }
 
+/// An empty list keeps the request whole. A split names all the changes the person agreed to.
+pub(crate) fn agreed_parts(v: &Value) -> bool {
+    v.as_array().is_some_and(|parts| {
+        let mut seen = std::collections::BTreeSet::new();
+        parts.len() != 1 && parts.iter().all(|part| part.as_str().is_some_and(|id| {
+            crate::valid_id(id) && crate::state::log_kind(id) == crate::state::LogKind::Change && seen.insert(id)
+        }))
+    })
+}
+
 const REPORT: [Field; 11] = [
     ("skill", T::Str, Need::Must),
     ("result", T::Str, Need::Must),
@@ -715,6 +725,11 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         } else {
             a.warnings.push(msg)
         }
+    }
+    if event == "answer" && let Some(parts) = obj.get("parts")
+        && (str_of(v, "of") != "parts" || !agreed_parts(parts))
+    {
+        a.errors.push("only an answer of parts takes --part: name each agreed change once, at least two, or omit it to keep the request whole".into());
     }
     if let Some(parts) = obj
         .get("parts")

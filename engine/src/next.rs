@@ -291,6 +291,7 @@ pub fn follow_up(id: &str, of: &str, version: i64, asked: usize) -> String {
             "gdd approve {id} --of {of} --version {version} --who <person> --where <conversation, commit or pull request> <files>"
         ),
         "close" => crate::closing::verdict_command(id),
+        "parts" => format!("gdd answer {id} \"<their words>\"; only for a clear yes, add --part <id> for each agreed part"),
         "waiver" => format!(
             "gdd waiver {id} --who <person> --check <check or limit> --why \"<reason>\" --backlog <item> [--limit <cap> --to <n>], only if they chose what the question would loosen. To keep the limit or check: gdd answer {id} \"<their words>\""
         ),
