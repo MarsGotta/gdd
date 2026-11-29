@@ -9,7 +9,7 @@ metadata:
 
 # Briefing a change
 
-Before anyone builds, do this work yourself with the person. Choose gates from what the change needs. Once you see the result, it is easy to check only what the agent built. Use the deep level for a red brief, as `gdd` says.
+Gates come first. Before anyone builds, do this work yourself with the person. Once you see the result, it is easy to check only what the agent built. Use the deep level for a red brief, as `gdd` says.
 
 **One request, one change, unless it holds more than one thing of value.** When the person asks for parts, or the request names several such things, or one thing with extras that can come after its basic form (more options, cases or users), open `references/proposing-parts.md` and propose parts before any brief. Without a clear yes, brief the whole request and never ask again. A detail it can't be used without is no extra: propose nothing. Never count lines, zones or scenarios. Above green the layer asks: `--of parts`, `--one-thing` or `--part-of`.
 
@@ -26,7 +26,7 @@ Write one behavior per `Rule:` line. Say who acts, under what condition and what
         When you set it to 30 seconds
         Then you see "Choose a shorter time"
 
-Under each rule, use one `When`, concrete values and a definite outcome per scenario. Spell out what someone sees in place of "correct", "adequate" or "A or B". Tag scenarios for rules over varied inputs `@property`, and outcomes that must stay the same `@preserve`. Cover bad cases: a few suffice on yellow. On red cover every case that matters. Leave implementation to the builder.
+Under each rule, use one `When`, concrete values and a definite outcome per scenario. Spell out what someone sees in place of "correct", "adequate" or "A or B". Tag scenarios for rules over varied inputs `@property`, and outcomes that must stay the same `@preserve`. Cover bad cases: a few suffice on yellow. On red cover every case that matters. Keep implementation out of scenarios: the builder decides how.
 
 ## The color: git sets the floor, and judgment can only raise it
 
