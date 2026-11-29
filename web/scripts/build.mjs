@@ -26,7 +26,7 @@ const otro = (idioma) => (idioma === 'es' ? 'en' : 'es');
 const norm = (s) => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 // --- Which page of the site each page of the canvas is ------------------------------------
-const CLAVE = { 'Main.dc.html': 'inicio', 'Docs.dc.html': 'documentacion', 'Capitulo.dc.html': 'la-idea', 'Taller.dc.html': 'taller', 'Manifiesto.dc.html': 'manifiesto', 'Metodo.dc.html': 'metodo', 'Articulo.dc.html': 'articulo' };
+const CLAVE = { 'Main.dc.html': 'inicio', 'Docs.dc.html': 'documentacion', 'Capitulo.dc.html': 'la-idea', 'Taller.dc.html': 'taller', 'Manifiesto.dc.html': 'manifiesto', 'Metodo.dc.html': 'metodo' };
 for (const k of CAPITULOS) if (k !== 'la-idea') CLAVE[`Cap-${k}.dc.html`] = k;
 const INICIO = {
   es: { ruta: '/', titulo: 'Gate-Driven Development: puertas para agentes de IA', descripcion: 'Gate-Driven Development (GDD) es una forma de desarrollar productos con agentes de IA sin supervisarlos paso a paso.' },
@@ -231,7 +231,7 @@ ${linea('taller')}
 
 ## Optional
 
-${linea('articulo')}
+- [You don't persuade AI with words: you put gates on it](https://signals.marsgotta.com/a-la-ia-no-se-la-convence-con-palabras): why GDD was born, on the author's blog, in Spanish.
 - [Gate-Driven Development en español](${aMd(DOCS.documentacion.es.ruta)}): the same documentation in Spanish, the original; each page links to the rest.
 `);
 

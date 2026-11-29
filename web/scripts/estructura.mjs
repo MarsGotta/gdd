@@ -119,9 +119,6 @@ export const DOCS = {
   taller: doc('taller.html',
     { ruta: '/documentacion/taller/', menu: 'Taller', titulo: 'Taller: ¿esta puerta vale?', descripcion: 'Quita una de las cuatro preguntas que hacen válida una puerta y mira por dónde se cuela el error; después, decide si valen seis puertas.' },
     { ruta: '/en/docs/workshop/', menu: 'Workshop', titulo: 'Workshop: does this gate hold?', descripcion: 'Take away one of the four questions that make a gate valid and see where the error slips through; then decide whether six gates hold.' }),
-  articulo: doc('articulo.html',
-    { ruta: '/articulo/', menu: 'Artículo', titulo: 'A la IA no se la convence con palabras: se le ponen puertas', descripcion: 'Por qué nació GDD: la historia de una frustración con los agentes de IA y lo que encontré al investigar.' },
-    { ruta: '/en/article/', menu: 'Article', titulo: "You don't persuade AI with words: you put gates on it", descripcion: 'Why GDD was born: the story of a frustration with AI agents, and what I found when I looked into it.' }),
 };
 for (const [n, parte, clave, claveEn, fichero, es, en] of CAP) {
   if (!TIPOS[TIPO[clave]]) throw new Error(`El capítulo ${clave} no dice de qué tipo es`);
@@ -133,9 +130,9 @@ for (const [n, parte, clave, claveEn, fichero, es, en] of CAP) {
 export const CAPITULOS = CAP.map((c) => c[2]);
 export const TOTAL = CAPITULOS.length;
 // Order of the pages in the sitemap and the footer.
-export const ORDEN = ['documentacion', ...CAPITULOS, 'taller', 'manifiesto', 'metodo', 'articulo'];
+export const ORDEN = ['documentacion', ...CAPITULOS, 'taller', 'manifiesto', 'metodo'];
 export const MENU = ['documentacion', 'manifiesto', 'metodo'];
-export const PIE = ['documentacion', 'manifiesto', 'metodo', 'articulo'];
+export const PIE = ['documentacion', 'manifiesto', 'metodo'];
 // Old addresses and where they lead now.
 export const REDIRECCIONES = [
   ['/documentacion/otra-area', '/documentacion/'], ['/en/docs/another-area', '/en/docs/'],
@@ -145,4 +142,6 @@ export const REDIRECCIONES = [
   ['/en/guide', '/en/docs/'], ['/en/start-today', '/en/docs/start-today/'], ['/en/full-example', '/en/docs/the-whole-path/'],
   ['/en/good-practices', '/en/docs/good-practices/'], ['/en/where-it-comes-from', '/en/docs/where-it-comes-from/'],
   ['/documentacion/tu-primer-cambio', '/documentacion/manos-a-la-obra/'], ['/en/docs/your-first-change', '/en/docs/hands-on/'],
+  // The article lives on the author's blog now.
+  ['/articulo', 'https://signals.marsgotta.com/a-la-ia-no-se-la-convence-con-palabras'], ['/en/article', 'https://signals.marsgotta.com/a-la-ia-no-se-la-convence-con-palabras'],
 ];
