@@ -500,7 +500,9 @@ fn only_the_standing_checks_come_before_every_change() {
         .collect();
     assert_eq!(ran, vec!["seal", "tests", "slow"], "{}", g.out);
     // Once it is done, the setup items come in the backlog's order, like any other.
-    r.gdd(&["backlog", "done", "catalog"]);
+    let pass = r.review_pass("catalog", "green", "");
+    assert_eq!(r.report("catalog", "review", &pass, &[]).code, 0);
+    assert_eq!(r.gdd(&["ship", "catalog", "--merge"]).code, 0);
     assert_eq!(
         r.gdd(&["next"]).facts["backlog_next"],
         "standing-checks-slow"
@@ -566,10 +568,10 @@ fn backlog_list_names_the_line_it_cannot_read() {
     assert_eq!(p.facts["standing_checks"], "todo", "{}", p.out);
     assert!(p.has("line 14"), "{}", p.out);
     // The layer writes a renamed column where it is.
-    assert_eq!(r.gdd(&["backlog", "done", "catalog-search"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "briefed", "catalog-search", "--brief", "catalog-search"]).code, 0);
     assert!(
         r.read("gdd/backlog.md")
-            .contains("| `catalog-search` | Search | yellow | 1 | | done | soon |"),
+            .contains("| `catalog-search` | Search | yellow | 1 | catalog-search | briefed | soon |"),
         "{}",
         r.read("gdd/backlog.md")
     );

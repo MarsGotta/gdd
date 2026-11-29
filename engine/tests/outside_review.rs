@@ -132,14 +132,14 @@ fn what_the_backlog_was_told_at_the_same_moment_is_all_in_it() {
         rows.push_str(&format!("| old-{n} | An older item | green | 1 | | todo |\n"));
     }
     r.write("gdd/backlog.md", &rows);
-    // Sixteen calls at once: the first eight add an item, the rest set one to done.
+    // Sixteen calls at once: the first eight add an item, the rest set one to briefed.
     let together = std::sync::Barrier::new(16);
     let call = |n: usize| {
         together.wait();
         if n < 8 {
             r.gdd(&["backlog", "add", &format!("new-{n}"), "--what", "A new item", "--color", "green"])
         } else {
-            r.gdd(&["backlog", "done", &format!("old-{n}")])
+            r.gdd(&["backlog", "briefed", &format!("old-{n}"), "--brief", &format!("old-{n}")])
         }
     };
     let said: Vec<Run> = std::thread::scope(|s| {
@@ -158,7 +158,7 @@ fn what_the_backlog_was_told_at_the_same_moment_is_all_in_it() {
             assert!(run.has(&format!("added new-{n} to the backlog")), "{}", run.out);
             assert_eq!(state_of(&format!("new-{n}")).as_deref(), Some("todo"), "new-{n} was lost");
         } else {
-            assert_eq!(state_of(&format!("old-{n}")).as_deref(), Some("done"), "old-{n} went back to todo");
+            assert_eq!(state_of(&format!("old-{n}")).as_deref(), Some("briefed"), "old-{n} went back to todo");
         }
     }
     assert_eq!(listed.facts["items"].as_array().unwrap().len(), 4 + 300 + 8);

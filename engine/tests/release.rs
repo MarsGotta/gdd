@@ -98,8 +98,8 @@ fn a_change_that_promised_nothing_counts_its_days_from_the_release_that_holds_it
     assert_eq!(metrics_row(&r, "g1")["close"], "unreleased");
     let summary = r.gdd(&["metrics", "--all", "--summary"]);
     assert!(summary.has("in use: 0 waiting for a verdict, 0 closing by themselves, and 1 shipped that no release holds yet"), "{}", summary.out);
-    // The release, eight days after the ship: one line in the blueprint's log, and nothing else.
-    let before = (r.read("gdd/backlog.md"), r.read("gdd/log/g1.jsonl"), r.git(&["status", "--porcelain"]));
+    // Eight days after the ship, a release updates the board and leaves the change log alone.
+    let before = r.read("gdd/log/g1.jsonl");
     let released = later(&r, start, 8, &["release", "--where", "production"]);
     assert_eq!(released.code, 0, "{}", released.out);
     let main = r.git(&["rev-parse", "main"]);
@@ -108,7 +108,8 @@ fn a_change_that_promised_nothing_counts_its_days_from_the_release_that_holds_it
     assert!(released.has("what main holds at"), "{}", released.out);
     assert!(released.has("in use from now: g1."), "{}", released.out);
     assert_eq!(released.facts["in_use"], json!(["g1"]));
-    assert_eq!(before, (r.read("gdd/backlog.md"), r.read("gdd/log/g1.jsonl"), r.git(&["status", "--porcelain"])));
+    assert_eq!(before, r.read("gdd/log/g1.jsonl"));
+    assert!(r.read("gdd/backlog.md").contains("| g1 | A green change | green | 1 | | done |"));
     // Its seven days count from there.
     let n = later(&r, start, 8, &["next", "g1"]);
     assert_eq!(close_of(&n), "quiet", "{}", n.out);
@@ -466,4 +467,43 @@ fn a_change_reverted_again_after_it_was_restored_is_out() {
     assert_eq!(again.facts["in_use"], json!([]), "{}", again.out);
     assert_eq!(close_of(&r.gdd(&["next", "g1"])), "unreleased");
     assert_eq!(verdict(&r, "g1", "yes").facts["refused"], "out-of-order");
+}
+
+#[test]
+fn a_backlog_item_only_says_done_when_its_change_is_in_use() {
+    let r = from_a_release();
+    let state = || {
+        let board = r.gdd(&["backlog", "list"]);
+        board.facts["items"].as_array().unwrap().iter()
+            .find(|i| i["id"] == "g1").unwrap()["state"].clone()
+    };
+    let done = || r.gdd(&["backlog", "done", "g1"]);
+    assert_eq!(done().code, 1, "an item with no log was marked done");
+    assert_eq!(state(), "todo");
+    let before = r.git(&["rev-parse", "main"]);
+    green_shipped(&r, "g1");
+    assert_eq!(state(), "integrated");
+    assert_eq!(done().code, 1);
+    assert_eq!(r.gdd(&["release", "--at", &before]).code, 0);
+    assert_eq!(state(), "integrated");
+    assert_eq!(r.gdd(&["release", "--where", "site-a"]).code, 0);
+    assert_eq!(state(), "done");
+    assert_eq!(done().code, 0);
+    assert_eq!(r.gdd(&["release", "--where", "site-a", "--at", &before]).code, 0);
+    assert_eq!(state(), "integrated");
+}
+
+#[test]
+fn backlog_done_recovers_an_item_after_its_release() {
+    let r = from_a_release();
+    green_shipped(&r, "g1");
+    let stale = r.read("gdd/backlog.md").replace("| integrated |", "| todo |");
+    r.write("gdd/backlog.md", &stale);
+    assert_eq!(r.gdd(&["backlog", "briefed", "y1", "--brief", "g1"]).code, 0);
+    let done = || r.gdd(&["backlog", "done", "g1"]);
+    assert_eq!(done().code, 1);
+    assert_eq!(r.gdd(&["release"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "done", "y1"]).code, 1);
+    assert_eq!(done().code, 0);
+    assert!(r.read("gdd/backlog.md").contains("| g1 | A green change | green | 1 | | done |"));
 }

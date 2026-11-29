@@ -644,7 +644,7 @@ Changes that got past a reviewer, kept so they can be shown to one again, and a 
 ```markdown
 # Backlog
 
-What to build, each item with its expected color. `State` is `todo`, `briefed` once it has a brief, `done`, or `dropped` when the person decided not to build it, with who decided and their reason next to what it was. An item is done when what it builds is in use, not when its parts exist. Known debt and waived checks come here too, as items.
+What to build, each item with its expected color. `State` is `todo`, `briefed` once it has a brief, `integrated` while it is in the main branch and awaits release, `done`, or `dropped` when the person decided not to build it, with who decided and their reason next to what it was. An item is done when what it builds is in use, not when its parts exist. Known debt and waived checks come here too, as items.
 
 | Id | What | Color | Phase | Brief | State |
 |---|---|---|---|---|---|
@@ -652,7 +652,7 @@ What to build, each item with its expected color. `State` is `todo`, `briefed` o
 | <id> | <what the person gets> | <color> | 1 | | todo |
 ```
 
-`gdd-brief` sets an item to `briefed` and writes its brief's id; `gdd` sets it to `done`. Phases are optional: the roadmap, when the person wants one, is this backlog ordered in phases.
+`gdd-brief` sets an item to `briefed` and writes its brief's id; shipping a product change sets its item to `done` when use starts at ship. With `closing.from: release`, the item is `integrated` until a release holds it. It goes back to `integrated` when the last place rolls it back. Setup is done at ship. `gdd backlog done` can acknowledge an adjustment, an exploration or a follow-up the waiver created. A waiver records whether it opened the row in `opened_backlog`. Naming an existing product item does not transfer ownership. Every owed check naming a shared follow-up must pass. A check left for a later run needs an open item. For a stale product row, `done` checks the item named in the `ship` step's `backlog`, its commit in main and its exposure. Older ships use the brief at that commit or the change id. Historical rows without a change log keep their written state. Phases are optional: the roadmap, when the person wants one, is this backlog ordered in phases.
 
 ## Known debt
 

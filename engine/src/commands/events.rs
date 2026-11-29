@@ -942,8 +942,39 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             m.insert("version".into(), json!(l.state.progress.version));
             m.insert("files".into(), held.map_or(Value::Null, |blob| json!({ brief: blob })));
         }
-        let ev = new_event(id, "waiver", &time::now_string(), m);
-        let line = write(&l, id, &ev)?;
+        let mut ev = new_event(id, "waiver", &time::now_string(), m);
+        ev["opened_backlog"] = json!(false);
+        let mut line = 0;
+        if l.project.path("gdd/backlog.md").is_file() {
+            let item = backlog::Item {
+                id: w.backlog.into(),
+                what: super::items::waiver_what(id, &ev),
+                color: l.state.progress.color.clone().unwrap_or_default(),
+                state: "todo".into(),
+                ..backlog::Item::default()
+            };
+            change_backlog(&l.project.root, |text| {
+                // Decide who opened this item under the same lock as the row itself.
+                let existing = backlog::items(text).into_iter().find(|i| i.id == item.id);
+                if leaves && existing.as_ref().is_some_and(|i| matches!(i.state.as_str(), "done" | "dropped" | "integrated")) {
+                    return Err(Fail::refuse(
+                        "out-of-order",
+                        format!("{} already left the work to do: it cannot hold a new debt", item.id),
+                        "name an open or new item with --backlog",
+                    ));
+                }
+                let new = if existing.is_none() {
+                    Some(backlog::add(text, &item).map_err(|e| Fail::missing("gdd/backlog.md", e))?)
+                } else {
+                    None
+                };
+                ev["opened_backlog"] = json!(new.is_some());
+                line = write(&l, id, &ev)?;
+                Ok(new)
+            })?;
+        } else {
+            line = write(&l, id, &ev)?;
+        }
         out.say(format!("wrote the waiver, line {line}"));
         if undoing {
             out.say(format!(
@@ -957,29 +988,10 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 w.check
             ));
         }
-        // Its item in the backlog, unless the backlog holds it already.
-        if l.project.path("gdd/backlog.md").is_file() {
-            let item = backlog::Item {
-                id: w.backlog.into(),
-                what: if undoing {
-                    format!("{id} ships with no way to undo it written, as {who} decided")
-                } else {
-                    format!("Go through what {id} left for afterwards: {}", w.limit.unwrap_or(w.check))
-                },
-                color: l.state.progress.color.clone().unwrap_or_default(),
-                state: "todo".into(),
-                ..backlog::Item::default()
-            };
-            let mut added = false;
-            change_backlog(&l.project.root, |text| {
-                let new = backlog::add(text, &item).ok();
-                added = new.is_some();
-                Ok(new)
-            })?;
-            if added && undoing {
-                // Nothing of its gates was left: the item only keeps the decision in sight.
+        if ev["opened_backlog"] == true {
+            if undoing {
                 out.say(format!("added {} to the backlog, which keeps their decision in sight", w.backlog));
-            } else if added {
+            } else {
                 out.say(format!("added {} to the backlog, so the change goes through what it left afterwards", w.backlog));
             }
         }

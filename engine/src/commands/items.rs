@@ -39,6 +39,11 @@ pub fn backlog_list(ctx: &Ctx) -> Out {
     })
 }
 
+// Older projects used harden- for today's adjust- proposals.
+fn is_proposal(id: &str) -> bool {
+    ["adjust-", "explore-", "harden-"].iter().any(|prefix| id.starts_with(prefix))
+}
+
 pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str) -> Out {
     run("backlog", |out| {
         check_id(id)?;
@@ -47,7 +52,7 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str) ->
         }
         // What the layer proposes itself it adds itself, when a figure is crossed: added by hand
         // and then dropped, it would never be proposed.
-        if ["adjust-", "explore-"].iter().any(|own| id.starts_with(own)) {
+        if is_proposal(id) {
             return Err(Fail::refuse(
                 "out-of-order",
                 format!("{id} is an item the layer proposes itself, and adds when it does: nobody adds it by hand"),
@@ -107,11 +112,15 @@ fn under_way(ctx: &Ctx, item: &backlog::Item) -> Option<String> {
 pub(super) fn dropped(ctx: &Ctx, id: &str) -> Option<String> {
     let text = std::fs::read_to_string(ctx.root.join("gdd/backlog.md")).ok()?;
     let item = backlog::items(&text).into_iter().find(|i| i.id == id && i.state == "dropped")?;
-    Some(match backlog::dropped(&item.what) {
+    Some(drop_reason(&item))
+}
+
+fn drop_reason(item: &backlog::Item) -> String {
+    match backlog::dropped(&item.what) {
         Some((_, Some(who), why)) => format!("by {who}, in their words: {why}"),
         Some((_, None, why)) => format!("in the person's words: {why}"),
         None => format!("as its item says: {}", item.what.trim()),
-    })
+    }
 }
 
 /// What `gdd next` and a refused brief say of a dropped item, and the one way to take it up again.
@@ -147,7 +156,7 @@ pub fn backlog_drop(ctx: &Ctx, id: &str, who: &str, why: &str, what: Option<&str
             };
             let Some(item) = backlog::items(text).into_iter().find(|i| i.id == id) else {
                 // What the layer proposes or holds itself is in the backlog once it is made.
-                if log_kind(id) == LogKind::Setup || ["adjust-", "explore-"].iter().any(|own| id.starts_with(own)) {
+                if log_kind(id) == LogKind::Setup || is_proposal(id) {
                     return Err(out_of_order(
                         format!("{id} is an item the layer proposes or holds itself, and the backlog doesn't have it: nobody drops a proposal before it is made"),
                         format!("once the backlog has it: {again}"),
@@ -177,9 +186,9 @@ pub fn backlog_drop(ctx: &Ctx, id: &str, who: &str, why: &str, what: Option<&str
                     "gdd next standing-checks".into(),
                 ));
             }
-            if item.state == "done" {
+            if matches!(item.state.as_str(), "integrated" | "done") {
                 return Err(out_of_order(
-                    format!("{id} is done: what is built is not dropped"),
+                    format!("{id} is {}: what is built is not dropped", item.state),
                     "if it has to go, that is a new change, with an item of its own: gdd backlog add <item> --what \"<what the person gets>\" --color <color>".into(),
                 ));
             }
@@ -206,17 +215,104 @@ pub fn backlog_drop(ctx: &Ctx, id: &str, who: &str, why: &str, what: Option<&str
     })
 }
 
+/// The description a waiver gives the follow-up it opens. Older waivers kept only these words.
+pub(super) fn waiver_what(id: &str, waiver: &Value) -> String {
+    let check = str_of(waiver, "check");
+    if check == super::shipping::UNDOING && waiver["limit"].is_null() {
+        format!("{id} ships with no way to undo it written, as {} decided", str_of(waiver, "who"))
+    } else {
+        format!("Go through what {id} left for afterwards: {}", waiver["limit"].as_str().unwrap_or(check))
+    }
+}
+
+/// Only proposals and follow-ups a waiver opened can be acknowledged by hand.
+fn administrative_item(project: &Project, item: &backlog::Item) -> R<bool> {
+    let mut owns_item = is_proposal(&item.id);
+    let mut pending = None;
+    for id in project.log_ids() {
+        let entries = project.read_log(&id);
+        let p = state::Progress::of(&id, &entries);
+        for (_, w) in log::events(&entries).into_iter().filter(|(_, v)| log::kind(v) == "waiver" && v["backlog"] == item.id) {
+            owns_item |= w["opened_backlog"].as_bool().unwrap_or_else(|| item.what == waiver_what(&id, w));
+            let check = str_of(w, "check");
+            if w["limit"].is_null() && check != super::shipping::UNDOING
+                && !p.owed_runs.iter().any(|r| r.check == check && r.passed)
+            {
+                pending = Some((id.clone(), check.to_owned()));
+            }
+        }
+    }
+    if owns_item && let Some((id, check)) = pending {
+        return Err(Fail::refuse("out-of-order",
+            format!("{} still tracks {check} for {id}: no owed run passed it", item.id),
+            format!("gdd next {id}")));
+    }
+    Ok(owns_item)
+}
+
+/// Reconcile a stale product row against the ship and the exposure Close reads.
+fn shipped_item_in_use(ctx: &Ctx, project: &Project, item: &str) -> R<Option<String>> {
+    let main = git::branch_ref(&git::main_branch(&ctx.root));
+    for id in project.log_ids() {
+        let entries = project.read_log(&id);
+        let events = log::events(&entries);
+        let Some((_, ship)) = events.iter().rfind(|(_, v)| log::is_step(v, "ship")) else { continue };
+        let landed = crate::closing::shipped_in(&entries).or_else(|| {
+            ship["where"].as_str().filter(|w| log::is_hash(w)).map(str::to_owned)
+        });
+        let Some(landed) = landed else { continue };
+        let named = ship["backlog"].as_str().map(str::to_owned).or_else(|| {
+            // Older ships didn't name their item. Read the brief as it landed.
+            let text = git::show(&ctx.root, &landed, &format!("gdd/briefs/{id}.md"))?;
+            let (front, _) = crate::blueprint::split_front_matter(&text)?;
+            crate::blueprint::read_yaml(front).ok()?["backlog"].as_str().map(str::to_owned)
+        });
+        if named.as_deref().unwrap_or(&id) != item || !git::is_ancestor(&ctx.root, &landed, &main) {
+            continue;
+        }
+        if log_kind(&id) == LogKind::Setup || load(ctx, &id)?.state.since.is_some() {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
 pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>) -> Out {
     run("backlog", |out| {
         let no_item = |e| Fail::refuse("no-item", e, "gdd backlog list");
-        // What a person dropped isn't taken up again by setting its state.
-        if let Some(why) = dropped(ctx, id) {
-            let (said, way) = dropped_said(id, &why);
-            return Err(Fail::refuse("out-of-order", said, way));
-        }
         change_backlog(&ctx.root, |text| {
+            let items = backlog::items(text);
+            let item = items.iter().find(|i| i.id == id)
+                .ok_or_else(|| no_item(format!("the backlog has no item {id}")))?;
+            if item.state == "dropped" {
+                let (said, way) = dropped_said(id, &drop_reason(item));
+                return Err(Fail::refuse("out-of-order", said, way));
+            }
+            if item.state == "done" && state == "done" {
+                return Ok(None);
+            }
+            let project = Project::open(&ctx.root);
+            let mut recovered = None;
+            let allowed = if state == "done" {
+                if administrative_item(&project, item)? {
+                    true
+                } else {
+                    recovered = shipped_item_in_use(ctx, &project, id)?;
+                    recovered.is_some()
+                }
+            } else {
+                !matches!(item.state.as_str(), "done" | "integrated")
+            };
+            if !allowed {
+                let change = if item.brief.is_empty() { id } else { &item.brief };
+                return Err(Fail::refuse(
+                    "out-of-order",
+                    format!("{id} is {}: ship records integration, and the blueprint says when it is in use", item.state),
+                    format!("gdd next {change}"),
+                ));
+            }
             let mut t = backlog::set(text, id, "state", state).map_err(no_item)?;
-            if let Some(b) = brief {
+            if let Some(b) = brief.or(recovered.as_deref().filter(|change| *change != id)) {
                 t = backlog::set(&t, id, "brief", b).map_err(no_item)?;
             }
             Ok(Some(t))

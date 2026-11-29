@@ -263,22 +263,50 @@ fn look(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
 /// The changes the release written at this line of the blueprint's log put in use: those it was
 /// the first to hold, or to hold again, and that no verdict had closed. By its line, since two
 /// releases may be written in the same second. A log that sets up checks ships too, and is never in use.
-fn put_in_use(project: &Project, bp: &Blueprint, line: usize) -> Vec<String> {
-    let blueprint_log = project.read_log("blueprint");
-    let reverts = crate::git::Reverts::read(&project.root);
-    let mut ids = project.log_ids();
-    ids.retain(|id| {
-        let entries = project.read_log(id);
-        let withdrawn = reverts.as_ref().and_then(|r| closing::withdrawn(r, &entries));
-        log_kind(id) == LogKind::Change
-            && released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref()).line == Some(line)
-            && state::Progress::of(id, &entries).closed_by().is_none()
-    });
-    ids
+fn put_in_use(project: &Project, bp: &Blueprint, line: usize) -> R<Vec<String>> {
+    let mut ids = vec![];
+    let mut reconcile = |text: &str| {
+        let blueprint_log = project.read_log("blueprint");
+        let reverts = git::Reverts::read(&project.root);
+        let items = backlog::items(text);
+        let mut board = text.to_string();
+        for id in project.log_ids().into_iter().filter(|id| log_kind(id) == LogKind::Change) {
+            let entries = project.read_log(&id);
+            let p = state::Progress::of(&id, &entries);
+            let Some((ship_line, _)) = p.shipped.as_ref() else { continue };
+            let withdrawn = reverts.as_ref().and_then(|r| closing::withdrawn(r, &entries));
+            let held = released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref());
+            let recorded = entries.iter().find(|e| e.line == *ship_line).and_then(Entry::event)
+                .and_then(|ship| ship["backlog"].as_str());
+            let item = items.iter().find(|i| match recorded {
+                Some(named) => i.id == named,
+                None => i.brief == id || (i.brief.is_empty() && i.id == id),
+            });
+            if let Some(item) = item
+                && matches!(item.state.as_str(), "integrated" | "done")
+            {
+                let state = if held.since.is_some() { "done" } else { "integrated" };
+                if item.state != state {
+                    board = backlog::set(&board, &item.id, "state", state)
+                        .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
+                }
+            }
+            if held.line == Some(line) && p.closed_by().is_none() {
+                ids.push(id);
+            }
+        }
+        Ok((board != text).then_some(board))
+    };
+    if project.path("gdd/backlog.md").is_file() {
+        change_backlog(&project.root, reconcile)?;
+    } else {
+        reconcile("")?;
+    }
+    Ok(ids)
 }
 
 /// `gdd release`: what the main branch holds at its head, or held at the commit `--at` names, is
-/// in use, written as a `release` step in the blueprint's log, and nothing else. Where the blueprint's `closing.from` is `release`,
+/// in use, written as a `release` step in the blueprint's log. Where the blueprint's `closing.from` is `release`,
 /// the changes that shipped and that head holds are in use from here on.
 pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
     run_change(ctx, "blueprint", "release", |out| {
@@ -324,7 +352,7 @@ pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
         // Whether a release is what puts a change in use is the main branch's blueprint to say.
         let own = l.project.blueprint_at(&git::branch_ref(&main)).unwrap_or_else(|| l.bp.clone());
         if own.closes_from_release() {
-            let held = put_in_use(&l.project, &own, line);
+            let held = put_in_use(&l.project, &own, line)?;
             out.say(if held.is_empty() {
                 "no change that shipped waited for a release".to_string()
             } else {

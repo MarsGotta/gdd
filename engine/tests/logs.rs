@@ -566,10 +566,10 @@ fn next_for_the_project() {
         .code,
         0
     );
-    assert_eq!(r.gdd(&["backlog", "done", "p2"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "briefed", "p2", "--brief", "p2"]).code, 0);
     assert!(
         r.read("gdd/backlog.md")
-            .contains("| p2 | Another | green | | | done |")
+            .contains("| p2 | Another | green | | p2 | briefed |")
     );
 }
 

@@ -914,3 +914,37 @@ fn a_stable_approval_supports_a_waiver_without_its_journal() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
     assert!(!v.has("main branch's approved blueprint"), "{}", v.out);
 }
+
+#[test]
+fn naming_an_existing_product_item_in_a_waiver_does_not_complete_it() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more try", "--backlog", "y1"]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    assert_eq!(r.log_lines("g1").last().unwrap()["opened_backlog"], false);
+    assert_eq!(r.gdd(&["backlog", "done", "y1"]).code, 1);
+    assert!(r.read("gdd/backlog.md").contains("| y1 | A yellow change | yellow | 1 | | todo |"));
+}
+
+#[test]
+fn a_waiver_follow_up_waits_for_every_check_that_named_it() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    built(&r, "g1");
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "4", "--why", "one more try", "--backlog", "later"]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "slow", "--why", "urgent", "--backlog", "later"]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    let done = || r.gdd(&["backlog", "done", "later"]);
+    assert_eq!(done().code, 1);
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    shipped(&r, "g1");
+    assert_eq!(done().code, 1);
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    assert_eq!(done().code, 0);
+    // New obligations get an open item so they can still be seen.
+    assert_eq!(r.gdd(&["brief", "g2", "--paths", "src/ui/page.txt"]).code, 0);
+    let w = r.gdd(&["waiver", "g2", "--who", "Person", "--check", "slow", "--why", "urgent", "--backlog", "later"]);
+    assert_eq!(w.facts["refused"], "out-of-order");
+}

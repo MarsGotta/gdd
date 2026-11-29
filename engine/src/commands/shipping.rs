@@ -613,7 +613,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
     })
 }
 
-/// Write the `ship` step and set the change's backlog item to done. `matched_in` is the commit of
+/// Write the `ship` step and update its backlog item. `matched_in` is the commit of
 /// the main branch that holds the judged content when the change's commits aren't in it.
 fn write_ship(
     l: &Loaded,
@@ -638,6 +638,18 @@ fn write_ship(
     if !behind.is_empty() {
         m.insert("behind".into(), json!(behind));
     }
+    let board = l.project.path("gdd/backlog.md");
+    let item_id = std::fs::read_to_string(&board).ok().and_then(|text| {
+        let named = l.project.brief(id).and_then(|(f, _)| f["backlog"].as_str().map(str::to_string));
+        let items = backlog::items(&text);
+        items.iter().find(|i| Some(&i.id) == named.as_ref())
+            .or_else(|| items.iter().find(|i| i.brief == id))
+            .or_else(|| items.iter().find(|i| i.id == id))
+            .map(|i| i.id.clone())
+    });
+    if let Some(item) = &item_id {
+        m.insert("backlog".into(), json!(item));
+    }
     let ev = new_event(id, "step", &time::now_string(), m);
     let line = write(l, id, &ev)?;
     out.say(format!(
@@ -654,39 +666,38 @@ fn write_ship(
             "it shipped behind {main}, which had changed {first}{rest} since {id} last took it in: its gates never ran with that, and what {main} holds is a tree no gate judged. It is in the ship step, and gdd next {id} and gdd verify say it from here on: tell the person"
         ));
     }
-    if l.project.path("gdd/backlog.md").is_file() {
-        let named = l
-            .project
-            .brief(id)
-            .and_then(|(f, _)| f["backlog"].as_str().map(str::to_string));
-        // Its item, and whether this call set it to done.
+    if board.is_file() {
+        let own = l.project.blueprint_at(&git::branch_ref(&main)).unwrap_or_else(|| l.bp.clone());
         let mut item = None;
         change_backlog(&l.project.root, |text| {
             let items = backlog::items(text);
-            let Some(i) = items
-                .iter()
-                .find(|i| Some(&i.id) == named.as_ref())
-                .or_else(|| items.iter().find(|i| i.brief == id))
-                .or_else(|| items.iter().find(|i| i.id == id))
-            else {
+            let Some(i) = items.iter().find(|i| Some(&i.id) == item_id.as_ref()) else {
                 return Ok(None);
             };
-            item = Some((i.id.clone(), i.state != "done"));
-            if i.state == "done" {
-                return Ok(None);
+            let state = if log_kind(id) == LogKind::Change && own.closes_from_release() {
+                let entries = l.project.read_log(id);
+                let reverts = git::Reverts::read(&l.project.root);
+                let withdrawn = reverts.as_ref().and_then(|r| crate::closing::withdrawn(r, &entries));
+                let held = released(&l.project.root, &own, &l.project.read_log("blueprint"), &entries, withdrawn.as_ref());
+                if held.since.is_some() { "done" } else { "integrated" }
+            } else {
+                "done"
+            };
+            item = Some((i.id.clone(), state));
+            let mut updated = backlog::set(text, &i.id, "state", state)
+                .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
+            // A release finds a differently named item even after the working copy's brief moves.
+            if i.brief != id && (i.id != id || !i.brief.is_empty()) {
+                updated = backlog::set(&updated, &i.id, "brief", id)
+                    .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
             }
-            let set = backlog::set(text, &i.id, "state", "done");
-            set.map(Some).map_err(|e| Fail::missing("gdd/backlog.md", e))
+            Ok((updated != text).then_some(updated))
         })?;
-        match item {
-            Some((item, true)) => {
-                out.say(format!(
-                    "set {item} to done in the backlog: say so only once what it builds is in use"
-                ));
-                out.fact("backlog", json!(item));
-            }
-            Some((item, false)) => out.say(format!("{item} was already done in the backlog")),
-            None => out.say(format!("no backlog item names {id}")),
+        if let Some((item, state)) = item {
+            out.say(format!("{item} is {state} in the backlog"));
+            out.fact("backlog", json!(item));
+        } else {
+            out.say(format!("no backlog item names {id}"));
         }
     }
     // A zone drawn before its code existed can name a path nobody wrote, and what was built

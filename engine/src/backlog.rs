@@ -1,5 +1,5 @@
 //! The backlog, `gdd/backlog.md`: items, each with its expected color and its state, `todo`,
-//! `briefed` or `done`, or `dropped` once a person decided not to build it. The contract writes it
+//! `briefed`, `integrated` or `done`, or `dropped` once a person decided not to build it. The contract writes it
 //! as a Markdown table; the reader also takes what an
 //! agent may write instead: tables under headings of any level (a heading `Phase N` gives the
 //! phase of the items under it), several tables, columns renamed or added, ids in backticks or
@@ -49,7 +49,7 @@ pub struct Backlog {
     pub problems: Vec<Problem>,
 }
 
-pub const STATES: [&str; 4] = ["todo", "briefed", "done", "dropped"];
+pub const STATES: [&str; 5] = ["todo", "briefed", "integrated", "done", "dropped"];
 
 /// What comes before the person's reason in the `What` of an item they dropped.
 pub const DROPPED: &str = ". Dropped";
@@ -201,10 +201,10 @@ fn take(b: &mut Backlog, mut item: Item) {
         b.problems.push(Problem {
             line: item.line,
             what: if item.state.is_empty() {
-                format!("{} has no state: todo, briefed, done or dropped", item.id)
+                format!("{} has no state: todo, briefed, integrated, done or dropped", item.id)
             } else {
                 format!(
-                    "{}'s state \"{}\" is not todo, briefed, done or dropped",
+                    "{}'s state \"{}\" is not todo, briefed, integrated, done or dropped",
                     item.id, item.state
                 )
             },
@@ -766,7 +766,7 @@ mod tests {
             said,
             vec![
                 "gdd/backlog.md, line 14: \"Classify Features\" is not an id: lowercase letters, digits and hyphens",
-                "gdd/backlog.md, line 15: pages's state \"maybe\" is not todo, briefed, done or dropped",
+                "gdd/backlog.md, line 15: pages's state \"maybe\" is not todo, briefed, integrated, done or dropped",
                 "gdd/backlog.md, line 16: catalog-search is an item already, at line 13",
             ]
         );
