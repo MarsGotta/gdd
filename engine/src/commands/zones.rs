@@ -1,7 +1,7 @@
 //! The color of some paths, and the zones of the blueprint tried on the repository.
 
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Git can exclude files from either a zone or a check's pathspecs.
 fn show_gaps(
@@ -49,13 +49,16 @@ fn show_gaps(
     Ok(())
 }
 
-fn preview(
+/// The machine checks a change would run, from the files its paths name: what its color asks, the
+/// checks of the standing gates of the zones it touches, and each `when` against those files. Also
+/// the reviewer and person checks its color asks.
+pub(super) fn plan_for(
     out: &mut Out,
     root: &Path,
     bp: &Blueprint,
     sample: &color::Colored,
     files: &[String],
-) -> R<()> {
+) -> R<(Vec<gates::Planned>, Vec<String>)> {
     let root = root.canonicalize().map_err(|e| crate::out::io(root, e))?;
     let mut extra = Vec::new();
     for z in bp.zones() {
@@ -74,7 +77,6 @@ fn preview(
         }
     }
     let matching = |when: &[String]| git::match_paths(&root, files, when);
-    show_gaps(out, bp, "sampled", matching)?;
     let mut other = Vec::new();
     let mut matched = Vec::new();
     for c in bp.checks() {
@@ -90,7 +92,20 @@ fn preview(
         }
     }
     let touched = |when: &[String]| matched.iter().any(|m| m == when);
-    show_plan(out, &gates::plan(bp, &sample.color, &touched, &extra));
+    Ok((gates::plan(bp, &sample.color, &touched, &extra), other))
+}
+
+fn preview(
+    out: &mut Out,
+    root: &Path,
+    bp: &Blueprint,
+    sample: &color::Colored,
+    files: &[String],
+) -> R<()> {
+    let (plan, other) = plan_for(out, root, bp, sample, files)?;
+    let root = root.canonicalize().map_err(|e| crate::out::io(root, e))?;
+    show_gaps(out, bp, "sampled", |when: &[String]| git::match_paths(&root, files, when))?;
+    show_plan(out, &plan);
     if !other.is_empty() {
         out.say(format!("  reviewer or person: {}", other.join(", ")));
     }
@@ -98,7 +113,55 @@ fn preview(
     Ok(())
 }
 
-fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
+/// The kinds of file, by extension, and the checks that look only at some paths which look at
+/// each; and those that only the checks that look at everything do. What a check's command really
+/// checks the layer can't tell: it is said, and stops nothing.
+fn show_kinds(out: &mut Out, root: &Path, bp: &Blueprint) -> R<()> {
+    let watching: Vec<_> = bp.checks().into_iter().filter(|c| c.kind == "machine" && !c.when.is_empty()).collect();
+    let mut unwatched = vec![];
+    if !watching.is_empty() {
+        let listed = |specs: &[String]| git::ls_files(root, specs).map_err(|e| Fail::missing("the tracked files", e));
+        let own = |f: &str| f.starts_with(".gdd/") || super::sealing::SEALED_ROOTS.iter().any(|r| f == *r || f.starts_with(&format!("{r}/")));
+        let mut looked: Vec<(String, BTreeSet<String>)> = vec![];
+        for c in &watching {
+            looked.push((c.id.clone(), listed(&c.when)?.into_iter().collect()));
+        }
+        let mut kinds: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+        for f in listed(&[])?.iter().filter(|f| !own(f)) {
+            let kind = Path::new(f).extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+            let entry = kinds.entry(kind).or_default();
+            entry.0 += 1;
+            for (id, files) in &looked {
+                if files.contains(f) && !entry.1.contains(id) {
+                    entry.1.push(id.clone());
+                }
+            }
+        }
+        let mut kinds: Vec<_> = kinds.into_iter().collect();
+        kinds.sort_by_key(|(kind, (n, _))| (std::cmp::Reverse(*n), kind.is_empty(), kind.clone()));
+        let said = |kind: &str, n: usize| {
+            let name = if kind.is_empty() { "no extension" } else { kind };
+            format!("{name} ({n} file{})", if n == 1 { "" } else { "s" })
+        };
+        let mut seen = vec![];
+        for (kind, (n, checks)) in &kinds {
+            if checks.is_empty() {
+                seen.push(said(kind, *n));
+                unwatched.push(json!({"kind": kind, "files": n}));
+            } else {
+                out.say(format!("  {}: {}", said(kind, *n), checks.join(", ")));
+            }
+        }
+        if !seen.is_empty() {
+            out.say(format!("looked at only by the checks that look at everything: {}", seen.join(", ")));
+            out.say("  a warning that stops nothing, since the layer can't tell what a check's command really checks: a question for Prepare, not a gap it found");
+        }
+    }
+    out.fact("unwatched_kinds", json!(unwatched));
+    Ok(())
+}
+
+pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
     let skipped = gating::show_skipped(plan, &[], &[], out);
     let checks: Vec<_> = plan
         .iter()
@@ -282,6 +345,7 @@ pub fn zones_cmd(ctx: &Ctx) -> Out {
             r.uncovered.len()
         ));
         show_gaps(out, &bp, "tracked", |specs| git::ls_files(&ctx.root, specs))?;
+        show_kinds(out, &ctx.root, &bp)?;
         Ok(())
     })
 }

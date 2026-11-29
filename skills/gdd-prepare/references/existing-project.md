@@ -15,8 +15,9 @@ When the person leaves the decisions to you or isn't technical, open `research.m
 | Dependencies and their health | The package manager's audit and outdated commands, and the licenses |
 | Security findings | A secret scanner and the stack's static analysis, if the project has them or a mature one exists |
 | Documentation | What exists, and whether it matches the code it describes |
+| The parts, by their nature | `gdd zones`, which lists the kinds of file no check looks at in particular, and what each kind is for: what it produces and who meets it |
 
-Then map the existing code to zones: which folders, and which behaviors, are delicate.
+Then map the existing code to zones: which folders, and which behaviors, are delicate. And give each part of a different nature its checks, as `references/gates.md` says under "Each part, its checks".
 
 ## The zones, tried on the history
 

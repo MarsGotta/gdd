@@ -407,6 +407,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("fixes", StrOrNull, May),
             ("waits_for", StrOrNull, May),
             ("parts", Obj, May),
+            // The machine checks its color and the paths it planned ask for.
+            ("checks", Arr, May),
             // Of a change set aside with a message to the person: how many words it had.
             ("words", Int, May),
         ],

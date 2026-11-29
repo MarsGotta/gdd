@@ -885,6 +885,12 @@ The website tells a change in six steps, the ones of its delicate case. They are
     - **The decision about parts is asked for at the first step.** The orchestrator wrote the brief's rules, was refused at `gdd brief`, and only then proposed parts, so the person heard "I already wrote the rules". `gdd color <id>`, which it runs before writing anything, now says it then.
     - **The message that sets aside a change whose caps ran out, where the person left it to the agent, passes through the layer:** `gdd brief <id> --stop "<what is left>" --message <file>`, refused with a question in it or over 150 words, and sent as the file has it.
 
+180. **A gate adapts to the nature of a change as well as to its sensitivity.** On 29 November 2026 the author saw that the method spoke only of risk, as if every check depended on the color, while one project can hold parts that behave differently, pages someone reads, a script that produces something, data, and each is checked its own way. The Manifesto's sixth principle now says it: the nature of what a change touches says which gates it goes through, and its sensitivity how much is asked of it. The layer already had the mechanism, a check's `when`, and nothing led Prepare to use it for this.
+    - **Prepare tells the parts apart by their nature and gives each its checks,** from the recipe of its area, each with a `when` that names the part. A zone says how sensitive a part is; a check's `when`, what it looks at. A change runs the checks of its color whose `when` it touches, and those with none.
+    - **The person sees both:** the blueprint's table of checks has "What it looks at", and the approval of a brief names the checks that will judge that change by what it touches.
+    - **`gdd zones` names the kinds of file no check looks at in particular,** as it names what no zone covers. It only asks: the layer can't tell what a check's command really checks.
+    - What it costs: more checks to set up in a project with parts of several natures, each with its own trial.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

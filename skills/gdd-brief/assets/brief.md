@@ -48,7 +48,7 @@ Undo: <in one line, how it's undone if it goes wrong, and what its gates can't s
 
 | Gate | Checks | Context |
 |---|---|---|
-| <zone>/<Rule>, or its own scenarios | <check ids> | <files from gdd/context/, or none> |
+| <zone>/<Rule>, or its own scenarios | <check ids: those of its color whose `when` it touches, as `gdd brief` lists them> | <files from gdd/context/, or none> |
 
 ## Decisions
 

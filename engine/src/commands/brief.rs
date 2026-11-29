@@ -712,6 +712,12 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     if !found {
         return None;
     }
+    // Which checks judge it by what it touches, where the blueprint has checks that look only at
+    // some paths: kept by its brief step, said first.
+    let by_what = checks_by_what(l, brief);
+    if let Some(line) = &by_what {
+        lines.insert(0, line.clone());
+    }
     let mut guidance = vec!["Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. Say that nothing is built until their yes, give each scenario a line of its own, name each file, and end with one question they can answer with a yes.".to_string()];
     if lines.iter().any(|line| line.starts_with("unchecked: ")) {
         guidance.push("Mark each 'unchecked' as something you took as true of the outside without seeing it.".into());
@@ -721,6 +727,9 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     }
     if from_ticket {
         guidance.push("Name the ticket and criterion each 'from' came from, and whose words they were.".into());
+    }
+    if by_what.is_some() {
+        guidance.push("Say which checks judge this change by what it touches, and which don't apply to it, as the 'checks' line says, in their words.".into());
     }
     // What a reader who saw only the brief took the change to do goes first, and only of the
     // version they are asked to approve: an earlier reading says nothing of what came after it.
@@ -757,6 +766,26 @@ fn constitution_to_answer(l: &Loaded) -> Vec<String> {
 fn read_seal(l: &Loaded) -> Option<&str> {
     let brief = l.state.progress.brief_line.and_then(|n| l.entries[n - 1].event())?;
     brief["seal"].as_str()
+}
+
+/// `checks: <ids> look at what it touches; <ids> don't apply`, of the checks that look only at
+/// some paths and that its color, or the gates of its zones, ask for. Nothing where it has none, or
+/// where its brief step, as one written before, keeps no checks.
+fn checks_by_what(l: &Loaded, brief: &Value) -> Option<String> {
+    let applying: Vec<&str> = brief["checks"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let looks_at_some = |id: &str| l.bp.check(id).is_some_and(|c| c.kind == "machine" && !c.when.is_empty());
+    let asked = l.bp.color_checks(str_of(&brief["color"], "color"));
+    let looks: Vec<&str> = applying.iter().copied().filter(|id| looks_at_some(id)).collect();
+    let not: Vec<&str> = asked.iter().map(String::as_str).filter(|id| looks_at_some(id) && !applying.contains(id)).collect();
+    let said = |ids: &[&str], one: &str, many: &str| format!("{} {}", ids.join(", "), if ids.len() == 1 { one } else { many });
+    let mut parts = vec![];
+    if !looks.is_empty() {
+        parts.push(said(&looks, "looks at what it touches", "look at what it touches"));
+    }
+    if !not.is_empty() {
+        parts.push(said(&not, "doesn't apply", "don't apply"));
+    }
+    (!parts.is_empty()).then(|| format!("checks: {}", parts.join("; ")))
 }
 
 /// How a red brief's "What it won't do yet" reaches the person.
@@ -1134,6 +1163,15 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 "standard".into()
             }
         });
+        // The machine checks it will go through, by its color and by what its paths touch: said
+        // here, as gdd color says them, and kept beside its color.
+        let mut planned: Vec<String> = color::planned_paths(&ctx.root, a.paths)
+            .map(|stands| stands.into_iter().flat_map(|(_, files)| files).collect())
+            .unwrap_or_default();
+        planned.sort();
+        planned.dedup();
+        let (plan, _) = super::zones::plan_for(out, &ctx.root, &l.bp, &c, &planned)?;
+        let applying: Vec<&str> = plan.iter().filter(|p| p.skipped.is_none()).map(|p| p.check.as_str()).collect();
         let colorobj = json!({
             "on": "planned",
             "base": base,
@@ -1181,6 +1219,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                     ),
                 ),
                 ("color", colorobj),
+                ("checks", json!(applying)),
                 ("files", Value::Object(kept_files)),
                 ("seal", seal_field),
             ]),
@@ -1263,6 +1302,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         for (z, ps) in &c.zones {
             out.say(format!("  zone {z}: {}", ps.join(", ")));
         }
+        super::zones::show_plan(out, &plan);
         if !c.uncovered.is_empty() {
             out.act(format!(
                 "no zone covers {}: never green; propose its zone in the backlog",
@@ -1272,10 +1312,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         out.say(format!("wrote the brief step, line {line}"));
         // Said once, when the change starts: a later version of its brief starts nothing.
         if log_kind(id) == LogKind::Change && l.state.progress.brief_line.is_none() {
-            let files: Vec<String> = color::planned_paths(&ctx.root, a.paths)
-                .map(|stands| stands.into_iter().flat_map(|(_, files)| files).collect())
-                .unwrap_or_default();
-            setup_ahead(ctx, &l.bp, &c, &files, out);
+            setup_ahead(ctx, &l.bp, &c, &planned, out);
         }
         if let Some(closes) = closes {
             out.act(format!(

@@ -23,7 +23,7 @@ pub(super) fn judges_every_change(path: &str) -> bool {
 }
 
 /// What the blueprint's `seal` command protects, as its template names them.
-const SEALED_ROOTS: [&str; 6] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude"];
+pub(super) const SEALED_ROOTS: [&str; 6] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude"];
 
 /// Why the seal fails for what a change touched, when one of those paths differs only by case
 /// from a file the seal protects at `<start>`: a file under the roots its command names, or a

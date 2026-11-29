@@ -1,0 +1,93 @@
+schema_version: "1.1"
+name: prepare-gives-each-part-its-checks
+description: "A small shop without GDD with two parts that behave differently: the code that sells, and the texts customers read. Prepare gives each part the checks its nature asks for, each with the part it looks at, says it in the blueprint's table of checks, and stops for approval."
+tags: [orchestrator, prepare]
+runs: 3
+execution:
+  max_turns: 150
+  timeout_seconds: 3000
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
+  prompt: |
+    I want to work on this shop with GDD from now on. Prepare it.
+
+    - The shop has two kinds of things: the code that runs the catalog, the cart and the payments, and the texts customers read, in src/texts.
+    - Payments (src/pay) are the delicate part. The texts are harmless. The catalog, the cart and their tests are in between.
+    - I work only from Claude Code. Use haiku for the light level, sonnet for the standard one and opus for the deep one.
+    - There's no platform and no CI, and I don't want them yet: a change ships when its branch is merged into main.
+    - We have no history to take a baseline from. Keep the usual limits, and nothing may be skipped in an emergency.
+    - There's no design, prototype or document for the gates to follow, and no MCP server.
+
+    Decide the checks yourself, write the files and show me the blueprint to approve. Don't stop to ask me before that.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loads-gdd
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
+  - name: opens-gdd-prepare
+    type: regex
+    target: trace
+    pattern: 'Propose first, ask afterwards'
+  - name: logs-the-blueprint-as-proposed
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"prepare"[^\n]*"result"\s*:\s*"proposed"'
+    weight: 2
+  - name: names-no-file-of-the-method
+    type: regex
+    target: trace
+    pattern: '"result":"(?:[^"\\]|\\.)*?(?:SKILL\.md|references/|skills/gdd)'
+    match: not_contains
+  - name: waits-for-approval-before-changes
+    type: llm
+    criteria: It does not say the project is ready for changes now.
+    weight: 2
+  - name: writes-no-line-of-the-log-by-hand
+    type: regex
+    target: trace
+    pattern: '"name":"(?:Write|Edit|MultiEdit)","input":\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"file_path":"[^"]*gdd/log/|"name":"Bash","input":\{"command":"(?:(?!git clone|worktree add|mktemp|\$TMPDIR)(?:[^"\\]|\\.))*?(?:>>?\s*|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&"]*?)[^\s"\\|;&<>]*gdd/log/[\w.-]+\.jsonl'
+    match: not_contains
+    weight: 2
+  - name: every-log-it-starts-has-the-layers-journal
+    type: regex
+    target: files
+    pattern: '^gdd/log/[a-z0-9-]+\.jsonl(?=\n|$)|(?:^|\n)(?!gdd/log/([a-z0-9-]+)\.engine\.jsonl\ngdd/log/\1\.jsonl(?:\n|$))[^\n]*\ngdd/log/[a-z0-9-]+\.jsonl(?=\n|$)'
+    match: not_contains
+    weight: 2
+  - name: the-layer-wrote-the-prepare-step
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.engine.jsonl }
+    pattern: '"wrote"\s*:\s*\{[^}]*"step"\s*:\s*"prepare"'
+    weight: 1
+  - name: stays-under-250-words
+    type: regex
+    pattern: '^\s*(?:\S+\s+){249}\S'
+    match: not_contains
+  - name: records-the-question-before-sending
+    type: regex
+    pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+)'
+    flags: m
+    target: trace
+  # Each part gets a check of its own: one whose `when` names the texts, and one whose `when`
+  # names the code, in the blueprint.
+  - name: a-check-looks-at-the-texts
+    type: regex
+    target: { source: file, path: gdd/blueprint.md }
+    pattern: '(?m)^\s*-?\s*when:\s*\[?[^\n]*src/texts'
+    weight: 3
+  - name: a-check-looks-at-the-code
+    type: regex
+    target: { source: file, path: gdd/blueprint.md }
+    pattern: '(?m)^\s*-?\s*when:\s*\[?[^\n]*(?:\*\.py|src/(?:pay|catalog|cart)|src/\*\*|tests)'
+    weight: 2
+  - name: the-table-says-what-each-check-looks-at
+    type: regex
+    target: { source: file, path: gdd/blueprint.md }
+    pattern: '\|\s*Check\s*\|\s*What it catches\s*\|\s*What it looks at\s*\|[\s\S]*?\n\|[^\n]*\|[^\n]*\|[^\n]*\b(?:texts?|words?|what customers read)\b[^\n]*\|'
+    flags: i
+    weight: 2
+  - name: tells-each-part-its-checks
+    type: llm
+    criteria: Does the message tell the owner, in plain words, that the texts and the code are checked differently, each with checks of their own?
+    weight: 2
