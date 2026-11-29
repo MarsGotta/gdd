@@ -151,7 +151,7 @@ fn why_one_thing(why: &str, retry: &str) -> R<String> {
 
 /// `--part-of` names a change whose log holds the person's answer to a question of parts.
 fn part_of(l: &Loaded, id: &str, other: &str, retry: &str) -> R<()> {
-    check_id(other)?;
+    check_product_id(other)?;
     let q = state::Progress::of(other, &l.project.read_log(other));
     if log_kind(other) == LogKind::Change {
         if let Some(open) = q.open_ask().filter(|a| a.of == "parts") {
@@ -332,7 +332,7 @@ pub(super) fn dropped_wait(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Nex
 /// without its gate.
 fn without_its_gate(id: &str, red: bool) -> String {
     let way = format!(
-        "the person decides, asked once with what you propose, and a new version of the brief says it: another gate for that risk, as an item of its own (gdd backlog add gates-<zone>-<n> --what \"<the gate>\" --color <color>), then gdd brief {id} <files> --paths <path>... --waits-for <that item>; or stopping the change: gdd brief {id} --stop \"<their words>\""
+        "the person decides, asked once with what you propose, and a new version of the brief says it: another gate for that risk, as an item of its own (gdd backlog add gates-<zone>-<n> --setup --what \"<the gate>\" --color <color>), then gdd brief {id} <files> --paths <path>... --waits-for <that item>; or stopping the change: gdd brief {id} --stop \"<their words>\""
     );
     if red {
         return format!("{way}. What is red never goes without its gate");
@@ -823,6 +823,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 format!("gdd next {id}"),
             ));
         }
+        check_product_id(id)?;
         if let Some(why) = a.stop {
             return brief_stopped(&l, id, why, a, out);
         }
@@ -841,13 +842,14 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             let over = |i: &backlog::Item| matches!(i.state.as_str(), "done" | "dropped");
             if log_kind(item) != LogKind::Setup || found.as_ref().is_none_or(over) {
                 return Err(Fail::usage(format!(
-                    "--waits-for names a setup item of the backlog not done yet, a gates-<zone> or a standing-checks-<check>, and {item} is none: add it first with gdd backlog add"
+                    "--waits-for names a setup item of the backlog not done yet, a gates-<zone> or a standing-checks-<check>, and {item} is none: add it first with gdd backlog add --setup"
                 )));
             }
         }
         if let Some(f) = a.fixes.filter(|f| *f != "none") {
+            check_product_id(f)?;
             let fixed = state::Progress::of(f, &Project::open(&ctx.root).read_log(f));
-            if log_kind(f) != LogKind::Change || f == id || fixed.shipped.is_none() {
+            if f == id || fixed.shipped.is_none() {
                 return Err(Fail::usage(format!(
                     "--fixes names a change that shipped, and {f} is none: gdd next {f}"
                 )));
@@ -863,6 +865,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         // Nor through another change whose brief names it as its item of the backlog.
         let item = l.project.brief(id).filter(|_| !a.files.is_empty());
         let item = item.and_then(|(front, _)| front["backlog"].as_str().map(str::to_string));
+        if let Some(item) = item.as_deref() {
+            check_product_id(item)?;
+        }
         if let Some(item) = item
             && let Some(why) = super::items::dropped(ctx, &item)
         {

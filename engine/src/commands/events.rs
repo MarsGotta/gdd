@@ -284,6 +284,7 @@ fn check_question(l: &Loaded, id: &str, of: &str) -> R<()> {
 fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
     let p = &l.state.progress;
     match of {
+        "brief" | "change" if kind == LogKind::Blueprint => check_product_id(id),
         "levels" => check_levels_question(l, id),
         "blueprint" if kind == LogKind::Blueprint => {
             context_asked(l).and_then(|()| research_recorded(l)).and_then(|()| proposal_recorded(l))
@@ -675,6 +676,9 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 "--of is one of {}",
                 log::APPROVAL_OF.join(", ")
             )));
+        }
+        if a.of == "brief" || (a.of == "change" && log_kind(id) == LogKind::Blueprint) {
+            check_product_id(id)?;
         }
         let l = load(ctx, id)?;
         if a.of == "blueprint" {

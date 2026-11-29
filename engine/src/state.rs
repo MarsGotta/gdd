@@ -35,6 +35,14 @@ pub fn log_kind(id: &str) -> LogKind {
     }
 }
 
+pub(crate) fn is_proposal(id: &str) -> bool {
+    ["adjust-", "explore-", "harden-"].iter().any(|prefix| id.starts_with(prefix))
+}
+
+pub(crate) fn product_id(id: &str) -> bool {
+    crate::valid_id(id) && log_kind(id) == LogKind::Change && !is_proposal(id)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub line: usize,
@@ -1196,7 +1204,13 @@ impl Progress {
     pub fn allows_step(&self, bp: Option<&Blueprint>, st: &str, head: Option<&str>) -> Allowed {
         let kind = self.kind.unwrap_or(LogKind::Change);
         if kind == LogKind::Blueprint {
-            return Ok(());
+            return match st {
+                "prepare" | "research" | "adjust" | "exam" | "explore" | "release" => Ok(()),
+                _ => Err(("out-of-order", format!("the project log cannot hold a {st} step"))),
+            };
+        }
+        if kind == LogKind::Setup && matches!(st, "brief" | "build" | "reading") {
+            return Err(("out-of-order", format!("a setup log cannot hold a product {st} step")));
         }
         if st == "build" && self.needs_checks_fix() {
             return Err((

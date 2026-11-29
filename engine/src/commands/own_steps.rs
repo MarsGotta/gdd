@@ -206,7 +206,7 @@ fn adjust_fields(a: &StepArgs, ev: &mut Value) -> R<()> {
     };
     let change = a.change.as_deref().filter(|c| *c != "none");
     if let Some(id) = change {
-        check_id(id)?;
+        check_product_id(id)?;
     }
     ev["change"] = json!(change);
     ev["crack"] = json!(crack);

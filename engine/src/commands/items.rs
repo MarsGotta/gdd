@@ -39,12 +39,7 @@ pub fn backlog_list(ctx: &Ctx) -> Out {
     })
 }
 
-// Older projects used harden- for today's adjust- proposals.
-fn is_proposal(id: &str) -> bool {
-    ["adjust-", "explore-", "harden-"].iter().any(|prefix| id.starts_with(prefix))
-}
-
-pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str) -> Out {
+pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, setup: bool) -> Out {
     run("backlog", |out| {
         check_id(id)?;
         if crate::color_rank(color).is_none() {
@@ -52,12 +47,19 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str) ->
         }
         // What the layer proposes itself it adds itself, when a figure is crossed: added by hand
         // and then dropped, it would never be proposed.
-        if is_proposal(id) {
+        if state::is_proposal(id) {
             return Err(Fail::refuse(
                 "out-of-order",
                 format!("{id} is an item the layer proposes itself, and adds when it does: nobody adds it by hand"),
                 "gdd next, which says what the layer proposed; another item takes an id of its own: gdd backlog add <item> --what \"<what the person gets>\" --color <color>",
             ));
+        }
+        if setup {
+            if log_kind(id) != LogKind::Setup {
+                return Err(Fail::usage("--setup needs standing-checks, standing-checks-<check> or gates-<zone>"));
+            }
+        } else {
+            check_product_id(id)?;
         }
         let item = backlog::Item {
             id: id.into(),
@@ -156,12 +158,13 @@ pub fn backlog_drop(ctx: &Ctx, id: &str, who: &str, why: &str, what: Option<&str
             };
             let Some(item) = backlog::items(text).into_iter().find(|i| i.id == id) else {
                 // What the layer proposes or holds itself is in the backlog once it is made.
-                if log_kind(id) == LogKind::Setup || is_proposal(id) {
+                if log_kind(id) == LogKind::Setup || state::is_proposal(id) {
                     return Err(out_of_order(
                         format!("{id} is an item the layer proposes or holds itself, and the backlog doesn't have it: nobody drops a proposal before it is made"),
                         format!("once the backlog has it: {again}"),
                     ));
                 }
+                check_product_id(id)?;
                 let Some(was) = &what else {
                     return Err(Fail::refuse(
                         "no-item",
@@ -227,7 +230,7 @@ pub(super) fn waiver_what(id: &str, waiver: &Value) -> String {
 
 /// Only proposals and follow-ups a waiver opened can be acknowledged by hand.
 fn administrative_item(project: &Project, item: &backlog::Item) -> R<bool> {
-    let mut owns_item = is_proposal(&item.id);
+    let mut owns_item = state::is_proposal(&item.id);
     let mut pending = None;
     for id in project.log_ids() {
         let entries = project.read_log(&id);
@@ -287,6 +290,10 @@ pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>) -> Out
             if item.state == "dropped" {
                 let (said, way) = dropped_said(id, &drop_reason(item));
                 return Err(Fail::refuse("out-of-order", said, way));
+            }
+            if let Some(brief) = brief {
+                check_product_id(id)?;
+                check_product_id(brief)?;
             }
             if item.state == "done" && state == "done" {
                 return Ok(None);

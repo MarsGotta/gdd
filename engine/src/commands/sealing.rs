@@ -69,6 +69,9 @@ pub(super) fn judge_in_a_seal(id: &str, path: &str, said: &str, first: &str) -> 
 
 pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out {
     run_change(ctx, id, "seal", |out| {
+        if log_kind(id) != LogKind::Setup {
+            check_product_id(id)?;
+        }
         let l = load(ctx, id)?;
         if log_kind(id) == LogKind::Setup && !merge_main {
             return Err(Fail::refuse(

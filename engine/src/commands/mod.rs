@@ -82,6 +82,20 @@ fn check_id(id: &str) -> R<()> {
     }
 }
 
+/// A product change has its own log. Setup and the project use theirs for other steps.
+fn check_product_id(id: &str) -> R<()> {
+    check_id(id)?;
+    if state::product_id(id) {
+        return Ok(());
+    }
+    let way = if log_kind(id) == LogKind::Setup {
+        "choose a product id, or add this setup item with gdd backlog add --setup"
+    } else {
+        "choose a product id of its own"
+    };
+    Err(Fail::refuse("reserved-id", format!("{id} is reserved for the project"), way))
+}
+
 struct Loaded {
     project: Project,
     /// The blueprint every command reads for this log: the copy's, or for a change in flight the

@@ -3686,7 +3686,7 @@ fn a_reporting_check_that_fails_lets_the_later_tiers_run() {
 #[test]
 fn a_change_waits_for_the_gate_its_new_risk_needs() {
     let r = Repo::new();
-    assert_eq!(r.gdd(&["backlog", "add", "gates-core", "--what", "The core's own gate, for the first data it stores", "--color", "yellow"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "add", "gates-core", "--setup", "--what", "The core's own gate, for the first data it stores", "--color", "yellow"]).code, 0);
     r.write("gdd/briefs/y1.md", "---\ncontract: gdd/1\nid: y1\nversion: 1\ncolor: yellow\nscenarios: [y1-1]\n---\n\n# Ok\n");
     r.write("features/y1.feature", &ok_feature("y1"));
     assert_eq!(r.gdd(&["seal", "y1", "gdd/briefs/y1.md", "features/y1.feature"]).code, 0);
@@ -3711,7 +3711,7 @@ fn a_change_waits_for_the_gate_its_new_risk_needs() {
     assert!(!n.has("gdd ask y1"), "{}", n.out);
     // A later version can take the wait back, and then nothing holds its gates.
     let r2 = Repo::new();
-    assert_eq!(r2.gdd(&["backlog", "add", "gates-core", "--what", "The core's own gate", "--color", "yellow"]).code, 0);
+    assert_eq!(r2.gdd(&["backlog", "add", "gates-core", "--setup", "--what", "The core's own gate", "--color", "yellow"]).code, 0);
     yellow_brief(&r2, "y2", "src/core/app.txt");
     new_version(&r2, "y2", &["gdd/briefs/y2.md", "features/y2.feature"], &["--waits-for", "gates-core"]);
     assert_eq!(r2.log_lines("y2").iter().rev().find(|v| v["step"] == "brief").unwrap()["waits_for"], "gates-core");

@@ -326,7 +326,7 @@ pub(crate) fn agreed_parts(v: &Value) -> bool {
     v.as_array().is_some_and(|parts| {
         let mut seen = std::collections::BTreeSet::new();
         parts.len() != 1 && parts.iter().all(|part| part.as_str().is_some_and(|id| {
-            crate::valid_id(id) && crate::state::log_kind(id) == crate::state::LogKind::Change && seen.insert(id)
+            crate::state::product_id(id) && seen.insert(id)
         }))
     })
 }

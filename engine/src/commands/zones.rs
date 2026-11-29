@@ -182,6 +182,9 @@ pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
 
 pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
     run("color", |out| {
+        if let Some(id) = id.filter(|id| log_kind(id) != LogKind::Setup) {
+            check_product_id(id)?;
+        }
         let change = id.map(|i| load(ctx, i)).transpose()?;
         let progress = change.as_ref().map(|l| &l.state.progress);
         // After ship the live branch can move or disappear, and Close reads today's blueprint.

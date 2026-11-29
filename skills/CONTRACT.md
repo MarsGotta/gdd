@@ -640,6 +640,8 @@ Changes that got past a reviewer, kept so they can be shown to one again, and a 
 
 ## The backlog
 
+Product ids leave `blueprint` to the project, `standing-checks`, `standing-checks-*` and `gates-*` to setup, and `adjust-*` and `explore-*` to the layer's proposals. Add a setup item explicitly with `gdd backlog add --setup`. Its log has no product brief. Earlier logs still use the same names.
+
 <!-- template: gdd-prepare/assets/backlog.md -->
 ```markdown
 # Backlog

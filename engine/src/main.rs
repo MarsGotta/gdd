@@ -344,6 +344,9 @@ enum BacklogCmd {
     List,
     Add {
         id: String,
+        /// Add an item for setting up checks, with a reserved setup id.
+        #[arg(long)]
+        setup: bool,
         #[arg(long)]
         what: String,
         #[arg(long)]
@@ -694,13 +697,14 @@ fn main() {
             BacklogCmd::List => ("backlog", None, c::backlog_list(&ctx)),
             BacklogCmd::Add {
                 id,
+                setup,
                 what,
                 color,
                 phase,
             } => (
                 "backlog",
                 None,
-                c::backlog_add(&ctx, id, what, color, phase),
+                c::backlog_add(&ctx, id, what, color, phase, *setup),
             ),
             BacklogCmd::Done { id } => ("backlog", None, c::backlog_set(&ctx, id, "done", None)),
             BacklogCmd::Briefed { id, brief } => (

@@ -583,15 +583,11 @@ fn a_checks_trial_is_added_after_an_item_of_the_product() {
         "# Backlog\n\n| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n";
     r.write("gdd/backlog.md", head);
     let add = |id: &str| {
-        r.gdd(&[
-            "backlog",
-            "add",
-            id,
-            "--what",
-            "Something",
-            "--color",
-            "red",
-        ])
+        let mut args = vec!["backlog", "add", id, "--what", "Something", "--color", "red"];
+        if id.starts_with("standing-checks") {
+            args.push("--setup");
+        }
+        r.gdd(&args)
     };
     assert_eq!(add("standing-checks").code, 0);
     let early = add("standing-checks-tests");

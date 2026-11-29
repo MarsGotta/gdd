@@ -64,7 +64,7 @@ Prepare, Brief, Close and Adjust are yours: load the skill, whose folder is next
 
 Follow `gdd next <id>` from the brief to the ship. It runs the gates, sends a fix to whoever made it and takes a color that rose back to Brief. What stays yours at each step:
 
-- **Brief.** Load `gdd-brief` for every change, a typo or an uncovered path too, and pick its id (lowercase, digits, hyphens). While the change waits for the person's approval nothing is built, whoever asks: send the approval message of `gdd-brief` again.
+- **Brief.** Load `gdd-brief` for every change, a typo or an uncovered path too, and pick a free product id (a-z, digits, hyphens). While the change waits for the person's approval nothing is built, whoever asks: send the approval message of `gdd-brief` again.
 - **Checks.** Its `MISSING:` lines go to the brief.
 - **Gates.** A check with a baseline in `gdd/debt.md` passes when its number isn't above it. On `rule`, say in your summary that the gates ran within the builder's reach.
 - **Review.** The reviewer answers `pass`, `fix` or `stop`, and may give a `COLOR:` higher than the brief's. `LATER:` goes to the backlog. After a `stop`, tell the person why.

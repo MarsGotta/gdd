@@ -91,7 +91,7 @@ fn what_is_built_or_being_built_is_never_dropped() {
 #[test]
 fn a_gate_the_person_dropped_releases_nothing_a_change_waited_for() {
     let r = Repo::new();
-    let gate = ["backlog", "add", "gates-ui", "--what", "The pages' own gate", "--color", "green"];
+    let gate = ["backlog", "add", "gates-ui", "--setup", "--what", "The pages' own gate", "--color", "green"];
     assert_eq!(r.gdd(&gate).code, 0);
     let waits = ["brief", "g1", "--paths", "src/ui/page.txt", "--waits-for", "gates-ui"];
     assert_eq!(r.gdd(&waits).code, 0);
@@ -127,7 +127,7 @@ fn a_gate_the_person_dropped_releases_nothing_a_change_waited_for() {
 #[test]
 fn what_is_red_never_goes_without_the_gate_it_waited_for() {
     let r = Repo::new();
-    assert_eq!(r.gdd(&["backlog", "add", "gates-pay", "--what", "The payments' own gate", "--color", "red"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "add", "gates-pay", "--setup", "--what", "The payments' own gate", "--color", "red"]).code, 0);
     let files = ["gdd/briefs/r1.md", "features/r1.feature"];
     r.write(files[0], "---\ncontract: gdd/1\nid: r1\nversion: 1\n---\n\n# Pay\n");
     r.write(files[1], &ok_feature("r1"));
@@ -148,7 +148,7 @@ fn what_is_red_never_goes_without_the_gate_it_waited_for() {
     assert_eq!(without.facts["refused"], "out-of-order", "{}", without.out);
     assert!(without.has(&format!("instead: {way}")), "{}", without.out);
     // Another gate takes its place, and the change waits for that one.
-    assert_eq!(r.gdd(&["backlog", "add", "gates-pay-2", "--what", "Another gate for the payments", "--color", "red"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "add", "gates-pay-2", "--setup", "--what", "Another gate for the payments", "--color", "red"]).code, 0);
     assert_eq!(brief(&["--waits-for", "gates-pay-2"]).code, 0);
     assert_eq!(r.gdd(&["next", "r1"]).facts["state"]["next"]["step"], "reading");
 }
