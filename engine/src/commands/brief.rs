@@ -35,6 +35,26 @@ pub struct BriefArgs<'a> {
 /// The words the message that sets aside a change whose caps are spent has at most.
 pub const STOP_WORDS: usize = 150;
 
+/// A URL may carry a query. A question after the link (including its closing punctuation)
+/// still asks the person something, as does an opening question mark anywhere in the message.
+fn question_mark(text: &str) -> Option<char> {
+    if text.contains('¿') {
+        return Some('¿');
+    }
+    let tokens = text.split(|c: char| c.is_whitespace() || "«»“”‘’()[]<>`\"'".contains(c));
+    for token in tokens {
+        if let Some((path, _)) = token.split_once('?') {
+            let url = path.starts_with('/') || path.starts_with("./") || path.starts_with("../")
+                || path.starts_with("https://") || path.starts_with("http://");
+            if !url || token.trim_end_matches(['.', ',', '!', ':', ';']).ends_with('?')
+            {
+                return Some('?');
+            }
+        }
+    }
+    None
+}
+
 /// The message that tells the person a change whose caps are spent was set aside, when they left
 /// it to the orchestrator: read before it is sent, it asks nothing and has `STOP_WORDS` at most.
 /// Where nothing is spent it may come too, and is read the same. Returns its words.
@@ -53,7 +73,7 @@ fn stop_message(id: &str, path: Option<&str>, needed: bool) -> R<Option<usize>> 
     let text = std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .map_err(|e| Fail::missing(path, format!("{path}: the message can't be read: {e}")))?;
-    if let Some(mark) = ['?', '¿'].into_iter().find(|m| text.contains(*m)) {
+    if let Some(mark) = question_mark(&text) {
         return Err(Fail::refuse(
             "asks-a-question",
             format!("{path} holds a question ({mark}): the person left it to you, so the message says what was set aside and asks them nothing"),

@@ -1333,3 +1333,27 @@ fn setting_aside_a_spent_change_the_person_left_to_you_sends_a_message_that_asks
     // --message goes with --stop.
     assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt", "--message", &file]).code, 2);
 }
+
+#[test]
+fn status_messages_allow_url_queries_and_still_refuse_questions() {
+    let r = Repo::new();
+    let path = r.path(".gdd/stop.txt").display().to_string();
+    for (id, text, asks) in [
+        ("relative", "Queda pendiente el filtro /pedidos?estado=abierto", false),
+        ("quoted", "Queda pendiente «/pedidos?estado=abierto».", false),
+        ("after-quote", "See «/items?state=open»?", true),
+        ("absolute", "See [the report](https://example.org/r?mode=open&order=asc).", false),
+        ("after-link", "Is this [the report](https://example.org/r?mode=open)?", true),
+        ("at-end", "Open https://example.org/r?mode=open?", true),
+        ("before-link", "¿Ves el filtro /pedidos?estado=abierto", true),
+    ] {
+        r.write_as_it_is(".gdd/stop.txt", text);
+        let stop = r.gdd(&["brief", id, "--stop", "The filter is pending", "--message", &path]);
+        assert_eq!(stop.code, i32::from(asks), "{text}: {}", stop.out);
+        if asks {
+            assert_eq!(stop.facts["refused"], "asks-a-question", "{}", stop.out);
+        } else {
+            assert_eq!(r.log_lines(id).last().unwrap()["words"], text.split_whitespace().count());
+        }
+    }
+}
