@@ -188,6 +188,12 @@ pub fn blob_at(root: &Path, commit: &str, path: &str) -> Option<String> {
     rev_parse(root, &format!("{commit}:{path}"))
 }
 
+/// Whether the given path held this blob on the branch's first-parent history.
+pub fn held_blob(root: &Path, branch: &str, path: &str, blob: &str) -> bool {
+    out(root, &["rev-list", "--objects", "--first-parent", "--end-of-options", branch, "--", path])
+        .is_ok_and(|history| history.lines().any(|line| line.split_once(' ') == Some((blob, path))))
+}
+
 /// Every file of a commit with its blob, from one `git ls-tree`: asking `blob_at` for each of
 /// thousands of paths is thousands of processes.
 pub fn blobs_at(root: &Path, commit: &str) -> Result<BTreeMap<String, String>, String> {

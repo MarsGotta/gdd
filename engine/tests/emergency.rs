@@ -877,21 +877,49 @@ fn an_unjournaled_waiver_needs_one_blueprint_through_shipping() {
         assert_eq!(v.facts["errors"], 0, "{}", v.out);
         assert!(!v.has("it ran slow as owed with"), "{}", v.out);
 
-        // A later approval changes future checks. The completed run keeps the one it used.
         r.write("gdd/blueprint.md", &updated.replace("test ! -f", "test ! -d"));
-        r.commit("Revise the check after the debt has been paid");
+        r.commit("Draft the next check after the debt has been paid");
+        let receipt = "gdd/log/g1.engine.jsonl";
+        if !journal {
+            // The last approved command is still in main, even with a newer draft at its tip.
+            let saved = r.read(receipt);
+            std::fs::remove_file(r.path(receipt)).unwrap();
+            let v = r.gdd(&["--no-journal", "verify", "g1"]);
+            assert_eq!(v.facts["errors"], 0, "{}", v.out);
+            assert!(!v.has("is unavailable") && !v.has("currently approved command differs"), "{}", v.out);
+            r.write(receipt, &saved);
+        }
+        // A later approval changes future checks. The completed run keeps the one it used.
         let mut approval = approve;
         approval[5] = "3";
         assert_eq!(r.gdd_env(&approval, &[("GDD_NOW", "2099-01-04T00:00:00Z")]).code, 0);
         let v = r.gdd(&["verify", "g1"]);
         assert_eq!(v.facts["errors"], 0, "{}", v.out);
-        if !journal {
-            // An export without the payment journal cannot witness this historical fallback.
-            std::fs::remove_file(r.path("gdd/log/g1.engine.jsonl")).unwrap();
-            let v = r.gdd(&["verify", "g1"]);
-            assert!(v.has("it ran slow as owed with"), "{}", v.out);
-        }
+        // Losing the whole journal can make a genuine pin uncertain too. Either historical
+        // command may have been right when paid and the current approval establishes neither.
+        std::fs::remove_file(r.path(receipt)).unwrap();
+        let v = r.gdd(&["--no-journal", "verify", "g1"]);
+        assert_eq!(v.facts["errors"], 0, "{}", v.out);
+        assert!(v.has("currently approved command differs"), "{}", v.out);
     }
+}
+
+#[test]
+fn verify_warns_about_missing_payment_history_in_a_shallow_clone() {
+    let flags = tempfile::tempdir().unwrap();
+    let r = project(&flags.path().join("slow-fails"));
+    shipped_owing(&r, "g1");
+    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+    let pinned = r.git(&["rev-parse", "main:gdd/blueprint.md"]);
+    r.write("gdd/blueprint.md", &r.read("gdd/blueprint.md").replace("test ! -e", "test ! -f"));
+    r.git(&["add", "-f", "gdd/log/g1.jsonl", "gdd/log/blueprint.jsonl"]);
+    r.commit("Keep the logs with the next blueprint draft");
+    let shallow = r.dir.path().join("shallow");
+    r.git(&["clone", "-q", "--depth", "1", &format!("file://{}", r.root.display()), shallow.to_str().unwrap()]);
+    assert!(!git_ok(&shallow, &["cat-file", "-e", &pinned]));
+    let v = run_gdd(&shallow, &["--no-journal", "verify", "--all"], &[]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(v.has("the approved blueprint for the owed check slow is unavailable"), "{}", v.out);
 }
 
 #[test]
@@ -910,6 +938,7 @@ fn a_stable_approval_supports_a_waiver_without_its_journal() {
     assert_eq!(paid.code, 0, "{}", paid.out);
     let step = steps(&r, "g1", "gates").pop().unwrap();
     assert!(step["gates"][0]["command"].as_str().unwrap().starts_with("test ! -e"), "{step}");
+    std::fs::remove_file(r.path("gdd/log/g1.engine.jsonl")).unwrap();
     let v = r.gdd(&["verify", "g1"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
     assert!(!v.has("main branch's approved blueprint"), "{}", v.out);

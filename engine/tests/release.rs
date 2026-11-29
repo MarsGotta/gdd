@@ -233,6 +233,39 @@ fn where_the_blueprint_counts_from_the_ship_a_release_changes_nothing() {
 }
 
 #[test]
+fn shallow_history_still_proves_wrong_releases_and_object_types() {
+    let r = from_a_release();
+    let old = r.git(&["rev-parse", "main"]);
+    r.git(&["branch", "old-tip", &old]);
+    r.write("src/ui/page.txt", "updated page\n");
+    r.commit("Update the page");
+    r.write("src/ui/page.txt", "another page\n");
+    r.commit("Update it again");
+    let shallow = r.dir.path().join("shallow");
+    r.git(&["clone", "-q", "--depth", "1", &format!("file://{}", r.root.display()), shallow.to_str().unwrap()]);
+    git(&shallow, &["checkout", "-qb", "aside"]);
+    git(&shallow, &["commit", "-q", "--allow-empty", "-m", "Only on aside"]);
+    let aside = git(&shallow, &["rev-parse", "aside"]);
+    let release = run_gdd(&shallow, &["release"], &[("GDD_MAIN", "aside")]);
+    assert_eq!(release.code, 0, "{}", release.out);
+    let log_path = shallow.join("gdd/log/blueprint.jsonl");
+    let log = std::fs::read_to_string(&log_path).unwrap();
+    let blob = git(&shallow, &["rev-parse", "main:src/ui/page.txt"]);
+    // The new branch descends from main, and a page blob can never be a release commit.
+    for head in [&aside, &blob] {
+        std::fs::write(&log_path, log.replace(&aside, head)).unwrap();
+        let v = run_gdd(&shallow, &["--no-journal", "verify", "blueprint"], &[]);
+        assert!(v.facts["findings"].as_array().unwrap().iter().any(|f| f["code"] == "release" && f["level"] == "error"), "{head}: {}", v.out);
+    }
+    // Both endpoints of the real previous release exist, but the commit between them is missing.
+    git(&shallow, &["fetch", "-q", "--depth", "1", "origin", "old-tip"]);
+    std::fs::write(log_path, log.replace(&aside, &old)).unwrap();
+    let v = run_gdd(&shallow, &["--no-journal", "verify", "blueprint"], &[]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(v.facts["findings"].as_array().unwrap().iter().any(|f| f["code"] == "release" && f["level"] == "warning"), "{}", v.out);
+}
+
+#[test]
 fn verify_says_when_a_release_names_no_commit_of_the_main_branch() {
     let r = from_a_release();
     r.commit_on("aside", Some("main"), &[("src/ui/page.txt", "never merged\n")], "Aside");

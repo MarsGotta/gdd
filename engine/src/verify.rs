@@ -379,7 +379,12 @@ pub fn check_git(
     entries: &[Entry],
     main: &str,
 ) -> Vec<Finding> {
+    let shallow = crate::git::out(root, &["rev-parse", "--git-path", "shallow"])
+        .ok()
+        .and_then(|file| std::fs::read_to_string(root.join(file)).ok())
+        .unwrap_or_default();
     let mut c = GitCheck {
+        shallow: &shallow,
         root,
         id,
         bp,
@@ -408,7 +413,7 @@ pub fn check_git(
                 {
                     c.found.push(
                         line,
-                        "error",
+                        c.missing_commit_level(b),
                         "base-missing",
                         format!("its base {b} isn't in this repository"),
                     );
@@ -439,6 +444,8 @@ pub fn check_git(
 
 /// One pass over a log with git: where the repository is, whose log it is, and what it finds.
 struct GitCheck<'a> {
+    /// Commits whose parents are outside this checkout, one hash per line.
+    shallow: &'a str,
     root: &'a Path,
     id: &'a str,
     bp: Option<&'a Blueprint>,
@@ -448,13 +455,47 @@ struct GitCheck<'a> {
 }
 
 impl GitCheck<'_> {
+    // A local object of the wrong type can never be the commit the log names.
+    fn may_lack_commit(&self, rev: &str) -> bool {
+        !self.shallow.is_empty()
+            && (7..=64).contains(&rev.len())
+            && rev.bytes().all(|b| b.is_ascii_hexdigit())
+            && crate::git::out(self.root, &["cat-file", "-t", "--end-of-options", rev]).is_err()
+    }
+
+    fn missing_commit_level(&self, rev: &str) -> &'static str {
+        if self.may_lack_commit(rev) { "warning" } else { "error" }
+    }
+
+    /// When ancestry fails, could an omitted parent still connect the two commits?
+    fn ancestry_level(&self, ancestor: &str, tip: &str) -> &'static str {
+        use crate::git;
+        if self.shallow.is_empty()
+            || (git::commit_of(self.root, ancestor).is_none() && !self.may_lack_commit(ancestor))
+        {
+            return "error";
+        }
+        if git::commit_of(self.root, tip).is_none() {
+            return self.missing_commit_level(tip);
+        }
+        // An ancestor hidden behind a shallow boundary would have to precede that boundary.
+        // A boundary that already precedes the claimed ancestor cannot hide that relationship.
+        if self.shallow.lines().any(|edge| {
+            git::is_ancestor(self.root, edge, tip) && !git::is_ancestor(self.root, edge, ancestor)
+        }) {
+            "warning"
+        } else {
+            "error"
+        }
+    }
+
     /// A seal's commit is in the repository, and holds each file with the hash the log gives.
     fn sealed(&mut self, line: usize, commit: &str, files: &Value) {
         use crate::git;
         if git::commit_of(self.root, commit).is_none() {
             self.found.push(
                 line,
-                "error",
+                self.missing_commit_level(commit),
                 "seal-missing",
                 format!("the seal's commit {commit} isn't in this repository"),
             );
@@ -497,7 +538,7 @@ impl GitCheck<'_> {
         if !start.is_empty() && git::commit_of(root, start).is_none() {
             self.found.push(
                 line,
-                "error",
+                self.missing_commit_level(start),
                 "start-missing",
                 format!("its start {start} isn't in this repository"),
             );
@@ -508,7 +549,7 @@ impl GitCheck<'_> {
         {
             self.found.push(
                 line,
-                "error",
+                self.ancestry_level(expected, start),
                 "start",
                 format!(
                     "its start {start} is not the seal's tip at that time, {expected}, nor a later one"
@@ -522,7 +563,7 @@ impl GitCheck<'_> {
         {
             self.found.push(
                 line,
-                "error",
+                self.ancestry_level(start, h),
                 "start",
                 format!("the head it judged, {h}, doesn't start from {start}"),
             );
@@ -551,7 +592,7 @@ impl GitCheck<'_> {
         for check in left_of(v).filter(|c| !listed.iter().any(|l| l == c)) {
             self.found.push(
                 line,
-                "error",
+                self.missing_commit_level(str_of(v, "head")),
                 "left",
                 format!("its gates left {check}, which the blueprint's emergency.may_leave {when}"),
             );
@@ -589,10 +630,11 @@ impl GitCheck<'_> {
     /// filled as the gates fill it, or with the approved main blueprint used at payment.
     /// Older runs can lack both references.
     fn owed_as_waived(&mut self, line: usize, v: &Value, p: &Progress) {
+        use crate::project::WaiverPin;
         let project = crate::project::Project::open(self.root);
         let sealed: Vec<String> = p.sealed.keys().cloned().collect();
-        let base = p.base.as_deref().filter(|b| crate::git::commit_of(self.root, b).is_some());
-        let fill = crate::gates::Fill { start: str_of(v, "start"), base, sealed: &sealed };
+        // The recorded base suffices to expand a command the layer already ran.
+        let fill = crate::gates::Fill { start: str_of(v, "start"), base: p.base.as_deref(), sealed: &sealed };
         let journal = crate::journal::read(&project.journal_path(self.id));
         let payment = journal.iter().find(|j| {
             j["brief"] == self.id && j["command"] == "gates" && crate::journal::wrote(j, line, v)
@@ -601,51 +643,52 @@ impl GitCheck<'_> {
             let check = str_of(ran, "check");
             let (Some(w), Some((ship, _))) = (p.left_by(check), &p.shipped) else { continue };
             let paid_from = payment.and_then(|j| j["owed_from_main"][check].as_str());
-            let bp = match (w.blueprint.as_deref(), project.waiver_pin(self.id, self.entries, w, *ship)) {
+            let pin = project.waiver_pin(self.id, self.entries, w, *ship);
+            let (bp, level) = match (w.blueprint.as_deref(), pin) {
                 (None, _) => {
                     // A historical run without either reference reads as before.
                     let Some(blob) = paid_from else { continue };
-                    project.blueprint_blob(blob)
+                    (project.blueprint_blob(blob), "error")
                 }
-                (Some(blob), crate::project::WaiverPin::Confirmed) => project.blueprint_blob(blob),
+                (Some(blob), WaiverPin::Confirmed) => (project.blueprint_blob(blob), "error"),
                 (Some(blob), pin) => {
-                    let (level, why) = match pin {
-                        crate::project::WaiverPin::Unapproved => ("error", "which no approval of the person named when it was written"),
+                    let (severity, why) = match pin {
+                        WaiverPin::Unapproved if project.has_log("blueprint") => ("error", "which no approval of the person named when it was written"),
                         _ => ("warning", "which its place in the log cannot confirm"),
                     };
-                    self.found.push(line, level, "owed", format!(
+                    self.found.push(line, severity, "owed", format!(
                         "the waiver of {check} names the blueprint {}, {why}: what it owes is paid from the main branch's approved blueprint",
                         crate::git::short(blob)
                     ));
                     if let Some(blob) = paid_from {
-                        project.blueprint_blob(blob)
+                        (project.blueprint_blob(blob), "error")
                     } else {
+                        // An export without its payment receipt can be compared with the last
+                        // approved blueprint on main, but that comparison cannot disprove an old run.
                         let main = crate::git::branch_ref(self.main);
-                        let approved = project.last_approval().flatten();
-                        let held = crate::git::blob_at(self.root, &main, "gdd/blueprint.md");
-                        approved.filter(|b| Some(b) == held.as_ref()).and_then(|b| project.blueprint_blob(&b))
+                        let bp = project.last_approval().flatten()
+                            .filter(|b| crate::git::held_blob(self.root, &main, "gdd/blueprint.md", b))
+                            .and_then(|b| project.blueprint_blob(&b));
+                        (bp, "warning")
                     }
                 }
             };
             let Some(bp) = bp else {
-                self.found.push(line, "error", "owed", format!("the approved blueprint for the owed check {check} is unavailable"));
+                self.found.push(line, "warning", "owed", format!("the approved blueprint for the owed check {check} is unavailable"));
                 continue;
             };
             let owed = bp.check(check).and_then(|c| c.command).and_then(|c| crate::gates::fill(&c, &fill).ok());
             let Some(owed) = owed else {
-                self.found.push(line, "error", "owed", format!("the approved blueprint gives no command for the owed check {check}"));
+                self.found.push(line, level, "owed", format!("the approved blueprint gives no command for the owed check {check}"));
                 continue;
             };
             if owed != str_of(ran, "command") {
-                self.found.push(
-                    line,
-                    "error",
-                    "owed",
-                    format!(
-                        "it ran {check} as owed with {}, and its waiver was given for {owed}, the check as the blueprint it names has it",
-                        str_of(ran, "command")
-                    ),
-                );
+                let what = if level == "warning" {
+                    format!("the payment journal is missing its blueprint for {check}: the currently approved command differs, so this run cannot be confirmed")
+                } else {
+                    format!("it ran {check} as owed with {}, and its waiver was given for {owed}, the check as the blueprint it names has it", str_of(ran, "command"))
+                };
+                self.found.push(line, level, "owed", what);
             }
         }
     }
@@ -665,19 +708,23 @@ impl GitCheck<'_> {
         });
         // A change merged by squash or rebase: up to the commit of the main branch it names,
         // the commits that brought it hold exactly what was judged, and nothing else.
-        let by_content = |h: &str, m: &str| -> Result<(), String> {
+        let by_content = |h: &str, m: &str| -> Result<(), (&'static str, String)> {
             let at = v["in"].as_str().unwrap_or("");
             if git::commit_of(root, at).is_none() || !git::is_ancestor(root, at, m) {
-                return Err(format!("{at:?} is not a commit of {main}"));
+                return Err((self.ancestry_level(at, m), format!("{at:?} is not a commit of {main}")));
             }
             let start = if p.kind == Some(LogKind::Setup) {
                 p.last_review.as_ref().and_then(|r| r.start.clone())
             } else {
                 p.last_gates.as_ref().map(|g| g.start.clone())
             };
-            crate::ship::by_content(root, id, main, at, &start.unwrap_or_default(), h)
+            let start = start.unwrap_or_default();
+            if self.may_lack_commit(&start) {
+                return Err(("warning", format!("its start {start} is outside this shallow history")));
+            }
+            crate::ship::by_content(root, id, main, at, &start, h)
                 .map(|_| ())
-                .map_err(|n| n.why)
+                .map_err(|n| ("error", n.why))
         };
         // Squashed, and its branch gone with the commits only it held: what the log can still be
         // held to is that the main branch holds the commit it landed in.
@@ -690,15 +737,15 @@ impl GitCheck<'_> {
                 None if landed(m) => {}
                 None => self.found.push(
                     line,
-                    "error",
+                    self.ancestry_level(&h, m),
                     "not-merged",
                     format!("the commit it shipped, {h}, isn't in this repository"),
                 ),
                 Some(c) if v["matched"] == "content" => {
-                    if let Err(why) = by_content(&c, m) {
+                    if let Err((level, why)) = by_content(&c, m) {
                         self.found.push(
                             line,
-                            "error",
+                            level,
                             "not-merged",
                             format!(
                                 "it shipped {h} matched by content, and {main} doesn't hold it: {why}"
@@ -708,7 +755,7 @@ impl GitCheck<'_> {
                 }
                 Some(c) if !git::is_ancestor(root, &c, m) => self.found.push(
                     line,
-                    "error",
+                    self.ancestry_level(&c, m),
                     "not-merged",
                     format!("the commit it shipped, {h}, is not in {main}"),
                 ),
@@ -742,7 +789,7 @@ impl GitCheck<'_> {
         if !git::commit_of(root, head).is_some_and(|c| git::is_ancestor(root, &c, tip)) {
             self.found.push(
                 line,
-                "error",
+                self.ancestry_level(head, tip),
                 "release",
                 format!("its head {head} is no commit of {main}: a release says that what {main} holds at a commit is in use"),
             );
@@ -771,6 +818,18 @@ impl GitCheck<'_> {
         }
     }
 
+    fn comparison_level(&self, a: &str, b: &str) -> &'static str {
+        use crate::{git, judged};
+        if self.shallow.is_empty() {
+            return "error";
+        }
+        // A product file that differs at the two readable commits is evidence at any depth.
+        if git::diff_names(self.root, a, b).is_ok_and(|paths| paths.iter().any(|p| !judged::is_bookkeeping(p))) {
+            return "error";
+        }
+        self.ancestry_level(a, b)
+    }
+
     /// What shipped is what was judged, or differs from it only in the bookkeeping; a review
     /// before the last gates holds only when nothing after it touched the change's files.
     fn shipped_what_was_judged(&mut self, line: usize, v: &Value, p: &Progress) {
@@ -783,7 +842,7 @@ impl GitCheck<'_> {
         {
             self.found.push(
                 line,
-                "error",
+                self.comparison_level(g, h),
                 "unjudged",
                 format!(
                     "it shipped {h}, which differs from {g}, the commit its gates judged, in more than the bookkeeping"
@@ -804,7 +863,7 @@ impl GitCheck<'_> {
         {
             self.found.push(
                 line,
-                "error",
+                self.comparison_level(rh, g),
                 "unjudged",
                 format!(
                     "its review judged {rh}, and what came after it, up to {g}, touched the files the change touches: it needs a review of its own"
