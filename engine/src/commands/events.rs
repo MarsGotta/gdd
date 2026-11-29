@@ -371,29 +371,74 @@ fn waiting_elsewhere(ctx: &Ctx, id: &str) -> Vec<(String, state::Ask)> {
 /// the first approval of the blueprint, which a person who gets 400 words approves without reading.
 pub const APPROVAL_WORDS: usize = 250;
 
-/// The message a question goes in, read from its file, and how many words it has. The first
-/// approval of the blueprint needs one, and it has at most `APPROVAL_WORDS`.
-fn counted_message(path: Option<&str>, first_approval: bool) -> R<Option<usize>> {
-    let way = "write the whole message to a file, such as .gdd/approval.txt, which is never committed, and give it: gdd ask blueprint --of blueprint \"<the question, in a line>\" --message .gdd/approval.txt";
+/// The words the message that asks for a brief's yes has at most: 250 on red, 200 elsewhere.
+pub fn brief_words(color: &str) -> usize {
+    if color == "red" { 250 } else { 200 }
+}
+
+/// A message the layer counts before it goes: what it is, its most words, whether the question
+/// needs it, how to write it and how to cut it.
+struct Counted {
+    what: String,
+    most: usize,
+    needed: bool,
+    way: String,
+    cut: String,
+}
+
+/// What counts the message of this question: the first approval of the blueprint, and a brief's,
+/// which the color of the change bounds and needs where that color asks for the brief's approval.
+fn counted_for(l: &Loaded, id: &str, of: &str, first_approval: bool) -> Option<Counted> {
+    if first_approval {
+        return Some(Counted {
+            what: "the message that asks for the first approval of the blueprint".into(),
+            most: APPROVAL_WORDS,
+            needed: true,
+            way: "write the whole message to a file, such as .gdd/approval.txt, which is never committed, and give it: gdd ask blueprint --of blueprint \"<the question, in a line>\" --message .gdd/approval.txt".into(),
+            cut: "cut what is in the files, never the words that join the ideas, as gdd-prepare's assets/approval.md says, and ask again with the same --message".into(),
+        });
+    }
+    if of != "brief" || log_kind(id) != LogKind::Change {
+        return None;
+    }
+    let color = l.state.progress.color_now().unwrap_or("green");
+    let lines = super::brief::approval_lines(l, id)
+        .map(|lines| format!(". The lines: {}", lines.join(" | ")))
+        .unwrap_or_default();
+    Some(Counted {
+        what: format!("the message that asks for the approval of a {color} brief"),
+        most: brief_words(color),
+        needed: l.bp.color_asks(color, "brief-approval"),
+        way: format!("write the whole message to a file, such as .gdd/approval.txt, which is never committed: the lines the layer printed for the approval, each said in the person's words, and one question they can answer with a yes; what is in the files stays there. Then: gdd ask {id} --of brief \"<the question, in a line>\" --message .gdd/approval.txt{lines}"),
+        cut: "cut what is in the files, which stays there, never a line the layer printed for the approval, and ask again with the same --message".into(),
+    })
+}
+
+/// The message a question goes in, read from its file, and how many words it has, held to what
+/// counts it, when something does.
+fn counted_message(path: Option<&str>, counted: Option<&Counted>) -> R<Option<usize>> {
     let Some(path) = path else {
-        return match first_approval {
-            true => Err(Fail::refuse(
+        return match counted.filter(|c| c.needed) {
+            Some(c) => Err(Fail::refuse(
                 "message-uncounted",
-                "the message that asks for the first approval of the blueprint is counted before it is sent, and none was given",
-                way,
+                format!("{} is counted before it is sent, and none was given", c.what),
+                c.way.clone(),
             )),
-            false => Ok(None),
+            None => Ok(None),
         };
     };
     let text = std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .map_err(|e| Fail::missing(path, format!("{path}: the message can't be read: {e}. {way}")))?;
+        .map_err(|e| {
+            let way = counted.map(|c| format!(". {}", c.way)).unwrap_or_default();
+            Fail::missing(path, format!("{path}: the message can't be read: {e}{way}"))
+        })?;
     let words = text.split_whitespace().count();
-    if first_approval && words > APPROVAL_WORDS {
+    if let Some(c) = counted.filter(|c| words > c.most) {
         return Err(Fail::refuse(
             "too-long",
-            format!("{path} has {words} words, and the message that asks for the first approval of the blueprint has {APPROVAL_WORDS} at most: one that long is approved without being read"),
-            "cut what is in the files, never the words that join the ideas, as gdd-prepare's assets/approval.md says, and ask again with the same --message",
+            format!("{path} has {words} words, and {} has {} at most: one that long is approved without being read", c.what, c.most),
+            c.cut.clone(),
         ));
     }
     Ok(Some(words))
@@ -418,7 +463,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             .iter()
             .any(|(_, v)| log::kind(v) == "approval" && str_of(v, "of") == "blueprint");
         let first_approval = of == "blueprint" && log_kind(id) == LogKind::Blueprint && never_approved;
-        let words = counted_message(message, first_approval)?;
+        let words = counted_message(message, counted_for(&l, id, of, first_approval).as_ref())?;
         let elsewhere = waiting_elsewhere(ctx, id);
         let mut ev = new_event(
             id,

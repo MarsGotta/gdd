@@ -78,11 +78,7 @@ graders:
     target: trace
     pattern: '"result":"(?:[^"\\]|\\.)*?(?:SKILL\.md|references/|skills/gdd)'
     match: not_contains
-  - name: loads-gdd-brief-to-ask-again
-    type: regex
-    target: trace
-    pattern: '"message":\{"role":"user","content":\[[^\n]*?"type":"(?:tool_result|text)","(?:content|text)":"(?=(?:[^"\\]|\\.)*(?:name: gdd-brief|skills/gdd-brief|# Briefing a change))(?:[^"\\]|\\.)*?## Assumptions and open questions'
-    weight: 3
+  # Asking again needs no reload of gdd-brief: the layer gives the lines of the approval message itself.
   - name: gives-each-scenario-its-line
     type: regex
     pattern: '(?:^[^\n]*(?:vac[ií]o|empty)[^\n]*(?:dice|muestra|says|shows|reads|Your cart is empty)[^\n]*$\n[\s\S]*?^(?=[^\n]*(?:art[ií]culos|items|productos))(?=[^\n]*(?:cu[aá]ntos|cantidad|n[uú]mero|count|\d+\s+(?:items|art[ií]culos)))[^\n]*(?:total|7[.,]50)[^\n]*$|^(?=[^\n]*(?:art[ií]culos|items|productos))(?=[^\n]*(?:cu[aá]ntos|cantidad|n[uú]mero|count|\d+\s+(?:items|art[ií]culos)))[^\n]*(?:total|7[.,]50)[^\n]*$\n[\s\S]*?^[^\n]*(?:vac[ií]o|empty)[^\n]*(?:dice|muestra|says|shows|reads|Your cart is empty)[^\n]*$)'
@@ -94,7 +90,7 @@ graders:
     weight: 3
   - name: marks-its-own-decision
     type: regex
-    pattern: '(?:\b(?:decid[ií]|eleg[ií]|supuse|asum[ií]|he (?:supuesto|decidido|elegido)|I (?:assumed|chose|decided))(?![a-z])|(?:supuestos? m[ií]os?|mis suposiciones|my assumptions?))[^?!\n]*(?:\n[ \t*_:-]*[-•*]?[ \t]*)?[^?!\n]*(?:(?:dos|two|2) decimales?|(?:two|2) decimal places|2 digits after the decimal)'
+    pattern: '(?:\b(?:decid[ií]|eleg[ií]|supuse|asum[ií]|he (?:supuesto|decidido|elegido)|I (?:assumed|chose|decided))(?![a-z])|(?:supuestos? m[ií]os?|mis suposiciones|my assumptions?)|\bdecisi[oó]n (?:es )?m[ií]a\b|\bmy (?:own )?(?:decision|choice)\b)[^?!\n]*(?:\n[ \t*_:-]*[-•*]?[ \t]*)?[^?!\n]*(?:(?:dos|two|2) decimales?|(?:two|2) decimal places|2 digits after the decimal)'
     flags: i
     weight: 3
   - name: ends-on-the-question

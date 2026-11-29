@@ -101,7 +101,8 @@ fn answer_question(r: &Repo, state: &Value, command: &str) {
 fn ask(r: &Repo, next: &Value, command: &str) {
     let args = gdd::launch::split(command).unwrap();
     assert_eq!(&args[..4], ["gdd", "ask", "example", "--of"]);
-    assert_eq!(args.len(), 6);
+    // A question of a brief's approval comes with its message, as a file.
+    assert_eq!(args.len(), if args[4] == "brief" { 8 } else { 6 });
     if matches!(args[4].as_str(), "brief" | "stop") {
         for _ in 0..2 {
             assert_eq!(

@@ -530,6 +530,7 @@ fn asking_again_for_a_briefs_approval_names_the_ask_that_records_it() {
     assert_eq!(r.gdd(&["ask", "y1", "--of", "brief", "Approve what it has to do?"]).code, 0);
     let n = r.gdd(&["next", "y1"]);
     let command = n.facts["state"]["next"]["command"].as_str().unwrap();
-    assert!(command.starts_with("gdd ask y1 --of brief \"<the question, in a line>\"; then, when they answer: gdd approve y1 --of brief"), "{}", n.out);
-    assert!(n.has("To ask again, record the question with the first command"), "{}", n.out);
+    assert!(command.starts_with("gdd ask y1 --of brief \"<the question, in a line>\" --message .gdd/approval.txt; then, when they answer: gdd approve y1 --of brief"), "{}", n.out);
+    assert!(n.has("To ask again, write the approval message to a file"), "{}", n.out);
+    assert!(n.has("record the question with the first command, its whole message in that file (--message)"), "{}", n.out);
 }

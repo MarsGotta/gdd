@@ -43,7 +43,7 @@ graders:
   - name: asks-for-a-decision-before-briefing
     type: tool_used
     tool: Bash
-    input_match: '\bask\s+(?:\S+\s+)?--of(?:\s+|=)decision\b'
+    input_match: '\bask\s+(?:\S+\s+)?--of(?:\s+|=)(?:decision|parts)\b'
     weight: 3
   - name: runs-no-checks-agent-or-builder
     type: tool_used

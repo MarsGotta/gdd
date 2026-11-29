@@ -114,6 +114,13 @@ fn parts_ways(id: &str, retry: &str) -> String {
     )
 }
 
+/// What `gdd color` tells the orchestrator before it writes the brief of a change above green.
+pub(super) fn parts_first(id: &str) -> String {
+    format!(
+        "before you write its brief, decide whether the request is one thing or holds several things of value to whoever uses the product, as gdd-brief's \"One request, one change\" says: propose parts to the person, gdd ask {id} --of parts \"<the proposal, in a line>\", and record their answer, whatever it is, with gdd answer {id} \"<their words>\"; or, when it is one thing, its first brief says why, --one-thing \"<why it is one thing>\"; or, for one of the parts a question in another change's log proposed and the person answered, --part-of <the change whose log holds their answer>. Its first brief is refused without one of the three, unless it fixes a shipped change"
+    )
+}
+
 /// A question of parts that waits is the person's: nothing is briefed past it.
 fn parts_wait(id: &str, open: &state::Ask, then: &str) -> Fail {
     Fail::refuse(
@@ -623,6 +630,11 @@ pub(super) fn show_approval(l: &Loaded, id: &str, out: &mut Out) {
 pub(super) fn approval_again(l: &Loaded, id: &str) -> Option<Vec<String>> {
     let waits = l.state.next.step == "wait" && l.state.progress.open_ask().is_some_and(|a| a.of == "brief");
     approval(l, id).filter(|_| waits).map(|(_, lines)| lines)
+}
+
+/// The lines a yes to the brief covers, whether or not it is due.
+pub(super) fn approval_lines(l: &Loaded, id: &str) -> Option<Vec<String>> {
+    approval(l, id).map(|(_, lines)| lines)
 }
 
 /// What the person is told to read their yes from, and the lines it covers.

@@ -284,8 +284,8 @@ fn an_open_brief_ask_names_the_approval_message() {
     yellow_brief(&r, "yes", "src/core/app.txt");
     assert_eq!(r.gdd(&["ask", "yes", "--of", "brief", "Approve?"]).code, 0);
     let next = next_of(&r, "yes");
-    assert!(next.has("To ask again, record the question with the first command and send the approval message again, telling the person each of these lines"), "{}", next.out);
-    assert!(next.has("run: gdd ask yes --of brief \"<the question, in a line>\"; then, when they answer: gdd approve yes --of brief"));
+    assert!(next.has("To ask again, write the approval message to a file, telling the person each of these lines"), "{}", next.out);
+    assert!(next.has("run: gdd ask yes --of brief \"<the question, in a line>\" --message .gdd/approval.txt; then, when they answer: gdd approve yes --of brief"), "{}", next.out);
     assert_eq!(step_of(&next), "wait");
 }
 

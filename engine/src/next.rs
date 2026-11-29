@@ -226,7 +226,11 @@ fn waiting_or_ask(id: &str, p: &Progress, of: &str, what: &str, then: &str, now:
         "ask",
         "needs-person",
         format!("ask the person: {what}"),
-        format!("gdd ask {id} --of {of} \"<one question a yes answers>\""),
+        // A brief's question goes with its whole message, as a file the layer counts.
+        match of {
+            "brief" => format!("gdd ask {id} --of brief \"<one question a yes answers>\" --message .gdd/approval.txt"),
+            _ => format!("gdd ask {id} --of {of} \"<one question a yes answers>\""),
+        },
     )
 }
 
@@ -336,7 +340,7 @@ pub(crate) fn next_step(
             a.ts.map(|t| crate::time::waited(now - t))
                 .unwrap_or_default();
         let reminder = match a.of.as_str() {
-            "brief" => format!(". To ask again, record the question with the first command and send the approval message again, {ASK_AGAIN}; their yes is recorded with the second"),
+            "brief" => format!(". To ask again, write the approval message to a file, {ASK_AGAIN}; record the question with the first command, its whole message in that file (--message), which the layer counts, and send the file as it is; their yes is recorded with the second"),
             "change" => evidence_for_the_person(p),
             _ => String::new(),
         };
@@ -345,7 +349,7 @@ pub(crate) fn next_step(
         } else if a.of == "brief" {
             // Asking again is a question too: the command that records it comes first.
             format!(
-                "gdd ask {id} --of brief \"<the question, in a line>\"; then, when they answer: {}",
+                "gdd ask {id} --of brief \"<the question, in a line>\" --message .gdd/approval.txt; then, when they answer: {}",
                 follow_up(id, &a.of, p.version.unwrap_or(1), a.line)
             )
         } else {

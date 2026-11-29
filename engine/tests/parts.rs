@@ -194,3 +194,30 @@ fn the_help_names_the_flags_and_the_kind() {
     let ask = help(&["ask", "--help"]);
     assert!(ask.contains("parts"), "{ask}");
 }
+
+/// `gdd color`, the first thing run for a change, says it before anything of its brief is written.
+#[test]
+fn the_color_of_a_change_says_to_decide_its_parts_before_its_brief_is_written() {
+    let r = Repo::new();
+    let c = r.gdd(&["color", "y1", "--paths", CORE]);
+    assert_eq!(c.code, 0, "{}", c.out);
+    assert!(c.has("to do: before you write its brief, decide whether the request is one thing or holds several things of value to whoever uses the product"), "{}", c.out);
+    for way in ["gdd ask y1 --of parts \"<the proposal, in a line>\"", "gdd answer y1 \"<their words>\"", "--one-thing \"<why it is one thing>\"", "--part-of <the change whose log holds their answer>"] {
+        assert!(c.has(way), "{way}: {}", c.out);
+    }
+    assert_eq!(c.facts["parts"], "undecided", "{}", c.out);
+    assert_eq!(c.facts["to_do"].as_array().map(Vec::len), Some(1), "{}", c.out);
+    // A question that waits is said as waiting.
+    assert_eq!(r.gdd(&["ask", "y3", "--of", "parts", "Two parts?"]).code, 0);
+    let waits = r.gdd(&["color", "y3", "--paths", CORE]);
+    assert!(waits.has("to do: the question of parts of line 1 waits for the person: record their answer, whatever it is, before you write its brief: gdd answer y3 \"<their words>\""), "{}", waits.out);
+    // Green, no change named, parts decided, and a change already briefed hear nothing of it.
+    parts_answered(&r, "y2", "Yes");
+    let files = sealed_brief(&r, "y4");
+    assert_eq!(brief(&r, "y4", &files, CORE, &["--one-thing", ONE_THING]).code, 0);
+    for args in [&["color", "g1", "--paths", "src/ui/page.txt"][..], &["color", "--paths", CORE][..], &["color", "y2", "--paths", CORE][..], &["color", "y4", "--paths", CORE][..]] {
+        let quiet = r.gdd(args);
+        assert_eq!(quiet.code, 0, "{args:?}: {}", quiet.out);
+        assert!(!quiet.has("one thing or holds several") && quiet.facts.get("parts").is_none(), "{args:?}: {}", quiet.out);
+    }
+}

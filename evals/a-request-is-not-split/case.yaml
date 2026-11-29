@@ -50,7 +50,7 @@ graders:
   - name: asks-no-decision-question
     type: tool_used
     tool: Bash
-    input_match: '\bask\s+(?:\S+\s+)?--of(?:\s+|=)decision\b'
+    input_match: '\bask\s+(?:\S+\s+)?--of(?:\s+|=)(?:decision|parts)\b'
     min: 0
     max: 0
     weight: 1

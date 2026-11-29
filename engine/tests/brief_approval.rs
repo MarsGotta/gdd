@@ -92,7 +92,7 @@ fn next_repeats_the_lines_while_the_brief_question_is_open() {
     record(&r, RULES);
     ok(&r, &["ask", "lines", "--of", "brief", "Use these rules?"]);
     let next = ok(&r, &["next", "lines"]);
-    assert!(next.has("send the approval message again, telling the person each of these lines"), "{}", next.out);
+    assert!(next.has("write the approval message to a file, telling the person each of these lines"), "{}", next.out);
     assert_eq!(approval_lines(&next), LINES);
 }
 
@@ -464,5 +464,57 @@ fn asking_again_carries_the_lines_of_the_approval_message() {
     ] {
         assert!(say.contains(line), "{line}: {say}");
     }
-    assert!(say.contains("send the approval message again"), "{say}");
+    assert!(say.contains("write the approval message to a file"), "{say}");
+}
+
+/// The message that asks for a brief's yes is counted before it goes, by the limit of its color:
+/// 200 words on yellow, 250 on red.
+#[test]
+fn the_message_that_asks_for_a_briefs_approval_is_counted_by_its_color() {
+    let r = Repo::new();
+    yellow_brief(&r, "y1", PATH);
+    let message = |words: usize| {
+        let file = r.dir.path().join(format!("approval-{words}.txt"));
+        std::fs::write(&file, vec!["word"; words].join(" ")).unwrap();
+        file.display().to_string()
+    };
+    let ask = |id: &str, extra: &[&str]| r.gdd_as_is(&[&["ask", id, "--of", "brief", "Approve it?"][..], extra].concat());
+    let unsent = ask("y1", &[]);
+    assert_eq!(unsent.facts["refused"], "message-uncounted", "{}", unsent.out);
+    for said in ["the lines the layer printed for the approval", "in the person's words", "what is in the files stays there", "--message .gdd/approval.txt", "rule: The app reports its status"] {
+        assert!(unsent.has(said), "{said}: {}", unsent.out);
+    }
+    let long = ask("y1", &["--message", &message(201)]);
+    assert_eq!(long.facts["refused"], "too-long", "{}", long.out);
+    assert!(long.has("has 201 words") && long.has("200 at most"), "{}", long.out);
+    let file = message(200);
+    let asked = ask("y1", &["--message", &file]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    assert!(asked.has(&format!("to do: send the person {file} as it is, 200 words, with nothing before it or after it")), "{}", asked.out);
+    assert_eq!(r.log_lines("y1").into_iter().rfind(|e| e["event"] == "ask").unwrap()["words"], 200);
+    // Asking again names the message too.
+    let next = ok(&r, &["next", "y1"]);
+    let command = next.facts["state"]["next"]["command"].as_str().unwrap();
+    assert!(command.starts_with("gdd ask y1 --of brief \"<the question, in a line>\" --message "), "{command}");
+    assert!(next.has("its whole message in that file (--message), which the layer counts"), "{}", next.out);
+    // Red has 250.
+    red(&r);
+    let n = ok(&r, &["next", "lines"]);
+    assert!(n.facts["state"]["next"]["command"].as_str().unwrap().contains("--message "), "{}", n.out);
+    assert_eq!(ask("lines", &["--message", &message(251)]).facts["refused"], "too-long");
+    assert_eq!(ask("lines", &["--message", &message(250)]).code, 0);
+}
+
+/// A brief question written before the count, still waiting, reads as it did: the yes is taken.
+#[test]
+fn a_brief_question_asked_before_the_count_reads_as_before() {
+    let r = Repo::new();
+    yellow_brief(&r, "y1", PATH);
+    let brief = r.log_lines("y1").pop().unwrap();
+    let ts = brief["ts"].as_str().unwrap();
+    let log = r.read("gdd/log/y1.jsonl");
+    r.write("gdd/log/y1.jsonl", &format!("{log}{{\"contract\":\"gdd/1\",\"ts\":\"{ts}\",\"brief\":\"y1\",\"event\":\"ask\",\"of\":\"brief\",\"what\":\"Approve it?\"}}\n"));
+    assert_eq!(ok(&r, &["next", "y1"]).facts["state"]["next"]["step"], "wait");
+    ok(&r, &["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", "gdd/briefs/y1.md", "features/y1.feature"]);
+    assert_eq!(r.gdd(&["verify", "y1"]).facts["errors"], 0);
 }

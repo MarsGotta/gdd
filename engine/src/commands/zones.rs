@@ -204,6 +204,20 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
                 out.fact("provisional", true);
             }
             super::alongside::say(ctx, &bp, id, paths, out);
+            // Whether the request is one thing or parts is decided before its brief is written.
+            if let (Some(i), Some(p)) = (id, &progress)
+                && log_kind(i) == LogKind::Change
+                && p.brief_line.is_none()
+                && c.color != "green"
+            {
+                if let Some(open) = p.open_ask().filter(|a| a.of == "parts") {
+                    out.act(format!("the question of parts of line {} waits for the person: record their answer, whatever it is, before you write its brief: gdd answer {i} \"<their words>\"", open.line));
+                    out.fact("parts", "waiting");
+                } else if !p.asks.iter().any(|a| a.of == "parts" && a.answered) {
+                    out.act(super::brief::parts_first(i));
+                    out.fact("parts", "undecided");
+                }
+            }
             if id.is_none_or(|i| log_kind(i) == LogKind::Change) {
                 super::alongside::say_may_fix(ctx, id, out);
             }

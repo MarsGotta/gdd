@@ -317,9 +317,11 @@ impl Repo {
     }
 
     /// A first brief here says that its request is one thing, unless it names how its parts
-    /// were decided itself or drops the change: `gdd_as_is` runs it as written.
+    /// were decided itself or drops the change, and a question of a brief's approval comes with
+    /// its message, unless it names one: `gdd_as_is` runs a command as written.
     pub fn gdd(&self, args: &[&str]) -> Run {
-        self.gdd_as_is(&self.one_thing(args))
+        let given = self.as_tests_give(args);
+        self.gdd_as_is(&given.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
     pub fn gdd_as_is(&self, args: &[&str]) -> Run {
@@ -327,17 +329,22 @@ impl Repo {
         run_gdd(&self.root, args, &[("GDD_RUNS_DIR", &runs)])
     }
 
-    fn one_thing<'a>(&self, args: &[&'a str]) -> Vec<&'a str> {
-        let mut args = args.to_vec();
-        let first = match args.as_slice() {
+    fn as_tests_give(&self, args: &[&str]) -> Vec<String> {
+        let mut given: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let first = match args {
             ["brief", id, ..] => !self.read(&format!("gdd/log/{id}.jsonl")).contains("\"step\":\"brief\""),
             _ => false,
         };
         let decided = |a: &&str| matches!(*a, "--stop" | "--one-thing" | "--part-of");
         if first && !args.iter().any(decided) {
-            args.extend(["--one-thing", ONE_THING]);
+            given.extend(["--one-thing".into(), ONE_THING.into()]);
         }
-        args
+        if matches!(args, ["ask", _, "--of", "brief", ..]) && !args.contains(&"--message") {
+            let file = self.dir.path().join("approval-message.txt");
+            std::fs::write(&file, "Do you approve these rules?").unwrap();
+            given.extend(["--message".into(), file.display().to_string()]);
+        }
+        given
     }
 
     /// Follow a command printed by the layer after the caller filled its placeholders.
@@ -351,7 +358,8 @@ impl Repo {
         let runs = self.runs.path().to_string_lossy().to_string();
         let mut e = vec![("GDD_RUNS_DIR", runs.as_str())];
         e.extend_from_slice(env);
-        run_gdd(&self.root, &self.one_thing(args), &e)
+        let given = self.as_tests_give(args);
+        run_gdd(&self.root, &given.iter().map(String::as_str).collect::<Vec<_>>(), &e)
     }
 
     /// Commit files on a branch through a worktree outside the project, as a role would.
