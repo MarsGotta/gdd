@@ -845,3 +845,72 @@ fn after_a_squash_what_it_owes_runs_on_the_commit_it_shipped_in() {
     assert!(!v.has("(order)") && !v.has("(left)") && !v.has("(owes)"), "{}", v.out);
     assert_eq!(verdict(&r, "g1", "yes").code, 0);
 }
+
+/// With journaling off, another approval before shipping ends the evidence for the old pin.
+#[test]
+fn an_unjournaled_waiver_needs_one_blueprint_through_shipping() {
+    for journal in [true, false] {
+        let flags = tempfile::tempdir().unwrap();
+        let flag = flags.path().join("slow-fails");
+        let r = project(&flag);
+        built(&r, "g1");
+        let waiver = if journal { waive(&r, "g1", "slow") } else {
+            r.gdd(&["--no-journal", "waiver", "g1", "--who", "Person", "--check", "slow", "--why", "urgent", "--backlog", "later"])
+        };
+        assert_eq!(waiver.code, 0, "{}", waiver.out);
+        assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
+        assert_eq!(r.report("g1", "review", &r.review_pass("g1", "green", ""), &[]).code, 0);
+        r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
+        let updated = r.read("gdd/blueprint.md").replace("test ! -e", "test ! -f");
+        r.write("gdd/blueprint.md", &updated);
+        r.commit("Revise the check before the ship is recorded");
+        let approve = ["approve", "blueprint", "--of", "blueprint", "--version", "2", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
+        assert_eq!(r.gdd_env(&approve, &[("GDD_NOW", "2099-01-01T00:00:00Z")]).code, 0);
+        let ship = r.gdd_env(&["ship", "g1", "--done", "main"], &[("GDD_NOW", "2099-01-02T00:00:00Z")]);
+        assert_eq!(ship.code, 0, "{}", ship.out);
+        let paid = r.gdd_env(&["gates", "g1"], &[("GDD_NOW", "2099-01-03T00:00:00Z")]);
+        assert_eq!(paid.code, 0, "{}", paid.out);
+        let step = steps(&r, "g1", "gates").pop().unwrap();
+        assert!(step["gates"][0]["command"].as_str().unwrap().starts_with(if journal { "test ! -e" } else { "test ! -f" }), "{step}");
+        let v = r.gdd(&["verify", "g1"]);
+        assert_eq!(v.has("main branch's approved blueprint"), !journal, "{}", v.out);
+        assert_eq!(v.facts["errors"], 0, "{}", v.out);
+        assert!(!v.has("it ran slow as owed with"), "{}", v.out);
+
+        // A later approval changes future checks. The completed run keeps the one it used.
+        r.write("gdd/blueprint.md", &updated.replace("test ! -f", "test ! -d"));
+        r.commit("Revise the check after the debt has been paid");
+        let mut approval = approve;
+        approval[5] = "3";
+        assert_eq!(r.gdd_env(&approval, &[("GDD_NOW", "2099-01-04T00:00:00Z")]).code, 0);
+        let v = r.gdd(&["verify", "g1"]);
+        assert_eq!(v.facts["errors"], 0, "{}", v.out);
+        if !journal {
+            // An export without the payment journal cannot witness this historical fallback.
+            std::fs::remove_file(r.path("gdd/log/g1.engine.jsonl")).unwrap();
+            let v = r.gdd(&["verify", "g1"]);
+            assert!(v.has("it ran slow as owed with"), "{}", v.out);
+        }
+    }
+}
+
+#[test]
+fn a_stable_approval_supports_a_waiver_without_its_journal() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    std::fs::remove_file(r.path("gdd/log/g1.engine.jsonl")).unwrap();
+    let later = with_slow_always_passing(&r, &flag);
+    r.write("gdd/blueprint.md", &later);
+    r.commit("Change the check after shipping");
+    let approval = ["approve", "blueprint", "--of", "blueprint", "--version", "2", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
+    assert_eq!(r.gdd_env(&approval, &[("GDD_NOW", "2099-01-01T00:00:00Z")]).code, 0);
+    let paid = r.gdd_env(&["gates", "g1"], &[("GDD_NOW", "2099-01-02T00:00:00Z")]);
+    assert_eq!(paid.code, 0, "{}", paid.out);
+    let step = steps(&r, "g1", "gates").pop().unwrap();
+    assert!(step["gates"][0]["command"].as_str().unwrap().starts_with("test ! -e"), "{step}");
+    let v = r.gdd(&["verify", "g1"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(!v.has("main branch's approved blueprint"), "{}", v.out);
+}

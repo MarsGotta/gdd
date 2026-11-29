@@ -1,7 +1,7 @@
 //! A project's files, where the contract puts them.
 
 use crate::blueprint::Blueprint;
-use crate::log::Entry;
+use crate::log::{self, Entry};
 use crate::out::{Fail, R};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -65,26 +65,52 @@ impl Project {
         self.log_path(id).is_file()
     }
 
-    /// The entries of a change's log, or none when it has no log yet.
-    /// The blob of `gdd/blueprint.md` the person's approval of the blueprint named at a moment:
-    /// the newest approval written then, unless it was voided. A blob a log line names counts as
-    /// the approved blueprint only where this gives it: a line typed by hand names any.
-    pub fn approved_blob_at(&self, ts: i64) -> Option<String> {
+    /// The newest approval still counts even when it names no file. Voiding it
+    /// leaves no approval in force.
+    pub fn last_approval(&self) -> Option<Option<String>> {
         let entries = self.read_log("blueprint");
-        let voided = crate::log::voided(&entries);
-        let newest = entries.iter().rev().find(|e| {
-            e.event().is_some_and(|v| {
-                crate::log::kind(v) == "approval"
-                    && crate::log::str_of(v, "of") == "blueprint"
-                    && crate::log::ts(v).is_some_and(|at| at <= ts)
-            })
-        })?;
-        if voided.contains(&newest.line) {
+        let newest = entries.iter().rfind(|e| e.event().is_some_and(blueprint_approval))?;
+        if log::voided(&entries).contains(&newest.line) {
             return None;
         }
-        let files = newest.event()?["files"].as_object()?;
-        let (_, blob) = files.iter().find(|(path, _)| path.trim_start_matches("./") == "gdd/blueprint.md")?;
-        blob.as_str().map(str::to_string)
+        Some(approved_blob(newest.event()?).map(str::to_string))
+    }
+
+    /// The approved blob at a time from the blueprint log. A waiver needs
+    /// independent evidence for its time before this answer can govern its debt.
+    pub fn approved_blob_at(&self, ts: i64) -> Option<String> {
+        approval_at(&self.read_log("blueprint"), ts).map(str::to_owned)
+    }
+
+    /// Decide whether the log supports the blueprint named by a waiver. When
+    /// the layer didn't witness its time, also check its place among the other
+    /// events and every approval up to the ship, even a change later undone.
+    pub fn waiver_pin(&self, id: &str, entries: &[Entry], w: &crate::state::Left, ship: usize) -> WaiverPin {
+        let (Some(at), Some(blob)) = (w.ts, w.blueprint.as_deref()) else {
+            return WaiverPin::Unconfirmed;
+        };
+        let approvals = self.read_log("blueprint");
+        if approval_at(&approvals, at) != Some(blob) {
+            return WaiverPin::Unapproved;
+        }
+        let written = crate::journal::lines_written(&crate::journal::read(&self.journal_path(id)), entries);
+        if written.contains(&w.line) {
+            return WaiverPin::Confirmed;
+        }
+        let ship_time = entries.iter().find(|e| e.line == ship).and_then(Entry::event).and_then(log::ts);
+        let ordered = ship > w.line && entries.iter().take_while(|e| e.line <= ship).all(|e| {
+            e.event().and_then(log::ts).is_some_and(|ts| if e.line < w.line { ts <= at } else { at <= ts })
+        });
+        let uninterrupted = ship_time.is_some_and(|end| {
+            approvals.iter().filter_map(Entry::event).filter(|v| blueprint_approval(v)).all(|v| {
+                approved_blob(v) == Some(blob) || log::ts(v).is_some_and(|ts| ts < at || ts > end)
+            })
+        });
+        if ordered && uninterrupted {
+            WaiverPin::Confirmed
+        } else {
+            WaiverPin::Unconfirmed
+        }
     }
 
     pub fn read_log(&self, id: &str) -> Vec<Entry> {
@@ -137,6 +163,31 @@ impl Project {
         let (front, body) = crate::blueprint::split_front_matter(&text)?;
         Some((crate::blueprint::read_yaml(front).ok()?, body.to_string()))
     }
+}
+
+pub enum WaiverPin {
+    Confirmed,
+    Unconfirmed,
+    Unapproved,
+}
+
+fn approval_at(entries: &[Entry], ts: i64) -> Option<&str> {
+    let newest = entries.iter().rfind(|e| {
+        e.event().is_some_and(|v| blueprint_approval(v) && log::ts(v).is_some_and(|at| at <= ts))
+    })?;
+    if log::voided(entries).contains(&newest.line) {
+        return None;
+    }
+    approved_blob(newest.event()?)
+}
+
+fn blueprint_approval(v: &Value) -> bool {
+    log::kind(v) == "approval" && log::str_of(v, "of") == "blueprint"
+}
+
+fn approved_blob(v: &Value) -> Option<&str> {
+    let (_, blob) = v["files"].as_object()?.iter().find(|(p, _)| p.trim_start_matches("./") == "gdd/blueprint.md")?;
+    blob.as_str()
 }
 
 /// Whether a line opens or closes a fenced block.

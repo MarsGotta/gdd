@@ -204,6 +204,15 @@ pub(crate) fn repeated_refusal(path: &Path) -> Option<(Value, String)> {
         .then(|| (attempt.clone(), reason.to_owned()))
 }
 
+/// Does this invocation still match the log line it wrote?
+pub(crate) fn wrote(j: &Value, line: usize, ev: &Value) -> bool {
+    let w = &j["wrote"];
+    w["line"].as_u64() == Some(line as u64)
+        && ev["ts"] == w["ts"]
+        && ev["event"] == w["event"]
+        && ev.get("step") == w.get("step").filter(|s| !s.is_null())
+}
+
 /// The lines of a log that a call of the layer wrote, by its journal: a journal line names the
 /// line it wrote, and the log still holds that event there, with the same time and kind.
 pub fn lines_written(
@@ -219,10 +228,7 @@ pub fn lines_written(
         let Some(ev) = entries.iter().find(|e| e.line == n).and_then(|e| e.event()) else {
             continue;
         };
-        if ev["ts"] == w["ts"]
-            && ev["event"] == w["event"]
-            && ev.get("step") == w.get("step").filter(|s| !s.is_null())
-        {
+        if wrote(j, n, ev) {
             out.insert(n);
         }
     }

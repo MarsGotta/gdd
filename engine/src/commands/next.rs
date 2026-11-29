@@ -350,7 +350,7 @@ fn show_blueprint_approval(project: &Project, bp: &Blueprint, out: &mut Out) {
         ),
     }
     let now_hash = git::hash_object(&project.root, "gdd/blueprint.md").ok();
-    let approved = match last_approval(project) {
+    let approved = match project.last_approval() {
         None => "no approval of the blueprint in gdd/log/blueprint.jsonl".to_string(),
         Some(None) => "the blueprint is approved; the approval names no hash of it".into(),
         Some(Some(h)) if Some(&h) == now_hash.as_ref() => "the blueprint is approved as it is now".into(),

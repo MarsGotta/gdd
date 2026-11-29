@@ -895,6 +895,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 187. **The color of a change reads the blueprint its gates read.** On 29 November 2026 the author asked why editing a draft could send a change back to Brief in `color` while `next` still sent it to review. A query with an id now uses the same blueprint as `next` during the change. After ship, `color <id>` reads the start and head its gates judged, even when a later blueprint governs Close or the work branch is gone. Prepare can still try the draft by leaving out the id. The preview names the working copy, without another command or flag.
 
+191. **A waiver's own clock cannot choose the check it owes.** On 29 November 2026 the author asked to close a gap in decision 173: an old approval could appear current if the waiver alone dated itself. Its blob must match the approval at that time. The journal can witness the line, or the time must fit the events around it and the blob stay approved through shipping. Otherwise the gates and verification look to the latest approved blueprint on the main branch. The journal already records the time, line and kind. A payment that falls back to main records that blob per check in its own journal entry, so the next approval cannot turn an earlier correct payment into an error. This uses what the layer knows without claiming to identify who wrote the log.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

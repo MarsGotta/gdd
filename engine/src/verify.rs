@@ -384,6 +384,7 @@ pub fn check_git(
         id,
         bp,
         main,
+        entries,
         found: Findings {
             log: id,
             list: vec![],
@@ -442,6 +443,7 @@ struct GitCheck<'a> {
     id: &'a str,
     bp: Option<&'a Blueprint>,
     main: &'a str,
+    entries: &'a [Entry],
     found: Findings<'a>,
 }
 
@@ -584,38 +586,57 @@ impl GitCheck<'_> {
     }
 
     /// An owed step ran each check with the command the blueprint its waiver names gives it,
-    /// filled as the gates fill it. A waiver written before names none, and a blueprint this
-    /// repository doesn't hold can't be read: neither is held to anything here.
+    /// filled as the gates fill it, or with the approved main blueprint used at payment.
+    /// Older runs can lack both references.
     fn owed_as_waived(&mut self, line: usize, v: &Value, p: &Progress) {
         let project = crate::project::Project::open(self.root);
         let sealed: Vec<String> = p.sealed.keys().cloned().collect();
         let base = p.base.as_deref().filter(|b| crate::git::commit_of(self.root, b).is_some());
         let fill = crate::gates::Fill { start: str_of(v, "start"), base, sealed: &sealed };
+        let journal = crate::journal::read(&project.journal_path(self.id));
+        let payment = journal.iter().find(|j| {
+            j["brief"] == self.id && j["command"] == "gates" && crate::journal::wrote(j, line, v)
+        });
         for ran in v["gates"].as_array().into_iter().flatten() {
             let check = str_of(ran, "check");
-            let waived = p.left_by(check);
-            let Some(blob) = waived.and_then(|w| w.blueprint.as_deref()) else {
-                continue;
-            };
-            // A blob the person's approval didn't name then is no blueprint they approved.
-            let approved = waived.and_then(|w| w.ts).and_then(|ts| project.approved_blob_at(ts));
-            if approved.as_deref() != Some(blob) {
-                self.found.push(
-                    line,
-                    "error",
-                    "owed",
-                    format!(
-                        "the waiver of {check} names the blueprint {}, which no approval of the person named when it was written: what it owes is paid from the main branch's approved blueprint",
+            let (Some(w), Some((ship, _))) = (p.left_by(check), &p.shipped) else { continue };
+            let paid_from = payment.and_then(|j| j["owed_from_main"][check].as_str());
+            let bp = match (w.blueprint.as_deref(), project.waiver_pin(self.id, self.entries, w, *ship)) {
+                (None, _) => {
+                    // A historical run without either reference reads as before.
+                    let Some(blob) = paid_from else { continue };
+                    project.blueprint_blob(blob)
+                }
+                (Some(blob), crate::project::WaiverPin::Confirmed) => project.blueprint_blob(blob),
+                (Some(blob), pin) => {
+                    let (level, why) = match pin {
+                        crate::project::WaiverPin::Unapproved => ("error", "which no approval of the person named when it was written"),
+                        _ => ("warning", "which its place in the log cannot confirm"),
+                    };
+                    self.found.push(line, level, "owed", format!(
+                        "the waiver of {check} names the blueprint {}, {why}: what it owes is paid from the main branch's approved blueprint",
                         crate::git::short(blob)
-                    ),
-                );
-                continue;
-            }
-            let Some(bp) = project.blueprint_blob(blob) else {
+                    ));
+                    if let Some(blob) = paid_from {
+                        project.blueprint_blob(blob)
+                    } else {
+                        let main = crate::git::branch_ref(self.main);
+                        let approved = project.last_approval().flatten();
+                        let held = crate::git::blob_at(self.root, &main, "gdd/blueprint.md");
+                        approved.filter(|b| Some(b) == held.as_ref()).and_then(|b| project.blueprint_blob(&b))
+                    }
+                }
+            };
+            let Some(bp) = bp else {
+                self.found.push(line, "error", "owed", format!("the approved blueprint for the owed check {check} is unavailable"));
                 continue;
             };
             let owed = bp.check(check).and_then(|c| c.command).and_then(|c| crate::gates::fill(&c, &fill).ok());
-            if let Some(owed) = owed.filter(|owed| owed != str_of(ran, "command")) {
+            let Some(owed) = owed else {
+                self.found.push(line, "error", "owed", format!("the approved blueprint gives no command for the owed check {check}"));
+                continue;
+            };
+            if owed != str_of(ran, "command") {
                 self.found.push(
                     line,
                     "error",

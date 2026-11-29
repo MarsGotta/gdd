@@ -446,7 +446,7 @@ pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool
     let main = git::main_branch(&ctx.root);
     let in_copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
     let on_main = git::blob_at(&ctx.root, &git::branch_ref(&main), "gdd/blueprint.md");
-    let (wrong, way) = match last_approval(project).flatten() {
+    let (wrong, way) = match project.last_approval().flatten() {
         None => (
             "the blueprint has no approval of the person's that counts now".to_string(),
             APPROVE_BLUEPRINT.to_string(),
@@ -527,20 +527,22 @@ fn leave(
 /// written before names none: its check comes from the main branch's blueprint, which has to be
 /// the one the person last approved, never from the copy, where an edit nobody approved would pay
 /// the debt with another command, nor from an older blueprint the change carries.
-fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<Option<Blueprint>> {
-    // A blob counts only where the person's approval of the blueprint named it when the waiver
-    // was written: one no approval names pays from the main branch's approved blueprint, as a
-    // waiver written before does, and `gdd verify` says so.
-    let waived = l.state.progress.left_by(check);
-    let approved = |blob: &String| {
-        waived.and_then(|w| w.ts).and_then(|ts| l.project.approved_blob_at(ts)).as_ref() == Some(blob)
-    };
-    let Some(blob) = waived.and_then(|w| w.blueprint.clone()).filter(approved) else {
-        approved_blueprint(ctx, &l.project, false)?;
-        return Ok(main_blueprint(ctx));
+fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(Blueprint, Option<String>)> {
+    let p = &l.state.progress;
+    let pinned = p.left_by(check).and_then(|w| {
+        let ship = p.shipped.as_ref()?.0;
+        match l.project.waiver_pin(id, &l.entries, w, ship) {
+            crate::project::WaiverPin::Confirmed => w.blueprint.clone(),
+            _ => None,
+        }
+    });
+    let from_main = pinned.is_none();
+    let blob = match pinned {
+        Some(blob) => blob,
+        None => approved_blueprint(ctx, &l.project, false)?,
     };
     match l.project.blueprint_blob(&blob) {
-        Some(bp) => Ok(Some(bp)),
+        Some(bp) => Ok((bp, from_main.then_some(blob))),
         None => Err(Fail::missing(
             format!("the blueprint {blob}"),
             format!(
@@ -578,13 +580,17 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
     };
     let mut plan = vec![];
     let mut install = None;
+    let mut from_main = Map::new();
     for (n, check) in owes.iter().enumerate() {
-        let bp = owed_from(ctx, l, id, check)?;
+        let (bp, fallback) = owed_from(ctx, l, id, check)?;
+        if let Some(blob) = fallback {
+            from_main.insert(check.clone(), json!(blob));
+        }
         // They were left under one approved blueprint as a rule: its install is the first one's.
         if n == 0 {
-            install = bp.as_ref().and_then(Blueprint::install);
+            install = bp.install();
         }
-        let known = bp.as_ref().and_then(|b| b.check(check)).filter(|c| c.kind == "machine");
+        let known = bp.check(check).filter(|c| c.kind == "machine");
         let timeout = known.as_ref().map_or(crate::blueprint::CHECK_TIMEOUT, |c| c.timeout);
         let fails_on = known.as_ref().map_or(vec![], |c| c.fails_on.clone());
         let Some(command) = known.and_then(|c| c.command) else {
@@ -655,6 +661,9 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
     }
     out.fact("head", json!(head));
     out.fact("start", json!(start));
+    if !from_main.is_empty() {
+        out.journal = Some(json!({"owed_from_main": from_main}));
+    }
     out.fact("owed", true);
     out.fact("passed", failed.is_empty());
     out.fact("line", line);
