@@ -90,7 +90,7 @@ Each try goes in the `prepare` step's `--probe`: its command, exit code and last
 
 ## The baseline and the limits
 
-With the person, record the project's pre-GDD baseline: request to release, interruptions, active minutes, cost and what slipped through. Without history, mark it unavailable or agree a comparable change to run without GDD. Early GDD changes show a trend. Write what result would lead the team to drop a gate.
+With the person, record the project's pre-GDD baseline: request to release, interruptions, active minutes, cost and what slipped through. Without history, mark it unavailable or agree a comparable change to run without GDD. Early GDD changes show a trend. Before the first change, ask the person what number would make them drop a gate. Record their answer.
 
 Set each color's caps from the wait they accept. Start with the template, then adjust from the logs. Above `lines_per_change`, tell the reviewer and note the size in the summary. Keep going.
 

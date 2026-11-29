@@ -26,7 +26,7 @@ Write one behavior per `Rule:` line. Say who acts, under what condition and what
         When you set it to 30 seconds
         Then you see "Choose a shorter time"
 
-Under each rule, write scenarios with one `When`, concrete values and a definite outcome. Mark rules covering varied inputs with `@property` on their scenario. For an outcome that must stay as it is, mark its scenario `@preserve`. Cover bad cases. A few suffice on yellow. On red cover every case that matters. Leave implementation to the builder.
+Under each rule, use one `When`, concrete values and a definite outcome per scenario. Spell out what someone sees in place of "correct", "adequate" or "A or B". Tag scenarios for rules over varied inputs `@property`, and outcomes that must stay the same `@preserve`. Cover bad cases: a few suffice on yellow. On red cover every case that matters. Leave implementation to the builder.
 
 ## The color: git sets the floor, and judgment can only raise it
 

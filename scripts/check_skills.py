@@ -184,6 +184,20 @@ def words(text):
     return len(re.findall(r"[\w'`./<>@-]+", text))
 
 
+def scenario_proof_examples(path):
+    """A checks agent can copy either the blank proof or its worked example."""
+    body = path.read_text(encoding="utf-8")
+    required = {"scenario", "example", "check", "test", "wrong", "case", "command", "exit", "tail"}
+    for label in ("Template", "Filled in"):
+        match = re.search(rf"{label}: `(\[.*?\])`", body)
+        try:
+            proofs = json.loads(match[1]) if match else []
+        except ValueError:
+            proofs = []
+        if not proofs or not all(isinstance(p, dict) and required <= p.keys() for p in proofs):
+            problem(path, f"{label} needs a complete JSON scenario proof")
+
+
 def layer():
     """Build the layer and return its path, or None, saying why, when it can't be built here."""
     if binary := os.environ.get("GDD_BIN"):
@@ -233,6 +247,7 @@ def main():
         print(f"cannot read {CONTRACT}", file=sys.stderr)
         return 2
 
+    scenario_proof_examples(SKILLS / "gdd-checks" / "SKILL.md")
     found = templates()
     report = found.pop("report", "")
     role_reports = {"gdd-build": found.pop("build-report", ""), "gdd-review": found.pop("review-report", "")}

@@ -24,7 +24,7 @@ Before you send it, read it as someone who never saw the method, and ask yoursel
 | Instead of | Say |
 |---|---|
 | a branch, a commit, committed, merged | "written but not in yet", "it's in", or your own way of saying it |
-| main, the main branch | "what has been integrated". Say "what your customers see" once it is in use by the blueprint's `closing.from` |
+| main, the main branch | "the version the team has put together". Say "what your customers see" once it is in use by the blueprint's `closing.from` |
 | a test by its function name, a file path | what it protects, in the person's words: "a test of the crossword clues" |
 | red, yellow, green, a zone | "the delicate parts" |
 | a backlog item, a job, a task, a piece | "a change", the method's own word: each thing that gets added or modified, which is made, checked and put in by itself. Say that the first time, and keep to the word |
