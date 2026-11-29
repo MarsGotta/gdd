@@ -1,0 +1,11 @@
+# Correspondencia entre el borrador 1.0 y la herramienta
+
+Trabajo pendiente de la capa y las skills a partir de la revisión del 29 de noviembre de 2026. La revisión tomó como referencia la implementación `5b84fdf`. Los criterios siguientes permiten comprobar cada ajuste cuando se retome el desarrollo.
+
+| Situación | Qué conviene cambiar | Cómo sabremos que funciona |
+|---|---|---|
+| Aparece un riesgo sin puerta permanente | Alinear la decisión del encargo y el bloqueo de la entrega con la regla de riesgo nuevo que se apruebe en el manifiesto. | En un cambio amarillo se puede construir mientras se prepara la puerta. El registro identifica qué cubre el riesgo antes de entregar. Un cambio rojo espera a su propia puerta probada. |
+| Una refactorización conserva un resultado | Permitir pruebas de caracterización en amarillo. Quien escribe la prueba fija los resultados originales y comprueba en una copia aislada que una desviación se detecta. | Una prueba del carrito pasa con 0 y 1.125 céntimos en la base, rechaza la desviación y vuelve a pasar tras reorganizar el cálculo. El encargo puede avanzar sin subir de color. |
+| Una comprobación nueva solo ha demostrado que rechaza | Registrar por separado el caso incorrecto y el correcto. Mostrar si falta evidencia antes de usarla para dar paso a la entrega. | Un control que rechaza tanto un cupón válido como uno caducado sigue pendiente de validación. |
+| La integración y el uso ocurren en fechas distintas | Hacer explícito en Preparar cuándo llega el cambio a su público y usar esa señal para iniciar el seguimiento. Una publicación puede incluir una función todavía desactivada. | Si el equipo despliega quincenalmente, una tarea de mantenimiento con siete días de observación sigue pendiente hasta cumplir siete días de exposición sin incidencias registradas. |
+| Hay esperas y el consumo solo se conoce en parte | Distinguir atención humana, tiempo de espera y gasto observado. Mostrar qué roles entran en el total y cuándo el entorno puede imponer un presupuesto efectivo. | Una lectura de dos minutos al día siguiente cuenta como dos minutos de atención cuando se hayan medido. Si faltan datos de consumo, el informe identifica la cobertura y el responsable puede consultar la medición externa. |

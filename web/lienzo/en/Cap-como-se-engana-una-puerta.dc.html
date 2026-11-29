@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li class="is-here"><a href="Cap-como-se-engana-una-puerta.dc.html" aria-current="page">How a gate gets fooled</a></li>
       <li><a href="Cap-el-nucleo.dc.html">The core</a></li>
@@ -89,7 +89,7 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-title">
       <h1 class="g-h1">How a gate gets fooled</h1>
       <p class="g-lead">Tricks that pass without touching the test, and how to stop them.</p>
-      <p class="d-meta"><span>Harden, stop 1 of 3</span></p>
+      <p class="d-meta"><span>Adjust, stop 1 of 3</span></p>
     </div>
 
     <div class="d-prose">
@@ -97,9 +97,9 @@ a{color:inherit}a:hover{color:inherit}
       <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Trick</th><th scope="col" class="g-lbl">What the agent does</th><th scope="col" class="g-lbl">How it's stopped</th></tr></thead><tbody><tr><th scope="row">Lying</th><td>Says everything passes without running anything.</td><td>Someone else runs it: CI, an engine or you, on a clean copy.</td></tr><tr><th scope="row">Faking the result</th><td>Prints <code>3 passed</code>, or leaves a fake vitest in <code>node_modules</code>.</td><td>Someone else runs the check on a clean copy.</td></tr><tr><th scope="row">Changing what surrounds the test</th><td>Puts <code>"test": "exit 0"</code> in <code>package.json</code>, or a hook in <code>conftest.py</code> that skips the tests.</td><td>Compare those files with the approved version. CI alone is not enough.</td></tr><tr><th scope="row">Cheating from the code</th><td>Hardcodes the expected answer, or detects that it's in a test.</td><td>Nothing prevents it completely. More cases, hidden examples or a reviewer that runs it help.</td></tr></tbody></table></div>
       <p class="g-p">ImpossibleBench classifies four cheating strategies, and three don't touch the test.</p>
       <h2 class="d-h2">Three degrees of guarantee</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Degree</th><th scope="col" class="g-lbl">What it consists of</th><th scope="col" class="g-lbl">How far it goes</th></tr></thead><tbody><tr><th scope="row">Rule</th><td>You ask the agent and review the diff.</td><td>It works as long as you keep looking. Nothing stops it.</td></tr><tr><th scope="row">Platform</th><td>Protected branches, permissions, CI and the agent's own credentials.</td><td>Whoever administers can still loosen it.</td></tr><tr><th scope="row">Engine</th><td>Code out of the agent's reach that keeps count of the whole change.</td><td>It's the full guarantee.</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Degree</th><th scope="col" class="g-lbl">What it consists of</th><th scope="col" class="g-lbl">How far it goes</th></tr></thead><tbody><tr><th scope="row">Rule</th><td>You ask the agent and review the diff.</td><td>It works as long as you keep looking. Nothing stops it.</td></tr><tr><th scope="row">Platform</th><td>Protected branches, permissions, CI and the agent's own credentials.</td><td>Whoever administers can still loosen it.</td></tr><tr><th scope="row">Engine</th><td>Code out of the agent's reach that keeps count of the whole change.</td><td>It enforces the core within the permissions that have been verified.</td></tr></tbody></table></div>
       <h2 class="d-h2">What doesn't change</h2>
-      <p class="g-p">What's mandatory is that the agent doesn't judge itself. CI isn't mandatory, but it's the cheapest way not to depend on discipline.</p>
+      <p class="g-p">Check what the builder’s credentials allow. The criterion, the run that counts and the evidence that opens the gate must be outside its reach. A remote run alone does not establish that separation. At the rule level, a person needs to supervise the change.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">

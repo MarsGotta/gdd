@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as cheerio from 'cheerio';
+import MarkdownIt from 'markdown-it';
 import { DOCS, ORDEN } from './estructura.mjs';
+import { DOCUMENTOS, textoFuente, pdfActual, pdfAnterior, archivoPdf } from './documentos.mjs';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(raiz, 'dist');
@@ -74,6 +76,43 @@ for (const k of ['inicio', ...ORDEN]) {
   } else iguales += 1;
 }
 console.log(`Traducción: ${iguales} páginas con la misma estructura en los dos idiomas.`);
+
+// --- The two complete references, their translations, downloads and stable URLs -------------
+const mdReferencia = new MarkdownIt();
+const paginasSitemap = fs.existsSync(path.join(dist, 'sitemap.xml'))
+  ? cheerio.load(fs.readFileSync(path.join(dist, 'sitemap.xml'), 'utf8'), { xmlMode: true })
+  : null;
+for (const idioma of Object.keys(RUTAS)) {
+  const otro = idioma === 'es' ? 'en' : 'es';
+  for (const clave of Object.keys(DOCUMENTOS)) {
+    const ruta = DOCS[clave][idioma].ruta;
+    const traducida = DOCS[clave][otro].ruta;
+    const hermana = DOCS[clave === 'manifiesto' ? 'metodo' : 'manifiesto'][idioma].ruta;
+    const $ = PAGINAS[ruta]?.$;
+    if (!$) continue;
+    const esperado = cheerio.load(mdReferencia.render(textoFuente(clave, idioma)), null, false);
+    const bloques = 'h1, h2, h3, p, li, th, td, pre, blockquote';
+    const extraer = (doc, contenedor) => contenedor.find(bloques).toArray().map(n => [n.name, norm(doc(n).text())]);
+    if (JSON.stringify(extraer(esperado, esperado.root())) !== JSON.stringify(extraer($, $('main [data-gdd-texto]')))) {
+      fallos.push(`${ruta}: falta contenido o cambia su orden frente a ${DOCUMENTOS[clave][idioma]}`);
+    }
+    if (!$('main a').toArray().some(a => $(a).attr('href') === hermana)) fallos.push(`${ruta}: falta el enlace a ${hermana}`);
+    if ($('a[data-gdd-pdf]').attr('href') !== '/' + pdfActual(clave, idioma)) fallos.push(`${ruta}: el PDF no es el de esta edición e idioma`);
+    if ($('link[rel="canonical"]').attr('href') !== 'https://gate-driven.dev' + ruta) fallos.push(`${ruta}: URL canónica incorrecta`);
+    if ($(`link[hreflang="${otro}"]`).attr('href') !== 'https://gate-driven.dev' + traducida ||
+        $(`nav a[hreflang="${otro}"]`).attr('href') !== traducida) fallos.push(`${ruta}: falta su traducción ${traducida}`);
+    if (!paginasSitemap?.('loc').toArray().some(n => paginasSitemap(n).text() === 'https://gate-driven.dev' + ruta)) fallos.push(`sitemap.xml: falta ${ruta}`);
+  }
+  const pdfs = [pdfAnterior(idioma), ...Object.keys(DOCUMENTOS).map(clave => pdfActual(clave, idioma))];
+  for (const nombre of pdfs) {
+    const destino = path.join(dist, nombre);
+    if (!fs.existsSync(destino)) { fallos.push(`Falta el PDF ${nombre}`); continue; }
+    const publicado = fs.readFileSync(destino);
+    if (!publicado.subarray(0, 5).equals(Buffer.from('%PDF-')) || !publicado.equals(fs.readFileSync(archivoPdf(nombre)))) {
+      fallos.push(`${nombre}: el PDF publicado no coincide con su original`);
+    }
+  }
+}
 
 // --- Retired words ----------------------------------------------------------------------------
 // The escape room of La idea keeps its locks and keys: a block that names them also says what they

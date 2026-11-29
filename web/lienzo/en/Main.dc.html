@@ -332,23 +332,23 @@ a{color:inherit}a:hover{color:inherit}
 <header class="g-blue g-hero" data-gdd-sheet>
 <div class="g-wrap">
   <nav class="g-nav" aria-label="Main">
-    <a class="g-brand" href="https://gate-driven.dev/">
+    <a class="g-brand" href="Main.dc.html">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pl" style="stroke-width: 3" d="M1 21.5h5M18.5 21.5H23"></path><path class="pl" style="stroke-width: 2" d="M6 21.5V4"></path><path class="pl" style="stroke-width: 1.3" d="M6 4a15 17.5 0 0 1 12.5 17.5"></path></svg>
       <span>Gate-Driven Development</span>
     </a>
-    <a class="g-navl" href="https://gate-driven.dev/documentacion/">Documentation</a>
-    <a class="g-navl" href="https://gate-driven.dev/manifiesto/">Manifesto</a>
+    <a class="g-navl" href="Docs.dc.html">Documentation</a>
+    <a class="g-navl" href="Manifiesto.dc.html">Manifesto</a>
     <a class="g-navl" href="https://gate-driven.dev/" lang="es" hreflang="es">Español</a>
     <button type="button" class="g-icbtn" aria-label="Switch between light and dark" onClick="{{toggleScheme}}"><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 18a6 6 0 0 0 0-12v12z"></path></svg></button>
-    <a class="g-btn g-btn--sm" href="https://gate-driven.dev/documentacion/empieza/">Get started</a>
+    <a class="g-btn g-btn--sm" href="Cap-empieza.dc.html">Get started</a>
   </nav>
 
   <div class="g-plan">
     <div class="g-room">
       <h1 class="g-h1 g-room__h"><span>Your agent says "done."</span> <span>The gate checks if it's true.</span></h1>
-        <p class="g-lead">Gate-Driven Development (GDD) is a way to build quality products with AI agents without supervising them step by step. Before the agent starts, you decide what has to be true. To get through, it has to prove it before something it cannot touch.</p>
+        <p class="g-lead">Gate-Driven Development (GDD) is a way to develop products with AI agents without supervising them step by step. Before the agent starts, you decide what has to be true. To get through, it has to prove it before something it cannot touch.</p>
         <div class="g-cta">
-          <a class="g-btn" href="https://gate-driven.dev/documentacion/empieza/">Start with your agents <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+          <a class="g-btn" href="Cap-empieza.dc.html">Start with your agents <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link" href="#recorrido">See it in action <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg></a>
         </div>
     </div>
@@ -367,7 +367,7 @@ a{color:inherit}a:hover{color:inherit}
         <span><span class="g-lbl">Check</span><span class="g-chk__st"><span class="lk-idle">closed</span><span class="lk-fail">fails</span><span class="lk-pass">passes</span></span></span>
       </span>
       <span class="g-agent"><span class="g-say">"done"</span><span class="g-dot"></span></span>
-      <span class="g-caj"><span>Manifesto v0.12</span><span>Draft for review</span></span>
+      <span class="g-caj"><span>Manifesto v1.0</span><span>Draft for review</span></span>
     </div>
     <button type="button" class="g-ghost g-pause" aria-pressed="{{paused}}" onClick="{{togglePause}}">
       <svg class="g-ic when-off" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"></rect><rect x="6" y="4" width="4" height="16" rx="1"></rect></svg>
@@ -443,13 +443,13 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-wall g-wall--r"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
   <div class="g-in">
   <div class="g-body">
-    <div class="g-side"><h2 class="g-h2">A gate is what has to be proven before going on.</h2><blockquote class="g-quote">We don't develop code, or even tests. We write what must be true and design the gates our agents go through.</blockquote></div>
+    <div class="g-side"><h2 class="g-h2">A gate is what has to be proven before going on.</h2><blockquote class="g-quote">The idea for the product is still ours, even when we no longer build it by hand. We write down what must be true and design the gates our agents will go through.</blockquote></div>
     <div class="g-main">
       <ol class="g-how">
         <li><span class="g-num">1</span><div><h3 class="g-h3">Before it starts, you decide what has to be true.</h3><p class="g-p">That a charge happens only once. That a total is never negative. You write it yourself, before the agent touches anything.</p></div></li>
         <li><span class="g-num">2</span><div><h3 class="g-h3">It's proven by something the agent can't touch.</h3><p class="g-p">A test, a linter or another person's review: things you already use, which don't depend on what the agent says.</p></div></li>
         <li><span class="g-num">3</span><div><h3 class="g-h3">More risk, more checks.</h3><p class="g-p">If the change is a typo, you barely notice. If it touches payment, you ask for more, and it may call you.</p></div></li>
-        <li><span class="g-num">4</span><div><h3 class="g-h3">What slips through gets hardened.</h3><p class="g-p">You add the check that would have stopped it. It won't get in that way again. One that no longer adds anything, you relax or retire.</p></div></li>
+        <li><span class="g-num">4</span><div><h3 class="g-h3">What slips through gets hardened.</h3><p class="g-p">You add the check that would have stopped it. One that no longer adds anything, you relax or retire.</p></div></li>
       </ol>
     </div>
   </div>
@@ -556,7 +556,7 @@ a{color:inherit}a:hover{color:inherit}
           <tr><td>You review every diff, or none.</td><td>You review what your blueprint marks as delicate. With the template, on a green change, nothing.</td></tr>
           <tr><td>"Done" is what the agent says.</td><td>"Done" is what got through the check.</td></tr>
           <tr><td>The rules live in the prompt, and the agent can ignore them.</td><td>A rule only counts if something checks it.</td></tr>
-          <tr><td>The same failure comes back in another change.</td><td>What slips through becomes a check and doesn't get in again.</td></tr>
+          <tr><td>The same failure comes back in another change.</td><td>A check reproduces the failure and blocks that regression.</td></tr>
           <tr><td>Nobody quite knows who approved what.</td><td>Every change has an author who answers for it. The AI never answers for you.</td></tr>
         </tbody>
       </table>
@@ -572,7 +572,7 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
   <div class="g-in">
   <div class="g-body">
-    <div class="g-side"><h2 class="g-h2">GDD puts order into what already works.</h2><p class="g-p">Controls outside the agent, demands that follow the risk, and a person where it matters. GDD gives that a common language, a test to know whether a gate holds, and a path to follow.</p><p><a class="g-link" href="https://gate-driven.dev/documentacion/de-donde-viene/">All the sources, with their links <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
+    <div class="g-side"><h2 class="g-h2">GDD puts order into what already works.</h2><p class="g-p">Controls outside the agent, demands that follow the risk, and a person where it matters. GDD gives that a common language, a test to know whether a gate holds, and a path to follow.</p><p><a class="g-link" href="Cap-de-donde-viene.dc.html">All the sources, with their links <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
     <div class="g-main">
       <figure class="g-chart">
         <h3 class="g-h3">Asking it not to cheat changed nothing.</h3>
@@ -628,7 +628,7 @@ a{color:inherit}a:hover{color:inherit}
     </table>
   </div>
   <div class="g-notes">
-    <p class="g-p"><strong>TDD fits inside GDD,</strong> which adds who writes what, how much each risk demands and what to do with what slips through. <a class="g-src" href="https://gate-driven.dev/documentacion/y-tdd/">What about TDD?</a></p>
+    <p class="g-p"><strong>TDD fits inside GDD,</strong> which adds who writes what, how much each risk demands and what to do with what slips through. <a class="g-src" href="Cap-y-tdd.dc.html">What about TDD?</a></p>
     <p class="g-p"><strong>With SDD it shares the specification,</strong> but here it is short and executable (rules and a few scenarios in Given, When, Then), and what decides is the gate.</p>
   </div>
   </div>
@@ -642,37 +642,38 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-in">
   <div class="g-top">
     <h2 class="g-h2">One rule, seven principles, five moments.</h2>
-    <p class="g-lead">All of GDD fits on one page. These are the five moments the work goes through, from the first day until something slips through.</p>
+    <p class="g-lead">Every change goes through Brief, Execute and Close. You return to Prepare and Adjust when the gates themselves need work.</p>
   </div>
   <ol class="g-mom">
     <li><h3 class="g-h3">Prepare</h3><p class="g-p">You write the blueprint and build the first gates. You try to fool them on purpose, and the rest come when a change needs them.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Brief</h3><p class="g-p">Rules, a few scenarios and a first estimate of the risk.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
+    <li><h3 class="g-h3">Brief</h3><p class="g-p">Agree on the rules, scenarios and risk. If the change promises an outcome for its users, decide where to look for evidence later.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Execute</h3><p class="g-p">The agent gets through the gates one by one. If it gets stuck, it stops and asks.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Close</h3><p class="g-p">With the change in use, a person checks whether it helped.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Harden</h3><p class="g-p">What slipped through becomes a check, and what no longer adds anything is relaxed or retired. The blueprint changes and you go back to Prepare.</p></li>
+    <li><h3 class="g-h3">Close</h3><p class="g-p">Once the change reaches its intended users, the person responsible for the product decides whether it helped.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
+    <li><h3 class="g-h3">Adjust</h3><p class="g-p">Explore what the gates miss, add checks for defects that escaped, and relax or retire gates that cost more than they protect. You approve changes to the blueprint.</p></li>
   </ol>
   <div class="g-two">
     <div>
       <h3 class="g-h3">The seven principles</h3>
       <ol class="g-prin">
-        <li><b>1</b><span>Gates come first, and nobody skips them, not even you.</span></li>
-        <li><b>2</b><span>A gate that never closes is not a gate.</span></li>
-        <li><b>3</b><span>To each gate, its context.</span></li>
-        <li><b>4</b><span>You get through a gate with facts, not words.</span></li>
+        <li><b>1</b><span>Decide what a gate requires before work starts on the change that needs it.</span></li>
+        <li><b>2</b><span>A gate has to close.</span></li>
+        <li><b>3</b><span>Give each gate the context it needs.</span></li>
+        <li><b>4</b><span>Getting through a gate takes evidence.</span></li>
         <li><b>5</b><span>Whoever goes through the gate doesn't decide how it's validated.</span></li>
-        <li><b>6</b><span>More risk, more checks, and your approval only where it matters.</span></li>
-        <li><b>7</b><span>Gates with cracks get hardened.</span></li>
+        <li><b>6</b><span>Gates reflect the nature and sensitivity of each change.</span></li>
+        <li><b>7</b><span>Gates have to earn their place, too.</span></li>
       </ol>
     </div>
     <div>
       <h3 class="g-h3">A gate holds if you answer yes four times</h3>
       <ul class="g-test">
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Was it decided before the agent started?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Is it checked without trusting what the agent says?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Is it out of the agent's reach, so that touching it does the agent no good?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Have you seen it reject something done wrong, real or planted on purpose?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Did you agree on what the change had to prove before work started?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Can it judge the change independently of what the agent says?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Are the criteria, the run that counts and the evidence that opens the gate all beyond the builder's reach?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Have you seen it reject a bad case for the expected reason and let a valid one through?</span></li>
       </ul>
-      <p><a class="g-link" href="https://gate-driven.dev/manifiesto/">Read the manifesto <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p>
+      <p><a class="g-link" href="Manifiesto.dc.html">Read the manifesto <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p>
+      <p><a class="g-link" href="Metodo.dc.html">How to apply the method</a></p>
     </div>
   </div>
   </div>
@@ -691,24 +692,25 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="g-h1">Set up your first gate today.</h2>
       <p class="g-lead">Install the skills and make your first change in five steps, with your agents and with what your repository already has.</p>
       <div class="g-cta">
-        <a class="g-btn" href="https://gate-driven.dev/documentacion/empieza/">Start with your agents <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+        <a class="g-btn" href="Cap-empieza.dc.html">Start with your agents <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
       </div>
     </div>
     <svg class="g-end__d" viewBox="0 0 300 250" aria-hidden="true"><path class="pl" style="stroke-width: 10" d="M0 240H60M240 240H300"></path><path class="pl" style="stroke-width: 3" d="M60 240V60"></path><path class="pl" style="stroke-width: 1" d="M60 60A180 180 0 0 1 240 240"></path></svg>
   </div>
   <div class="g-more">
-    <a href="https://gate-driven.dev/documentacion/empieza-hoy/"><strong>A gate by hand <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>GDD without skills, with what the repository already has.</span></a>
-    <a href="https://gate-driven.dev/documentacion/manos-a-la-obra/"><strong>Hands on <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Four gates and four changes, from less to more risk.</span></a>
-    <a href="https://gate-driven.dev/documentacion/"><strong>Documentation <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Start with the idea and go as far as you need.</span></a>
+    <a href="Cap-empieza-hoy.dc.html"><strong>A gate by hand <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>GDD without skills, with what the repository already has.</span></a>
+    <a href="Cap-manos-a-la-obra.dc.html"><strong>Hands on <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Four gates and four changes, from less to more risk.</span></a>
+    <a href="Docs.dc.html"><strong>Documentation <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></strong><span>Start with the idea and go as far as you need.</span></a>
   </div>
   <div class="g-foot">
     <ul>
-      <li><a href="https://gate-driven.dev/manifiesto/">Manifesto</a></li>
-      <li><a href="https://gate-driven.dev/articulo/">Article</a></li>
-      <li><a href="https://gate-driven.dev/manifiesto-gdd-v0.12.pdf">Manifesto in PDF</a></li>
+      <li><a href="Manifiesto.dc.html">Manifesto</a></li>
+      <li><a href="Metodo.dc.html">The method</a></li>
+      <li><a href="Articulo.dc.html">Article</a></li>
+      <li><a href="/manifesto-gdd-v1.0.pdf">Manifesto in PDF</a></li>
       <li><a href="https://github.com/MarsGotta/t-minus">T-minus, on GitHub</a></li>
     </ul>
-    <p>Manifesto v0.12, draft for review. Its engine, T-minus, is in development. Texts under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, code under MIT.</p>
+    <p>Manifesto v1.0, draft for review. Its engine, T-minus, is in development. Texts under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, code under MIT.</p>
   </div>
   </div>
 </div>

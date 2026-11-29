@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li class="is-here"><a href="Cap-como-se-engana-una-puerta.dc.html" aria-current="page">Cómo se engaña una puerta</a></li>
       <li><a href="Cap-el-nucleo.dc.html">El núcleo</a></li>
@@ -89,7 +89,7 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-title">
       <h1 class="g-h1">Cómo se engaña una puerta</h1>
       <p class="g-lead">Trampas que pasan sin tocar el test, y cómo pararlas.</p>
-      <p class="d-meta"><span>Blindar, parada 1 de 3</span></p>
+      <p class="d-meta"><span>Ajustar, parada 1 de 3</span></p>
     </div>
 
     <div class="d-prose">
@@ -97,9 +97,9 @@ a{color:inherit}a:hover{color:inherit}
       <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Trampa</th><th scope="col" class="g-lbl">Qué hace el agente</th><th scope="col" class="g-lbl">Cómo se para</th></tr></thead><tbody><tr><th scope="row">Mentir</th><td>Dice que todo pasa sin ejecutar nada.</td><td>Que lo ejecute otro: CI, un motor o tú en una copia limpia.</td></tr><tr><th scope="row">Falsear el resultado</th><td>Imprime <code>3 passed</code>, o deja un vitest falso en <code>node_modules</code>.</td><td>Que otro ejecute la comprobación en una copia limpia.</td></tr><tr><th scope="row">Cambiar lo que rodea al test</th><td>Pone <code>"test": "exit 0"</code> en <code>package.json</code>, o un hook en <code>conftest.py</code> que salta los tests.</td><td>Comparar esos archivos con la versión aprobada. CI solo no basta.</td></tr><tr><th scope="row">Engañar desde el código</th><td>Codifica la respuesta esperada, o detecta que está en un test.</td><td>Nada lo impide del todo. Ayudan más casos, ejemplos ocultos o un vigilante que lo ejecute.</td></tr></tbody></table></div>
       <p class="g-p">ImpossibleBench clasifica cuatro estrategias de trampa, y tres no tocan el test.</p>
       <h2 class="d-h2">Tres grados de garantía</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Grado</th><th scope="col" class="g-lbl">En qué consiste</th><th scope="col" class="g-lbl">Hasta dónde llega</th></tr></thead><tbody><tr><th scope="row">Norma</th><td>Se lo pides al agente y revisas el diff.</td><td>Sirve mientras mires. Nada se lo impide.</td></tr><tr><th scope="row">Plataforma</th><td>Ramas protegidas, permisos, CI y credenciales propias del agente.</td><td>Quien administra todavía puede aflojarlo.</td></tr><tr><th scope="row">Motor</th><td>Código fuera del alcance del agente, que lleva la cuenta de todo el cambio.</td><td>Es la garantía completa.</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Grado</th><th scope="col" class="g-lbl">En qué consiste</th><th scope="col" class="g-lbl">Hasta dónde llega</th></tr></thead><tbody><tr><th scope="row">Norma</th><td>Se lo pides al agente y revisas el diff.</td><td>Sirve mientras mires. Nada se lo impide.</td></tr><tr><th scope="row">Plataforma</th><td>Ramas protegidas, permisos, CI y credenciales propias del agente.</td><td>Quien administra todavía puede aflojarlo.</td></tr><tr><th scope="row">Motor</th><td>Código fuera del alcance del agente, que lleva la cuenta de todo el cambio.</td><td>Hace cumplir el núcleo dentro de los permisos que se han comprobado.</td></tr></tbody></table></div>
       <h2 class="d-h2">Lo que no cambia</h2>
-      <p class="g-p">Lo obligatorio es que el agente no se juzgue a sí mismo. CI no es obligatorio, pero es la forma más barata de no depender de la disciplina.</p>
+      <p class="g-p">Comprueba qué permiten las credenciales de quien construye. El criterio, la ejecución que cuenta y la evidencia que abre la puerta deben quedar fuera de su alcance. Una ejecución remota por sí sola no demuestra esa separación. En grado norma hace falta que una persona supervise el cambio.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">

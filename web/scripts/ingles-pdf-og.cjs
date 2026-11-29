@@ -1,4 +1,4 @@
-// Una vez por versión, después de npm run build: el PDF del manifiesto en inglés y la imagen para compartir.
+// Después de npm run build: la imagen para compartir en inglés. Los PDF se generan con documentos-pdf.py.
 // Necesita Playwright: node scripts/ingles-pdf-og.cjs
 const { chromium } = require('playwright');
 const http = require('http'); const fs = require('fs'); const path = require('path');
@@ -8,14 +8,6 @@ const srv = http.createServer((q, r) => { let p = decodeURIComponent(q.url.split
 (async () => {
   await new Promise((ok) => srv.listen(8897, ok));
   const b = await chromium.launch();
-  // PDF: la propia página, con el estilo de impresión de la web.
-  const p = await b.newPage();
-  await p.goto('http://localhost:8897/en/manifesto/', { waitUntil: 'networkidle' });
-  await p.emulateMedia({ media: 'print' });
-  await p.addStyleTag({ content: '.indice, .saltar, .cabecera, .pie { display: none !important; } .con-indice { display: block !important; } .lectura { max-width: none !important; } .pagina-cabeza p:last-of-type { display: none !important; }' });
-  // Los enlaces salen como los de la web publicada, no como los del servidor local que la imprime.
-  await p.evaluate(() => { document.querySelectorAll('a[href]').forEach((a) => { if (a.origin === location.origin && a.pathname !== location.pathname) a.href = 'https://gate-driven.dev' + a.pathname + a.search + a.hash; }); });
-  await p.pdf({ path: raiz + '/content/en/manifesto-gdd-v0.12.pdf', format: 'A4', margin: { top: '20mm', bottom: '20mm', left: '20mm', right: '20mm' }, printBackground: true, displayHeaderFooter: false, tagged: true, outline: true });
   // Imagen para compartir: el plano en rojo, con la misma composición que la española.
   const q = await b.newPage({ viewport: { width: 1200, height: 630 } });
   await q.goto('http://localhost:8897/en/', { waitUntil: 'networkidle' });

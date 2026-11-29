@@ -14,7 +14,8 @@ import { createHash } from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { DOCS, CAPITULOS, ORDEN, REDIRECCIONES } from './estructura.mjs';
 import { aMarkdown } from './markdown.mjs';
-import { SKILLS, CONTRATO } from './versiones.mjs';
+import { SKILLS, CONTRATO, VERSION_METODO } from './versiones.mjs';
+import { DOCUMENTOS, renderizarDocumento, pdfActual, pdfAnterior, archivoPdf } from './documentos.mjs';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(raiz, 'dist');
@@ -23,15 +24,13 @@ const DOMINIO = 'https://gate-driven.dev';
 const IDIOMAS = ['es', 'en'];
 const otro = (idioma) => (idioma === 'es' ? 'en' : 'es');
 const norm = (s) => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
-const MANIFIESTO = 'v0.12';
-const PDF = { es: `manifiesto-gdd-${MANIFIESTO}.pdf`, en: `manifesto-gdd-${MANIFIESTO}.pdf` };
 
 // --- Which page of the site each page of the canvas is ------------------------------------
-const CLAVE = { 'Main.dc.html': 'inicio', 'Docs.dc.html': 'documentacion', 'Capitulo.dc.html': 'la-idea', 'Taller.dc.html': 'taller', 'Manifiesto.dc.html': 'manifiesto', 'Articulo.dc.html': 'articulo' };
+const CLAVE = { 'Main.dc.html': 'inicio', 'Docs.dc.html': 'documentacion', 'Capitulo.dc.html': 'la-idea', 'Taller.dc.html': 'taller', 'Manifiesto.dc.html': 'manifiesto', 'Metodo.dc.html': 'metodo', 'Articulo.dc.html': 'articulo' };
 for (const k of CAPITULOS) if (k !== 'la-idea') CLAVE[`Cap-${k}.dc.html`] = k;
 const INICIO = {
-  es: { ruta: '/', titulo: 'Gate-Driven Development: puertas para agentes de IA', descripcion: 'Gate-Driven Development (GDD) es una forma de crear productos de calidad con agentes de IA sin supervisarlos paso a paso.' },
-  en: { ruta: '/en/', titulo: 'Gate-Driven Development: quality gates for AI agents', descripcion: 'Gate-Driven Development (GDD) is a way to build quality products with AI agents without supervising them step by step.' },
+  es: { ruta: '/', titulo: 'Gate-Driven Development: puertas para agentes de IA', descripcion: 'Gate-Driven Development (GDD) es una forma de desarrollar productos con agentes de IA sin supervisarlos paso a paso.' },
+  en: { ruta: '/en/', titulo: 'Gate-Driven Development: quality gates for AI agents', descripcion: 'Gate-Driven Development (GDD) is a way to develop products with AI agents without supervising them step by step.' },
 };
 const datos = (clave, idioma) => (clave === 'inicio' ? INICIO[idioma] : DOCS[clave][idioma]);
 const ruta = (clave, idioma) => datos(clave, idioma).ruta;
@@ -88,7 +87,8 @@ const VERSION = createHash('sha256').update(['lienzo/gdd-theme.css', 'lienzo/gdd
 
 const pagina = (clave, idioma, fichero) => {
   const p = leerPagina(fichero, idioma);
-  const cuerpo = enlazar(marcar(p.marcado, valores(p.codigo, p.props)), clave, idioma);
+  const inicial = marcar(p.marcado, valores(p.codigo, p.props));
+  const cuerpo = enlazar(DOCUMENTOS[clave] ? renderizarDocumento(inicial, clave, idioma) : inicial, clave, idioma);
   if (cuerpo.replace(/ data-dc-[\w-]+="[^"]*"/g, '').includes('{{')) throw new Error(`lienzo/${idioma}/${fichero}: queda un hueco {{…}} fuera de un atributo`);
   if (cuerpo.includes('.dc.html')) throw new Error(`lienzo/${idioma}/${fichero}: queda un enlace a una página del lienzo`);
   const { titulo, descripcion } = datos(clave, idioma);
@@ -170,7 +170,9 @@ fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 const PAGINAS = {};
 for (const idioma of IDIOMAS) {
-  for (const [fichero, clave] of Object.entries(CLAVE)) {
+  for (const [nombre, clave] of Object.entries(CLAVE)) {
+    // Both normative documents use the same canvas layout and keep their own address.
+    const fichero = DOCUMENTOS[clave] ? 'Manifiesto.dc.html' : nombre;
     if (!fs.existsSync(path.join(raiz, 'lienzo', idioma === 'en' ? 'en' : '', fichero))) {
       if (idioma === 'en') { console.warn(`AVISO: falta lienzo/en/${fichero}; ${ruta(clave, 'en')} no se publica`); continue; }
       throw new Error(`Falta lienzo/${fichero}`);
@@ -211,11 +213,12 @@ fs.writeFileSync(path.join(dist, 'llms.txt'), `# Gate-Driven Development (GDD)
 
 > ${INICIO.en.descripcion}
 
-GDD comes with eight skills for Claude Code, Codex and Antigravity, which bring a small command of their own, the layer; it can also be applied by hand. Skills and layer ${SKILLS}, contract ${CONTRATO}, Manifesto ${MANIFIESTO}, draft for review. When the documentation and the Manifesto disagree, the Manifesto is the reference.
+GDD comes with eight skills for Claude Code, Codex and Antigravity, which bring a small command of their own, the layer; it can also be applied by hand. The Manifesto and the Method are version ${VERSION_METODO}, draft for review. The Manifesto defines the principles. The Method explains how to apply them. If the documentation or an implementation disagrees, the Manifesto takes precedence. The plugin and layer have their own version, ${SKILLS}, and use contract ${CONTRATO}.
 
 ## The reference
 
 ${linea('manifiesto')}
+${linea('metodo')}
 ${linea('documentacion')}
 
 ## The documentation
@@ -241,10 +244,10 @@ const fuente = (paquete, fichero, salida) => fs.copyFileSync(path.join(raiz, 'no
 fuente('@fontsource-variable/archivo', 'archivo-latin-standard-normal.woff2', 'archivo.woff2');
 fuente('@fontsource-variable/archivo', 'archivo-latin-standard-italic.woff2', 'archivo-italic.woff2');
 fuente('@fontsource-variable/jetbrains-mono', 'jetbrains-mono-latin-wght-normal.woff2', 'jetbrains-mono.woff2');
-// The PDF is the manifesto itself, at the version it carries, in each language.
+// Publish the current reference PDFs and preserve the last published edition at its own URL.
 for (const idioma of IDIOMAS) {
-  const origen = path.join(raiz, idioma === 'en' ? 'content/en' : 'content', PDF[idioma]);
-  if (fs.existsSync(origen)) fs.copyFileSync(origen, path.join(dist, PDF[idioma]));
+  const pdfs = [pdfAnterior(idioma), ...Object.keys(DOCUMENTOS).map((clave) => pdfActual(clave, idioma))];
+  for (const nombre of pdfs) fs.copyFileSync(archivoPdf(nombre), path.join(dist, nombre));
 }
 for (const imagen of ['og.png', 'og-en.png']) {
   const og = path.join(raiz, 'src/img', imagen);
@@ -258,7 +261,7 @@ const entrada = (loc, es, en) => `  <url><loc>${DOMINIO}${loc}</loc><lastmod>${F
 fs.writeFileSync(path.join(dist, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${parejas.flatMap(([es, en]) => [entrada(es, es, en), entrada(en, es, en)]).join('\n')}\n</urlset>\n`);
 fs.writeFileSync(path.join(dist, '_headers'), `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.md\n  X-Robots-Tag: noindex\n\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n`);
 // Old addresses lead to what replaced them, with and without the final slash.
-const pdfs = ['0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '0.10', '0.11'].flatMap((v) => [`/manifiesto-gdd-v${v}.pdf /${PDF.es} 301`, `/manifesto-gdd-v${v}.pdf /${PDF.en} 301`]);
+const pdfs = ['0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '0.10', '0.11'].flatMap((v) => [`/manifiesto-gdd-v${v}.pdf /${pdfAnterior('es')} 301`, `/manifesto-gdd-v${v}.pdf /${pdfAnterior('en')} 301`]);
 fs.writeFileSync(path.join(dist, '_redirects'), `${[...REDIRECCIONES.flatMap(([de, a]) => [`${de}/ ${a} 301`, `${de} ${a} 301`]), ...pdfs].join('\n')}\n`);
 
 console.log('Listo:', Object.keys(PAGINAS).length, 'páginas en dist/');

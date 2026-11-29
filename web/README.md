@@ -12,7 +12,7 @@ It builds the site and publishes `dist/` to `gate-driven.dev` (see `wrangler.jso
 
 ## The pages are the canvas
 
-Each page is a page of the design canvas, kept in the canvas's own format:
+Most pages are design canvas pages. The manifesto and method share a canvas layout, with their complete texts read from the four Markdown originals in [manifesto/](../manifesto/README.md). Other pages keep their text in the canvas:
 
 - `lienzo/<Name>.dc.html` in Spanish;
 - `lienzo/en/<Name>.dc.html` in English.
@@ -53,12 +53,20 @@ Which page of the site each canvas page is, and its address, title and descripti
 
 Every page but the home page also lives as Markdown, at its address plus `index.html.md` (`scripts/markdown.mjs`), and `dist/llms.txt` lists them for agents.
 
-If the English manifesto changes, regenerate its PDF (`content/en/manifesto-gdd-vX.Y.pdf`) and the sharing image: `npm run build && node scripts/ingles-pdf-og.cjs && npm run build`. It needs Playwright.
+After editing either reference text or its translation, regenerate the four PDFs from the same Markdown sources before building the site. The PDF script uses Python 3, ReportLab 4 and Pandoc 3:
+
+```
+python3 scripts/documentos-pdf.py
+npm run build
+node scripts/comprobar.mjs
+```
+
+The version on the documents is independent of the plugin release. Keep previous versioned downloads available for readers who have cited them.
 
 ## Layout
 
 - `lienzo/`: the pages of the canvas and its two stylesheets. `lienzo/en/`: the same pages in English.
-- `content/`: the manifesto's PDF in each language, the English glossary, and the full texts of the manifesto and the article.
+- `content/`: the English glossary, article material and the archived 0.12 downloads. Current reference texts and PDFs live in `../manifesto/`.
 - `scripts/build.mjs`, `scripts/markdown.mjs`, `scripts/comprobar.mjs`, `scripts/estructura.mjs`, `scripts/versiones.mjs`.
 - `src/lienzo.js`, `src/sitio.css`, `src/img/`: the canvas's page logic in the browser, the site's few styles of its own, and the sharing images.
 - `dist/`: what gets published.

@@ -4,11 +4,11 @@
 [![Version](https://img.shields.io/github/v/tag/MarsGotta/gdd?sort=semver&label=version)](https://github.com/MarsGotta/gdd/tags)
 [![License](https://img.shields.io/badge/license-MIT%20and%20CC%20BY%204.0-blue)](#license)
 
-**Add gates to your project and automate with AI agents without losing quality.**
+**Decide what your agent must demonstrate before a change can ship.**
 
 Your agent says "done." The gate checks if it's true.
 
-**[Documentation](https://gate-driven.dev/en/docs/)** · **[Manifesto](https://gate-driven.dev/en/manifesto/)** · **[Guide to the skills](skills/README.md)** · **[En español](https://gate-driven.dev/documentacion/)**
+**[Documentation](https://gate-driven.dev/en/docs/)** · **[Manifesto](https://gate-driven.dev/en/manifesto/)** · **[The method](https://gate-driven.dev/en/method/)** · **[Guide to the skills](skills/README.md)** · **[En español](https://gate-driven.dev/documentacion/)**
 
 You ask your agent for something, it works for a while and tells you it's done. You try it, and it isn't. GDD is the method I use so that the agent's word doesn't open anything: before it starts, you decide what it has to prove, and checks it can't touch decide whether it did.
 
@@ -49,7 +49,7 @@ Agents write fast and almost right. If you review everything, you become the slo
    Set GDD up in this project
    ```
 
-   If the project is new, add what you're going to build. Your agent proposes what is delicate in your project (the zones, each with its color), what every change has to prove (the gates) and which model does each kind of work, in `gdd/blueprint.md`. Read it, you or your team, and say yes or what to change. Then it sets up the checks your blueprint names and tries to beat each one on purpose. Nothing gets built before that.
+   If the project is new, add what you're going to build. Your agent proposes what is delicate in your project (the zones, each with its color), what every change has to prove (the gates) and which model does each kind of work, in `gdd/blueprint.md`. Read it, you or your team, and say yes or what to change. Then it sets up the checks your blueprint names and tries to beat each one on purpose. The first change can be built while its gates are being set up. A release waits for the checks that cover its risks.
 
 3. Ask for changes in your own words:
 
@@ -112,7 +112,7 @@ If you'd rather keep the skills inside your project, [copy them by hand](skills/
 
 ## What a change looks like
 
-Every change gets the color of the most delicate thing it touches, and the color decides what you do. Where a person approves is your decision when you set GDD up, and this is how the skills propose it:
+What a change touches determines which checks apply. The harm it could cause determines how much evidence and human review those checks need. Where a person approves is your decision when you set GDD up, and this is how the skills propose it:
 
 | The change touches | For example | What you do |
 |---|---|---|
@@ -176,7 +176,7 @@ Three commands read the trail for you, from your project's folder. `.gdd/gdd nex
 
 ## The five moments, and what holds each one up
 
-Underneath, every change goes through the method's five moments. What carries each one is written down, so it doesn't rest on your agent remembering what to do: a skill it loads for that moment, the files it leaves in your repository, and the layer, which refuses what comes out of order.
+Brief and Execute belong to each change. Close starts once it reaches its intended users. Prepare and Adjust return when the gates need attention. What carries each one is written down, so it doesn't rest on your agent remembering what to do: a skill it loads for that moment, the files it leaves in your repository, and the layer, which refuses what comes out of order.
 
 | Moment | What it's for | What holds it up |
 |---|---|---|
@@ -192,7 +192,8 @@ How far that holds depends on where your gates run. With the skills alone, the a
 
 ## Status
 
-- **Version 0.22, with contract `gdd/1`.** The contract lists every file the skills leave in your repository, with its format. An engine will read and write those same files, so what you set up today will still serve you later.
+- **Method 1.0, draft for review.** The [manifesto](manifesto/manifesto.en.md) defines the principles and [the method](manifesto/method.en.md) explains how to apply them. Their version is separate from the plugin release.
+- **Plugin version 0.22, with contract `gdd/1`.** The contract lists every file the skills leave in your repository, with its format. An engine will read and write those same files, so what you set up today will still serve you later.
 - **Each of the five moments has a skill.** Close waits for your verdict once a change is in use, and holds nothing up.
 - **The engine that enforces the method,** [T-minus](https://github.com/MarsGotta/t-minus), has its own repository and is still in development.
 
@@ -212,11 +213,11 @@ How far that holds depends on where your gates run. With the skills alone, the a
 | Go through every step of the skills, and what happens inside | [The guide to the skills](skills/README.md) |
 | Look up the files the skills leave, and their templates | [CONTRACT.md](skills/CONTRACT.md) |
 | Know why the skills are the way they are | [DESIGN.md](skills/DESIGN.md) |
-| Read the reference for everything else | [The Manifesto](https://gate-driven.dev/en/manifesto/), version 0.12 |
+| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0 draft for review |
 
 ## What's in this repository
 
-- [`manifesto/`](manifesto/): the Manifesto, version 0.12, in English and Spanish. If anything else contradicts it, the Manifesto wins.
+- [`manifesto/`](manifesto/): the 1.0 draft of the Manifesto and The method, in English and Spanish, and the archived 0.12 manifesto. The Manifesto takes precedence when another document contradicts it.
 - [`web/`](web/): the source of [gate-driven.dev](https://gate-driven.dev), where the whole method is explained in both languages.
 - [`skills/`](skills/): skills for your coding agent, so you can apply GDD in your own project without an engine. They install as a plugin on Claude Code, Codex and Antigravity.
 - [`engine/`](engine/): the layer, `gdd`, which the skills need from version 0.12: it keeps the order, the accounting and the evidence of every change, and the agents keep the judgment. It isn't an engine in the method's sense: while an agent runs it, it's within the agent's reach, and what keeps it honest is your CI.

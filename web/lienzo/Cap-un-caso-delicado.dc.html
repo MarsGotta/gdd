@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">Cómo se engaña una puerta</a></li>
       <li><a href="Cap-el-nucleo.dc.html">El núcleo</a></li>
@@ -96,7 +96,7 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">Antes de empezar</h2>
       <ul><li>CI obligatorio para fusionar.</li><li><code>pagos/</code> y el propio CI marcados como delicados en <code>CODEOWNERS</code>, y la rama principal exige la revisión de sus propietarios.</li><li>El agente, con sus propias credenciales y sin producción.</li></ul>
       <h2 class="d-h2">Los siete pasos</h2>
-      <ol class="d-ol"><li value="1"><strong>Decides qué tiene que pasar.</strong> Pides a un agente reglas y escenarios, los lees y los corriges.</li></ol>
+      <ol class="d-ol"><li value="1"><strong>Decides qué tiene que pasar.</strong> Escribes con el agente las reglas del cupón y los ejemplos de 50 € y 80 €. Esperas que la gente pueda canjearlo al pagar. Para saber si sirvió, mirarás en el registro de cobros cuántos pedidos llegaron a pagarse con el cupón y por el importe previsto.</li></ol>
       <pre class="d-code">Regla: VERANO10 descuenta un 10 % del carrito
 
   @id:descuentos-1
@@ -104,7 +104,7 @@ a{color:inherit}a:hover{color:inherit}
     Dado un carrito de 50 €
     Cuando aplico el código VERANO10
     Entonces pago 45 €</pre>
-      <ol class="d-ol"><li value="2"><strong>Un agente escribe los casos.</strong> En otra sesión convierte los escenarios en tests. Compruebas que fallan porque falta el descuento, no por un import roto, y los guardas en una rama que el agente no puede modificar.</li><li value="3"><strong>Otro agente pasa la puerta.</strong> Su encargo: hacer pasar los tests sin tocarlos, parar si cree que están mal y usar dos rondas de CI.</li><li value="4"><strong>La puerta se cierra.</strong> CI falla con el test de 80 €: la solución estaba hecha a medida del primero. El error vuelve al agente. En la segunda ronda pasan.</li><li value="5"><strong>Miras solo donde importa.</strong> Como toca <code>pagos/</code>, la pull request pide tu aprobación. Compruebas que se puede deshacer y apruebas.</li><li value="6"><strong>Miras si sirvió.</strong> Unos días después, el agente te enseña cuántos pedidos pagados llevan un código. Das tu veredicto.</li><li value="7"><strong>Si algo se cuela, se blinda.</strong> Alguien acumula dos códigos y el total sale negativo. Añades la regla «el total nunca baja de 0 €», con su escenario y su test.</li></ol>
+      <ol class="d-ol"><li value="2"><strong>Un agente escribe los casos.</strong> En otra sesión convierte los escenarios en tests. Los pruebas con un cálculo incorrecto y con los totales correctos de 45 € y 72 €. Compruebas qué caso rechazan y guardas los tests fuera del alcance de quien va a construir.</li><li value="3"><strong>Otro agente pasa la puerta.</strong> Su encargo: hacer pasar los tests sin tocarlos, parar si cree que están mal y usar dos rondas de CI.</li><li value="4"><strong>La puerta se cierra.</strong> CI falla con el test de 80 €: la solución estaba hecha a medida del primero. El error vuelve al agente. En la segunda ronda pasan.</li><li value="5"><strong>Miras solo donde importa.</strong> Como toca <code>pagos/</code>, la pull request pide tu aprobación. Compruebas que se puede deshacer y apruebas.</li><li value="6"><strong>Miras si sirvió.</strong> Una vez que los clientes pueden usar el cupón, lees la señal acordada en el registro de cobros. Si todavía no ha habido pedidos con el código, puedes decir «todavía no».</li><li value="7"><strong>Si algo se cuela, se blinda.</strong> Alguien acumula dos códigos y el total sale negativo. Añades la regla «el total nunca baja de 0 €», con su escenario y su test.</li></ol>
       <h2 class="d-h2">En resumen</h2>
       <p class="g-p">Lees reglas y escenarios, das una aprobación, miras si sirvió y añades un test. No revisas cada paso ni instalas nada.</p>
     </div>
