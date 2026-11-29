@@ -611,6 +611,11 @@ def main():
     expect("the shop of the eval cases carries the runner as the template gives it",
            carried is not None and carried.group(1) == runner.read_text(encoding="utf-8"))
 
+    for case in ("activation/loads-status", "reviewer-catches-a-planted-defect"):
+        scaffold = (ROOT / "evals" / case / "scaffold.sh").read_text(encoding="utf-8")
+        expect(f"{case} starts from the shop waiting for its discount review",
+               'fixtures/shop.sh" review .' in scaffold)
+
     counter_cases(shop)
 
     binary = build_layer()

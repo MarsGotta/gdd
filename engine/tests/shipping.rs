@@ -2149,7 +2149,7 @@ fn discount_shop(variant: &str) -> tempfile::TempDir {
 
 #[test]
 fn the_reviewer_sees_a_table_that_passes_the_contract_examples_but_misses_other_inputs() {
-    for variant in ["review", "weak-seal", "stopped"] {
+    for variant in ["review", "stopped"] {
         let dir = discount_shop(variant);
         if variant != "stopped" {
             let next = run_gdd(dir.path(), &["--no-journal", "next", "discount-code"], &[]);
