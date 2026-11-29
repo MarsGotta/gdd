@@ -37,6 +37,8 @@ After the verdict and color, give one line per previous finding with its id, out
    - No test that was already there was weakened, skipped or deleted, and what surrounds the tests changed only for a reason the brief or the request gives: the test script in the package manifest, test configuration and setup files, hooks, CI workflows.
 3. **The checks that applied.** A check with a `when` in the blueprint applies when `git diff --name-only <start> HEAD -- <pathspec>` prints something for its paths. Say which checks of the color didn't apply, and why, as the `skipped` of the log's `gates` step does: if one applied and did not run, ask for a `fix` and cite `check <id>`, unless that step names it in `left`: the person left it for afterwards with a waiver and the change ships owing it, so say that in your report and ask for nothing.
 
+For each scenario in scope, read the sealed test lines quoted in the prompt with their surrounding test. Does `example` exercise the approved inputs and assert the promised outcome, including equivalent units or representations? For `@property`, does `variation` check the rule on different inputs? If a citation misses the case, ask for a `fix` naming the sealed test, its line and the scenario.
+
 ## Then, by the color you were launched for
 
 The color's checks already ran at the gates, out of the builder's reach, and the log has what came out: don't run them again on the change as it is, not even once to confirm what the log says. On red, the full review still has you break the change and watch a check fail.

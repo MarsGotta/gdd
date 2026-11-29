@@ -644,10 +644,12 @@ fn check_proofs(
             continue;
         }
         if runs.rejects.is_empty() {
-            return Err(missing_proof(
-                id,
-                format!("missing the rejects proof for {check}"),
-            ));
+            let preserve = if !setup && p.color.as_deref() == Some("yellow") {
+                ". For an outcome that must stay the same, mark its scenario @preserve. Run the same named test and command on the unchanged base (passes, with its full commit in `on`) and on a disposable deviation (rejects, `on: wrong`), with its failed assertion in `failed`"
+            } else {
+                ""
+            };
+            return Err(missing_proof(id, format!("missing the rejects proof for {check}{preserve}")));
         }
         scenario_tests += runs.rejects.len();
         // A wrong solution named from reading the test, with a run on the code as it is, shows
@@ -700,9 +702,9 @@ fn check_proofs(
             (checks.contains_key(file) || p.checks_sealed.contains_key(file)).then_some(())?;
             line_in(&l.project.root, Some(tip), at)
         };
-        for (scenario, tags) in scenarios {
-            let property = tags.iter().any(|tag| tag == "@property");
-            let preserve = tags.iter().any(|tag| tag == "@preserve");
+        for (scenario, spec) in scenarios {
+            let property = spec.tags.iter().any(|tag| tag == "@property");
+            let preserve = spec.tags.iter().any(|tag| tag == "@preserve");
             let covered = proofs.iter().any(|proof| {
                 proof["scenario"] == scenario
                     && proof["case"] == "rejects"
@@ -738,33 +740,11 @@ fn check_proofs(
 }
 
 /// Both a brief's list and the scenarios tagged for it in its sealed features count.
-fn sealed_scenarios(l: &Loaded, id: &str) -> BTreeMap<String, Vec<String>> {
+pub(super) fn sealed_scenarios(l: &Loaded, id: &str) -> BTreeMap<String, super::brief::ScenarioSpec> {
     let p = &l.state.progress;
     let start = p.start.as_deref().unwrap_or("");
     let read = |file: &str| git::show(&l.project.root, start, file);
-    let mut scenarios = BTreeMap::new();
-    if let Some(text) = read(&format!("gdd/briefs/{id}.md"))
-        && let Some((front, _)) = crate::blueprint::split_front_matter(&text)
-        && let Ok(brief) = crate::blueprint::read_yaml(front)
-        && let Some(listed) = brief["scenarios"].as_array()
-    {
-        scenarios.extend(
-            listed
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|id| (id.to_owned(), Vec::new())),
-        );
-    }
-    for file in p
-        .brief_files
-        .keys()
-        .filter(|file| file.starts_with("features/"))
-    {
-        if let Some(text) = read(file) {
-            scenarios.extend(super::brief::tagged_scenarios(&text, id));
-        }
-    }
-    scenarios
+    super::brief::scenarios(p, id, read).unwrap_or_default()
 }
 
 /// The checks sealed before, when they still stand for a new version of the brief: since the last
@@ -1326,6 +1306,10 @@ fn readable_line(ctx: &Ctx, l: &Loaded, at: &str) -> Option<String> {
 /// `<file>:<n>`, when that file has a line there that isn't blank: at a commit, or in the
 /// working copy where there is none.
 fn line_in(root: &Path, commit: Option<&str>, at: &str) -> Option<String> {
+    cited_line(root, commit, at).map(|(at, _)| at)
+}
+
+pub(super) fn cited_line(root: &Path, commit: Option<&str>, at: &str) -> Option<(String, String)> {
     let (file, n) = at.rsplit_once(':')?;
     let (file, n) = (color::clean_path(file).ok()?, n.parse::<usize>().ok()?);
     let bytes = match commit {
@@ -1334,7 +1318,7 @@ fn line_in(root: &Path, commit: Option<&str>, at: &str) -> Option<String> {
     };
     let text = String::from_utf8_lossy(&bytes);
     let line = text.lines().nth(n.checked_sub(1)?)?;
-    (!line.trim().is_empty()).then(|| format!("{file}:{n}"))
+    (!line.trim().is_empty()).then(|| (format!("{file}:{n}"), line.to_owned()))
 }
 
 /// How a builder writes a contest, for its fix round's prompt and for the refusal of one.

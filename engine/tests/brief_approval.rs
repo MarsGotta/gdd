@@ -87,6 +87,37 @@ fn next_shows_only_the_changed_rules_once_in_file_order() {
 }
 
 #[test]
+fn approval_shows_the_proof_tags_of_each_rule() {
+    let r = Repo::new();
+    let rules = "Rule: Keep the title
+  @id:one @brief:lines @preserve
+  Scenario: An old title
+    When I read it
+Rule: Wrap the title
+  @property @brief:lines @id:two
+  Scenario: A longer title
+    When I open it
+";
+    record(&r, rules);
+    let next = ok(&r, &["next", "lines"]);
+    assert_eq!(
+        approval_lines(&next),
+        "rule: Keep the title (@preserve)\nrule: Wrap the title (@property)\nread: features/lines.feature"
+    );
+}
+
+#[test]
+fn a_shared_rule_shows_only_the_proof_tags_of_the_change_being_approved() {
+    let r = Repo::new();
+    let old = "@assumed @from:ticket#1\nRule: Keep the title\n@id:old @brief:previous @property\nScenario: Existing title\nWhen I read it\n";
+    r.write(FILE, &format!("Feature: Lines\n{old}"));
+    r.commit("Existing promise for another change");
+    record(&r, &format!("{old}@id:one @brief:lines @preserve\nScenario: New title\nWhen I open it\n"));
+    let next = ok(&r, &["next", "lines"]);
+    assert_eq!(approval_lines(&next), "yours: Keep the title (@preserve) (from ticket#1)\nread: features/lines.feature");
+}
+
+#[test]
 fn next_repeats_the_lines_while_the_brief_question_is_open() {
     let r = Repo::new();
     record(&r, RULES);

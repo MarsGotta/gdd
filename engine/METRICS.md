@@ -27,7 +27,7 @@ Every cap a row gives, the `_allowed` columns, and the tiers of its checks come 
 | color_touched | color | the last `review` step's `color.color`, on what was touched |
 | rose | bool | color_touched above color_planned |
 | zones, uncovered | lists | the last `brief` step's `color` |
-| scenarios | count | the brief's front matter `scenarios`, else the complete `@brief:<id>` tags in the working copies of the feature files named in its seal |
+| scenarios | count | distinct ids in the brief's `scenarios` list or in scenarios tagged `@brief:<id>` and `@id:<scenario>` in its feature files, from the recorded seal when available, otherwise the working copy |
 | files_changed, lines_added, lines_deleted | count | `git diff --numstat <start> <head>`, head being the last gates' `head` or the change's branch; null without git |
 | events, steps | count | readable lines, and those that are steps |
 | minutes_work | minutes | as the counter counts them, from the first event to the last, without the waits for a person |

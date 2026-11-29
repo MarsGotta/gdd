@@ -398,8 +398,9 @@ fn metrics_count_the_same_scenarios_with_and_without_rules() {
     for (brief, expected) in [
         ("## What changes\n\n## Scenarios\n", 2),
         ("---\nscenarios: [size-1, size-2]\n---\n\n## Rules\n", 2),
-        // An explicit list wins even when the feature still has tags from an earlier version.
-        ("---\nscenarios: [size-1]\n---\n", 1),
+        // Overlap counts once and an id present only in either source still counts.
+        ("---\nscenarios: [size-1]\n---\n", 2),
+        ("---\nscenarios: [size-1, size-1, size-4]\n---\n", 3),
     ] {
         r.write("gdd/briefs/x.md", brief);
         for feature in [&legacy, &ruled] {
@@ -415,6 +416,28 @@ fn metrics_count_the_same_scenarios_with_and_without_rules() {
             assert_eq!(change["scenarios"], expected, "{brief}\n{feature}");
         }
     }
+}
+
+#[test]
+fn metrics_count_distinct_listed_and_tagged_ids_at_the_seal() {
+    let r = Repo::new();
+    let brief = "gdd/briefs/x.md";
+    let feature = "features/shared.feature";
+    r.write(brief, "---\nscenarios: [listed, shared, shared]\n---\n");
+    r.write(feature, "Feature: Titles\nRule: A title is visible\n@brief:x @id:shared\nScenario: Shared\nWhen I read it\nThen I see the title\n@brief:x\n@id:tagged\nScenario: Tagged\nWhen I open it\nThen I see the title\n");
+    for args in [
+        vec!["seal", "x", brief, feature],
+        vec!["brief", "x", brief, feature, "--paths", "src/core/app.txt"],
+    ] {
+        let step = r.gdd(&args);
+        assert_eq!(step.code, 0, "{}", step.out);
+    }
+    r.write(brief, "---\nscenarios: [draft]\n---\n");
+    r.write(feature, "");
+    let run = r.gdd(&["metrics", "x", "--format", "jsonl"]);
+    let row = run.out.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["table"] == "changes").expect(&run.out);
+    assert_eq!(row["scenarios"], 3, "{row}");
 }
 
 #[test]

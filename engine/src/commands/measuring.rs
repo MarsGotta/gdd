@@ -151,9 +151,13 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
                 let releases: Vec<Entry> = blueprint_log.iter().filter(after_ship).cloned().collect();
                 cg.released = crate::closing::released(&releases, &entries, withdrawn.as_ref(), holds);
             }
-            let scenarios = p
-                .scenario_count(id, |file| std::fs::read_to_string(project.path(file)).ok())
-                .map(|n| n as i64);
+            let seal = p.start.as_deref()
+                .filter(|_| use_git && p.sealed_any)
+                .and_then(|start| git::commit_of(&ctx.root, start));
+            let scenarios = super::brief::scenarios(&p, id, |file| match &seal {
+                Some(start) => git::show(&ctx.root, start, file),
+                None => std::fs::read_to_string(project.path(file)).ok(),
+            }).map(|cases| cases.len() as i64);
             stash.push((id.clone(), entries, journal, cg, scenarios, obeyed));
         }
         let named = crate::closing::named(&blueprint_log);

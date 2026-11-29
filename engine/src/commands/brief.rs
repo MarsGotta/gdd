@@ -1,7 +1,7 @@
 //! The brief step: the color of a change, written before anyone builds.
 
 use super::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub struct BriefArgs<'a> {
     pub paths: &'a [String],
@@ -480,24 +480,40 @@ struct Scenario<'a> {
     whens: usize,
 }
 
+impl<'a> Scenario<'a> {
+    fn tags(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.block
+            .iter()
+            .take_while(|line| line.starts_with('@'))
+            .flat_map(|line| line.split_whitespace())
+    }
+
+    /// Older cases can carry just their id. A case naming another brief belongs to that brief.
+    fn for_brief(&self, id: &str) -> Option<bool> {
+        let mut briefs = self.tags().filter_map(|tag| tag.strip_prefix("@brief:")).peekable();
+        briefs.peek()?;
+        Some(briefs.any(|brief| brief == id))
+    }
+}
+
 /// A rule of a feature: whose it is, its heading, and the criterion of a ticket it came from, when
 /// a `@from:<ticket>#<criterion>` tag says so.
 struct Rule<'a> {
     label: &'static str,
     heading: &'a str,
     from: Option<&'a str>,
+    proof_tags: BTreeSet<&'a str>,
 }
 
 #[derive(Default)]
 struct Feature<'a> {
     rules: BTreeMap<usize, Rule<'a>>,
     scenarios: Vec<Scenario<'a>>,
-    scenario_tags: Vec<Vec<&'a str>>,
 }
 
 /// The rules and the scenarios of a feature file, read line by line. A scenario's block is its
 /// tags, its heading and every line under it, without indentation, blank lines or comments.
-fn feature(text: &str) -> Feature<'_> {
+fn feature(text: &str, include_tagged_headings: bool) -> Feature<'_> {
     let mut result = Feature::default();
     let mut current: Option<&mut Scenario> = None;
     let mut tags: Vec<&str> = Vec::new();
@@ -525,16 +541,12 @@ fn feature(text: &str) -> Feature<'_> {
             continue;
         }
         let heading = line.split_once(':').map(|(key, _)| key);
-        // The id belongs to the tagged scenario even when its heading is in another language.
-        if heading.is_some() && tags.iter().flat_map(|line| line.split_whitespace()).any(|tag| tag.starts_with("@id:")) {
-            result.scenario_tags.push(tags.clone());
-        }
-        if matches!(heading, Some("Scenario" | "Scenario Outline" | "Example")) {
-            let has_id = tags
-                .iter()
-                .flat_map(|tag| tag.split_whitespace())
-                .filter_map(|tag| tag.strip_prefix("@id:"))
-                .any(crate::valid_id);
+        // A scenario id can also mark a heading written in another language.
+        let words = || tags.iter().flat_map(|line| line.split_whitespace());
+        let has_id = words().filter_map(|tag| tag.strip_prefix("@id:")).any(crate::valid_id);
+        if matches!(heading, Some("Scenario" | "Scenario Outline" | "Example"))
+            || include_tagged_headings && has_id && heading.is_some() && !matches!(heading, Some("Feature" | "Rule"))
+        {
             tags.push(line);
             result.scenarios.push(Scenario {
                 line: i + 1,
@@ -568,6 +580,7 @@ fn feature(text: &str) -> Feature<'_> {
                         label,
                         heading: line,
                         from,
+                        proof_tags: BTreeSet::new(),
                     },
                 );
                 rule = Some(i + 1);
@@ -584,28 +597,50 @@ fn feature(text: &str) -> Feature<'_> {
     result
 }
 
-/// The ids and tags on this brief's scenarios, also when their tags span lines.
-pub(super) fn tagged_scenarios(text: &str, id: &str) -> Vec<(String, Vec<String>)> {
-    let brief = format!("@brief:{id}");
-    let mut scenarios = Vec::new();
-    for lines in feature(text).scenario_tags {
-        let tags: Vec<_> = lines.iter().flat_map(|line| line.split_whitespace()).collect();
-        if tags.contains(&brief.as_str())
-            && let Some(id) = tags.iter().find_map(|tag| tag.strip_prefix("@id:"))
-        {
-            scenarios.push((id.to_owned(), tags.into_iter().map(str::to_owned).collect()));
+#[derive(Default)]
+pub(super) struct ScenarioSpec {
+    pub tags: Vec<String>,
+    pub text: String,
+}
+
+/// An explicit empty list counts as zero. With neither a list nor tagged cases there is no count.
+pub(super) fn scenarios(
+    p: &state::Progress,
+    id: &str,
+    read: impl Fn(&str) -> Option<String>,
+) -> Option<BTreeMap<String, ScenarioSpec>> {
+    let mut result = BTreeMap::new();
+    let mut listed = false;
+    if let Some(text) = read(&format!("gdd/briefs/{id}.md"))
+        && let Some((front, _)) = crate::blueprint::split_front_matter(&text)
+        && let Ok(brief) = crate::blueprint::read_yaml(front)
+        && let Some(ids) = brief["scenarios"].as_array()
+    {
+        listed = true;
+        for id in ids.iter().filter_map(Value::as_str) {
+            result.insert(id.to_owned(), ScenarioSpec::default());
         }
     }
-    scenarios
+    for file in p.brief_files.keys().filter(|f| f.starts_with("features/")) {
+        let Some(text) = read(file) else { continue };
+        for scenario in feature(&text, true).scenarios {
+            let Some(case) = scenario.tags().find_map(|tag| tag.strip_prefix("@id:")) else { continue };
+            if scenario.for_brief(id).unwrap_or_else(|| result.get(case).is_some_and(|s| s.text.is_empty())) {
+                let tags = scenario.tags().map(str::to_owned).collect();
+                result.insert(case.to_owned(), ScenarioSpec { tags, text: scenario.block.join("\n") });
+            }
+        }
+    }
+    (listed || !result.is_empty()).then_some(result)
 }
 
 fn changed_feature<'a>(text: &'a str, original: &str) -> Feature<'a> {
-    let old = feature(original);
+    let old = feature(original, false);
     let mut copies = HashMap::new();
     for s in old.scenarios {
         *copies.entry(s.block).or_insert(0usize) += 1;
     }
-    let mut changed = feature(text);
+    let mut changed = feature(text, false);
     changed.scenarios.retain(|s| {
         if let Some(count) = copies.get_mut(&s.block).filter(|n| **n > 0) {
             *count -= 1;
@@ -716,20 +751,25 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
             .unwrap_or_default();
         let changed = changed_feature(&text, &original);
         let mut headings = changed.rules;
-        for s in changed.scenarios.into_iter().filter(|s| s.rule.is_none()) {
-            let no_rule = Rule {
+        for s in changed.scenarios {
+            let rule = headings.entry(s.rule.unwrap_or(s.line)).or_insert_with(|| Rule {
                 label: "no rule",
                 heading: s.title,
                 from: None,
-            };
-            headings.insert(s.line, no_rule);
+                proof_tags: BTreeSet::new(),
+            });
+            if s.for_brief(id) != Some(false) {
+                rule.proof_tags.extend(s.tags().filter(|tag| matches!(*tag, "@property" | "@preserve")));
+            }
         }
         for r in headings.into_values() {
             let title = r.heading.split_once(':').unwrap().1.trim();
+            let proof_tags = r.proof_tags.into_iter().collect::<Vec<_>>().join(" ");
+            let tags = if proof_tags.is_empty() { String::new() } else { format!(" ({proof_tags})") };
             found = true;
             lines.push(match r.from {
-                Some(from) => format!("{}: {title} (from {from})", r.label),
-                None => format!("{}: {title}", r.label),
+                Some(from) => format!("{}: {title}{tags} (from {from})", r.label),
+                None => format!("{}: {title}{tags}", r.label),
             });
             from_ticket |= r.from.is_some();
         }

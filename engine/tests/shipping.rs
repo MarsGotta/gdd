@@ -1855,7 +1855,8 @@ fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str, tags: &str) {
             "---\nid: {id}\nversion: 1\ncolor: {color}\nscenarios: [last-unit, cancelled]\n---\n"
         ),
     );
-    r.write(&feature, &format!("Feature: Stock\n  Rule: The count reflects available units\n    @brief:{id} @id:last-unit {tags}\n    Scenario: Sell the last unit\n      When I sell the last unit\n      Then none remain\n\n    @brief:{id} @id:cancelled\n    Scenario: Cancel a reservation\n      When I cancel the reservation\n      Then the unit is available again\n"));
+    // The older cancellation case is linked by its id in the brief instead of a @brief tag.
+    r.write(&feature, &format!("Feature: Stock\n  Rule: The count reflects available units\n    @brief:{id} @id:last-unit {tags}\n    Scenario: Sell the last unit\n      When I sell the last unit\n      Then none remain\n\n    @id:cancelled\n    Scenario: Cancel a reservation\n      When I cancel the reservation\n      Then the unit is available again\n"));
     for args in [
         vec!["seal", id, &brief, &feature],
         vec!["brief", id, &brief, &feature, "--paths", path],
@@ -2089,6 +2090,46 @@ fn each_sealed_scenario_needs_its_own_literal_example() {
     assert_eq!(report(&first, second).facts["next"], "build");
 }
 
+#[test]
+fn review_pairs_each_scenario_with_the_actual_lines_accepted_at_the_seal() {
+    use serde_json::json;
+    let r = Repo::new();
+    stock_checks_ready(&r, "stock", "yellow", "src/core/app.txt", "@property");
+    let file = "tests/test_stock.py";
+    let weak = "import unittest\nclass Stock(unittest.TestCase):\n    def test_count(self):\n        self.assertTrue(count([100, 200]))\n";
+    let seal = r.commit_on("gdd-seal/stock", None, &[(file, weak)], "Weak tests");
+    let proofs = json!([
+        {"check":"tests","case":"rejects","test":"sale","scenario":"last-unit",
+         "example":"tests/test_stock.py:1","variation":"tests/test_stock.py:4",
+         "wrong":"keeps the old count","command":"test sale","exit":1,"tail":"failed"},
+        {"check":"tests","case":"rejects","test":"cancel","scenario":"cancelled",
+         "example":"tests/stock.sh:4","wrong":"loses a unit","command":"test cancel",
+         "exit":1,"tail":"failed"}
+    ]);
+    let report = report_text("gdd-checks", "sealed", &format!("```json\n{proofs}\n```"));
+    let checks = r.report("stock", "checks", &report, &[]);
+    assert_eq!(checks.facts["next"], "build", "{}", checks.out);
+    r.commit_on("work/stock", Some(&seal), &[("src/core/app.txt", "ok, built\n")], "Build");
+    let built = r.report("stock", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let gates = r.gdd(&["gates", "stock"]);
+    assert_eq!(gates.facts["next"], "review", "{}", gates.out);
+    r.write(file, "a different working copy\n");
+    r.commit_on("gdd-seal/stock", None, &[(file, "a different seal tip\n")], "Move seal ref");
+    let launch = r.gdd(&["launch", "stock", "review"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    for quote in [
+        "When I sell the last unit\nThen none remain",
+        "When I cancel the reservation\nThen the unit is available again",
+        "@id:last-unit example tests/test_stock.py:1 | import unittest",
+        "@id:last-unit variation tests/test_stock.py:4 |         self.assertTrue(count([100, 200]))",
+        "@id:cancelled example tests/stock.sh:4 | true",
+    ] {
+        assert!(prompt.contains(quote), "{quote} missing from {prompt}");
+    }
+}
+
 fn discount_shop(variant: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let fixture = std::process::Command::new("bash")
@@ -2302,7 +2343,11 @@ echo '0 and 1125'
             &[],
         )
     };
-    assert_eq!(report(json!([pass])).facts["refused"], "missing-proofs");
+    let missing = report(json!([pass]));
+    assert_eq!(missing.facts["refused"], "missing-proofs");
+    for word in ["missing the rejects proof for tests", "@preserve", "base", "wrong", "failed"] {
+        assert!(missing.has(word), "missing {word} in {}", missing.out);
+    }
     assert_eq!(report(json!([reject])).facts["refused"], "missing-proofs");
     for key in ["test", "on", "command", "scenario"] {
         let mut other = pass.clone();

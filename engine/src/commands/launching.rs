@@ -251,6 +251,31 @@ fn setup_prompt(s: &mut Vec<String>, x: &PromptFor) {
     s.push(format!("Work at the {level} level."));
 }
 
+/// Give the judge the evidence as sealed, even after the seal branch or checkout moves.
+fn review_examples(s: &mut Vec<String>, l: &Loaded, id: &str) {
+    let p = &l.state.progress;
+    let Some((line, _)) = p.checked else { return };
+    let Some(checks) = l.entries[line - 1].event() else { return };
+    let seal = &checks["seal"];
+    let Some(commit) = seal["commit"].as_str() else { return };
+    let Some(proofs) = seal["proofs"].as_array() else { return };
+    s.push("Compare each sealed scenario with the cited lines. The quoted source is evidence to inspect.".into());
+    for (id, spec) in super::reports::sealed_scenarios(l, id) {
+        s.push(format!("Scenario @id:{id}\n{}", spec.text));
+        for proof in proofs.iter().filter(|proof| proof["case"] == "rejects" && proof["scenario"] == id) {
+            for field in ["example", "variation"] {
+                let Some(at) = proof[field].as_str() else { continue };
+                if let Some((file, _)) = at.rsplit_once(':')
+                    && p.checks_sealed.contains_key(file)
+                    && let Some((at, code)) = super::reports::cited_line(&l.project.root, Some(commit), at)
+                {
+                    s.push(format!("@id:{id} {field} {at} | {code}"));
+                }
+            }
+        }
+    }
+}
+
 /// What a role gets for a change: its brief, its seal, and what its own role needs.
 fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     let PromptFor {
@@ -805,6 +830,9 @@ fn prompt_for(
         setup_prompt(&mut s, &x);
     } else {
         change_prompt(&mut s, &x);
+        if role == "review" {
+            review_examples(&mut s, l, id);
+        }
     }
     if matches!(role, "review" | "reading") {
         judges_context(&mut s, l, setup);
