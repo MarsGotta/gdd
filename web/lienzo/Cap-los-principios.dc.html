@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">Cómo se engaña una puerta</a></li>
       <li><a href="Cap-el-nucleo.dc.html">El núcleo</a></li>
@@ -93,32 +93,32 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">1. Las puertas van primero, y nadie se las salta, tampoco tú</h2>
-      <p class="g-p">Si defines la comprobación después de ver el resultado, compruebas lo que el agente hizo, no lo que necesitabas. Las urgencias tienen su propia puerta, decidida de antemano.</p>
+      <h2 class="d-h2">1. Cada puerta se decide antes de construir el cambio que la necesita</h2>
+      <p class="g-p">Decide qué tiene que demostrar el cambio mientras aún puedes elegir los criterios sin ver la solución. Puedes construir la puerta en paralelo. Si la entrega toca un riesgo nuevo, compruébalo de forma independiente antes de entregarla. Lo rojo y lo que exige una norma esperan a que su puerta esté probada.</p>
       <h2 class="d-h2">2. Una puerta que nunca cierra no es una puerta</h2>
-      <p class="g-p">Una comprobación nueva tiene que fallar por la razón correcta y cazar soluciones equivocadas. Un test que también pasa con <code>return 40</code> está hueco.</p>
+      <p class="g-p">Prueba un cupón caducado y otro vigente. La comprobación debe rechazar el primero por haber caducado y aplicar el descuento al segundo. Si rechaza ambos, también impide una compra válida.</p>
       <h2 class="d-h2">3. A cada puerta, su contexto</h2>
-      <p class="g-p">Dale a cada puerta solo lo que necesita. Más contexto no demuestra nada, y lo que va en cada llamada tiene que ser corto: un archivo de contexto para todo el repositorio sube el coste sin ayudar.</p>
+      <p class="g-p">Dale a quien construye la especificación, el diseño y los datos que necesita. Para validar el resultado hacen falta la regla acordada y evidencia de que se cumple.</p>
       <h2 class="d-h2">4. Las puertas se pasan con hechos, no con palabras</h2>
-      <p class="g-p">Decir «hecho» no basta. Un agente que se atasca se para y pregunta, y sus intentos, su tiempo y su coste tienen tope.</p>
+      <p class="g-p">La puerta solo se abre al comprobar lo acordado. Si se agotan los intentos o el tiempo, el agente se para y pregunta. La puerta de urgencias se define en el plano, la abre una persona y deja registrado qué queda pendiente.</p>
       <h2 class="d-h2">5. Quien cruza la puerta no decide cómo se valida</h2>
-      <p class="g-p">El agente no edita los tests que lo juzgan. Si una comprobación le parece mal, se para y avisa. La corrige quien la escribió o una persona.</p>
-      <h2 class="d-h2">6. Más riesgo, más comprobaciones, y tu aprobación solo donde importa</h2>
-      <p class="g-p">Manda el riesgo, no el tamaño del cambio. Una persona revisa solo donde el plano lo pide.</p>
-      <h2 class="d-h2">7. Las puertas con grietas se blindan</h2>
-      <p class="g-p">Cada cosa que se cuela, sea una incidencia o una marcha atrás, se convierte en comprobación. Una puerta que ya no caza nada se rebaja o se retira, con evidencia.</p>
+      <p class="g-p">Quien construye no puede cambiar las pruebas que juzgan su trabajo ni aprobar su resultado. Si una comprobación es incorrecta, la corrige quien la escribió o una persona.</p>
+      <h2 class="d-h2">6. Las puertas se adaptan a la naturaleza y a la sensibilidad de cada cambio</h2>
+      <p class="g-p">Un texto necesita una lectura y un cálculo necesita ejemplos con resultados conocidos. La naturaleza del cambio decide qué comprobar. El daño posible determina cuánto exigir y dónde interviene una persona.</p>
+      <h2 class="d-h2">7. A las puertas también se les piden hechos</h2>
+      <p class="g-p">Mira qué atrapó una puerta, qué se le escapó y cuánto costó aplicarla. Antes de rebajarla o retirarla, comprueba qué seguiría detectando el fallo que te importa.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Antes de cruzar: Un test nuevo pasa también con <code>return 40</code>. ¿Es una puerta?</h2>
+        <h2 class="g-h3">Antes de cruzar: Una comprobación rechaza todos los cupones, incluido uno vigente. ¿Te sirve para decidir qué descuentos aplicar?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Sí</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">No es eso. Está hueco. Una puerta tiene que cerrar, y por la razón correcta.</p>
-        <p class="g-p when-open" aria-live="polite">Eso es. Está hueco. Una puerta tiene que cerrar, y por la razón correcta.</p>
+        <p class="g-p when-wrong" aria-live="polite">Fíjate en el cupón vigente. La comprobación debería dejar que el cliente lo use.</p>
+        <p class="g-p when-open" aria-live="polite">Eso es. Necesitas ver que acepta el cupón vigente y rechaza el caducado.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-los-momentos.dc.html">Siguiente: Los cinco momentos <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-los-momentos.dc.html">Seguir sin responder <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

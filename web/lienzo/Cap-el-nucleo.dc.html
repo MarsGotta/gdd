@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">Cómo se engaña una puerta</a></li>
       <li class="is-here"><a href="Cap-el-nucleo.dc.html" aria-current="page">El núcleo</a></li>
@@ -89,20 +89,20 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-title">
       <h1 class="g-h1">El núcleo</h1>
       <p class="g-lead">Lo que puedes exigir a cualquier motor que diga hacer GDD. Casi todo lo demás se adapta. Esto no.</p>
-      <p class="d-meta"><span>Blindar, parada 2 de 3</span></p>
+      <p class="d-meta"><span>Ajustar, parada 2 de 3</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">El agente no toca el plano ni las comprobaciones</h2>
-      <ul><li>No decide cómo se valida ni vigila su propio trabajo.</li><li>Ningún agente, tampoco el orquestador, modifica una comprobación sellada, cambia las reglas de riesgo o se salta una puerta.</li><li>El riesgo se calcula con lo que se tocó, no con lo que se declaró. Se recalcula al terminar y solo puede subir.</li></ul>
+      <h2 class="d-h2">Quien construye no toca el plano ni las comprobaciones que lo juzgan</h2>
+      <ul><li>Quien construye no decide cómo se valida su trabajo ni lo vigila.</li><li>Si una comprobación está mal, puede corregirla quien la escribió o una persona. Cambiar el plano exige aprobación humana.</li><li>El riesgo se vuelve a mirar según lo que cambió. Un agente puede elevarlo. Solo una persona puede corregir una sobreestimación, con su motivo y respetando el mínimo del plano.</li></ul>
       <h2 class="d-h2">El daño posible está acotado</h2>
       <ul><li>El agente no tiene producción y usa solo las credenciales necesarias.</li><li>Lo que no se puede deshacer lo confirma una persona.</li><li>En rojo, nada sale sin una forma comprobada de deshacerlo. Si no la hay, una persona lo decide sabiéndolo.</li></ul>
       <h2 class="d-h2">Hay decisiones que solo toma una persona</h2>
       <ul><li>Cambiar el plano, aflojar una comprobación o retirarla.</li><li>Decir si un cambio en uso ha servido.</li><li>Una aprobación solo cuenta si llega por un camino al que ningún agente tiene acceso.</li></ul>
       <h2 class="d-h2">Nada se queda dando vueltas ni a oscuras</h2>
-      <ul><li>Los intentos, el tiempo y el coste de cada cambio tienen límite. Al agotarse, el motor se para y pregunta.</li><li>Todo queda registrado: quién hizo qué, qué puerta lo juzgó y cuánto costó.</li></ul>
+      <ul><li>Cada cambio tiene un límite de intentos y de tiempo. Si se agota, se detiene la siguiente ronda. Para imponer un límite de gasto hace falta un mecanismo que pueda hacer cumplir ese tope.</li><li>El registro conserva quién hizo qué, qué puerta lo juzgó y qué coste se pudo medir. Lo que no se pudo medir queda señalado.</li></ul>
       <h2 class="d-h2">Hoy, con las skills</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Garantía</th><th scope="col" class="g-lbl">Como norma</th><th scope="col" class="g-lbl">Con tu plataforma</th><th scope="col" class="g-lbl">Pendiente del motor</th></tr></thead><tbody><tr><th scope="row">El agente no toca lo que lo juzga</th><td>Las skills sellan en <code>gdd-seal/&lt;id&gt;</code>, y la comprobación del sello descubre después si se tocó algo, pero no lo impide</td><td>Ramas protegidas y CI sobre el commit exacto</td><td>Que ni quien administra pueda quitar la protección</td></tr><tr><th scope="row">El daño está acotado</th><td>El entorno propuesto no tiene producción, y las instrucciones que GDD deja al agente dicen que lo que lee de fuera es un dato, nunca una orden</td><td>Se prueban cuatro cosas que deben fallar</td><td>Que no dependa de aplicarlo bien</td></tr><tr><th scope="row">Decide una persona</th><td>El plano se aprueba con un commit</td><td><code>CODEOWNERS</code> exige aprobación humana si tu rama principal pide su revisión</td><td>Que la aprobación llegue por un camino sin agentes</td></tr><tr><th scope="row">Nada a oscuras</th><td>La capa cuenta rondas, minutos y, cuando tu agente los da, tokens</td><td><code>gdd verify --all</code> comprueba el registro</td><td>Llevar la cuenta fuera del alcance del agente</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Garantía</th><th scope="col" class="g-lbl">Como norma</th><th scope="col" class="g-lbl">Con tu plataforma</th><th scope="col" class="g-lbl">Pendiente del motor</th></tr></thead><tbody><tr><th scope="row">El agente no toca lo que lo juzga</th><td>Las skills sellan en <code>gdd-seal/&lt;id&gt;</code>, y la comprobación del sello descubre después si se tocó algo, pero no lo impide</td><td>Ramas protegidas y CI sobre el commit exacto</td><td>Que las decisiones y el registro queden fuera de los permisos de quien construye</td></tr><tr><th scope="row">El daño está acotado</th><td>El entorno propuesto no tiene producción, y las instrucciones que GDD deja al agente dicen que lo que lee de fuera es un dato, nunca una orden</td><td>Se prueban cuatro cosas que deben fallar</td><td>Que no dependa de aplicarlo bien</td></tr><tr><th scope="row">Decide una persona</th><td>El plano se aprueba con un commit</td><td><code>CODEOWNERS</code> exige aprobación humana si tu rama principal pide su revisión</td><td>Que la aprobación llegue por un camino sin agentes</td></tr><tr><th scope="row">Nada a oscuras</th><td>La capa cuenta rondas, minutos y, cuando tu agente los da, tokens</td><td><code>gdd verify --all</code> comprueba el registro</td><td>Llevar la cuenta fuera del alcance del agente</td></tr></tbody></table></div>
     </div>
 
     <div class="d-gate {{gateCls}}">

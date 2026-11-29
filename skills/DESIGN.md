@@ -939,6 +939,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 204. **A waiver names a product item for its follow-up.** On 29 November 2026 the author asked for a usage error when `--backlog` names the project, setup work or a proposal. Earlier the command recorded the waiver and silently skipped that row. The layer now asks for a product id before writing either file. A valid id still works when the team keeps its board elsewhere.
 
+205. **A deferred check must match its approval and its waiver line.** Two approvals in the same second could leave an older waiver's blueprint uncertain. A waiver could also date itself to select an earlier approval. The approval line, or the judged commit for an old tie, identifies the blueprint. The change's journal or the waiver's place in its log confirms when the waiver was given. On 29 November 2026 the author asked to keep both checks for gates and verification. An unresolved approval leaves the check owed. In other unconfirmed cases the last approved blueprint on the main branch supplies the check, and a journaled payment records which blob it used.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

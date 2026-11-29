@@ -840,7 +840,7 @@ fn theirs(flag: &str, value: &str, decision: &str, again: &str) -> R<String> {
 /// change leave. What it may leave is set beforehand, never when the urgency comes. Returns the
 /// blob of that blueprint, the one the person last approved, which the waiver keeps: what is
 /// left is paid afterwards with the check as that blueprint has it.
-fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<String> {
+fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(usize, String)> {
     let p = &l.state.progress;
     let out_of_order = if p.kind != Some(LogKind::Change) {
         Some("a log that sets up checks leaves none of them for afterwards")
@@ -940,8 +940,9 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             ("backlog", json!(w.backlog)),
         ]);
         // The blueprint the person approved, by its blob: what is left is paid with its check.
-        if let Some(blob) = left_under {
+        if let Some((approval, blob)) = left_under {
             m.insert("blueprint".into(), json!(blob));
+            m.insert("blueprint_approval".into(), json!(approval));
         }
         if let (Some(lim), Some(to)) = (w.limit, w.to) {
             if let Some(a) = l.state.progress.open_ask().filter(|a| a.of == "waiver") {

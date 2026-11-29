@@ -26,14 +26,14 @@ const CAP = [
     ['Los siete principios', 'Los siete principios de GDD', 'Los siete principios que hacen funcionar Gate-Driven Development, cada uno con su porqué y la evidencia de otros equipos.'],
     ['The seven principles', 'The seven principles of GDD', 'The seven principles that make Gate-Driven Development work, each with its reason and the evidence from other teams.']],
   [5, 'entender', 'los-momentos', 'the-moments', '05-los-momentos',
-    ['Los cinco momentos', 'Los cinco momentos de GDD', 'Preparar, Encargar, Ejecutar, Cerrar y Blindar: cuándo pasa cada cosa en Gate-Driven Development, y de dónde sale el plano.'],
-    ['The five moments', 'The five moments of GDD', 'Prepare, Brief, Execute, Close and Harden: when each thing happens in Gate-Driven Development, and where the blueprint comes from.']],
+    ['Los cinco momentos', 'Los cinco momentos de GDD', 'Preparar, Encargar, Ejecutar, Cerrar y Ajustar: cuándo pasa cada cosa en Gate-Driven Development, y de dónde sale el plano.'],
+    ['The five moments', 'The five moments of GDD', 'Prepare, Brief, Execute, Close and Adjust: when each thing happens in Gate-Driven Development, and where the blueprint comes from.']],
   [6, 'aplicar', 'empieza', 'get-started', '18-empieza',
     ['Empieza', 'Empieza con GDD: instálalo y haz tu primer cambio', 'Instala las skills de GDD en tu agente, comprueba que han entrado, prepara tu proyecto y pide tu primer cambio, en cinco pasos.'],
     ['Get started', 'Get started with GDD: install it and make your first change', 'Install the GDD skills in your agent, check they are in, set up your project and ask for your first change, in five steps.']],
   [7, 'aplicar', 'las-skills', 'the-skills', '17-las-skills',
-    ['Las skills', 'Las skills de GDD: el día a día con tus agentes', 'El día a día con las skills de GDD: pedir un cambio, aprobar lo que debe pasar, cerrarlo, blindar lo que se cuela y qué hacer cuando se para.'],
-    ['The skills', 'The GDD skills: day to day with your agents', 'Day to day with the GDD skills: asking for a change, approving what has to pass, closing it, hardening what slips through and what to do when it stops.']],
+    ['Las skills', 'Las skills de GDD: el día a día con tus agentes', 'El día a día con las skills de GDD: pedir un cambio, aprobar lo que debe pasar, cerrarlo, ajustar las puertas y qué hacer cuando se para.'],
+    ['The skills', 'The GDD skills: day to day with your agents', 'Day to day with the GDD skills: asking for a change, approving what has to pass, closing it, adjusting the gates and what to do when it stops.']],
   [8, 'aplicar', 'empieza-hoy', 'start-today', '06-empieza-hoy',
     ['Una puerta a mano', 'Una puerta a mano: GDD sin skills, con lo que ya tienes', 'GDD sin skills: la traducción a lo que ya tienes (CI, tests, CODEOWNERS) y una primera puerta lista para copiar en tu repositorio.'],
     ['A gate by hand', 'A gate by hand: GDD without the skills, with what you have', 'GDD without the skills: translated into what you already have (CI, tests, CODEOWNERS), and a first gate ready to copy into your repository.']],
@@ -107,9 +107,12 @@ const TIPO = {
 const cuerpo = (a) => ({ menu: a[0], titulo: a[1], descripcion: a[2] });
 
 export const DOCS = {
-  manifiesto: doc('manifiesto.html',
-    { ruta: '/manifiesto/', menu: 'Manifiesto', titulo: 'Manifiesto de Gate-Driven Development (GDD)', descripcion: 'El texto completo del manifiesto de GDD: siete principios, cinco momentos, cuatro puntos que no se negocian y la prueba para saber si una puerta es válida.' },
-    { ruta: '/en/manifesto/', menu: 'Manifesto', titulo: 'The Gate-Driven Development (GDD) Manifesto', descripcion: 'The full text of the GDD manifesto: seven principles, five moments, four points that are not negotiable and the test for knowing whether a gate is valid.' }),
+  manifiesto: doc('manifiesto.md',
+    { ruta: '/manifiesto/', menu: 'Manifiesto', titulo: 'Manifiesto de Gate-Driven Development (GDD)', descripcion: 'El manifiesto de GDD define sus siete principios, los cinco momentos, el núcleo del método y las cuatro preguntas para validar una puerta.' },
+    { ruta: '/en/manifesto/', menu: 'Manifesto', titulo: 'The Gate-Driven Development (GDD) Manifesto', descripcion: 'The GDD Manifesto defines its seven principles, five moments, the core of the method and four questions for validating a gate.' }),
+  metodo: doc('metodo.md',
+    { ruta: '/metodo/', menu: 'El método', titulo: 'El método de Gate-Driven Development (GDD)', descripcion: 'Cómo aplicar GDD desde el plano hasta el cierre de un cambio en uso. Los roles, las comprobaciones, el riesgo y la evidencia para ajustar las puertas.' },
+    { ruta: '/en/method/', menu: 'The method', titulo: 'The Gate-Driven Development (GDD) Method', descripcion: 'How to apply GDD from the blueprint to closing a change in use. Roles, checks, risk and the evidence for adjusting gates.' }),
   documentacion: doc('doc/00-documentacion.html',
     { ruta: '/documentacion/', menu: 'Documentación', titulo: 'Documentación de Gate-Driven Development (GDD)', descripcion: 'Qué problema resuelve GDD, una tienda online paso a paso, las garantías y lo que necesitas para empezar hoy.' },
     { ruta: '/en/docs/', menu: 'Documentation', titulo: 'Gate-Driven Development (GDD) documentation', descripcion: 'The problem GDD solves, an online shop step by step, the guarantees and what you need to start today.' }),
@@ -130,9 +133,9 @@ for (const [n, parte, clave, claveEn, fichero, es, en] of CAP) {
 export const CAPITULOS = CAP.map((c) => c[2]);
 export const TOTAL = CAPITULOS.length;
 // Order of the pages in the sitemap and the footer.
-export const ORDEN = ['documentacion', ...CAPITULOS, 'taller', 'manifiesto', 'articulo'];
-export const MENU = ['documentacion', 'manifiesto'];
-export const PIE = ['documentacion', 'manifiesto', 'articulo'];
+export const ORDEN = ['documentacion', ...CAPITULOS, 'taller', 'manifiesto', 'metodo', 'articulo'];
+export const MENU = ['documentacion', 'manifiesto', 'metodo'];
+export const PIE = ['documentacion', 'manifiesto', 'metodo', 'articulo'];
 // Old addresses and where they lead now.
 export const REDIRECCIONES = [
   ['/documentacion/otra-area', '/documentacion/'], ['/en/docs/another-area', '/en/docs/'],

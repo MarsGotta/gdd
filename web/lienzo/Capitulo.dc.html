@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li><a href="Cap-como-se-mide.dc.html">Cómo se mide</a></li>
     </ol>
-    <h2>Blindar</h2>
+    <h2>Ajustar</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">Cómo se engaña una puerta</a></li>
       <li><a href="Cap-el-nucleo.dc.html">El núcleo</a></li>
@@ -99,10 +99,10 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">Qué es una puerta</h2>
       <p class="g-p">Una puerta es lo que el agente tiene que demostrar antes de seguir. Lo decides tú antes de que empiece: que se cobre una sola vez, que el total nunca baje de cero. Su palabra no abre nada.</p>
       <dl class="d-def">
-        <div><dt>Comprobación</dt><dd>Lo que abre la puerta. Algo que ya usas y que el agente no puede tocar: un test, un linter, la revisión de otra persona. La puerta se pasa si pasan todas.</dd></div>
+        <div><dt>Comprobación</dt><dd>Lo que abre la puerta. Algo que ya usas y que el agente no puede tocar: un test, un linter, la revisión de otra persona. La puerta se abre al pasar todas las comprobaciones bloqueantes que correspondan. Las informativas dejan sus resultados para la revisión.</dd></div>
         <div><dt>Contexto</dt><dd>Lo que el agente necesita saber para cruzarla. Ayuda a pasar, pero no demuestra nada.</dd></div>
-        <div><dt>Riesgo</dt><dd>Lo que puede salir mal con el cambio. Decide cuántas comprobaciones hacen falta y si te llaman.</dd></div>
-        <div><dt>Blindar</dt><dd>Cuando algo se cuela, añadir la comprobación que lo habría parado, y rebajar o retirar la que ya no caza nada.</dd></div>
+        <div><dt>Riesgo</dt><dd>Lo que puede salir mal con el cambio. La parte que tocas determina qué comprobaciones se aplican. Lo que está en juego determina cuánto se exige y si hace falta tu aprobación.</dd></div>
+        <div><dt>Ajustar</dt><dd>Explorar qué queda sin comprobar, blindar una puerta que dejó escapar un fallo o rebajar o retirar una que ya no compensa.</dd></div>
       </dl>
 
       <h2 class="d-h2">Piénsalo como un escape room</h2>
@@ -121,7 +121,7 @@ a{color:inherit}a:hover{color:inherit}
       <p class="g-p">Si el cambio es una errata, casi ni te enteras. Si toca el cobro, le pides bastante más, y puede que te llame. La tabla es lo que yo haría, y lo que trae la plantilla: qué apruebas en cada color lo decides tú, o tu equipo.</p>
 
       <h2 class="d-h2">Lo que diseñas</h2>
-      <p class="g-p">No desarrollamos el código, ni siquiera los tests. Escribimos qué tiene que ser cierto y diseñamos las puertas por las que pasarán nuestros agentes.</p>
+      <p class="g-p">La idea del producto sigue siendo nuestra, pero ya no lo construimos a mano. Escribimos qué tiene que ser cierto y diseñamos las puertas por las que pasarán nuestros agentes.</p>
       <p class="g-p">Las especificaciones no desaparecen: se vuelven ejecutables. Se escriben como reglas y escenarios, que una persona puede leer y una máquina puede comprobar. Un agente puede redactarlos; tú los revisas y los corriges.</p>
       <pre class="d-code"><b>Regla:</b> VERANO10 descuenta un 10 % del carrito
 @id:descuentos-1

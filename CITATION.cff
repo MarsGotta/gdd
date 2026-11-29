@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "Gate-Driven Development is free to use. If you write about it or build on it, please credit it like this."
 title: "Gate-Driven Development"
-abstract: "A method to build quality products with AI agents without supervising them step by step: before the agent starts, you decide what it has to prove, and those are the gates."
+abstract: "A method to develop products with AI agents without supervising them step by step: before the agent starts, you decide what it has to prove, and those are the gates."
 type: software
 authors:
   - family-names: Gotta

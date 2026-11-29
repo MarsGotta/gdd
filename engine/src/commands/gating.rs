@@ -442,20 +442,20 @@ pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
 /// approval, which the main branch has to hold, and the copy too where a check is left. An agent
 /// that commits another blueprint, names another branch as the main one or voids that approval
 /// opens nothing: no older approval stands in for the last.
-pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<String> {
+pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<(usize, String)> {
     let main = git::main_branch(&ctx.root);
     let in_copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
     let on_main = git::blob_at(&ctx.root, &git::branch_ref(&main), "gdd/blueprint.md");
-    let (wrong, way) = match project.last_approval().flatten() {
+    let (wrong, way) = match project.last_blueprint_approval().and_then(|(line, blob)| blob.map(|b| (line, b))) {
         None => (
             "the blueprint has no approval of the person's that counts now".to_string(),
             APPROVE_BLUEPRINT.to_string(),
         ),
-        Some(approved) if in_copy_too && in_copy.as_ref() != Some(&approved) => (
+        Some((_, approved)) if in_copy_too && in_copy.as_ref() != Some(&approved) => (
             "the blueprint in this copy is not the one the person last approved".to_string(),
             APPROVE_BLUEPRINT.to_string(),
         ),
-        Some(approved) if on_main.as_ref() != Some(&approved) => (
+        Some((_, approved)) if on_main.as_ref() != Some(&approved) => (
             format!("the blueprint in {main} is not the one the person last approved"),
             format!("the blueprint they approved reaches {main} as any change to it does, shipped with their yes; then run this again"),
         ),
@@ -497,7 +497,7 @@ fn leave(
         let Some(w) = l.state.progress.left_by(&p.check) else {
             continue;
         };
-        let approved = approved_blueprint(ctx, &l.project, true)?;
+        let (_, approved) = approved_blueprint(ctx, &l.project, true)?;
         if git::blob_at(&ctx.root, head, "gdd/blueprint.md").as_ref() != Some(&approved) {
             let main = git::main_branch(&ctx.root);
             return Err(Fail::refuse(
@@ -521,25 +521,22 @@ fn leave(
     Ok(left)
 }
 
-/// The blueprint a check an emergency left is paid from: the one the person had approved when
-/// they opened the gate for it, which its waiver names by its blob, whatever the main branch holds
-/// now, a check removed since included, so the debt is paid with the question it left. A waiver
-/// written before names none: its check comes from the main branch's blueprint, which has to be
-/// the one the person last approved, never from the copy, where an edit nobody approved would pay
-/// the debt with another command, nor from an older blueprint the change carries.
+/// Pay with the waiver's corroborated blueprint, or record the approved main blob used instead.
 fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(Blueprint, Option<String>)> {
+    use crate::project::WaiverApproval;
     let p = &l.state.progress;
-    let pinned = p.left_by(check).and_then(|w| {
-        let ship = p.shipped.as_ref()?.0;
-        match l.project.waiver_pin(id, &l.entries, w, ship) {
-            crate::project::WaiverPin::Confirmed => w.blueprint.clone(),
-            _ => None,
-        }
+    let approval = p.left_by(check).map(|w| {
+        let journal = crate::journal::read(&l.project.journal_path(id));
+        l.project.waiver_approval(w, p, &l.entries, &journal)
     });
-    let from_main = pinned.is_none();
-    let blob = match pinned {
-        Some(blob) => blob,
-        None => approved_blueprint(ctx, &l.project, false)?,
+    let (blob, from_main) = match approval {
+        Some(WaiverApproval::Confirmed(blob)) => (blob.to_owned(), false),
+        Some(WaiverApproval::Unresolved(why)) => return Err(Fail::refuse(
+            "ambiguous-approval",
+            format!("{id} owes {check}: {why}"),
+            format!("tell the person that {check} is still owed. Recover its approval history and judged commit where available; no replacement check ran"),
+        )),
+        _ => (approved_blueprint(ctx, &l.project, false)?.1, true),
     };
     match l.project.blueprint_blob(&blob) {
         Some(bp) => Ok((bp, from_main.then_some(blob))),

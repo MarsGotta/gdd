@@ -16,3 +16,6 @@ export const SKILLS = exigir(JSON.parse(leer('.claude-plugin', 'plugin.json')).v
 export const CONTRATO = exigir(leer('skills', 'gdd-prepare', 'assets', 'blueprint.md').match(/^contract: (\S+)/m)?.[1], '"contract:" en la plantilla del plano');
 const VALORES = { skills: SKILLS, contrato: CONTRATO };
 export const conVersiones = (texto) => texto.replace(/{{(\w+)}}/g, (marca, clave) => exigir(VALORES[clave], marca));
+
+// The method has its own editorial version, independent of the implementing plugin.
+export const VERSION_METODO = exigir(leer('manifesto', 'manifiesto.md').match(/^Marcela Gotta\. (\d+\.\d+)\b/m)?.[1], 'la versión editorial del manifiesto');

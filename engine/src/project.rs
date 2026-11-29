@@ -3,8 +3,26 @@
 use crate::blueprint::Blueprint;
 use crate::log::{self, Entry};
 use crate::out::{Fail, R};
+use crate::state::{Left, Progress};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum WaiverApproval<'a> {
+    Confirmed(&'a str),
+    Unconfirmed,
+    UnconfirmedPosition,
+    Unresolved(&'static str),
+}
+
+fn is_blueprint_approval(entry: &Entry) -> bool {
+    entry.event().is_some_and(|v| log::kind(v) == "approval" && log::str_of(v, "of") == "blueprint")
+}
+
+fn approved_blob(entry: &Entry) -> Option<&str> {
+    let files = entry.event()?["files"].as_object()?;
+    files.iter().find(|(path, _)| path.trim_start_matches("./") == "gdd/blueprint.md")?.1.as_str()
+}
 
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -65,54 +83,70 @@ impl Project {
         self.log_path(id).is_file()
     }
 
-    /// The newest approval still counts even when it names no file. Voiding it
-    /// leaves no approval in force.
-    pub fn last_approval(&self) -> Option<Option<String>> {
+    /// The latest approval, even when it names no blob. Voiding it never reinstates its predecessor.
+    pub(crate) fn last_blueprint_approval(&self) -> Option<(usize, Option<String>)> {
         let entries = self.read_log("blueprint");
-        let newest = entries.iter().rfind(|e| e.event().is_some_and(blueprint_approval))?;
-        if log::voided(&entries).contains(&newest.line) {
-            return None;
-        }
-        Some(approved_blob(newest.event()?).map(str::to_string))
+        let last = entries.iter().rfind(|e| is_blueprint_approval(e))?;
+        (!log::voided(&entries).contains(&last.line)).then(|| (last.line, approved_blob(last).map(str::to_string)))
     }
 
-    /// The approved blob at a time from the blueprint log. A waiver needs
-    /// independent evidence for its time before this answer can govern its debt.
-    pub fn approved_blob_at(&self, ts: i64) -> Option<String> {
-        approval_at(&self.read_log("blueprint"), ts).map(str::to_owned)
-    }
-
-    /// Decide whether the log supports the blueprint named by a waiver. When
-    /// the layer didn't witness its time, also check its place among the other
-    /// events and every approval up to the ship, even a change later undone.
-    pub fn waiver_pin(&self, id: &str, entries: &[Entry], w: &crate::state::Left, ship: usize) -> WaiverPin {
-        let (Some(at), Some(blob)) = (w.ts, w.blueprint.as_deref()) else {
-            return WaiverPin::Unconfirmed;
-        };
-        let approvals = self.read_log("blueprint");
-        if approval_at(&approvals, at) != Some(blob) {
-            return WaiverPin::Unapproved;
+    /// A waiver pins its blueprint only if its approval and its place in the change log agree.
+    pub(crate) fn waiver_approval<'a>(
+        &self, waiver: &'a Left, progress: &Progress, change: &[Entry], journal: &[Value],
+    ) -> WaiverApproval<'a> {
+        use WaiverApproval::*;
+        let (Some(ts), Some(blob)) = (waiver.ts, waiver.blueprint.as_deref()) else { return Unconfirmed };
+        let entries = self.read_log("blueprint");
+        let voided = log::voided(&entries);
+        let mut before = None;
+        let mut same_second = Vec::new();
+        for e in entries.iter().filter(|e| is_blueprint_approval(e)) {
+            let at = e.event().and_then(log::ts);
+            if at.is_some_and(|t| t < ts) {
+                before = Some(e);
+                same_second.clear();
+            } else if at == Some(ts) {
+                same_second.push(e);
+            }
         }
-        let written = crate::journal::lines_written(&crate::journal::read(&self.journal_path(id)), entries);
-        if written.contains(&w.line) {
-            return WaiverPin::Confirmed;
-        }
-        let ship_time = entries.iter().find(|e| e.line == ship).and_then(Entry::event).and_then(log::ts);
-        let ordered = ship > w.line && entries.iter().take_while(|e| e.line <= ship).all(|e| {
-            e.event().and_then(log::ts).is_some_and(|ts| if e.line < w.line { ts <= at } else { at <= ts })
-        });
-        let uninterrupted = ship_time.is_some_and(|end| {
-            approvals.iter().filter_map(Entry::event).filter(|v| blueprint_approval(v)).all(|v| {
-                approved_blob(v) == Some(blob) || log::ts(v).is_some_and(|ts| ts < at || ts > end)
-            })
-        });
-        if ordered && uninterrupted {
-            WaiverPin::Confirmed
+        let candidates: Vec<_> = before.into_iter().chain(same_second).collect();
+        let matches = |e: &Entry| !voided.contains(&e.line) && approved_blob(e) == Some(blob);
+        if let Some(line) = waiver.blueprint_approval {
+            let Some(approval) = candidates.iter().find(|e| e.line == line && !voided.contains(&line)) else {
+                return Unresolved("its recorded blueprint approval is missing, voided or does not apply at the time of the waiver");
+            };
+            if approved_blob(approval) != Some(blob) {
+                return Unconfirmed;
+            }
         } else {
-            WaiverPin::Unconfirmed
+            if !candidates.iter().any(|e| matches(e)) {
+                return Unconfirmed;
+            }
+            // Without a recorded line, the judged commit can corroborate a same-second tie.
+            if !candidates.iter().all(|e| matches(e)) {
+                let judged = progress.last_gates.as_ref().and_then(|g| g.head.as_deref());
+                if judged.and_then(|head| crate::git::blob_at(&self.root, head, "gdd/blueprint.md")).as_deref() != Some(blob) {
+                    return Unresolved("different approvals coincide with this older waiver and its judged commit does not confirm which blueprint it names");
+                }
+            }
         }
+        if crate::journal::lines_written(journal, change).contains(&waiver.line) {
+            return Confirmed(blob);
+        }
+        // Without a receipt, the surrounding entries must place the waiver under one blueprint
+        // all the way through shipping, even if an intervening approval was later undone.
+        let Some((ship, _)) = progress.shipped.as_ref() else { return UnconfirmedPosition };
+        let ship_time = change.iter().find(|e| e.line == *ship).and_then(Entry::event).and_then(log::ts);
+        let ordered = waiver.line < *ship && change.iter().take_while(|e| e.line <= *ship).all(|e| {
+            e.event().and_then(log::ts).is_some_and(|at| if e.line < waiver.line { at <= ts } else { ts <= at })
+        });
+        let uninterrupted = ship_time.is_some_and(|end| entries.iter().filter(|e| is_blueprint_approval(e)).all(|e| {
+            approved_blob(e) == Some(blob) || e.event().and_then(log::ts).is_some_and(|at| at < ts || at > end)
+        }));
+        if ordered && uninterrupted { Confirmed(blob) } else { UnconfirmedPosition }
     }
 
+    /// The entries of a change's log, or none when it has no log yet.
     pub fn read_log(&self, id: &str) -> Vec<Entry> {
         std::fs::read_to_string(self.log_path(id))
             .map(|t| crate::log::parse(&t))
@@ -163,31 +197,6 @@ impl Project {
         let (front, body) = crate::blueprint::split_front_matter(&text)?;
         Some((crate::blueprint::read_yaml(front).ok()?, body.to_string()))
     }
-}
-
-pub enum WaiverPin {
-    Confirmed,
-    Unconfirmed,
-    Unapproved,
-}
-
-fn approval_at(entries: &[Entry], ts: i64) -> Option<&str> {
-    let newest = entries.iter().rfind(|e| {
-        e.event().is_some_and(|v| blueprint_approval(v) && log::ts(v).is_some_and(|at| at <= ts))
-    })?;
-    if log::voided(entries).contains(&newest.line) {
-        return None;
-    }
-    approved_blob(newest.event()?)
-}
-
-fn blueprint_approval(v: &Value) -> bool {
-    log::kind(v) == "approval" && log::str_of(v, "of") == "blueprint"
-}
-
-fn approved_blob(v: &Value) -> Option<&str> {
-    let (_, blob) = v["files"].as_object()?.iter().find(|(p, _)| p.trim_start_matches("./") == "gdd/blueprint.md")?;
-    blob.as_str()
 }
 
 /// Whether a line opens or closes a fenced block.

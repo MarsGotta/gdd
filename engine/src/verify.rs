@@ -589,7 +589,7 @@ impl GitCheck<'_> {
     /// filled as the gates fill it, or with the approved main blueprint used at payment.
     /// Older runs can lack both references.
     fn owed_as_waived(&mut self, line: usize, v: &Value, p: &Progress) {
-        use crate::project::WaiverPin;
+        use crate::project::WaiverApproval;
         let project = crate::project::Project::open(self.root);
         let sealed: Vec<String> = p.sealed.keys().cloned().collect();
         // The recorded base suffices to expand a command the layer already ran.
@@ -600,19 +600,23 @@ impl GitCheck<'_> {
         });
         for ran in v["gates"].as_array().into_iter().flatten() {
             let check = str_of(ran, "check");
-            let (Some(w), Some((ship, _))) = (p.left_by(check), &p.shipped) else { continue };
+            let Some(w) = p.left_by(check) else { continue };
             let paid_from = payment.and_then(|j| j["owed_from_main"][check].as_str());
-            let pin = project.waiver_pin(self.id, self.entries, w, *ship);
-            let (bp, level) = match (w.blueprint.as_deref(), pin) {
+            let approval = project.waiver_approval(w, p, self.entries, &journal);
+            let (bp, level) = match (w.blueprint.as_deref(), approval) {
+                (_, WaiverApproval::Unresolved(why)) => {
+                    self.found.push(line, "error", "owed", format!("the historical approval of {check} cannot be confirmed: {why}"));
+                    continue;
+                }
                 (None, _) => {
                     // A historical run without either reference reads as before.
                     let Some(blob) = paid_from else { continue };
                     (project.blueprint_blob(blob), "error")
                 }
-                (Some(blob), WaiverPin::Confirmed) => (project.blueprint_blob(blob), "error"),
+                (_, WaiverApproval::Confirmed(blob)) => (project.blueprint_blob(blob), "error"),
                 (Some(blob), pin) => {
                     let (severity, why) = match pin {
-                        WaiverPin::Unapproved if project.has_log("blueprint") => ("error", "which no approval of the person named when it was written"),
+                        WaiverApproval::Unconfirmed if project.has_log("blueprint") => ("error", "which no approval of the person named when it was written"),
                         _ => ("warning", "which its place in the log cannot confirm"),
                     };
                     self.found.push(line, severity, "owed", format!(
@@ -625,7 +629,7 @@ impl GitCheck<'_> {
                         // An export without its payment receipt can be compared with the last
                         // approved blueprint on main, but that comparison cannot disprove an old run.
                         let main = crate::git::branch_ref(self.main);
-                        let bp = project.last_approval().flatten()
+                        let bp = project.last_blueprint_approval().and_then(|(_, blob)| blob)
                             .filter(|b| crate::git::held_blob(self.root, &main, "gdd/blueprint.md", b))
                             .and_then(|b| project.blueprint_blob(&b));
                         (bp, "warning")

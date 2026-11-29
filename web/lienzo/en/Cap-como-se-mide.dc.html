@@ -65,7 +65,7 @@ a{color:inherit}a:hover{color:inherit}
     <ol>
       <li class="is-here"><a href="Cap-como-se-mide.dc.html" aria-current="page">How it is measured</a></li>
     </ol>
-    <h2>Harden</h2>
+    <h2>Adjust</h2>
     <ol>
       <li><a href="Cap-como-se-engana-una-puerta.dc.html">How a gate gets fooled</a></li>
       <li><a href="Cap-el-nucleo.dc.html">The core</a></li>
@@ -94,12 +94,13 @@ a{color:inherit}a:hover{color:inherit}
 
     <div class="d-prose">
       <h2 class="d-h2">Four things to prove</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">What</th><th scope="col" class="g-lbl">The question</th><th scope="col" class="g-lbl">How it's measured</th></tr></thead><tbody><tr><th scope="row">Load</th><td>Does it take work off you?</td><td>Minutes of work per change, the ones it spends with all its gates already green, the agent's questions and how long you take to answer them.</td></tr><tr><th scope="row">What it catches</th><td>Does it catch what matters?</td><td>Which check fails at each gate, how many changes get through the first time and what slips through.</td></tr><tr><th scope="row">Cost</th><td>Does it pay off?</td><td>Seconds of each check, and time of each role and, when your agent reports them, its tokens.</td></tr><tr><th scope="row">Scale</th><td>Does it hold as you grow?</td><td>Minutes of work per color, with one row per change.</td></tr></tbody></table></div>
-      <p class="g-p">Each number is read with the others. If your load goes down but more slips through, you haven't saved anything: you've moved it.</p>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">What</th><th scope="col" class="g-lbl">The question</th><th scope="col" class="g-lbl">How to measure it</th></tr></thead><tbody><tr><th scope="row">Human effort</th><td>Does it take work off you?</td><td>For a sample of changes, note the minutes you spend reading, deciding and reviewing. Count questions and the time they stayed open separately.</td></tr><tr><th scope="row">What it catches</th><td>Does it catch what matters?</td><td>Which fault each check caught, how many changes passed on the first try and which defects reached the people using the product.</td></tr><tr><th scope="row">Cost</th><td>Does it pay off?</td><td>Time spent running checks and agents, and total spend when the provider reports it. If only part of the usage is available, record what the figure covers and what is missing.</td></tr><tr><th scope="row">Scale</th><td>Does it hold up as the project grows?</td><td>Compare effort, defects and cost across changes of similar risk and kind. Separate the cost of setting up gates from the cost of using them.</td></tr></tbody></table></div>
+      <p class="g-p">If you answer last night’s question this morning, the log can show hours of waiting for a decision that took one minute. The layer records elapsed workflow time and the tokens its agents report. Total spend also includes the orchestrator and needs to be checked against usage reported by the environment.</p>
       <pre class="d-code">.gdd/gdd metrics --all --summary
 .gdd/gdd metrics --all --format csv --out &lt;folder&gt;</pre>
       <h2 class="d-h2">What to compare against</h2>
       <ul><li>Against your own project, before and after. The baseline is measured before you start and written down in the blueprint.</li><li>With the <a class="g-src" href="https://dora.dev/guides/dora-metrics">DORA metrics</a> as a reference, split by risk and size.</li><li>The threshold for simplifying is set in advance. If GDD doesn't justify its cost, whatever is left over gets cut.</li></ul>
+      <p class="g-p">In a new project you can track trends from the first changes. To estimate savings from GDD, you also need a comparable baseline from work done without it.</p>
       <h2 class="d-h2">Why not trust the feeling</h2>
       <p class="g-p">In a <a class="g-src" href="https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/">METR</a> trial, sixteen experienced developers took 19% longer with AI and believed they had been 20% faster.</p>
       <blockquote class="g-quote">It measures the blueprint, not the people. And no number is a target: when it becomes one, it stops measuring.</blockquote>
