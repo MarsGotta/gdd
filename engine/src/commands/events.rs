@@ -206,9 +206,35 @@ pub(super) const RESEARCH: &str = "gdd step blueprint research --source gdd/cont
 /// Whether the blueprint's log still owes the research step: no approval of the blueprint in it,
 /// a voided one not counting, and no `research` step.
 pub(super) fn research_owed(entries: &[Entry]) -> bool {
+    owed(entries, "research")
+}
+
+/// Whether the blueprint's log, with no approval of the blueprint in it, still lacks this step.
+fn owed(entries: &[Entry], st: &str) -> bool {
     let events = log::events(entries);
     let approved = events.iter().any(|(_, v)| log::kind(v) == "approval" && str_of(v, "of") == "blueprint");
-    !approved && !events.iter().any(|(_, v)| log::is_step(v, "research"))
+    !approved && !events.iter().any(|(_, v)| log::is_step(v, st))
+}
+
+/// How the proposal of the blueprint is recorded before the question of its first approval.
+pub(super) const PROPOSAL: &str = "gdd step blueprint prepare --result proposed --file <each file you wrote>, with --probe and --levels once tried";
+
+/// Whether the question of the blueprint's first approval still waits for the proposal it asks about.
+pub(super) fn proposal_owed(entries: &[Entry]) -> bool {
+    owed(entries, "prepare")
+}
+
+/// The first question of the blueprint's approval asks about a proposal the log holds, with its
+/// files: the person approves what Prepare recorded, not what an agent says it wrote.
+fn proposal_recorded(l: &Loaded) -> R<()> {
+    if !proposal_owed(&l.entries) {
+        return Ok(());
+    }
+    Err(Fail::refuse(
+        "proposal-unrecorded",
+        "the blueprint's log doesn't hold the proposal the person is asked to approve",
+        format!("record it first: {PROPOSAL}. Then ask"),
+    ))
 }
 
 /// Before the blueprint is first proposed or approved, Prepare recorded what it looked up about
@@ -255,7 +281,9 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
     let p = &l.state.progress;
     match of {
         "levels" => check_levels_question(l, id),
-        "blueprint" if kind == LogKind::Blueprint => context_asked(l).and_then(|()| research_recorded(l)),
+        "blueprint" if kind == LogKind::Blueprint => {
+            context_asked(l).and_then(|()| research_recorded(l)).and_then(|()| proposal_recorded(l))
+        }
         "decision" | "waiver" if p.open_ask().is_some_and(|a| a.spent_limit) => Err(Fail::refuse(
             "needs-person",
             "one question about the spent limit is already waiting",

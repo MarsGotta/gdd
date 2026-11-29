@@ -42,7 +42,7 @@ A gate adapts to the sensitivity of a change, its color, and to its nature: what
 1. **Tell the parts apart by what they are,** not by their folders alone: what kind of thing each is, what it produces and who meets it. `gdd zones` lists the kinds of file no check looks at in particular: start from there. Each kind it names is a question for the person, not a gap it found: give it a check of its own, with a `when` that names its paths, where its nature asks for one.
 2. **Give each part the checks its nature asks for,** from the recipe of its area in `../gdd-recipes/`, each with a `when` that names that part's paths. A change runs the checks of its color whose `when` it touches, and those with none.
 3. **Keep a `when` off what looks at everything,** such as the seal and the scan for secrets.
-4. **Say it in the blueprint's table of checks,** in "What it looks at", in the person's words: the part, never the pathspec.
+4. **Say it in the blueprint's table of checks,** in "What it looks at", in the person's words: the part, never the pathspec. The plan's sentence in the approval says it too, as `assets/approval.md` shows.
 
 A check that only looks at everything leaves a part of a different nature unchecked in what it alone can get wrong. Where the recipes have nothing for a part, say so and propose, from what is usual in its area, what would show it working.
 

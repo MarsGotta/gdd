@@ -360,6 +360,12 @@ fn show_blueprint_approval(project: &Project, bp: &Blueprint, out: &mut Out) {
     out.fact("blueprint", approved);
     if events::research_owed(&entries) {
         say_research(out);
+    } else if events::proposal_owed(&entries) {
+        out.say(format!(
+            "nothing records yet the proposal of the blueprint. Before the question of its approval, record it: {}",
+            events::PROPOSAL
+        ));
+        out.fact("proposal", "unrecorded");
     }
 }
 

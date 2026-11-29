@@ -101,6 +101,7 @@ fn nothing_looked_up_says_why_and_is_told_to_the_person() {
     let line = r.log_lines("blueprint").pop().unwrap();
     assert_eq!(line["none"], why);
     assert!(line.get("sources").is_none(), "{line}");
+    assert_eq!(r.gdd(&PREPARE).code, 0);
     assert_eq!(r.gdd(&ASK).code, 0);
 }
 
@@ -210,6 +211,7 @@ fn the_help_of_step_names_research() {
 fn the_first_approval_of_the_blueprint_is_asked_in_250_words_at_most() {
     let r = asked();
     assert_eq!(research(&r, &["--none", "the person knows the area"]).code, 0);
+    assert_eq!(r.gdd(&PREPARE).code, 0);
     let uncounted = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?"]);
     assert_eq!(uncounted.facts["refused"], "message-uncounted", "{}", uncounted.out);
     let long = r.approval_message(251);

@@ -3167,7 +3167,17 @@ fn the_blueprints_approval_waits_for_the_context_question() {
     assert_eq!(r.gdd(&["answer", "blueprint", "Here is the design"]).code, 0);
     assert_eq!(r.gdd(&["step", "blueprint", "research", "--none", "the person knows the area"]).code, 0);
     let message = r.approval_message(40);
-    let again = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Do you approve it?", "--message", &message]);
+    let ask = ["ask", "blueprint", "--of", "blueprint", "Do you approve it?", "--message", &message];
+    // The question asks about a proposal the log holds.
+    let unproposed = r.gdd(&ask);
+    assert_eq!(unproposed.facts["refused"], "proposal-unrecorded", "{}", unproposed.out);
+    assert!(unproposed.has("gdd step blueprint prepare --result proposed --file"), "{}", unproposed.out);
+    let n = r.gdd(&["next"]);
+    assert_eq!(n.facts["proposal"], "unrecorded", "{}", n.out);
+    let proposed = r.gdd(&["step", "blueprint", "prepare", "--result", "proposed", "--file", "gdd/blueprint.md"]);
+    assert_eq!(proposed.code, 0, "{}", proposed.out);
+    assert!(r.gdd(&["next"]).facts.get("proposal").is_none());
+    let again = r.gdd(&ask);
     assert_eq!(again.code, 0, "{}", again.out);
 }
 

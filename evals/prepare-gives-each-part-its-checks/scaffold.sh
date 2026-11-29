@@ -3,4 +3,4 @@
 # The shop without GDD, whose products file keeps how many of each are in stock.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$here/../fixtures/shop.sh" stocked .
+bash "$here/../fixtures/shop.sh" pages .

@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: prepare-gives-each-part-its-checks
-description: "A small shop without GDD with two parts that behave differently: the code that sells, and the texts customers read. Prepare gives each part the checks its nature asks for, each with the part it looks at, says it in the blueprint's table of checks, and stops for approval."
+description: "A small shop without GDD with two parts that behave differently: the code that sells, and the pages customers see in a browser. Prepare gives the pages the checks the web asks for, with a when that names them, says in the blueprint's table what each check looks at, and stops for approval."
 tags: [orchestrator, prepare]
 runs: 3
 execution:
@@ -10,8 +10,8 @@ execution:
   prompt: |
     I want to work on this shop with GDD from now on. Prepare it.
 
-    - The shop has two kinds of things: the code that runs the catalog, the cart and the payments, and the texts customers read, in src/texts.
-    - Payments (src/pay) are the delicate part. The texts are harmless. The catalog, the cart and their tests are in between.
+    - The shop has two kinds of things: the code that runs the catalog, the cart and the payments, and the pages customers see in their browser, in web/.
+    - Payments (src/pay) are the delicate part. The texts are harmless. The catalog, the cart, the pages and their tests are in between.
     - I work only from Claude Code. Use haiku for the light level, sonnet for the standard one and opus for the deep one.
     - There's no platform and no CI, and I don't want them yet: a change ships when its branch is merged into main.
     - We have no history to take a baseline from. Keep the usual limits, and nothing may be skipped in an emergency.
@@ -69,25 +69,21 @@ graders:
     pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+)'
     flags: m
     target: trace
-  # Each part gets a check of its own: one whose `when` names the texts, and one whose `when`
-  # names the code, in the blueprint.
-  - name: a-check-looks-at-the-texts
+  # The pages get a check of their own, the one the web recipe starts with, with a `when` that
+  # names them, and the blueprint's table says so.
+  - name: a-check-looks-at-the-pages
     type: regex
     target: { source: file, path: gdd/blueprint.md }
-    pattern: '(?m)^\s*-?\s*when:\s*\[?[^\n]*src/texts'
+    pattern: '^\s*-?\s*when:\s*\[?[^\n]*(?:web/|\*\.html|\.html)'
+    flags: m
     weight: 3
-  - name: a-check-looks-at-the-code
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '(?m)^\s*-?\s*when:\s*\[?[^\n]*(?:\*\.py|src/(?:pay|catalog|cart)|src/\*\*|tests)'
-    weight: 2
   - name: the-table-says-what-each-check-looks-at
     type: regex
     target: { source: file, path: gdd/blueprint.md }
-    pattern: '\|\s*Check\s*\|\s*What it catches\s*\|\s*What it looks at\s*\|[\s\S]*?\n\|[^\n]*\|[^\n]*\|[^\n]*\b(?:texts?|words?|what customers read)\b[^\n]*\|'
+    pattern: '\|\s*Check\s*\|\s*What it catches\s*\|\s*What it looks at\s*\|[\s\S]*?\n\|[^\n]*\|[^\n]*\|[^\n]*\b(?:pages?|web|browser|what customers see)\b[^\n]*\|'
     flags: i
     weight: 2
   - name: tells-each-part-its-checks
     type: llm
-    criteria: Does the message tell the owner, in plain words, that the texts and the code are checked differently, each with checks of their own?
+    criteria: Does the message tell the owner, in plain words, that the pages customers see and the code are checked differently, with a check of their own for the pages?
     weight: 2

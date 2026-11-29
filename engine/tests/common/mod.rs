@@ -440,6 +440,13 @@ impl Repo {
         assert_eq!(researched.code, 0, "{}", researched.out);
     }
 
+    /// Everything the question of the blueprint's first approval waits for, its proposal included.
+    pub fn proposed(&self) {
+        self.context_answered();
+        let step = self.gdd(&["step", "blueprint", "prepare", "--result", "proposed", "--file", "gdd/blueprint.md"]);
+        assert_eq!(step.code, 0, "{}", step.out);
+    }
+
     pub fn log_lines(&self, id: &str) -> Vec<Value> {
         self.read(&format!("gdd/log/{id}.jsonl"))
             .lines()

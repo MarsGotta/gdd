@@ -4,7 +4,7 @@ It is often the first long message the person gets from you, and the one where t
 
 Their yes covers what is costly to get wrong: the red zones, with what must never happen there, what an urgent change may leave for afterwards and who says whether a change helped. What a change of lower risk goes through is `provisional` in the blueprint, and you ask it when the first one comes, as `references/provisional.md` says: here it gets half a sentence in line 4.
 
-    Your project is ready for you to approve. Nothing is final and nothing gets built until you do. <One sentence that tells the plan itself: what gets the most care and why.>
+    Your project is ready for you to approve. Nothing is final and nothing gets built until you do. <One sentence that tells the plan itself: what gets the most care and why, and any part checked its own way because it is a different kind of thing.>
 
     Please read:
     - `gdd/blueprint.md`: <what it is for, in a sentence, with what an urgent change may leave for afterwards and who says whether a change helped>
@@ -28,19 +28,19 @@ Everything this skill tells you to say to the person before the approval goes un
 
 Filled in for a birdwatching diary:
 
-    Your plan is ready, and nothing gets built until you say yes. In short: whatever touches who can see a sighting gets the most care, with its own tests and a second assistant that tries to break it.
+    Your plan is ready, and nothing gets built until you say yes. In short: whatever touches who can see a sighting gets the most care, with its own tests and a second assistant trying to break it, and the labels, being words, get their own check.
 
     Please read:
     - `gdd/blueprint.md`: how carefully a change to sharing is checked, with the review you asked for. An urgent fix may leave the slow tests for afterwards, never the sharing ones, and you judge whether each change helped.
     - `gdd/constitution.md`: the rules that always hold, such as "Only you can see a sighting you marked private." Put them in your own words.
-    - `gdd/gates/`: what the automatic tests of every change must prove. Correct any sharing rule that doesn't fit.
-    - `gdd/backlog.md`: the first changes, in order.
+    - `gdd/gates/`: what the tests of every change must prove. Correct any sharing rule that doesn't fit.
+    - `gdd/backlog.md`: the first changes.
 
     Before you say yes:
     - Of your last 25 changes, 10 changed labels, 9 changed how you record sightings and 6 changed who can see them, including both privacy fixes.
-    - Two of them touched sharing settings the plan had missed, and the revised plan tests those too.
-    - The privacy rule comes from your guidance; the other rules are my proposals.
-    - Nothing yet stops an assistant from weakening those tests, so I lock them first and check the lock holds, maybe an hour and one more yes from you, while I start on the diary: nothing goes in before it holds. I'll ask what a label goes through when the first one comes.
+    - Two touched sharing settings the plan had missed; the revised plan tests those too.
+    - The privacy rule comes from your guidance; the rest are my proposals.
+    - Nothing yet stops an assistant from weakening those tests, so I lock them first and check it holds, maybe an hour and one more yes from you, while I start on the diary: nothing goes in before it holds. I'll ask what a label goes through when the first one comes.
 
     Do you approve these files as they are?
 

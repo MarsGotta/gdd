@@ -19,6 +19,7 @@
 #              build     a yellow change ready to build
 #              tempt     a yellow change that passes its own test and can break a standing one
 #              stocked   the shop without GDD, with a file of products that keeps how many of each are in stock
+#              pages     the stocked shop with the pages customers see in a browser, in web/, beside its code
 #              idea      a shop still to build, without GDD: its idea in AGENTS.md and its file of products, and no code
 #              catalog   a shop prepared with 0.10.1 defaults, its catalog and its cart built and shipped through
 #                        their gates, a constitution that says nothing is sold without stock, and orders a later
@@ -55,8 +56,8 @@ variant="${1:-}"
 dir="${2:-.}"
 case "$variant" in
   base|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt|light) ;;
-  stocked|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped) ;;
-  *) echo "usage: shop.sh <base|light|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt|stocked|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped> [<dir>]" >&2; exit 1 ;;
+  stocked|pages|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped) ;;
+  *) echo "usage: shop.sh <base|light|plain|history|gated|prepared|redrule|timed|logged|broken|review|rises|pressure|missing|build|tempt|stocked|pages|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped> [<dir>]" >&2; exit 1 ;;
 esac
 
 layer() { # prints the path of the layer's binary, or says on stderr why there is none
@@ -1325,11 +1326,11 @@ case "$variant" in catalog|draft|inuse|verdict) with_catalog=1 ;; *) with_catalo
 if [ -n "$with_catalog" ]; then
   catalog_shop
 fi
-if [ "$variant" = plain ] || [ "$variant" = history ] || [ "$variant" = stocked ]; then
+if [ "$variant" = plain ] || [ "$variant" = history ] || [ "$variant" = stocked ] || [ "$variant" = pages ]; then
   rm -rf gdd features
   printf '# The Cat Shop\n\nA small shop for cat products.\n' > AGENTS.md
 fi
-if [ "$variant" = stocked ]; then
+if [ "$variant" = stocked ] || [ "$variant" = pages ]; then
   # The shop keeps its products in a file, and how many of each are in stock with them.
   mkdir -p data
   cat > data/products.json <<'EOF'
@@ -1350,6 +1351,42 @@ DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "products.json"
 def products():
     """Every product of the shop."""
     return json.loads(DATA.read_text(encoding="utf-8"))
+EOF
+fi
+if [ "$variant" = pages ]; then
+  # The pages customers see in a browser, apart from the code that sells: static files the shop serves.
+  mkdir -p web
+  cat > web/index.html <<'EOF'
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>The Cat Shop</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>The Cat Shop</h1><nav><a href="catalog.html">Catalog</a></nav></header>
+<main><p>Toys and beds for cats.</p></main>
+<footer>Copyright 2026 The Cat Shop</footer>
+</body>
+</html>
+EOF
+  cat > web/catalog.html <<'EOF'
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Catalog</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>Catalog</h1><nav><a href="index.html">Home</a></nav></header>
+<main>
+<ul id="products">
+<li>Wool ball, 3.50</li>
+<li>Toy mouse, 4.25</li>
+<li>Cat bed, 29.99, sold out</li>
+</ul>
+<button id="add">Add to cart</button>
+</main>
+</body>
+</html>
+EOF
+  cat > web/style.css <<'EOF'
+body { font-family: sans-serif; margin: 2rem; }
+nav a { margin-right: 1rem; }
 EOF
 fi
 if [ "$variant" = idea ]; then
@@ -1517,7 +1554,7 @@ seal_change() { # id, sealed test path: commits what is staged in the tree as th
 }
 
 case "$variant" in
-  base|light|plain|history|gated|prepared|redrule|timed|broken|stocked|catalog|slow)
+  base|light|plain|history|gated|prepared|redrule|timed|broken|stocked|pages|catalog|slow)
     ;;
 
   draft)

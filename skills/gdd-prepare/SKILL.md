@@ -104,4 +104,4 @@ The person approves the first blueprint, and the approval stays written: a commi
 - Some checks can't run inside the agent's box. Say which checks run outside it, and who runs them.
 - Confine the agent's environment as well as the project, including plugins and credentials that can act on the person's accounts.
 
-When you close, run `gdd step blueprint prepare --result <proposed or approved>` with a `--file` for each file, and `--probe` and `--levels` once tried.
+Before you ask, run `gdd step blueprint prepare --result proposed` with a `--file` for each file, and `--probe` and `--levels` once tried; after the yes, with `--result approved`.
