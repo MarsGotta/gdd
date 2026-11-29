@@ -2,6 +2,8 @@
 
 Start with a complete analysis. Complete means it covers everything, not that you read every file: deterministic tools do the counting, and you read their summaries.
 
+When the person leaves the decisions to you or isn't technical, open `research.md`, next to this file, before you propose anything: code tells you what the product does, never what its sector asks of it. Look it up with the web tools of your environment, loading them first if they aren't loaded.
+
 ## The analysis
 
 | What | How, without reading everything |

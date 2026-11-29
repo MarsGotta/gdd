@@ -8,7 +8,7 @@ What is usual for a project like this one isn't what you remember: tools change,
 - **A person who leaves the decisions to you,** or who isn't technical: what you propose is what they'll approve, so it has to stand on more than your memory.
 - **A zone that is new for the project,** before you give it a color.
 
-In a project with history, with a person who knows the area, research only what they ask for or what would change a zone or a gate.
+A person who leaves the decisions to you or isn't technical gets this research whatever history the project has. Only in a project with history, with a person who knows the area, research just what they ask for or what would change a zone or a gate.
 
 For each red zone, compare those sources with the project's data, workflows and past failures. Use the losses that fit this zone to propose its rules in the blueprint approval.
 
