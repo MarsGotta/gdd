@@ -7,7 +7,7 @@ use common::*;
 use serde_json::json;
 
 const PREPARE: [&str; 7] = ["step", "blueprint", "prepare", "--result", "proposed", "--file", "gdd/blueprint.md"];
-const ASK: [&str; 5] = ["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?"];
+const ASK: [&str; 7] = ["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?", "--message", "/dev/null"];
 const APPROVE: [&str; 9] = ["approve", "blueprint", "--of", "blueprint", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
 
 /// The person said what the gates should read, and nothing of what Prepare looked up is logged.
@@ -202,4 +202,28 @@ fn the_help_of_step_names_research() {
     let help = String::from_utf8_lossy(&o.stdout);
     assert!(help.contains("research, prepare, adjust, exam or explore"), "{help}");
     assert!(help.contains("--source") && help.contains("--none"), "{help}");
+}
+
+/// The message that asks for the first approval of the blueprint is counted before it is sent:
+/// one past 250 words is approved without being read.
+#[test]
+fn the_first_approval_of_the_blueprint_is_asked_in_250_words_at_most() {
+    let r = asked();
+    assert_eq!(research(&r, &["--none", "the person knows the area"]).code, 0);
+    let uncounted = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?"]);
+    assert_eq!(uncounted.facts["refused"], "message-uncounted", "{}", uncounted.out);
+    let long = r.approval_message(251);
+    let too_long = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?", "--message", &long]);
+    assert_eq!(too_long.facts["refused"], "too-long", "{}", too_long.out);
+    assert!(too_long.has("has 251 words"), "{}", too_long.out);
+    let short = r.approval_message(250);
+    let asked = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?", "--message", &short]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    assert!(asked.has("to do: send the person") && asked.has("250 words, with nothing before it or after it"), "{}", asked.out);
+    let ask = r.log_lines("blueprint").into_iter().rfind(|e| e["event"] == "ask").unwrap();
+    assert_eq!(ask["words"], json!(250));
+    // Once a blueprint was approved, a later question about it isn't counted.
+    assert_eq!(r.gdd(&APPROVE).code, 0, "approved");
+    let later = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the change to the blueprint?"]);
+    assert_eq!(later.code, 0, "{}", later.out);
 }

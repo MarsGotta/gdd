@@ -353,7 +353,8 @@ fn a_release_and_the_orchestrators_own_steps_end_no_question_of_the_blueprints_l
     let r = from_a_release();
     r.context_answered();
     let waits = |r: &Repo| r.gdd(&["next"]).facts["waiting"].as_array().map_or(0, Vec::len);
-    let ask = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint as it is?"]);
+    let message = r.approval_message(40);
+    let ask = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint as it is?", "--message", &message]);
     assert_eq!(ask.code, 0, "{}", ask.out);
     assert_eq!(waits(&r), 1);
     assert_eq!(r.gdd(&["release", "--where", "production"]).code, 0);

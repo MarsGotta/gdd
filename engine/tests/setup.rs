@@ -356,17 +356,11 @@ fn no_question_about_a_brief_before_there_is_one() {
         let id = format!("n-{of}");
         assert_eq!(r.gdd(&["ask", &id, "--of", of, "Two decimals?"]).code, 0);
     }
-    // The approval of the blueprint comes after what its gates should read.
+    // The approval of the blueprint comes after what its gates should read, in a message counted.
     r.context_answered();
+    let message = r.approval_message(40);
     assert_eq!(
-        r.gdd(&[
-            "ask",
-            "blueprint",
-            "--of",
-            "blueprint",
-            "Approve the blueprint?"
-        ])
-        .code,
+        r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?", "--message", &message]).code,
         0
     );
 }

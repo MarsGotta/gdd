@@ -866,6 +866,11 @@ The website tells a change in six steps, the ones of its delicate case. They are
     - **With `--none`, the layer has the agent tell the person why,** in the question of the approval, and mark what it proposed from memory. Nothing stops an agent from writing a reason it made up: what changes is that it has to say it, where the person reads it.
     - What it costs: one more command in Prepare. A blueprint already approved needs nothing, and a log whose approval question was still waiting waits for the step first.
 
+177. **The layer counts the message that asks for the blueprint's first approval.** In fifteen runs of the evals the message was over its 250 words in thirteen, at 280 to 690. Telling the agent to count with `wc` helped little: it counted a draft, got it near 250 and then sent it with a section of its own decisions and the layer's warnings added after. On 29 November 2026 the author asked for it to be fixed.
+    - **`gdd ask blueprint --of blueprint` takes the whole message as a file, `--message`, while the blueprint has never been approved,** refuses it without one (`message-uncounted`) or over 250 words (`too-long`), keeps the count in the ask, and has the agent send the file as it is, with nothing before or after it.
+    - **The blueprint's warnings wait at that first question:** they are in the blueprint and `gdd verify` says them. Said after the count, they made it longer than the person reads.
+    - What it can't do: see what the agent sends. An agent that writes one message to the file and sends another gets past it; what changes is that the short one exists, and the layer has said to send it.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

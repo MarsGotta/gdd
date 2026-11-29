@@ -330,7 +330,39 @@ fn waiting_elsewhere(ctx: &Ctx, id: &str) -> Vec<(String, state::Ask)> {
         .collect()
 }
 
-pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str) -> Out {
+/// The words a message to the person may have where the layer counts them: the one that asks for
+/// the first approval of the blueprint, which a person who gets 400 words approves without reading.
+pub const APPROVAL_WORDS: usize = 250;
+
+/// The message a question goes in, read from its file, and how many words it has. The first
+/// approval of the blueprint needs one, and it has at most `APPROVAL_WORDS`.
+fn counted_message(path: Option<&str>, first_approval: bool) -> R<Option<usize>> {
+    let way = "write the whole message to a file, such as .gdd/approval.txt, which is never committed, and give it: gdd ask blueprint --of blueprint \"<the question, in a line>\" --message .gdd/approval.txt";
+    let Some(path) = path else {
+        return match first_approval {
+            true => Err(Fail::refuse(
+                "message-uncounted",
+                "the message that asks for the first approval of the blueprint is counted before it is sent, and none was given",
+                way,
+            )),
+            false => Ok(None),
+        };
+    };
+    let text = std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| Fail::missing(path, format!("{path}: the message can't be read: {e}. {way}")))?;
+    let words = text.split_whitespace().count();
+    if first_approval && words > APPROVAL_WORDS {
+        return Err(Fail::refuse(
+            "too-long",
+            format!("{path} has {words} words, and the message that asks for the first approval of the blueprint has {APPROVAL_WORDS} at most: one that long is approved without being read"),
+            "cut what is in the files, never the words that join the ideas, as gdd-prepare's assets/approval.md says, and ask again with the same --message",
+        ));
+    }
+    Ok(Some(words))
+}
+
+pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> Out {
     run_change(ctx, id, "ask", |out| {
         if !log::ASK_OF.contains(&of) {
             return Err(Fail::usage(format!(
@@ -343,6 +375,13 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str) -> Out {
         }
         let l = load(ctx, id)?;
         check_question(&l, id, of)?;
+        // The first approval of the blueprint, which nothing approved before: its message is
+        // counted, and what the blueprint is warned about waits for a later look.
+        let never_approved = !log::events(&l.entries)
+            .iter()
+            .any(|(_, v)| log::kind(v) == "approval" && str_of(v, "of") == "blueprint");
+        let first_approval = of == "blueprint" && log_kind(id) == LogKind::Blueprint && never_approved;
+        let words = counted_message(message, first_approval)?;
         let elsewhere = waiting_elsewhere(ctx, id);
         let mut ev = new_event(
             id,
@@ -363,7 +402,15 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str) -> Out {
         if of == "change" {
             ev["head"] = json!(judged_commit(&l).map(|(_, judged)| judged));
         }
+        if let Some(words) = words {
+            ev["words"] = json!(words);
+        }
         let line = write(&l, id, &ev)?;
+        if let (Some(path), Some(words)) = (message, words) {
+            out.act(format!(
+                "send the person {path} as it is, {words} words, with nothing before it or after it: what you add goes into the file and is counted"
+            ));
+        }
         out.say(format!(
             "wrote the ask, line {line}: send the message now, and the wait counts from here"
         ));
@@ -378,7 +425,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str) -> Out {
             out.fact("answers", fact);
         }
         // What the blueprint is warned about goes to the person with the question of its approval.
-        if of == "blueprint" && log_kind(id) == LogKind::Blueprint {
+        if of == "blueprint" && log_kind(id) == LogKind::Blueprint && !first_approval {
             for w in l.bp.warnings() {
                 out.say(format!("a warning about the blueprint, which stops nothing: say it with the question: {w}"));
             }

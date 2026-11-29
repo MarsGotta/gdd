@@ -43,6 +43,10 @@ enum Cmd {
         #[arg(long)]
         of: String,
         what: String,
+        /// The whole message the question goes in, as a file: the layer counts its words. The
+        /// first approval of the blueprint needs it.
+        #[arg(long)]
+        message: Option<String>,
     },
     /// The person's answer to the open question, in their words.
     Answer { id: String, words: String },
@@ -373,7 +377,7 @@ fn main() {
     let (name, id, out) = match &cli.command {
         Cmd::Next { id } => ("next", id.clone(), c::next(&ctx, id.as_deref())),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),
-        Cmd::Ask { id, of, what } => ("ask", Some(id.clone()), c::ask(&ctx, id, of, what)),
+        Cmd::Ask { id, of, what, message } => ("ask", Some(id.clone()), c::ask(&ctx, id, of, what, message.as_deref())),
         Cmd::Answer { id, words } => ("answer", Some(id.clone()), c::answer(&ctx, id, words)),
         Cmd::Close {
             id,

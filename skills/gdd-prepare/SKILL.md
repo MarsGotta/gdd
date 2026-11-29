@@ -96,7 +96,7 @@ Set each color's caps from the wait they accept. Start with the template, then a
 
 ## Approval
 
-The person approves the first blueprint, and the approval stays written: a commit or a pull request of theirs, or their yes in this conversation where there's no platform. They approve the files as they are, so write every change into them before you ask, and show them the files, not a summary: whatever you change after their yes goes back to them. Ask with the message in `assets/approval.md`, filled in for them and under 250 words. Recording known debt loosens a check, so it's part of that same approval. An agent never widens what has to pass, not even when the person leaves it to you.
+The person approves the first blueprint, and the approval stays written: a commit or a pull request of theirs, or their yes in this conversation where there's no platform. They approve the files as they are, so write every change into them before you ask, and show them the files, not a summary: whatever you change after their yes goes back to them. Ask with the message in `assets/approval.md`, filled in for them, and run its checks before you send. Recording known debt loosens a check, so it's part of that same approval. An agent never widens what has to pass, not even when the person leaves it to you.
 
 ## Gotchas
 

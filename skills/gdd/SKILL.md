@@ -29,7 +29,7 @@ What `gdd next` doesn't hand you:
 
 | When | Run |
 |---|---|
-| You send the person a question | `gdd ask <id> --of <brief, change, blueprint, waiver, decision, levels, context, stop or close> "<the question, in a line>"`, at that moment. It prints what records their answer |
+| You send the person a question | `gdd ask <id> --of <its kind> "<the question, in a line>"`, at that moment, with `--message <file>` for the blueprint's first yes. It prints the kinds, and what records the answer |
 | A role is next | `gdd launch <id> <role> --run` runs a fresh role and records it. For manual launches or finding destinations, omit `--run` and use the given model and the prompt file it names, unchanged |
 | A manually launched role ends | `gdd report <id> <step> <file>`, with the file its launch named, never a copy of yours: `--model`, `--seconds`, `--tokens` and `--tokens-read` when measured, `--closed f1=fixed` for findings a later round settles |
 | Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>` |

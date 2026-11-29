@@ -3166,7 +3166,8 @@ fn the_blueprints_approval_waits_for_the_context_question() {
     assert_eq!(context.code, 0, "{}", context.out);
     assert_eq!(r.gdd(&["answer", "blueprint", "Here is the design"]).code, 0);
     assert_eq!(r.gdd(&["step", "blueprint", "research", "--none", "the person knows the area"]).code, 0);
-    let again = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Do you approve it?"]);
+    let message = r.approval_message(40);
+    let again = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Do you approve it?", "--message", &message]);
     assert_eq!(again.code, 0, "{}", again.out);
 }
 

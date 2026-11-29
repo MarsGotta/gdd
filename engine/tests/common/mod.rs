@@ -393,6 +393,13 @@ impl Repo {
 
     /// The person was asked what the gates should read, and answered, and the log says that
     /// nothing was looked up, as proposing the blueprint needs.
+    /// The message that asks for the first approval of the blueprint, as a file the layer counts.
+    pub fn approval_message(&self, words: usize) -> String {
+        let text = vec!["word"; words].join(" ");
+        self.write_as_it_is(".gdd/approval.txt", &text);
+        self.path(".gdd/approval.txt").display().to_string()
+    }
+
     pub fn context_answered(&self) {
         let asked = self.gdd(&["ask", "blueprint", "--of", "context", "Is there a design or a document the gates should read?"]);
         assert_eq!(asked.code, 0, "{}", asked.out);

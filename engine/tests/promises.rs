@@ -389,9 +389,11 @@ fn a_weaker_higher_color_and_a_missing_cap_are_warnings_that_stop_nothing() {
     assert_eq!(v.facts["warnings"], 0, "they are the blueprint's, not a log's: {}", v.out);
     // The person hears them with the question about the blueprint, before their yes.
     r.context_answered();
-    let asked = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?"]);
+    // At the first approval they wait: its message is counted, and the blueprint says them.
+    let message = r.approval_message(40);
+    let asked = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Approve the blueprint?", "--message", &message]);
     assert_eq!(asked.code, 0, "{}", asked.out);
-    assert!(asked.has("say it with the question: red leaves out slow"), "{}", asked.out);
+    assert!(!asked.has("say it with the question"), "{}", asked.out);
     // A cap one color lacks is named with the color.
     let no_minutes = BLUEPRINT.replacen("      minutes_per_change: 600\n", "", 1);
     let r = Repo::with(&no_minutes);
