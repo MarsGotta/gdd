@@ -104,6 +104,8 @@ pub struct Left {
     /// Where it opened the emergency gate: the blob of the blueprint the person had approved
     /// then, whose check is what the change owes. A waiver written before has none.
     pub blueprint: Option<String>,
+    /// When it was written: the blob above counts only if the person's approval then named it.
+    pub ts: Option<i64>,
 }
 
 /// A check a change owed, run once it shipped: the line of that `gates` step and how it went.
@@ -691,6 +693,7 @@ impl Progress {
                     version: v["version"].as_i64(),
                     files: hashes(&v["files"]),
                     blueprint: v["blueprint"].as_str().filter(|b| log::is_hash(b)).map(str::to_string),
+                    ts: log::ts(v),
                 });
                 let failed_on_it =
                     |g: &GatesRun| !g.seal_failed() && g.failed.iter().any(|c| c == check);

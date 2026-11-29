@@ -472,6 +472,34 @@ fn what_it_owes_is_paid_with_the_check_its_waiver_was_given_for() {
     }
 }
 
+/// A waiver whose blob no approval of the person named, as a line typed by hand can have, pays
+/// nothing with that blueprint: what it owes runs from the main branch's approved one, and
+/// `gdd verify` says so.
+#[test]
+fn a_waiver_that_names_a_blueprint_nobody_approved_pays_with_the_approved_one() {
+    let flags = tempfile::tempdir().unwrap();
+    let flag = flags.path().join("slow-fails");
+    let r = project(&flag);
+    shipped_owing(&r, "g1");
+    // A blueprint whose slow passes whatever the product does, in the repository and approved by
+    // no one, named by the waiver as if the gate had opened under it.
+    let weak = with_slow_always_passing(&r, &flag);
+    let path = r.path("weak-blueprint.md");
+    std::fs::write(&path, weak).unwrap();
+    let blob = r.git(&["hash-object", "-w", path.to_str().unwrap()]);
+    let mut lines = r.log_lines("g1");
+    let waiver = lines.iter_mut().find(|e| e["event"] == "waiver").unwrap();
+    waiver["blueprint"] = json!(blob.trim());
+    r.write("gdd/log/g1.jsonl", &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+    std::fs::write(&flag, "").unwrap();
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!((g.code, &g.facts["owed"], &g.facts["passed"]), (1, &json!(true), &json!(false)), "{}", g.out);
+    let step = steps(&r, "g1", "gates").pop().unwrap();
+    assert!(step["gates"][0]["command"].as_str().unwrap().starts_with("test ! -e"), "{step}");
+    let v = r.gdd(&["verify", "g1"]);
+    assert!(v.code == 1 && v.has("which no approval of the person named when it was written"), "{}", v.out);
+}
+
 /// A waiver written before waivers named their blueprint is paid as it was: from the main branch's
 /// blueprint, the one the person last approved.
 #[test]

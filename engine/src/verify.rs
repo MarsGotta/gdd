@@ -592,7 +592,25 @@ impl GitCheck<'_> {
         let fill = crate::gates::Fill { start: str_of(v, "start"), base, sealed: &sealed };
         for ran in v["gates"].as_array().into_iter().flatten() {
             let check = str_of(ran, "check");
-            let Some(bp) = p.left_by(check).and_then(|w| w.blueprint.as_deref()).and_then(|b| project.blueprint_blob(b)) else {
+            let waived = p.left_by(check);
+            let Some(blob) = waived.and_then(|w| w.blueprint.as_deref()) else {
+                continue;
+            };
+            // A blob the person's approval didn't name then is no blueprint they approved.
+            let approved = waived.and_then(|w| w.ts).and_then(|ts| project.approved_blob_at(ts));
+            if approved.as_deref() != Some(blob) {
+                self.found.push(
+                    line,
+                    "error",
+                    "owed",
+                    format!(
+                        "the waiver of {check} names the blueprint {}, which no approval of the person named when it was written: what it owes is paid from the main branch's approved blueprint",
+                        crate::git::short(blob)
+                    ),
+                );
+                continue;
+            }
+            let Some(bp) = project.blueprint_blob(blob) else {
                 continue;
             };
             let owed = bp.check(check).and_then(|c| c.command).and_then(|c| crate::gates::fill(&c, &fill).ok());

@@ -494,5 +494,5 @@ fn asking_again_for_a_briefs_approval_names_the_ask_that_records_it() {
     let n = r.gdd(&["next", "y1"]);
     let command = n.facts["state"]["next"]["command"].as_str().unwrap();
     assert!(command.starts_with("gdd ask y1 --of brief \"<the question, in a line>\"; then, when they answer: gdd approve y1 --of brief"), "{}", n.out);
-    assert!(n.has("To ask again, record the question with the first command"), "{}", n.out);
+    assert!(n.has("To ask again, load gdd-brief, record the question with the first command"), "{}", n.out);
 }

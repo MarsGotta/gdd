@@ -528,7 +528,14 @@ fn leave(
 /// the one the person last approved, never from the copy, where an edit nobody approved would pay
 /// the debt with another command, nor from an older blueprint the change carries.
 fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<Option<Blueprint>> {
-    let Some(blob) = l.state.progress.left_by(check).and_then(|w| w.blueprint.clone()) else {
+    // A blob counts only where the person's approval of the blueprint named it when the waiver
+    // was written: one no approval names pays from the main branch's approved blueprint, as a
+    // waiver written before does, and `gdd verify` says so.
+    let waived = l.state.progress.left_by(check);
+    let approved = |blob: &String| {
+        waived.and_then(|w| w.ts).and_then(|ts| l.project.approved_blob_at(ts)).as_ref() == Some(blob)
+    };
+    let Some(blob) = waived.and_then(|w| w.blueprint.clone()).filter(approved) else {
         approved_blueprint(ctx, &l.project, false)?;
         return Ok(main_blueprint(ctx));
     };

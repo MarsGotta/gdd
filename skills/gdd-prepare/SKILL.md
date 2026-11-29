@@ -18,14 +18,14 @@ If you're here because the blueprint fell short, do only this: a path no zone co
 ## The conversation
 
 - **An idea still taking shape comes first:** open `references/discovery.md`.
-- **Propose first, ask afterwards.** "For a project like this, these are the usual zones and gates; correct what doesn't fit." A blank page makes the person design the method for you.
+- **Propose first, ask afterwards.** "For a project like this, these are the usual zones and gates; correct what doesn't fit." A blank page makes them design the method.
 - **Ask only what changes a zone or a gate:** money, accounts and permissions, personal or regulated data, the stack, what can't be undone. When the person doesn't know, propose what is usual in their sector and say it's a proposal.
 - **Ask what the gates should read,** with your first proposal: a design or prototype to follow, documents, MCP servers. The layer waits for their answer (`--of context`), and nothing is an answer. Copy each one into `gdd/context/` with its source and date (`assets/context.md`), and write in the blueprint which zones or gates get it: only those. An MCP server gets the least access its gate needs.
-- **Research** before you propose, in a new project or when the person leaves it to you: open `references/research.md` and look up what is usual in the sector.
+- **Research** before you propose, in a new project or when the person leaves it to you: open `references/research.md` and look up what is usual in the sector. A blocked install isn't a blocked web.
 - **Open each reference by itself:** several in one command come back cut.
 - **Ask which models do the work:** propose one for each level, from what each of the person's environments offers, and try each before it counts, as `references/levels.md` says.
 - **Ask about emergencies before one happens:** what an urgent change may leave for afterwards, who opens that gate and what it can never leave. It goes in the blueprint's `emergency`, and the change goes through what it left afterwards.
-- **Ask what the gates may cost them:** how long they'd wait for a change, and how often they'd stop to approve something. The first sets the `limits`, the second which colors carry an approval. If they leave it to you, keep the template's.
+- **Ask what the gates may cost them:** how long they'd wait for a change, and how often they'd stop to approve something. The first sets the `limits`, the second which colors carry an approval, or the template's.
 
 ## What's already there
 

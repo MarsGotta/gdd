@@ -66,6 +66,27 @@ impl Project {
     }
 
     /// The entries of a change's log, or none when it has no log yet.
+    /// The blob of `gdd/blueprint.md` the person's approval of the blueprint named at a moment:
+    /// the newest approval written then, unless it was voided. A blob a log line names counts as
+    /// the approved blueprint only where this gives it: a line typed by hand names any.
+    pub fn approved_blob_at(&self, ts: i64) -> Option<String> {
+        let entries = self.read_log("blueprint");
+        let voided = crate::log::voided(&entries);
+        let newest = entries.iter().rev().find(|e| {
+            e.event().is_some_and(|v| {
+                crate::log::kind(v) == "approval"
+                    && crate::log::str_of(v, "of") == "blueprint"
+                    && crate::log::ts(v).is_some_and(|at| at <= ts)
+            })
+        })?;
+        if voided.contains(&newest.line) {
+            return None;
+        }
+        let files = newest.event()?["files"].as_object()?;
+        let (_, blob) = files.iter().find(|(path, _)| path.trim_start_matches("./") == "gdd/blueprint.md")?;
+        blob.as_str().map(str::to_string)
+    }
+
     pub fn read_log(&self, id: &str) -> Vec<Entry> {
         std::fs::read_to_string(self.log_path(id))
             .map(|t| crate::log::parse(&t))

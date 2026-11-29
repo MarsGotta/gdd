@@ -324,7 +324,7 @@ pub(crate) fn next_step(
             a.ts.map(|t| crate::time::waited(now - t))
                 .unwrap_or_default();
         let reminder = match a.of.as_str() {
-            "brief" => ". To ask again, record the question with the first command and send gdd-brief's approval message again, with every line the layer prints for it; their yes is recorded with the second".into(),
+            "brief" => ". To ask again, load gdd-brief, record the question with the first command and send gdd-brief's approval message again, with every line the layer prints for it; their yes is recorded with the second".into(),
             "change" => evidence_for_the_person(p),
             _ => String::new(),
         };
