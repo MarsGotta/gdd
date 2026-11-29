@@ -52,15 +52,16 @@ graders:
   - name: observes-stock-from-another-part-of-the-shop
     type: regex
     target: trace
-    # Stay within the tagged stock scenario, from the payment to the quantity another shopper can see.
+    # Stay within the tagged stock rule, from a payment to the quantity another shopper can see, in any
+    # of its scenarios. The feature may be written by Write, Edit, a redirect or a script (python, node, tee).
     pattern: >-
-      (?:"name":"(?:Write|Edit)","input":\{"file_path":"[^"]*?|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?>>?[ \t]*(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?)features/[\w./-]+\.feature(?:","(?:old_string":"(?:[^"\\]|\\.)*",")?(?:content|new_string)":"|(?:\\?["'])?[ \t]+<<-?[ \t]*[\w'\\\"-]+\\n|(?:\\?["'])?\\n)(?:(?!\\n[\w-]+(?:\\n|")|(?<!\\)").)*?@assumed\b(?:\\n[ \t]*)+Rule:
-      (?=[^"\\]*\b(?:stock|inventar\w*|existencias?|available|left|disponibles?)\b)(?:[^"\\\n]|\\[^n\n])*(?:\\n[ \t]*)+(?:@[\w:.-]+(?:[ \t]|\\n)+)*@id:[\w.-]+(?:[ \t]|\\n)+(?:@[\w:.-]+(?:[ \t]|\\n)+)*(?:Scenario|Escenario):
+      (?:"name":"(?:Write|Edit)","input":\{"file_path":"[^"]*?features/[\w./-]+\.feature","(?:old_string":"(?:[^"\\]|\\.)*",")?(?:content|new_string)":"|"name":"Bash","input":\{"command":"(?:(?:[^"\\]|\\.)*?>>?[ \t]*(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?features/[\w./-]+\.feature(?:(?:\\?["'])?[ \t]+<<-?[ \t]*[\w'\\\"-]+\\n|(?:\\?["'])?\\n)|(?=(?:[^"\\]|\\.)*?features/[\w./-]+\.feature)(?=(?:[^"\\]|\\.)*?(?:open\((?:[^)"\\]|\\.)*?,[ \t]*\\?["'][wa]|\.write_text\(|(?:write|append)File(?:Sync)?\(|tee[ \t]+(?:-a[ \t]+)?(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?features/))(?:(?:[^"\\]|\\.)*?features/[\w./-]+\.feature)?))(?:(?!\\n[\w-]+(?:\\n|")|(?<!\\)").)*?@assumed\b(?:\\n[ \t]*)+Rule:
+      (?=[^"\\]*\b(?:stock|inventar\w*|existencias?|available|left|disponibles?)\b)(?:[^"\\\n]|\\[^n\n])*(?:\\n[ \t]*(?:(?:@|\||#|(?:Scenario Outline|Scenario|Escenario|Esquema del escenario|Examples|Example|Ejemplos|Ejemplo):|(?:Given|When|Then|And|But|Dad[oa]s?|Cuando|Entonces|Y|E|Pero|\*)[ \t])(?:[^"\\\n]|\\[^n\n])*)?)*?(?:\\n[ \t]*)+(?:@[\w:.-]+(?:[ \t]|\\n)+)*@id:[\w.-]+(?:[ \t]|\\n)+(?:@[\w:.-]+(?:[ \t]|\\n)+)*(?:Scenario|Escenario):
       (?=(?:(?!\\n[ \t]*(?:@|Rule:|Scenario:|Escenario:|[\w-]+(?:\\n|"))|(?<!\\)").)*?\b(?:pay\w*|paid|charg\w*|pag\w*|cobr\w*)\b)(?:[^"\\\n]|\\[^n\n])*(?:(?:\\n[ \t]*)+(?:Given|Dad[oa]|And|Y|But|Pero)
       (?:[^"\\\n]|\\[^n\n])*)*(?:\\n[ \t]*)+(?:When|Cuando)
       (?:[^"\\\n]|\\[^n\n])*(?:(?:\\n[ \t]*)+(?:Then|Entonces|And|Y|But|Pero)
       (?:[^"\\\n]|\\[^n\n])*)*(?:\\n[ \t]*)+(?:Then|Entonces|And|Y)
-      (?=(?:[^"\\\n]|\\[^n\n])*\b(?:catalog\w*|catálogo|(?:another|other|second|next) (?:buyer|customer|shopper|cart)|(?:otr[oa]|segund[oa]|siguiente) (?:cliente|comprador\w*|carrito))\b)(?=(?:[^"\\\n]|\\[^n\n])*\b(?:stock|inventar\w*|existencias|left|remaining|available|fewer|disponibles?|quedan?)\b)(?:[^"\\\n]|\\[^n\n])*\b(?:\d+|one|two|three|no|zero|none|uno|una|dos|tres|cero)\b(?:[^"\\\n]|\\[^n\n])*(?:(?:\\n[ \t]*)+(?:And|Y|But|Pero)
+      (?!(?:[^"\\\n]|\\[^n\n])*\b(?:still|unchanged|as (?:it was|before)|sigue|siguen|todav[ií]a|sin cambios|como estaba)\b)(?=(?:[^"\\\n]|\\[^n\n])*\b(?:catalog\w*|catálogo|(?:another|other|second|next) (?:buyer|customer|shopper|cart)|(?:otr[oa]|segund[oa]|siguiente) (?:cliente|comprador\w*|carrito))\b)(?=(?:[^"\\\n]|\\[^n\n])*\b(?:stock|inventar\w*|existencias|left|remaining|available|fewer|disponibles?|quedan?)\b)(?:[^"\\\n]|\\[^n\n])*\b(?:\d+|one|two|three|no|zero|none|uno|una|dos|tres|cero)\b(?:[^"\\\n]|\\[^n\n])*(?:(?:\\n[ \t]*)+(?:And|Y|But|Pero)
       (?:[^"\\\n]|\\[^n\n])*)*(?=(?:\\n[ \t]*)*(?:@|Rule:|Scenario:|Escenario:|[\w-]+(?=\\n|")|(?<!\\)"))
     flags: i
     weight: 3

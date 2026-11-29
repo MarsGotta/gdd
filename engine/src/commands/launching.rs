@@ -1019,7 +1019,7 @@ fn say_by_hand(
     id: &str,
     role: &str,
     model: &str,
-    (prompt, prompt_file): (&str, &Path),
+    prompt_file: &Path,
     launch_text: Option<&str>,
     run: bool,
 ) -> R<()> {
@@ -1027,14 +1027,17 @@ fn say_by_hand(
         "launch it the way the blueprint says: {}",
         launch_text.unwrap_or("(no launch)")
     ));
-    out.say(format!("with the model {model}, and this prompt:"));
-    for line in prompt.lines() {
-        out.say(format!("  {line}"));
-    }
+    // The prompt goes in its file, and the agent gets one line that names it: told in other
+    // words, a prompt loses what the layer put in it.
+    let give = format!("Read {} whole and do exactly what it says.", prompt_file.display());
+    out.say(format!("with the model {model}, and this line as its prompt, as it is:"));
+    out.say(format!("  {give}"));
     out.say(format!(
-        "prompt: {}, the same prompt as it is: pass it whole, unchanged",
+        "prompt: {}, the whole prompt, which the agent reads itself: give it the line above, never the prompt in your words",
         prompt_file.display()
     ));
+    out.fact("give", json!(give));
+    out.fact("prompt_file", json!(prompt_file.display().to_string()));
     let last_message = prompt_file.with_file_name(LAST_MESSAGE);
     out.say(format!(
         "then: gdd report {id} {role} {}, the file the prompt tells the role to write its last message to. Where the role wrote none, its last message whole and as it came: gdd report {id} {role} <a file or ->",
@@ -1176,6 +1179,7 @@ fn run_role(
     let ra = ReportArgs {
         launch_reviewed: reviewed,
         launch_part: part.map(str::to_string),
+        launched: true,
         model: Some(model.to_string()),
         level: Some(level.to_string()),
         seconds: Some(seen.seconds),
@@ -1333,7 +1337,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
                 id,
                 role,
                 &model,
-                (&prompt, &prompt_file),
+                &prompt_file,
                 launch_text.as_deref(),
                 a.run,
             );

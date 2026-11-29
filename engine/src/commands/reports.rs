@@ -17,6 +17,8 @@ pub struct ReportArgs {
     pub launch_reviewed: Option<String>,
     /// The part of a split reading the layer launched, when it ran the reader itself.
     pub launch_part: Option<String>,
+    /// The layer ran the role itself, with `gdd launch --run`: nobody gave `--went`.
+    pub launched: bool,
     pub went: Vec<(String, String)>,
 }
 
@@ -209,7 +211,7 @@ pub(super) fn write_report(
         "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m)?,
         "build" => report_build(l, id, a, &r, &mut m)?,
         "review" => report_review(ctx, l, id, a, &r, out, &mut m)?,
-        "reading" => report_reading(ctx, l, a, &r, &mut m)?,
+        "reading" => report_reading(ctx, l, a, &r, out, &mut m)?,
         _ => {}
     }
     if matches!(st, "review" | "reading") && !r.later.is_empty() {
@@ -1084,6 +1086,7 @@ fn report_reading(
     l: &Loaded,
     a: &ReportArgs,
     r: &RoleReport,
+    out: &mut Out,
     m: &mut Map<String, Value>,
 ) -> R<()> {
     let p = &l.state.progress;
@@ -1141,16 +1144,11 @@ fn report_reading(
                 "--went {k}={w}: give each numbered finding of the reading once"
             )));
         }
-        // A rule that holds everywhere is not one to dispute at the approval, nor to drop.
-        let cites_the_constitution = r.findings.iter().any(|f| {
-            f.id == *k && f.what.split('|').skip(1).any(|cited| cited.trim().to_lowercase().starts_with("constitution:"))
-        });
-        if cites_the_constitution && (w == "person" || w.starts_with("dropped")) {
-            return Err(Fail::refuse(
-                "constitution-cited",
-                format!("{k} cites a rule of the constitution, which holds for every change: it goes into the brief, and is neither the person's to dispute at the approval nor dropped"),
-                format!("--went {k}=brief"),
-            ));
+        // A rule that holds everywhere is not one to dispute at the approval, nor to drop or
+        // keep in the log: it goes into the brief.
+        let cites_the_constitution = r.findings.iter().any(|f| f.id == *k && constitution_cited(&f.what).is_some());
+        if cites_the_constitution && w != "brief" {
+            return Err(constitution_refused(k));
         }
         let to = if matches!(w.as_str(), "brief" | "person" | "log") {
             (w.as_str(), None)
@@ -1179,6 +1177,17 @@ fn report_reading(
     }
     let mut findings = vec![];
     for (i, f) in r.findings.iter().enumerate() {
+        // One left out of --went goes to the log, unless it cites the constitution: then it goes
+        // to the brief, which the layer writes itself when it ran the reader, and refuses
+        // otherwise.
+        let cited = !went.contains_key(f.id.as_str()) && constitution_cited(&f.what).is_some();
+        if cited && !a.launched {
+            return Err(constitution_refused(&f.id));
+        }
+        if cited {
+            out.say(format!("{} cites a rule of the constitution: it went to the brief, which gives that rule its scenario in a new version", f.id));
+            went.insert(f.id.as_str(), ("brief", None));
+        }
         let (to, by) = went.get(f.id.as_str()).cloned().unwrap_or(("log", None));
         let mut finding = json!({"id": f.id, "question": i + 1, "what": f.what, "went": to});
         if let Some(by) = by {
@@ -1188,6 +1197,22 @@ fn report_reading(
     }
     m.insert("findings".into(), json!(findings));
     Ok(())
+}
+
+/// The rule of the constitution a finding cites, after its `| constitution:`.
+pub(super) fn constitution_cited(what: &str) -> Option<&str> {
+    what.split('|').skip(1).map(str::trim).find_map(|cited| {
+        let head = cited.get(..13).filter(|h| h.eq_ignore_ascii_case("constitution:"))?;
+        Some(cited[head.len()..].trim())
+    })
+}
+
+fn constitution_refused(k: &str) -> Fail {
+    Fail::refuse(
+        "constitution-cited",
+        format!("{k} cites a rule of the constitution, which holds for every change: it goes into the brief, and is neither the person's to dispute at the approval, nor dropped, nor kept in the log"),
+        format!("--went {k}=brief, and a new version of the brief gives that rule its scenario"),
+    )
 }
 
 /// `<file>:<line>` as `file:n`, when that line holds something in what the reader read: the

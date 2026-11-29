@@ -635,6 +635,7 @@ fn change_row(
         ("reviews_to_checks", reviews_to_checks(id, events)),
         ("gates_to_checks", gates_to_checks(id, events)),
         ("fixes", json!(state.progress.fixes)),
+        ("parts", parts_decided(events)),
         (
             "left",
             json!(p.last_gates.as_ref().map_or(vec![], |g| g.left.clone())),
@@ -1142,6 +1143,13 @@ fn close_lines(out: &mut Vec<String>, changes: &[&Row]) {
         verdicts[1],
         verdicts[2]
     ));
+}
+
+/// How its first brief took the request (decision 178): `asked`, `one_thing` or `part_of`, or null.
+fn parts_decided(events: &[(usize, &Value)]) -> Value {
+    let first = events.iter().find(|(_, v)| step(v) == "brief");
+    let parts = first.and_then(|(_, v)| v["parts"].as_object());
+    json!(parts.and_then(|m| m.keys().next()))
 }
 
 /// The reviews that sent a change back to whoever wrote its checks, because a finding named a

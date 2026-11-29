@@ -3,7 +3,7 @@
 
 use crate::git;
 use crate::log::{step, str_of};
-use crate::project::{section, title};
+use crate::project::{says_nothing, section, title};
 use crate::state::State;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -13,12 +13,6 @@ fn secs(v: &Value) -> String {
         Some(s) => format!("{s} s"),
         None => "not timed".into(),
     }
-}
-
-/// Whether a section only says there is nothing: "Nothing.", "None", "Nothing else.".
-fn says_nothing(text: &str) -> bool {
-    let w = text.trim().trim_end_matches('.').to_lowercase();
-    ["nothing", "none", "nothing else", "nothing yet", "n/a"].contains(&w.as_str())
 }
 
 /// The description of a change's merge request.

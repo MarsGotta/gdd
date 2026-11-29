@@ -1323,8 +1323,8 @@ fn a_split_is_asked_before_the_brief() {
     let r = Repo::new();
     let c = r.gdd(&["ask", "s1", "--of", "change", "Split it in two?"]);
     assert_eq!(c.facts["refused"], "out-of-order", "{}", c.out);
-    assert!(c.has("gdd ask s1 --of decision"), "{}", c.out);
-    let d = r.gdd(&["ask", "s1", "--of", "decision", "Split it in two?"]);
+    assert!(c.has("gdd ask s1 --of parts"), "{}", c.out);
+    let d = r.gdd(&["ask", "s1", "--of", "parts", "Split it in two?"]);
     assert_eq!(d.code, 0, "{}", d.out);
     let a = r.gdd(&["answer", "s1", "yes"]);
     assert_eq!(a.code, 0, "{}", a.out);

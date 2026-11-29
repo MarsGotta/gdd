@@ -871,6 +871,18 @@ The website tells a change in six steps, the ones of its delicate case. They are
     - **The blueprint's warnings wait at that first question:** they are in the blueprint and `gdd verify` says them. Said after the count, they made it longer than the person reads.
     - What it can't do: see what the agent sends. An agent that writes one message to the file and sends another gets past it; what changes is that the short one exists, and the layer has said to send it.
 
+178. **A change's first brief says whether the request was one thing.** Asked for one thing with extras that can come after its basic form, the orchestrator never proposed parts in nine runs of the evals, though it opened the guide that says to. On 29 November 2026 the author decided the layer asks for the decision in writing, as it asks Prepare for its research (decision 176).
+    - **Above green, a change's first brief needs one of three:** the person's answer to `gdd ask <id> --of parts`, a new kind of question asked once before the first brief, whatever they answered; `--one-thing "<why>"`, why the request is one thing; or `--part-of <id>`, for a part briefed under its own id after the person said yes to the parts. The brief step keeps which in `parts`.
+    - **Green, a fix and a later version need nothing,** and nothing written before reads differently.
+    - Asked her view on the case of the evals, a search by name with filters and sorting, the author agreed with two parts: the search by name, which already serves, and then the filters and the sorting together, since splitting those two gives whoever buys nothing more and costs a whole round each.
+    - What it costs: one more flag, or one more question, before a change that isn't green. An agent can still write a reason it made up for `--one-thing`: what changes is that it has to stop and say it.
+
+179. **What the person is told goes through the layer, and the reading's citation of the constitution reaches the brief.** The evals run three times showed four more places where the orchestrator read the right instruction and did something else, and the reading of their traces showed where each was lost.
+    - **The approval of a brief carries the agent's own choices and, on red, what it won't do yet:** the layer prints a `yours:` line for each item of the brief's `## Decisions`, as for a rule tagged `@assumed`, and on red a `won't do yet:` line for each item of that section, told to the person as the consequence the brief gives. Asking again for that approval, `gdd next` gives those lines itself, so nothing depends on reloading the skill.
+    - **A finding of a reading that cites the constitution goes to the brief and gets its scenario:** no other destination, not the log either, and the next version of the brief is refused until its features add or change one. In the case where the rule seemed lost, the reader had found it and the brief had its scenario: what failed was a grader, which is fixed, and the message to the person.
+    - **A role started by hand is given one line,** `Read <prompt file> whole and do exactly what it says.`: in two runs of three the orchestrator had told the reader its prompt in its own words.
+    - **The message that sets aside a change whose caps ran out, where the person left it to the agent, passes through the layer:** `gdd brief <id> --stop "<what is left>" --message <file>`, refused with a question in it or over 150 words, and sent as the file has it.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

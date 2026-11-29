@@ -293,7 +293,7 @@ pub const STEPS: [&str; 13] = [
     "explore", "release", "research",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
-pub const ASK_OF: [&str; 11] = [
+pub const ASK_OF: [&str; 12] = [
     "brief",
     "change",
     "blueprint",
@@ -303,9 +303,22 @@ pub const ASK_OF: [&str; 11] = [
     "decision",
     "levels",
     "context",
+    "parts",
     "stop",
     "close",
 ];
+
+/// How the first brief of a change took its request (decision 178): the line of the question of
+/// parts the person answered in its log, why it is one thing, or the change whose log holds that
+/// answer. One key, and only one.
+fn parts_form(v: &Value) -> bool {
+    let mut keys = v.as_object().into_iter().flatten();
+    match (keys.next(), keys.next()) {
+        (Some((k, n)), None) if k == "asked" => n.is_u64(),
+        (Some((k, s)), None) if k == "one_thing" || k == "part_of" => s.is_string(),
+        _ => false,
+    }
+}
 
 const REPORT: [Field; 11] = [
     ("skill", T::Str, Need::Must),
@@ -393,6 +406,9 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("alongside", OneOf(&["standing-checks"]), May),
             ("fixes", StrOrNull, May),
             ("waits_for", StrOrNull, May),
+            ("parts", Obj, May),
+            // Of a change set aside with a message to the person: how many words it had.
+            ("words", Int, May),
         ],
         ("step", "checks") => vec![("seal", Obj, Must), ("color", Obj, May)],
         ("step", "build") => vec![("claims", Arr, Writes), ("decisions", Arr, May)],
@@ -687,6 +703,17 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             a.warnings.push(msg)
         }
     }
+    if let Some(parts) = obj
+        .get("parts")
+        .filter(|p| event == "step" && step == "brief" && p.is_object() && !parts_form(p))
+    {
+        let msg = format!("parts is {parts}, not one of {{\"asked\": <line>}}, {{\"one_thing\": \"<why>\"}} and {{\"part_of\": \"<id>\"}}");
+        if writing {
+            a.errors.push(msg)
+        } else {
+            a.warnings.push(msg)
+        }
+    }
     if event == "step"
         && step == "brief"
         && let Some(c) = obj.get("color").filter(|c| c.is_object())
@@ -891,6 +918,21 @@ mod tests {
         // A person's lowering stays: steps since may rest on it.
         let lowered = never_voided(&json!({"brief": "x", "event": "lower", "to": "green"}));
         assert!(lowered.is_some_and(|why| why.contains("gdd brief --color")));
+    }
+
+    #[test]
+    fn a_brief_keeps_how_it_took_its_request_in_one_of_three_forms() {
+        let brief = |parts: Value| json!({"contract":"gdd/1","ts":"2026-11-10T10:00:00Z","brief":"x","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","result":"yellow","version":"1","level":"standard","model":null,"round":1,"caught":"none","seconds":null,"tokens":null},"color":{"base":"abc","color":"yellow","paths":[],"zones":[],"uncovered":[]},"files":{},"seal":null,"parts":parts});
+        for ok in [json!({"asked": 3}), json!({"one_thing": "the person asked for it whole"}), json!({"part_of": "search"})] {
+            assert_eq!(shape(&brief(ok.clone()), true), (vec![], vec![]), "{ok}");
+        }
+        for bad in [json!({}), json!({"asked": "3"}), json!({"asked": 3, "part_of": "search"}), json!({"why": "x"})] {
+            assert_eq!(shape(&brief(bad.clone()), true).0.len(), 1, "{bad}");
+            let (errors, warnings) = shape(&brief(bad.clone()), false);
+            assert!(errors.is_empty() && warnings[0].starts_with("parts is "), "{bad}: {warnings:?}");
+        }
+        let ask = json!({"contract":"gdd/1","ts":"2026-11-10T10:00:00Z","brief":"x","event":"ask","of":"parts","what":"Two parts?"});
+        assert!(shape(&ask, true).0.is_empty());
     }
 
     #[test]

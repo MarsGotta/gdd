@@ -57,7 +57,7 @@ Before you send it, check it with commands, since a count by eye always comes ou
 
 1. Write it whole to `.gdd/approval.txt`, which is never committed: everything you will send, the question included.
 2. Ask with it: `gdd ask blueprint --of blueprint "<the question, in a line>" --message .gdd/approval.txt`. The layer counts it and refuses one over 250 words. Then cut what is in the files, never the words that join the ideas, and ask again. A message of 400 words is not read: the person approves it without reading, which is what the method is there to avoid.
-3. For a person who isn't technical: `grep -inwE 'sandbox|network|internet|lint|linter|git|commit|branch|merge|repository|repo|CODEOWNERS|worktree|pipeline|YAML|CLI|unittest|pytest|gitleaks' .gdd/approval.txt` prints nothing. Each line it prints says that thing in the person's words, from the paragraph above, and you count again.
+3. For a person who isn't technical: search the file for the words of the tools, files and places they never used, with `grep -inwE '<those words, joined by |>' .gdd/approval.txt`, the names of the tools this project's checks use among them. It prints nothing. Each line it prints says that thing in the person's words, from the paragraph above, and you count again.
 4. Read it as someone who never saw the method: a sentence that would puzzle them is said another way, within the 250 words.
 
 Then send it as the file has it, with nothing before it or after it: what you'd add goes into the file, and is counted.

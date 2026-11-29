@@ -284,7 +284,7 @@ fn an_open_brief_ask_names_the_approval_message() {
     yellow_brief(&r, "yes", "src/core/app.txt");
     assert_eq!(r.gdd(&["ask", "yes", "--of", "brief", "Approve?"]).code, 0);
     let next = next_of(&r, "yes");
-    assert!(next.has("To ask again, load gdd-brief, record the question with the first command and send gdd-brief's approval message again"));
+    assert!(next.has("To ask again, record the question with the first command and send the approval message again, telling the person each of these lines"), "{}", next.out);
     assert!(next.has("run: gdd ask yes --of brief \"<the question, in a line>\"; then, when they answer: gdd approve yes --of brief"));
     assert_eq!(step_of(&next), "wait");
 }
@@ -1288,4 +1288,46 @@ fn a_setup_log_whose_seal_took_the_main_branch_in_after_its_trial_is_tried_again
     assert_eq!(n.facts["state"]["next"]["step"], "review", "{}", n.out);
     assert!(n.has("its seal took the main branch in after its trial"), "{}", n.out);
     assert_eq!(r.gdd(&["launch", "standing-checks", "review"]).code, 0);
+}
+
+/// A change whose caps are spent, set aside because the person left it to the orchestrator: the
+/// message that tells them goes as a file the layer reads, with no question in it and 150 words at
+/// most, and is sent as it is.
+#[test]
+fn setting_aside_a_spent_change_the_person_left_to_you_sends_a_message_that_asks_nothing() {
+    let bp = BLUEPRINT.replace("      minutes_per_change: 600", "      minutes_per_change: 0");
+    let r = Repo::with(&bp);
+    let id = "g1";
+    assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]).code, 0);
+    let n = next_of(&r, id);
+    assert_eq!(blocked_of(&n), "cap-spent");
+    assert!(n.has("--stop \"<what is left>\" --message .gdd/stop.txt"), "{}", n.out);
+    let why = "the new title is left for later";
+    let unsent = r.gdd(&["brief", id, "--stop", why]);
+    assert_eq!(unsent.facts["refused"], "message-uncounted", "{}", unsent.out);
+    assert!(unsent.has(&format!("gdd brief {id} --stop \"<what is left>\" --message .gdd/stop.txt")), "{}", unsent.out);
+    let message = |text: &str| {
+        r.write_as_it_is(".gdd/stop.txt", text);
+        r.path(".gdd/stop.txt").display().to_string()
+    };
+    let long = vec!["word"; 151].join(" ");
+    for (text, code) in [
+        ("The page works. Shall I try the title later?", "asks-a-question"),
+        ("La página funciona. ¿Sigo con el título más tarde", "asks-a-question"),
+        (long.as_str(), "too-long"),
+    ] {
+        let file = message(text);
+        let refused = r.gdd(&["brief", id, "--stop", why, "--message", &file]);
+        assert_eq!(refused.facts["refused"], code, "{text}: {}", refused.out);
+    }
+    assert!(r.log_lines(id).iter().all(|l| l["stop"].is_null()));
+    let file = message(&vec!["word"; 150].join(" "));
+    let set_aside = r.gdd(&["brief", id, "--stop", why, "--message", &file]);
+    assert_eq!(set_aside.code, 0, "{}", set_aside.out);
+    assert!(set_aside.has(&format!("to do: send the person {file} as it is, 150 words, with nothing before it or after it")), "{}", set_aside.out);
+    let step = r.log_lines(id).pop().unwrap();
+    assert_eq!((step["stop"]["reason"].as_str(), step["words"].as_u64()), (Some(why), Some(150)));
+    assert_eq!(r.gdd(&["verify", id]).facts["errors"], 0);
+    // --message goes with --stop.
+    assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt", "--message", &file]).code, 2);
 }

@@ -49,6 +49,7 @@ Every cap a row gives, the `_allowed` columns, and the tiers of its checks come 
 | reviews_to_checks | count or null | reviews that sent the change back to whoever wrote its checks because a finding named a sealed check (`fix_role` `checks` or `checks-then-build`), leaving out those whose color rose, which go back to Brief. Null for a setup log |
 | gates_to_checks | count or null | gates runs that sent the change back to whoever wrote its checks, because a check with `fails_to: checks` failed, such as one of planted faults. Null for a setup log |
 | fixes | id or null | the shipped change its brief fixes, `--fixes` on `gdd brief` |
+| parts | `asked`, `one_thing`, `part_of` or null | how its first `brief` step took the request (decision 178): the person's answer to a question of parts in its log, `--one-thing` or `--part-of`; null where it says nothing, as a green change, a fix or a log written before may |
 | left | list | the checks its last gates before the ship left for afterwards, by the emergency gate a person opened with a `waiver` |
 | owes | list | once it shipped, those of them no `gates` step with `owed` ran yet; empty before the ship |
 | fix_adjusted | bool or null | whether an `adjust` step of the blueprint's log named the change it fixes since this one was briefed; null when it fixes none |

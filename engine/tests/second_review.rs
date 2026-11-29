@@ -476,13 +476,50 @@ fn a_finding_that_cites_the_constitution_goes_into_the_brief() {
     assert_eq!(b.code, 0, "{}", b.out);
     r.gdd(&["launch", "y1", "reading"]);
     let reading = review_text("fix", "red", "f1 it says nothing of dates | constitution: every date is shown in the reader's zone");
-    for elsewhere in ["f1=person", "f1=dropped"] {
-        let went = r.report("y1", "reading", &reading, &["--went", elsewhere]);
-        assert_eq!(went.facts["refused"], "constitution-cited", "{elsewhere}: {}", went.out);
+    for elsewhere in [&["--went", "f1=person"][..], &["--went", "f1=dropped"][..], &["--went", "f1=log"][..], &[][..]] {
+        let went = r.report("y1", "reading", &reading, elsewhere);
+        assert_eq!(went.facts["refused"], "constitution-cited", "{elsewhere:?}: {}", went.out);
         assert!(went.has("f1 cites a rule of the constitution, which holds for every change: it goes into the brief") && went.has("--went f1=brief"), "{}", went.out);
     }
     let brief = r.report("y1", "reading", &reading, &["--went", "f1=brief"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
+    // The next version gives the rule it cites a scenario: a brief that adds or changes none is refused.
+    r.write("gdd/briefs/y1.md", "---\nversion: 2\n---\n\n# Pay, with dates in the reader's zone\n");
+    assert_eq!(r.gdd(&["seal", "y1", "gdd/briefs/y1.md"]).code, 0);
+    let again = ["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "src/pay/pay.txt"];
+    let refused = r.gdd(&again);
+    assert_eq!(refused.facts["refused"], "out-of-order", "{}", refused.out);
+    assert!(refused.has("f1 cites the constitution (every date is shown in the reader's zone)"), "{}", refused.out);
+    assert!(refused.has("gdd seal y1 gdd/briefs/y1.md features/y1.feature"), "{}", refused.out);
+    r.write("features/y1.feature", "Feature: Pay\n  Rule: Every date is shown in the reader's zone\n    @id:y1-1\n    Scenario: A date\n      Given an order\n      When I read its date\n      Then it is in my zone\n");
+    assert_eq!(r.gdd(&["seal", "y1", "features/y1.feature"]).code, 0);
+    let taken = r.gdd(&again);
+    assert_eq!(taken.code, 0, "{}", taken.out);
+    // That version answered it: the one after it needs nothing more.
+    r.write("gdd/briefs/y1.md", "---\nversion: 3\n---\n\n# Pay, dated\n");
+    assert_eq!(r.gdd(&["seal", "y1", "gdd/briefs/y1.md"]).code, 0);
+    assert_eq!(r.gdd(&again).code, 0);
+}
+
+/// Launched by the layer, a finding that cites the constitution is written as gone to the brief.
+#[test]
+fn a_reading_the_layer_ran_sends_a_finding_that_cites_the_constitution_to_the_brief() {
+    let r = Repo::new();
+    r.write("gdd/briefs/y1.md", "---\nversion: 1\n---\n\n# Pay\n");
+    r.write("features/y1.feature", "Feature: Pay\n");
+    assert_eq!(r.gdd(&["seal", "y1", "gdd/briefs/y1.md", "features/y1.feature"]).code, 0);
+    assert_eq!(r.gdd(&["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "src/pay/pay.txt"]).code, 0);
+    let said = r.dir.path().join("reading.txt");
+    std::fs::write(&said, review_text("fix", "red", "f1 it says nothing of dates | constitution: every date is shown in the reader's zone\nf2 it says nothing of refunds")).unwrap();
+    let script = r.dir.path().join("reader.sh");
+    std::fs::write(&script, format!("#!/bin/sh\ncat '{}'\n", said.display())).unwrap();
+    let cmd = format!("sh {} <model>", script.display());
+    let run = r.gdd(&["launch", "y1", "reading", "--run", "--command", &cmd, "--start-wait", "5"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.has("f1 cites a rule of the constitution: it went to the brief, which gives that rule its scenario"), "{}", run.out);
+    let reading = r.log_lines("y1").into_iter().rfind(|l| l["step"] == "reading").unwrap();
+    let went: Vec<_> = reading["findings"].as_array().unwrap().iter().map(|f| f["went"].clone()).collect();
+    assert_eq!(went, vec![serde_json::json!("brief"), serde_json::json!("log")]);
 }
 
 /// Asking again for a brief's approval is a question too: the command that records it comes first.
@@ -494,5 +531,5 @@ fn asking_again_for_a_briefs_approval_names_the_ask_that_records_it() {
     let n = r.gdd(&["next", "y1"]);
     let command = n.facts["state"]["next"]["command"].as_str().unwrap();
     assert!(command.starts_with("gdd ask y1 --of brief \"<the question, in a line>\"; then, when they answer: gdd approve y1 --of brief"), "{}", n.out);
-    assert!(n.has("To ask again, load gdd-brief, record the question with the first command"), "{}", n.out);
+    assert!(n.has("To ask again, record the question with the first command"), "{}", n.out);
 }

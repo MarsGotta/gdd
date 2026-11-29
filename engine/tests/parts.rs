@@ -1,0 +1,196 @@
+//! Before the first brief of a change above green, whether its request is one thing or parts is
+//! decided in writing (decision 178): the person's answer to a question of parts in its log, why
+//! it is one thing with `--one-thing`, or with `--part-of` the change whose log holds that answer.
+//! Green, a fix and a later version of a brief need nothing, and a log written before reads as it
+//! did.
+
+mod common;
+use common::*;
+use serde_json::json;
+
+const CORE: &str = "src/core/app.txt";
+const PAY: &str = "src/pay/pay.txt";
+
+fn brief(r: &Repo, id: &str, files: &[String; 2], path: &str, extra: &[&str]) -> Run {
+    let mut args = vec!["brief", id, &files[0], &files[1], "--paths", path];
+    args.extend_from_slice(extra);
+    r.gdd_as_is(&args)
+}
+
+fn last_brief(r: &Repo, id: &str) -> serde_json::Value {
+    r.log_lines(id).into_iter().rfind(|l| l["step"] == "brief").expect("a brief step")
+}
+
+#[test]
+fn a_first_brief_above_green_is_refused_until_its_parts_are_decided() {
+    let r = Repo::new();
+    for (id, path) in [("y1", CORE), ("r1", PAY)] {
+        let files = sealed_brief(&r, id);
+        let refused = brief(&r, id, &files, path, &[]);
+        assert_eq!(refused.code, 1, "{}", refused.out);
+        assert_eq!(refused.facts["refused"], "parts-undecided", "{}", refused.out);
+        for form in [
+            format!("gdd ask {id} --of parts \"<the proposal, in a line>\""),
+            format!("gdd answer {id} \"<their words>\""),
+            format!("gdd brief {id} {} {} --paths {path} --one-thing \"<why it is one thing>\"", files[0], files[1]),
+            format!("gdd brief {id} {} {} --paths {path} --part-of <the change whose log holds their answer>", files[0], files[1]),
+        ] {
+            assert!(refused.has(&form), "{form}: {}", refused.out);
+        }
+        assert!(r.log_lines(id).iter().all(|l| l["step"] != "brief"), "{id}");
+    }
+}
+
+#[test]
+fn the_persons_answer_to_a_question_of_parts_is_enough_whatever_it_says() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "y1");
+    let asked = r.gdd(&["ask", "y1", "--of", "parts", "First the search by name, then the filters?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    assert!(asked.has("when they answer: gdd answer y1 \"<their words>\""), "{}", asked.out);
+    // While it waits, nothing is briefed, also with a reason of the agent's.
+    for extra in [&[][..], &["--one-thing", "the person asked for it whole"][..]] {
+        let waits = brief(&r, "y1", &files, CORE, extra);
+        assert_eq!(waits.code, 1, "{}", waits.out);
+        assert_eq!(waits.facts["refused"], "needs-person", "{}", waits.out);
+        assert!(waits.has("the question of parts of line 2 waits for the person"), "{}", waits.out);
+        assert!(waits.has("gdd answer y1 \"<their words>\""), "{}", waits.out);
+    }
+    assert_eq!(r.gdd(&["waiting"]).facts["waiting"].as_array().map(Vec::len), Some(1));
+    assert_eq!(r.gdd(&["answer", "y1", "No, all of it at once"]).code, 0);
+    let briefed = brief(&r, "y1", &files, CORE, &[]);
+    assert_eq!(briefed.code, 0, "{}", briefed.out);
+    assert_eq!(last_brief(&r, "y1")["parts"], json!({"asked": asked.facts["line"]}));
+    let v = r.gdd(&["verify", "y1"]);
+    assert_eq!((v.facts["errors"].clone(), v.facts["warnings"].clone()), (json!(0), json!(0)), "{}", v.out);
+}
+
+#[test]
+fn a_question_of_parts_goes_in_a_change_before_its_first_brief_and_once() {
+    let r = Repo::new();
+    for id in ["blueprint", "standing-checks"] {
+        let refused = r.gdd(&["ask", id, "--of", "parts", "Two parts?"]);
+        assert_eq!(refused.facts["refused"], "out-of-order", "{id}: {}", refused.out);
+    }
+    parts_answered(&r, "y1", "Yes, those two");
+    let again = r.gdd(&["ask", "y1", "--of", "parts", "Three parts, then?"]);
+    assert_eq!(again.facts["refused"], "already-answered", "{}", again.out);
+    assert!(again.has("Yes, those two"), "{}", again.out);
+    let files = sealed_brief(&r, "y2");
+    assert_eq!(brief(&r, "y2", &files, CORE, &["--one-thing", "a detail it can't be used without"]).code, 0);
+    let late = r.gdd(&["ask", "y2", "--of", "parts", "Two parts?"]);
+    assert_eq!(late.facts["refused"], "out-of-order", "{}", late.out);
+    assert!(late.has("brief-versions.md"), "{}", late.out);
+}
+
+#[test]
+fn one_thing_says_why_in_a_line_of_three_words_or_more() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "y1");
+    for why in ["one thing", "<why it is one thing>", "   "] {
+        let refused = brief(&r, "y1", &files, CORE, &["--one-thing", why]);
+        assert_eq!(refused.code, 1, "{why}: {}", refused.out);
+        assert_eq!(refused.facts["refused"], "bad-reason", "{why}: {}", refused.out);
+        assert!(refused.has("--one-thing \"<why it is one thing>\""), "{}", refused.out);
+        assert!(!refused.has(&format!("--one-thing '{why}'")), "{}", refused.out);
+    }
+    let why = "a detail it can't be used without";
+    let briefed = brief(&r, "y1", &files, CORE, &["--one-thing", why]);
+    assert_eq!(briefed.code, 0, "{}", briefed.out);
+    assert_eq!(last_brief(&r, "y1")["parts"], json!({"one_thing": why}));
+    assert_eq!(r.gdd(&["verify", "y1"]).facts["errors"], 0);
+}
+
+#[test]
+fn part_of_names_a_change_whose_question_of_parts_was_answered() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "y1");
+    let unasked = brief(&r, "y1", &files, CORE, &["--part-of", "search"]);
+    assert_eq!(unasked.facts["refused"], "parts-undecided", "{}", unasked.out);
+    assert!(unasked.has("the log of search holds no answer to a question of parts"), "{}", unasked.out);
+    assert!(unasked.has("gdd ask y1 --of parts"), "{}", unasked.out);
+    assert_eq!(r.gdd(&["ask", "search", "--of", "parts", "Name first, then filters?"]).code, 0);
+    let waits = brief(&r, "y1", &files, CORE, &["--part-of", "search"]);
+    assert_eq!(waits.facts["refused"], "needs-person", "{}", waits.out);
+    assert!(waits.has("gdd answer search \"<their words>\""), "{}", waits.out);
+    assert_eq!(r.gdd(&["answer", "search", "Yes"]).code, 0);
+    for wrong in [&["--part-of", "Not an id"][..], &["--part-of", "search", "--one-thing", "the person asked for it whole"][..]] {
+        assert_eq!(brief(&r, "y1", &files, CORE, wrong).code, 2, "{wrong:?}");
+    }
+    let briefed = brief(&r, "y1", &files, CORE, &["--part-of", "search"]);
+    assert_eq!(briefed.code, 0, "{}", briefed.out);
+    assert_eq!(last_brief(&r, "y1")["parts"], json!({"part_of": "search"}));
+    assert_eq!(r.gdd(&["verify", "y1"]).facts["errors"], 0);
+}
+
+#[test]
+fn green_a_fix_and_a_later_version_need_nothing() {
+    let r = Repo::new();
+    let green = r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt"]);
+    assert_eq!(green.code, 0, "{}", green.out);
+    assert!(last_brief(&r, "g1").get("parts").is_none());
+
+    // A shipped change, as its log says it, and a yellow fix of it.
+    let base = r.git(&["rev-parse", "HEAD"]);
+    let head = "{\"contract\":\"gdd/1\",\"brief\":\"g0\",";
+    r.write("gdd/log/g0.jsonl", &format!(
+        "{head}\"ts\":\"2026-11-01T09:00:00Z\",\"event\":\"step\",\"step\":\"brief\",\"version\":1,\"report\":{{\"skill\":\"gdd-brief\",\"result\":\"green\"}},\"color\":{{\"base\":\"{base}\",\"color\":\"green\"}},\"files\":{{}}}}\n{head}\"ts\":\"2026-11-01T10:00:00Z\",\"event\":\"step\",\"step\":\"ship\",\"where\":\"main\"}}\n"
+    ));
+    let files = sealed_brief(&r, "y2");
+    let fix = brief(&r, "y2", &files, CORE, &["--fixes", "g0"]);
+    assert_eq!(fix.code, 0, "{}", fix.out);
+    assert!(last_brief(&r, "y2").get("parts").is_none());
+
+    // A later version, of a change briefed before the layer asked, as of one briefed since.
+    let files = sealed_brief(&r, "y1");
+    assert_eq!(brief(&r, "y1", &files, CORE, &["--one-thing", ONE_THING]).code, 0);
+    let next = r.gdd(&["next", "y1"]).facts["state"]["next"].clone();
+    let log = r.read("gdd/log/y1.jsonl");
+    r.write("gdd/log/y1.jsonl", &log.replace(&format!(",\"parts\":{{\"one_thing\":\"{ONE_THING}\"}}"), ""));
+    assert!(!r.read("gdd/log/y1.jsonl").contains("parts"));
+    assert_eq!(r.gdd(&["next", "y1"]).facts["state"]["next"], next);
+    assert!(next["command"].as_str().is_some_and(|c| c.starts_with("gdd ask y1 --of brief")), "{next}");
+    r.write(&files[0], "# y1, version 2\n");
+    assert_eq!(r.gdd(&["seal", "y1", &files[0]]).code, 0);
+    let again = brief(&r, "y1", &files, CORE, &[]);
+    assert_eq!(again.code, 0, "{}", again.out);
+    assert_eq!(last_brief(&r, "y1")["version"], 2);
+    assert!(last_brief(&r, "y1").get("parts").is_none());
+    // What a later version is given about it is said and left out.
+    let told = brief(&r, "y1", &files, CORE, &["--one-thing", "the person asked for it whole"]);
+    assert_eq!(told.code, 0, "{}", told.out);
+    assert!(told.has("--one-thing and --part-of are for the first brief of a change"), "{}", told.out);
+    assert!(last_brief(&r, "y1").get("parts").is_none());
+    assert_eq!(r.gdd(&["verify", "y1"]).facts["errors"], 0);
+}
+
+#[test]
+fn the_metrics_say_how_each_first_brief_took_its_request() {
+    let r = Repo::new();
+    parts_answered(&r, "y1", "Yes");
+    for (id, extra) in [("y1", &[][..]), ("y2", &["--one-thing", ONE_THING][..]), ("y3", &["--part-of", "y1"][..])] {
+        let files = sealed_brief(&r, id);
+        assert_eq!(brief(&r, id, &files, CORE, extra).code, 0, "{id}");
+    }
+    assert_eq!(r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let m = r.gdd(&["metrics", "--all", "--format", "json"]);
+    let body: Vec<&str> = m.out.lines().collect();
+    let all: serde_json::Value = serde_json::from_str(&body[..body.len() - 1].join("\n")).unwrap();
+    let rows = all["tables"]["changes"].as_array().unwrap();
+    let of = |id: &str| rows.iter().find(|c| c["change"] == id).unwrap()["parts"].clone();
+    assert_eq!([of("y1"), of("y2"), of("y3"), of("g1")], [json!("asked"), json!("one_thing"), json!("part_of"), json!(null)]);
+    let asks = all["tables"]["asks"].as_array().unwrap();
+    assert!(asks.iter().any(|a| a["change"] == "y1" && a["kind"] == "parts"), "{asks:?}");
+}
+
+#[test]
+fn the_help_names_the_flags_and_the_kind() {
+    let help = |args: &[&str]| {
+        let o = std::process::Command::new(BIN).args(args).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    let brief = help(&["brief", "--help"]);
+    assert!(brief.contains("--one-thing") && brief.contains("--part-of"), "{brief}");
+    let ask = help(&["ask", "--help"]);
+    assert!(ask.contains("parts"), "{ask}");
+}

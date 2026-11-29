@@ -210,7 +210,11 @@ context: []
 A test project.
 "#;
 
-pub const BACKLOG: &str = "# Backlog\n\n| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n| standing-checks | Set up the checks | red | 0 | | done |\n| g1 | A green change | green | 1 | | todo |\n| y1 | A yellow change | yellow | 1 | | todo |\n| r1 | A red change | red | 1 | | todo |\n";
+/// Why a request is one thing, which `Repo::gdd` gives every first brief: above green, a first
+/// brief says it, or names the person's answer to a question of parts (decision 178).
+pub const ONE_THING: &str = "the test asks for one thing";
+
+pub const BACKLOG: &str ="# Backlog\n\n| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n| standing-checks | Set up the checks | red | 0 | | done |\n| g1 | A green change | green | 1 | | todo |\n| y1 | A yellow change | yellow | 1 | | todo |\n| r1 | A red change | red | 1 | | todo |\n";
 
 pub struct Repo {
     pub dir: tempfile::TempDir,
@@ -312,9 +316,28 @@ impl Repo {
         self.git(&["rev-parse", "HEAD"])
     }
 
+    /// A first brief here says that its request is one thing, unless it names how its parts
+    /// were decided itself or drops the change: `gdd_as_is` runs it as written.
     pub fn gdd(&self, args: &[&str]) -> Run {
+        self.gdd_as_is(&self.one_thing(args))
+    }
+
+    pub fn gdd_as_is(&self, args: &[&str]) -> Run {
         let runs = self.runs.path().to_string_lossy().to_string();
         run_gdd(&self.root, args, &[("GDD_RUNS_DIR", &runs)])
+    }
+
+    fn one_thing<'a>(&self, args: &[&'a str]) -> Vec<&'a str> {
+        let mut args = args.to_vec();
+        let first = match args.as_slice() {
+            ["brief", id, ..] => !self.read(&format!("gdd/log/{id}.jsonl")).contains("\"step\":\"brief\""),
+            _ => false,
+        };
+        let decided = |a: &&str| matches!(*a, "--stop" | "--one-thing" | "--part-of");
+        if first && !args.iter().any(decided) {
+            args.extend(["--one-thing", ONE_THING]);
+        }
+        args
     }
 
     /// Follow a command printed by the layer after the caller filled its placeholders.
@@ -328,7 +351,7 @@ impl Repo {
         let runs = self.runs.path().to_string_lossy().to_string();
         let mut e = vec![("GDD_RUNS_DIR", runs.as_str())];
         e.extend_from_slice(env);
-        run_gdd(&self.root, args, &e)
+        run_gdd(&self.root, &self.one_thing(args), &e)
     }
 
     /// Commit files on a branch through a worktree outside the project, as a role would.
@@ -466,6 +489,24 @@ pub fn brief_md(r: &Repo, id: &str) -> String {
         r.write(&path, &format!("# {id}\n"));
     }
     path
+}
+
+/// The brief of a change and its scenario, written and sealed and not briefed yet.
+pub fn sealed_brief(r: &Repo, id: &str) -> [String; 2] {
+    let files = [brief_md(r, id), format!("features/{id}.feature")];
+    r.write(&files[1], &ok_feature(id));
+    let s = r.gdd(&["seal", id, &files[0], &files[1]]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    files
+}
+
+/// A question of parts in a change's log, and the person's answer to it.
+pub fn parts_answered(r: &Repo, id: &str, words: &str) -> Run {
+    let asked = r.gdd(&["ask", id, "--of", "parts", "First the search by name, then the filters, then the sort?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let answered = r.gdd(&["answer", id, words]);
+    assert_eq!(answered.code, 0, "{}", answered.out);
+    asked
 }
 
 pub fn ok_feature(id: &str) -> String {

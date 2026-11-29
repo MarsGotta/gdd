@@ -196,6 +196,46 @@ pub fn prose_words(text: &str) -> usize {
     prose.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).count()
 }
 
+/// Whether a section's text says only that there is nothing: `None`, `Nothing else.`, `N/A`.
+pub fn says_nothing(text: &str) -> bool {
+    let w = text.trim().trim_end_matches('.').to_lowercase();
+    ["nothing", "none", "nothing else", "nothing yet", "n/a"].contains(&w.as_str())
+}
+
+/// What a section lists, an item a line: each list item with the lines that continue it, or each
+/// paragraph where it has no list, without its fenced blocks, comments, headings and template
+/// placeholders. An item that says only that there is nothing is none.
+pub fn items(text: &str) -> Vec<String> {
+    let mut text = text.to_string();
+    while let Some(from) = text.find("<!--") {
+        let end = text[from..].find("-->").map_or(text.len(), |n| from + n + 3);
+        text.replace_range(from..end, " ");
+    }
+    let mut items: Vec<String> = vec![];
+    let mut open = false;
+    let mut fenced = false;
+    for line in text.lines() {
+        let mark = fence(line);
+        fenced ^= mark;
+        let line = line.trim();
+        if fenced || mark || line.is_empty() || line.starts_with('#') {
+            open = false;
+            continue;
+        }
+        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let listed = ["- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m)).or_else(|| {
+            (digits.len() < line.len()).then(|| digits.strip_prefix(". ").or(digits.strip_prefix(") "))).flatten()
+        });
+        match (listed, items.last_mut()) {
+            (None, Some(item)) if open => item.push_str(&format!(" {line}")),
+            (said, _) => items.push(said.unwrap_or(line).trim().to_string()),
+        }
+        open = true;
+    }
+    items.retain(|item| prose_words(item) > 0 && crate::gates::unfilled(item).is_none() && !says_nothing(item));
+    items
+}
+
 /// What to add to a red brief that doesn't say how it is undone.
 pub const UNDOING_FORM: &str = "## Undoing it\n\nUndo: <how it is undone if it goes wrong, and what its gates can't see>\n\nor, when it can't be undone, the single line:\n\nNo way back: <what can't be taken back, and why>";
 
@@ -246,6 +286,18 @@ mod tests {
         }
         for says in ["Revert the merge.", "- Revert its merge commit\n- Run the migration down", "Turn the flag off: <the flag>, then revert."] {
             assert!(prose_words(says) >= 3, "{says:?}");
+        }
+    }
+
+    #[test]
+    fn the_items_of_a_section_are_what_it_lists_a_line_each() {
+        let text = "<The technical decisions you took.>\n- Wrap at 80 characters.\n- Keep the case,\n  as typed.\n\n<!-- a comment,\nover two lines -->\n1. Round half up.\n2) Show cents.\n\nA paragraph of\ntwo lines.\n\n```text\n- quoted\n```\n### Notes\n- None.\n";
+        assert_eq!(
+            items(text),
+            ["Wrap at 80 characters.", "Keep the case, as typed.", "Round half up.", "Show cents.", "A paragraph of two lines."]
+        );
+        for nothing in ["None.", "<Up to three things the person might expect.>", "- Nothing else.", "<!-- none -->"] {
+            assert!(items(nothing).is_empty(), "{nothing:?}");
         }
     }
 

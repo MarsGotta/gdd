@@ -187,7 +187,7 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
     };
     let delegated = if log_kind(id) == LogKind::Change {
         format!(
-            "If they delegated and other work can go on, defer it, in one sentence of this shape and nothing after it: \"<what works>; <what is left> is left for later, and I went on with <the next item>.\" Other work can go on when gdd next, run without an id, names a backlog item that doesn't need this one. To defer, keep or add the item in the backlog and use gdd brief {id} --stop \"<what is left>\". Otherwise use the waiver question below. "
+            "If they delegated and other work can go on, defer it, in one sentence of this shape and nothing after it: \"<what works>; <what is left> is left for later, and I went on with <the next item>.\" Other work can go on when gdd next, run without an id, names a backlog item that doesn't need this one. To defer, write that sentence alone to a file, such as .gdd/stop.txt, then keep or add the item in the backlog and use gdd brief {id} --stop \"<what is left>\" --message .gdd/stop.txt, which sends it as it is. Otherwise use the waiver question below. "
         )
     } else {
         String::new()
@@ -244,6 +244,18 @@ fn evidence_for_the_person(p: &Progress) -> String {
     format!(
         ". The reviewer reported this evidence for the person to look at, its words quoted: {}",
         items.join("; ")
+    )
+}
+
+/// What the brief's approval message carries when it is sent again, where the layer can't read
+/// the sealed brief; where it can, `gdd next` gives the lines themselves in its place.
+pub const ASK_AGAIN: &str = "with every line the layer prints for it";
+
+/// The same, with the lines.
+pub fn ask_again_with(lines: &[String]) -> String {
+    format!(
+        "telling the person each of these lines in their words and language, in whole sentences, each 'yours' as your choice and each 'won't do yet' as the consequence the brief gives, and ending with one question they can answer with a yes: {}",
+        lines.join(" | ")
     )
 }
 
@@ -324,7 +336,7 @@ pub(crate) fn next_step(
             a.ts.map(|t| crate::time::waited(now - t))
                 .unwrap_or_default();
         let reminder = match a.of.as_str() {
-            "brief" => ". To ask again, load gdd-brief, record the question with the first command and send gdd-brief's approval message again, with every line the layer prints for it; their yes is recorded with the second".into(),
+            "brief" => format!(". To ask again, record the question with the first command and send the approval message again, {ASK_AGAIN}; their yes is recorded with the second"),
             "change" => evidence_for_the_person(p),
             _ => String::new(),
         };

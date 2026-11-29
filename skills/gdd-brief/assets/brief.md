@@ -29,7 +29,7 @@ Where: <where it will be looked at>
 
 ## What it won't do yet
 
-<Up to three things the person might expect from the request and won't get, each as a consequence they can weigh, with the backlog item that will do it, or none.>
+<Up to three things the person might expect from the request and won't get, each as a consequence they can weigh, with the backlog item that will do it, or none, one list item each.>
 
 ## Undoing it
 
@@ -52,4 +52,4 @@ Undo: <in one line, how it's undone if it goes wrong, and what its gates can't s
 
 ## Decisions
 
-<The technical decisions you took.>
+<Each decision you took that no rule says, product or technical, one list item each: the person hears each as yours.>

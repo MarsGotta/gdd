@@ -135,6 +135,11 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
             "the layer sent the reviewer's report back: resume that reviewer for its whole report again, never a fresh one".into();
     }
     prefer_run(ctx, &l.bp, &mut l.state);
+    // Asked again, the brief's approval carries the same lines: they are given right here.
+    if let Some(lines) = brief::approval_again(&l, id) {
+        let with = crate::next::ask_again_with(&lines);
+        l.state.next.say = l.state.next.say.replace(crate::next::ASK_AGAIN, &with);
+    }
     Ok(l)
 }
 

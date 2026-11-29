@@ -92,7 +92,7 @@ fn next_repeats_the_lines_while_the_brief_question_is_open() {
     record(&r, RULES);
     ok(&r, &["ask", "lines", "--of", "brief", "Use these rules?"]);
     let next = ok(&r, &["next", "lines"]);
-    assert!(next.has("gdd-brief"));
+    assert!(next.has("send the approval message again, telling the person each of these lines"), "{}", next.out);
     assert_eq!(approval_lines(&next), LINES);
 }
 
@@ -377,4 +377,92 @@ Rule: Who can edit?
     let plain = Repo::new();
     record(&plain, RULES);
     assert!(!ok(&plain, &["next", "lines"]).has("'from'"));
+}
+
+/// What the brief says the agent chose, besides its rules, and what a red change won't do yet.
+const DECISIONS: &str = "# Lines
+
+## What it won't do yet
+
+<!-- up to three, each as a consequence -->
+- A title longer than the page is cut, with no way to see the rest (backlog: long-titles).
+- Nothing else.
+
+## Decisions
+
+<The technical decisions you took.>
+- Long lines wrap at 80 characters.
+- Titles keep their case,
+  as the person typed them.
+
+```text
+- a quoted line, no decision
+```
+";
+
+fn red(r: &Repo) {
+    r.write(FILE, &format!("Feature: Lines\n{RULES}"));
+    r.write("gdd/briefs/lines.md", DECISIONS);
+    ok(r, &["seal", "lines", "gdd/briefs/lines.md", FILE]);
+    ok(r, &["brief", "lines", "gdd/briefs/lines.md", FILE, "--paths", "src/pay/pay.txt"]);
+    r.gdd(&["launch", "lines", "reading"]);
+    ok(r, &["report", "lines", "reading", &write_reading(r)]);
+}
+
+fn write_reading(r: &Repo) -> String {
+    let f = r.dir.path().join("reading.txt");
+    std::fs::write(&f, review_text("pass", "red", "")).unwrap();
+    f.display().to_string()
+}
+
+#[test]
+fn the_decisions_of_a_brief_are_said_as_yours() {
+    let r = Repo::new();
+    r.write("gdd/briefs/lines.md", DECISIONS);
+    record(&r, RULES);
+    let next = ok(&r, &["next", "lines"]);
+    let lines = format!("{LINES}\nyours: Long lines wrap at 80 characters.\nyours: Titles keep their case, as the person typed them.\nread: gdd/briefs/lines.md\n{CLOSES}");
+    assert!(next.has(&lines), "{}", next.out);
+    assert!(!next.has("a quoted line") && !next.has("technical decisions you took"), "{}", next.out);
+    // What it won't do yet is said on red only.
+    assert!(!next.has("won't do yet:"), "{}", next.out);
+    // A brief whose decisions are still the template's, or none, says none.
+    for nothing in ["## Decisions\n\n<The technical decisions you took.>\n", "## Decisions\n\nNone.\n"] {
+        let plain = Repo::new();
+        plain.write("gdd/briefs/lines.md", &format!("# Lines\n\n{nothing}"));
+        record(&plain, RULES);
+        let next = ok(&plain, &["next", "lines"]);
+        assert_eq!(approval_lines(&next), LINES, "{nothing}");
+    }
+}
+
+#[test]
+fn on_red_what_it_wont_do_yet_goes_to_the_person_as_its_consequence() {
+    let r = Repo::new();
+    red(&r);
+    let next = ok(&r, &["next", "lines"]);
+    assert!(next.has("yours: Long lines wrap at 80 characters.\nyours: Titles keep their case, as the person typed them.\nwon't do yet: A title longer than the page is cut, with no way to see the rest (backlog: long-titles).\nread: gdd/briefs/lines.md\n"), "{}", next.out);
+    assert!(!next.has("won't do yet: Nothing else"), "{}", next.out);
+    assert!(next.has("Tell each 'won't do yet' to the person as the consequence the brief gives, in their words."), "{}", next.out);
+}
+
+#[test]
+fn asking_again_carries_the_lines_of_the_approval_message() {
+    let r = Repo::new();
+    red(&r);
+    ok(&r, &["ask", "lines", "--of", "brief", "Use these rules?"]);
+    let next = ok(&r, &["next", "lines"]);
+    let say = next.out.lines().find_map(|l| l.strip_prefix("next: ")).expect(&next.out).to_string();
+    assert!(!say.contains("load gdd-brief"), "{say}");
+    for line in [
+        "yours: Wrap long lines",
+        "read: features/lines.feature",
+        "yours: Long lines wrap at 80 characters.",
+        "won't do yet: A title longer than the page is cut",
+        "read: gdd/briefs/lines.md",
+        CLOSES,
+    ] {
+        assert!(say.contains(line), "{line}: {say}");
+    }
+    assert!(say.contains("send the approval message again"), "{say}");
 }

@@ -24,6 +24,136 @@ pub struct BriefArgs<'a> {
     /// What a change with no brief file promises to whoever uses the product: `--expected`,
     /// `--signal` and `--where`, all three or none.
     pub promise: [Option<&'a str>; 3],
+    /// Why the request is one thing, at the first brief of a change (decision 178).
+    pub one_thing: Option<&'a str>,
+    /// The change whose log holds the person's answer to the question of parts this one is part of.
+    pub part_of: Option<&'a str>,
+    /// With `--stop`, the whole message to the person, as a file the layer reads.
+    pub message: Option<&'a str>,
+}
+
+/// The words the message that sets aside a change whose caps are spent has at most.
+pub const STOP_WORDS: usize = 150;
+
+/// The message that tells the person a change whose caps are spent was set aside, when they left
+/// it to the orchestrator: read before it is sent, it asks nothing and has `STOP_WORDS` at most.
+/// Where nothing is spent it may come too, and is read the same. Returns its words.
+fn stop_message(id: &str, path: Option<&str>, needed: bool) -> R<Option<usize>> {
+    let again = |path: &str| format!("gdd brief {id} --stop \"<what is left>\" --message {path}");
+    let Some(path) = path else {
+        return match needed {
+            true => Err(Fail::refuse(
+                "message-uncounted",
+                format!("the caps of {id} are spent and the person left it to you: the message that tells them it is set aside is read before it is sent, and none was given"),
+                format!("write the whole message to a file, such as .gdd/stop.txt, which is never committed: what works and what is left for later, in {STOP_WORDS} words at most and with no question, since they left it to you. Then: {}", again(".gdd/stop.txt")),
+            )),
+            false => Ok(None),
+        };
+    };
+    let text = std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| Fail::missing(path, format!("{path}: the message can't be read: {e}")))?;
+    if let Some(mark) = ['?', '¿'].into_iter().find(|m| text.contains(*m)) {
+        return Err(Fail::refuse(
+            "asks-a-question",
+            format!("{path} holds a question ({mark}): the person left it to you, so the message says what was set aside and asks them nothing"),
+            format!("say it without asking, and give it again: {}", again(path)),
+        ));
+    }
+    let words = text.split_whitespace().count();
+    if words > STOP_WORDS {
+        return Err(Fail::refuse(
+            "too-long",
+            format!("{path} has {words} words, and the message that sets aside a change whose caps are spent has {STOP_WORDS} at most"),
+            format!("say what works and what is left for later, and give it again: {}", again(path)),
+        ));
+    }
+    Ok(Some(words))
+}
+
+/// How the first brief of a change took its request, one thing or parts (decision 178): the
+/// person's answer to a question of parts in its log, whatever it was, `--one-thing` with why, or
+/// `--part-of` the change whose log holds that answer. Above green and when it fixes nothing, one
+/// of them is needed; elsewhere what is given is kept. A later version decides nothing of it.
+/// `retry` is the brief again, without either flag.
+fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, color: &str, retry: &str, out: &mut Out) -> R<Option<Value>> {
+    let p = &l.state.progress;
+    if log_kind(id) != LogKind::Change || p.brief_line.is_some() {
+        if a.one_thing.or(a.part_of).is_some() {
+            out.say(format!("--one-thing and --part-of are for the first brief of a change, and {id} is briefed: nothing of them was kept"));
+        }
+        return Ok(None);
+    }
+    if let Some(open) = p.open_ask().filter(|q| q.of == "parts") {
+        return Err(parts_wait(id, open, retry));
+    }
+    let one_thing = a.one_thing.map(|why| why_one_thing(why, retry)).transpose()?;
+    if let Some(other) = a.part_of {
+        part_of(l, id, other, retry)?;
+    }
+    let kept = match (super::events::parts_answer(l), one_thing, a.part_of) {
+        (Some((line, _)), _, _) => json!({"asked": line}),
+        (None, Some(why), _) => json!({"one_thing": why}),
+        (None, None, Some(other)) => json!({"part_of": other}),
+        (None, None, None) if color == "green" || a.fixes.is_some_and(|f| f != "none") => return Ok(None),
+        (None, None, None) => {
+            return Err(Fail::refuse(
+                "parts-undecided",
+                format!("{id} is {color}: before its first brief, the layer reads whether the request is one thing or holds several things of value to whoever uses the product, as gdd-brief's \"One request, one change\" says, and nothing says it yet"),
+                parts_ways(id, retry),
+            ));
+        }
+    };
+    Ok(Some(kept))
+}
+
+/// The three ways a first brief says how it took its request.
+fn parts_ways(id: &str, retry: &str) -> String {
+    format!(
+        "one of the three, as gdd-brief's references/proposing-parts.md says: propose parts to the person, gdd ask {id} --of parts \"<the proposal, in a line>\", record their answer, whatever it is, with gdd answer {id} \"<their words>\", then brief; or, when it is one thing, say why: {retry} --one-thing \"<why it is one thing>\"; or, for one of the parts a question in another change's log proposed and the person answered: {retry} --part-of <the change whose log holds their answer>"
+    )
+}
+
+/// A question of parts that waits is the person's: nothing is briefed past it.
+fn parts_wait(id: &str, open: &state::Ask, then: &str) -> Fail {
+    Fail::refuse(
+        "needs-person",
+        format!("the question of parts of line {} waits for the person, in the log of {id}: {}", open.line, open.what),
+        format!("record their answer, whatever it is: gdd answer {id} \"<their words>\". Then: {then}"),
+    )
+}
+
+/// Why the request is one thing: one line of three words or more, with no placeholder left in it.
+fn why_one_thing(why: &str, retry: &str) -> R<String> {
+    let line = why.trim();
+    let words = line.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+    if words >= 3 && !line.contains('\n') && gates::unfilled(line).is_none() {
+        return Ok(line.to_string());
+    }
+    Err(Fail::refuse(
+        "bad-reason",
+        format!("--one-thing takes why the request is one thing, one line of three words or more with no placeholder left in it, and {why:?} isn't that"),
+        format!("say why in a line, such as a detail it can't be used without, or that the person asked for it whole: {retry} --one-thing \"<why it is one thing>\""),
+    ))
+}
+
+/// `--part-of` names a change whose log holds the person's answer to a question of parts.
+fn part_of(l: &Loaded, id: &str, other: &str, retry: &str) -> R<()> {
+    check_id(other)?;
+    let q = state::Progress::of(other, &l.project.read_log(other));
+    if log_kind(other) == LogKind::Change {
+        if let Some(open) = q.open_ask().filter(|a| a.of == "parts") {
+            return Err(parts_wait(other, open, &format!("{retry} --part-of {other}")));
+        }
+        if q.asks.iter().any(|a| a.of == "parts" && a.answered) {
+            return Ok(());
+        }
+    }
+    Err(Fail::refuse(
+        "parts-undecided",
+        format!("--part-of names the change whose log holds the person's answer to a question of parts, and the log of {other} holds no answer to a question of parts"),
+        parts_ways(id, retry),
+    ))
 }
 
 /// The three flags of a promise, in the order `BriefArgs::promise` holds them.
@@ -61,6 +191,9 @@ fn brief_stopped(l: &Loaded, id: &str, why: &str, a: &BriefArgs, out: &mut Out) 
     if why.is_empty() {
         return Err(Fail::usage("--stop says why the change is dropped"));
     }
+    // Its caps are spent, and nobody asked the person: they left it to the orchestrator.
+    let delegated = l.state.next.blocked.as_deref() == Some("cap-spent") && !l.state.progress.limit_deferred;
+    let words = stop_message(id, a.message, delegated)?;
     let version = l.state.progress.version.unwrap_or(1);
     let level = a.level.unwrap_or("standard");
     let ev = new_event(
@@ -92,10 +225,19 @@ fn brief_stopped(l: &Loaded, id: &str, why: &str, a: &BriefArgs, out: &mut Out) 
             ),
         ]),
     );
+    let mut ev = ev;
+    if let Some(words) = words {
+        ev["words"] = json!(words);
+    }
     let line = write(l, id, &ev)?;
     out.say(format!(
         "{id} is dropped: wrote the brief step, stopped, line {line}"
     ));
+    if let (Some(path), Some(words)) = (a.message, words) {
+        out.act(format!(
+            "send the person {path} as it is, {words} words, with nothing before it or after it: what you add goes into the file and is counted"
+        ));
+    }
     out.fact("line", line);
     Ok(())
 }
@@ -463,19 +605,31 @@ fn approval_is_due(l: &Loaded, id: &str) -> bool {
 }
 
 /// What a yes to the brief covers, from the sealed version the log names: a line for each rule the
-/// change adds or changes, and where to read them. No word count goes with them: with one, agents
-/// merged rules to fit it.
+/// change adds or changes and each decision its brief says the agent took, on red what it won't do
+/// yet, and where to read them. No word count goes with them: with one, agents merged rules to fit
+/// it.
 pub(super) fn show_approval(l: &Loaded, id: &str, out: &mut Out) {
     if !approval_is_due(l, id) {
         return;
     }
+    if let Some((guidance, lines)) = approval(l, id) {
+        out.lines.extend(guidance);
+        out.lines.extend(lines);
+    }
+}
+
+/// The lines the message that asks for the brief's yes carries, while that question waits: asked
+/// again, it carries them again.
+pub(super) fn approval_again(l: &Loaded, id: &str) -> Option<Vec<String>> {
+    let waits = l.state.next.step == "wait" && l.state.progress.open_ask().is_some_and(|a| a.of == "brief");
+    approval(l, id).filter(|_| waits).map(|(_, lines)| lines)
+}
+
+/// What the person is told to read their yes from, and the lines it covers.
+fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     let p = &l.state.progress;
-    let Some(brief) = p.brief_line.and_then(|n| l.entries[n - 1].event()) else {
-        return;
-    };
-    let (Some(seal), Some(files)) = (brief["seal"].as_str(), brief["files"].as_object()) else {
-        return;
-    };
+    let brief = p.brief_line.and_then(|n| l.entries[n - 1].event())?;
+    let (seal, files) = (brief["seal"].as_str()?, brief["files"].as_object()?);
     let root = &l.project.root;
     let base = p.base.as_deref();
     let mut lines = Vec::new();
@@ -509,19 +663,41 @@ pub(super) fn show_approval(l: &Loaded, id: &str, out: &mut Out) {
         }
         lines.push(format!("read: {file}"));
     }
+    // What the agent chose that no rule says, and on red what the person won't get yet.
+    let brief_file = format!("gdd/briefs/{id}.md");
+    let mut wont = false;
+    if let Some(file) = files.keys().find(|f| f.trim_start_matches("./") == brief_file)
+        && let Some(text) = git::show(root, seal, file)
+    {
+        let listed = |title: &str| crate::project::section(&text, title).map(|s| crate::project::items(&s)).unwrap_or_default();
+        let mut said: Vec<String> = listed("Decisions").into_iter().map(|d| format!("yours: {d}")).collect();
+        if p.color_now() == Some("red") {
+            let later = listed("What it won't do yet");
+            wont = !later.is_empty();
+            said.extend(later.into_iter().map(|w| format!("won't do yet: {w}")));
+        }
+        if !said.is_empty() {
+            found = true;
+            lines.extend(said);
+            lines.push(format!("read: {file}"));
+        }
+    }
     if let Some(line) = brief.get("closing").and_then(crate::closing::approval_line) {
         found = true;
         lines.push(line);
     }
     if !found {
-        return;
+        return None;
     }
-    out.say("Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. Name each file, and end with one question they can answer with a yes.");
+    let mut guidance = vec!["Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. Name each file, and end with one question they can answer with a yes.".to_string()];
     if lines.iter().any(|line| line.starts_with("unchecked: ")) {
-        out.say("Mark each 'unchecked' as something you took as true of the outside without seeing it.");
+        guidance.push("Mark each 'unchecked' as something you took as true of the outside without seeing it.".into());
+    }
+    if wont {
+        guidance.push(WONT.into());
     }
     if from_ticket {
-        out.say("Name the ticket and criterion each 'from' came from, and whose words they were.");
+        guidance.push("Name the ticket and criterion each 'from' came from, and whose words they were.".into());
     }
     // What a reader who saw only the brief took the change to do goes first, and only of the
     // version they are asked to approve: an earlier reading says nothing of what came after it.
@@ -531,11 +707,37 @@ pub(super) fn show_approval(l: &Loaded, id: &str, out: &mut Out) {
         .filter(|(line, v)| p.brief_line.is_some_and(|b| *line > b) && step(v) == "reading")
         .find_map(|(_, v)| v["understood"].as_str());
     if let Some(understood) = understood {
-        out.say("Give 'understood' first: it is what a reader who saw only the brief took the change to do.");
+        guidance.push("Give 'understood' first: it is what a reader who saw only the brief took the change to do.".into());
         lines.insert(0, format!("understood: {understood}"));
     }
-    out.lines.extend(lines);
+    Some((guidance, lines))
 }
+
+/// The findings of the readings of this version of the brief that cite a rule of the constitution
+/// and went to the brief, each as `<id> cites the constitution (<rule>)`.
+fn constitution_to_answer(l: &Loaded) -> Vec<String> {
+    let Some(brief) = l.state.progress.brief_line else {
+        return vec![];
+    };
+    let readings = log::events(&l.entries).into_iter().filter(|(line, v)| *line > brief && step(v) == "reading");
+    let findings = readings.flat_map(|(_, v)| v["findings"].as_array().cloned().unwrap_or_default());
+    findings
+        .filter(|f| f["went"] == "brief")
+        .filter_map(|f| {
+            let rule = super::reports::constitution_cited(str_of(&f, "what"))?.to_string();
+            Some(format!("{} cites the constitution ({rule})", str_of(&f, "id")))
+        })
+        .collect()
+}
+
+/// The seal the last brief step named: what its readings read.
+fn read_seal(l: &Loaded) -> Option<&str> {
+    let brief = l.state.progress.brief_line.and_then(|n| l.entries[n - 1].event())?;
+    brief["seal"].as_str()
+}
+
+/// How a red brief's "What it won't do yet" reaches the person.
+const WONT: &str = "Tell each 'won't do yet' to the person as the consequence the brief gives, in their words.";
 
 /// The `brief` step: the planned color from the paths, the base, the files with their hashes and
 /// the seal's tip, which must hold those same files.
@@ -641,7 +843,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 .sealed
                 .contains_key(f.trim_start_matches("./"))
         });
-        let retry_commands = || {
+        let retry_base = || {
             let files = a
                 .files
                 .iter()
@@ -673,6 +875,15 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 (PROMISE[2], a.promise[2]),
             ] {
                 if let Some(value) = value.filter(|v| !v.is_empty()) {
+                    command.push_str(&format!(" {flag} {}", gates::quote(value)));
+                }
+            }
+            (files, command)
+        };
+        let retry_commands = || {
+            let (files, mut command) = retry_base();
+            for (flag, value) in [("--one-thing", a.one_thing), ("--part-of", a.part_of)] {
+                if let Some(value) = value {
                     command.push_str(&format!(" {flag} {}", gates::quote(value)));
                 }
             }
@@ -724,6 +935,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 without_its_gate(id, true),
             ));
         }
+        let parts = parts_of(&l, id, a, &c.color, &retry_base().1, out)?;
         // A file the log already holds with this content stays valid: only what is new is checked.
         let logged = |f: &String| {
             let held = &l.state.progress.brief_files;
@@ -784,6 +996,30 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 "the brief and its scenarios are written but not sealed",
                 format!("gdd seal {id} {}", a.files.join(" ")),
             ));
+        }
+        // A reading found a rule of the constitution the brief left out, and sent it to the brief:
+        // the version after it gives that rule its scenario.
+        let cited = constitution_to_answer(&l);
+        if !cited.is_empty() {
+            let read = read_seal(&l).unwrap_or(&base);
+            let gives = a.files.iter().filter(|f| f.ends_with(".feature")).any(|f| {
+                let text = seal_tip.as_deref().and_then(|t| git::show(&ctx.root, t, f)).unwrap_or_default();
+                let original = git::show(&ctx.root, read, f).unwrap_or_default();
+                !changed_feature(&text, &original).scenarios.is_empty()
+            });
+            if !gives {
+                let (files, retry) = retry_commands();
+                return Err(Fail::refuse(
+                    "out-of-order",
+                    format!(
+                        "{}, and the reading sent it to the brief: this version adds or changes no scenario, so nothing checks that rule yet",
+                        cited.join("; ")
+                    ),
+                    format!(
+                        "give the rule it cites its scenario, under a Rule: in the change's feature file, then run these commands.\ngdd seal {id} {files}\n{retry}"
+                    ),
+                ));
+            }
         }
         // Above green, a change with no brief has no scenarios, so nobody would write its checks.
         if c.color != "green" && files.is_empty() && !l.state.progress.has_brief() {
@@ -935,6 +1171,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         };
         if alongside {
             ev["alongside"] = json!("standing-checks");
+        }
+        if let Some(parts) = parts {
+            ev["parts"] = parts;
         }
         // `none` takes back what an earlier version said (decision 146).
         match a.fixes {

@@ -40,6 +40,8 @@ enum Cmd {
     /// Start waiting for the person: written at the moment the question goes out.
     Ask {
         id: String,
+        /// brief, change, blueprint, gates, debt, waiver, decision, levels, context, parts, stop or
+        /// close. parts: the parts you propose for a change's request, before its first brief.
         #[arg(long)]
         of: String,
         what: String,
@@ -138,6 +140,10 @@ enum Cmd {
         /// Drop the change, saying why: a brief step whose result is stopped.
         #[arg(long)]
         stop: Option<String>,
+        /// With --stop, the whole message to the person, as a file: no question in it, and 150
+        /// words at most. Required when the change's caps are spent and the person left it to you.
+        #[arg(long, requires = "stop")]
+        message: Option<String>,
         /// A color judgment raises it to; it never lowers the floor.
         #[arg(long)]
         color: Option<String>,
@@ -169,6 +175,15 @@ enum Cmd {
         /// Where it will be looked at.
         #[arg(long = "where")]
         place: Option<String>,
+        /// At a change's first brief, why its request is one thing, in a line of three words or
+        /// more. Above green, a first brief that fixes nothing says this, or --part-of, unless the
+        /// person answered a question of parts in its log (gdd ask <id> --of parts).
+        #[arg(long, conflicts_with = "part_of")]
+        one_thing: Option<String>,
+        /// At a change's first brief, the change whose log holds the person's answer to the
+        /// question of parts this one is part of.
+        #[arg(long)]
+        part_of: Option<String>,
         /// The brief and its scenarios, as sealed.
         files: Vec<String>,
     },
@@ -471,6 +486,7 @@ fn main() {
             id,
             paths,
             stop,
+            message,
             color,
             why,
             level,
@@ -482,6 +498,8 @@ fn main() {
             expected,
             signal,
             place,
+            one_thing,
+            part_of,
             files,
         } => (
             "brief",
@@ -502,6 +520,9 @@ fn main() {
                     fixes: fixes.as_deref(),
                     waits_for: waits_for.as_deref(),
                     promise: [expected.as_deref(), signal.as_deref(), place.as_deref()],
+                    one_thing: one_thing.as_deref(),
+                    part_of: part_of.as_deref(),
+                    message: message.as_deref(),
                 },
             ),
         ),
@@ -553,6 +574,7 @@ fn main() {
                         codex_thread: None,
                         launch_reviewed: None,
                         launch_part: None,
+                        launched: false,
                     },
                 ),
                 Err(e) if named => gdd::Out::new("report").with_fail(gdd::Fail::missing(
@@ -710,6 +732,7 @@ fn main() {
             "--expected",
             "--signal",
             "--stop",
+            "--one-thing",
             "--caught",
             "--crack",
             "--catches",

@@ -427,7 +427,7 @@ fn launch_refuses_what_the_state_does_not_allow_yet() {
         .out
         .lines()
         .find_map(|l| l.strip_prefix("prompt: "))
-        .and_then(|l| l.split(", the same prompt").next())
+        .and_then(|l| l.split(", the whole prompt").next())
         .unwrap_or_else(|| panic!("no prompt file: {}", p.out));
     assert_eq!(std::fs::read_to_string(file).unwrap(), prompt);
 }
@@ -1078,5 +1078,29 @@ fn a_reviewer_of_a_zone_with_context_knows_where_screenshots_go() {
             says,
             "{prompt}"
         );
+    }
+}
+
+/// A role launched by hand gets one line that names its prompt's file: passed in other words, a
+/// prompt loses what the layer put in it. The whole prompt stays in that file.
+#[test]
+fn a_role_launched_by_hand_is_given_one_line_that_names_its_prompt() {
+    let r = Repo::new();
+    yellow_brief(&r, "rd", "src/core/app.txt");
+    approved(&r, "ck");
+    for (id, role) in [("rd", "reading"), ("ck", "checks")] {
+        let l = r.gdd(&["launch", id, role]);
+        assert_eq!(l.code, 0, "{}", l.out);
+        let file = l.facts["prompt_file"].as_str().expect(&l.out).to_string();
+        let line = format!("Read {file} whole and do exactly what it says.");
+        assert_eq!(l.facts["give"], line.as_str(), "{}", l.out);
+        assert!(l.out.lines().any(|said| said.trim() == line), "{}", l.out);
+        let prompt = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(prompt, l.facts["prompt"].as_str().unwrap());
+        let last = prompt.lines().rfind(|p| !p.trim().is_empty()).unwrap();
+        // Only the facts of the last line keep it, for a program.
+        let printed = l.out.lines().filter(|said| !said.starts_with("gdd {"));
+        assert!(!printed.into_iter().any(|said| said.contains(last)), "{role}: the prompt itself is printed: {}", l.out);
+        assert!(l.has("the whole prompt, which the agent reads itself"), "{}", l.out);
     }
 }

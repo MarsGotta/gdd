@@ -30,7 +30,7 @@ What `gdd next` doesn't hand you:
 | When | Run |
 |---|---|
 | You send the person a question | `gdd ask <id> --of <its kind> "<the question, in a line>"`, at that moment, with `--message <file>` for the blueprint's first yes. It prints the kinds, and what records the answer |
-| A role is next | `gdd launch <id> <role> --run` runs a fresh role and records it. For manual launches or finding destinations, omit `--run` and use the given model and the prompt file it names, unchanged |
+| A role is next | `gdd launch <id> <role> --run` runs a fresh role and records it. For manual launches or finding destinations, omit `--run` and give the agent the one line it prints, on its model, never in your words |
 | A manually launched role ends | `gdd report <id> <step> <file>`, with the file its launch named, never a copy of yours: `--model`, `--seconds`, `--tokens` and `--tokens-read` when measured, `--closed f1=fixed` for findings a later round settles |
 | Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>` |
 | It fixes what a change shipped | `--fixes <that change>` on its `gdd brief`; `gdd color <id> --paths <path>...` names a recent change its paths share. |
@@ -76,7 +76,7 @@ Start each role in a new session or subagent. Return a fix to the agent that mad
 
 - **What it gets** is the prompt the layer wrote, as it is, on the model it names: one launched without naming it runs on yours.
 - **What it never gets.** The builder never gets the log, the hidden examples, the throwaway implementation that proved a check can pass, or the conversation where its checks were made. The reviewer never gets the builder's conversation.
-- **If you can't launch agents,** give the person one line to open the session themselves, on that model, with that prompt.
+- **If you can't launch agents,** give the person one line to open the session themselves, on that model, with the line it prints.
 - **The report is the canary.** Never edit a role's report. If the layer refuses one with no `gdd-report` block, launch it again, once.
 
 ## The person

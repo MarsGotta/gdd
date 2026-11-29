@@ -305,10 +305,11 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
                 "out-of-order",
                 format!("no brief is logged for {id}: run gdd brief first"),
                 format!(
-                    "gdd brief {id} [<brief and scenario files>] --paths <path>... [--request \"<their words>\", or --request-file <a file with them>]; a question before its brief, such as how to split it when the person asked for parts, goes with gdd ask {id} --of decision"
+                    "gdd brief {id} [<brief and scenario files>] --paths <path>... [--request \"<their words>\", or --request-file <a file with them>]; a question before its brief goes with gdd ask {id} --of parts \"<the proposal, in a line>\" when it proposes parts, and with --of decision otherwise"
                 ),
             ))
         }
+        "parts" => parts_question(l, id, kind),
         "brief" if kind == LogKind::Setup => Err(Fail::refuse(
             "out-of-order",
             format!(
@@ -317,6 +318,42 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
             format!("gdd next {id}"),
         )),
         _ => Ok(()),
+    }
+}
+
+/// The question of parts the person answered in a log, its line and their words.
+pub(super) fn parts_answer(l: &Loaded) -> Option<(usize, &str)> {
+    let asked = l.state.progress.asks.iter().rev().find(|a| a.of == "parts" && a.answered)?;
+    let words = log::events(&l.entries).into_iter().find_map(|(_, v)| {
+        (log::kind(v) == "answer" && v["ask"].as_u64() == Some(asked.line as u64)).then(|| str_of(v, "what"))
+    });
+    Some((asked.line, words.unwrap_or_default()))
+}
+
+/// A question of parts goes in the log of the change whose request it would split, before its
+/// first brief, and once: without a clear yes the whole request is briefed, and nobody asks again.
+fn parts_question(l: &Loaded, id: &str, kind: LogKind) -> R<()> {
+    if kind != LogKind::Change {
+        return Err(Fail::refuse(
+            "out-of-order",
+            format!("{id} is no change: a question of parts goes in the log of the change whose request it would split, before its first brief"),
+            "gdd ask <the change's id> --of parts \"<the proposal, in a line>\"",
+        ));
+    }
+    if let Some(line) = l.state.progress.brief_line {
+        return Err(Fail::refuse(
+            "out-of-order",
+            format!("{id} is briefed (line {line}): a question of parts comes before the first brief. A change under way is cut only when its builder stopped on something it learned, as gdd-brief's references/brief-versions.md says"),
+            way_on(l, id),
+        ));
+    }
+    match parts_answer(l) {
+        Some((line, words)) => Err(Fail::refuse(
+            "already-answered",
+            format!("the person answered the question of parts of line {line}: {words}. It is asked once"),
+            way_on(l, id),
+        )),
+        None => Ok(()),
     }
 }
 
