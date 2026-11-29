@@ -905,19 +905,21 @@ fn an_unjournaled_waiver_needs_one_blueprint_through_shipping() {
 }
 
 #[test]
-fn verify_warns_about_missing_payment_history_in_a_shallow_clone() {
+fn verify_warns_when_the_approved_payment_blob_is_unavailable() {
     let flags = tempfile::tempdir().unwrap();
     let r = project(&flags.path().join("slow-fails"));
     shipped_owing(&r, "g1");
     assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
     let pinned = r.git(&["rev-parse", "main:gdd/blueprint.md"]);
-    r.write("gdd/blueprint.md", &r.read("gdd/blueprint.md").replace("test ! -e", "test ! -f"));
-    r.git(&["add", "-f", "gdd/log/g1.jsonl", "gdd/log/blueprint.jsonl"]);
-    r.commit("Keep the logs with the next blueprint draft");
-    let shallow = r.dir.path().join("shallow");
-    r.git(&["clone", "-q", "--depth", "1", &format!("file://{}", r.root.display()), shallow.to_str().unwrap()]);
-    assert!(!git_ok(&shallow, &["cat-file", "-e", &pinned]));
-    let v = run_gdd(&shallow, &["--no-journal", "verify", "--all"], &[]);
+    // An exported log can name an approved blob this repository does not have.
+    let missing = "a".repeat(40);
+    for path in ["gdd/log/g1.jsonl", "gdd/log/blueprint.jsonl"] {
+        let log = r.read(path);
+        assert!(log.contains(&pinned));
+        r.write(path, &log.replace(&pinned, &missing));
+    }
+    assert!(!git_ok(&r.root, &["cat-file", "-e", &missing]));
+    let v = r.gdd(&["--no-journal", "verify", "g1"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
     assert!(v.has("the approved blueprint for the owed check slow is unavailable"), "{}", v.out);
 }

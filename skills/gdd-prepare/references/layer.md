@@ -24,7 +24,7 @@ The first build downloads what the layer depends on, once for each computer. Whe
 
 On `rule`, the layer is within the reach of the agents that run it, like any file of the repository. What keeps it honest is CI, where no agent writes:
 
-- `gdd verify --all` on every change: it exits 1 when a log is broken, a hash doesn't match or a step came out of order.
+- Run `gdd verify --all` on every change with the full Git history. In GitHub Actions, set `fetch-depth: 0` in the `actions/checkout` step. A shallow clone gives one error and asks for the full history. A broken log, a mismatched hash or a step out of order also exits 1.
 - `gdd gates <id> --at .` where the platform builds the change's branch, with its dependencies installed and its seal fetched (`gdd-seal/<id>`, which a full fetch brings): it runs the checks the change's color asks for on exactly that commit, from the seal git holds.
 
 The gates run in a fresh copy of the repository, which holds only what git holds. When the checks need more, such as the project's dependencies, the blueprint names the command that installs them (`install: npm ci`): the layer runs it in that copy before any check. Without it, a check that ends with "command not found" there is the environment and not the change, and the layer says so and names `--at`.

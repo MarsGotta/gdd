@@ -233,36 +233,40 @@ fn where_the_blueprint_counts_from_the_ship_a_release_changes_nothing() {
 }
 
 #[test]
-fn shallow_history_still_proves_wrong_releases_and_object_types() {
-    let r = from_a_release();
-    let old = r.git(&["rev-parse", "main"]);
-    r.git(&["branch", "old-tip", &old]);
-    r.write("src/ui/page.txt", "updated page\n");
-    r.commit("Update the page");
-    r.write("src/ui/page.txt", "another page\n");
-    r.commit("Update it again");
-    let shallow = r.dir.path().join("shallow");
-    r.git(&["clone", "-q", "--depth", "1", &format!("file://{}", r.root.display()), shallow.to_str().unwrap()]);
-    git(&shallow, &["checkout", "-qb", "aside"]);
-    git(&shallow, &["commit", "-q", "--allow-empty", "-m", "Only on aside"]);
-    let aside = git(&shallow, &["rev-parse", "aside"]);
-    let release = run_gdd(&shallow, &["release"], &[("GDD_MAIN", "aside")]);
+fn verify_requires_the_full_history_of_the_catalog_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = dir.path().join("catalog");
+    let shallow = dir.path().join("shallow");
+    let fixture = std::process::Command::new("bash")
+        .arg(repo_root().join("evals/fixtures/shop.sh"))
+        .arg("catalog").arg(&catalog).env("GDD_BIN", BIN).output().unwrap();
+    assert!(fixture.status.success(), "{}", String::from_utf8_lossy(&fixture.stderr));
+    let release = run_gdd(&catalog, &["--no-journal", "release"], &[]);
     assert_eq!(release.code, 0, "{}", release.out);
-    let log_path = shallow.join("gdd/log/blueprint.jsonl");
-    let log = std::fs::read_to_string(&log_path).unwrap();
-    let blob = git(&shallow, &["rev-parse", "main:src/ui/page.txt"]);
-    // The new branch descends from main, and a page blob can never be a release commit.
-    for head in [&aside, &blob] {
-        std::fs::write(&log_path, log.replace(&aside, head)).unwrap();
-        let v = run_gdd(&shallow, &["--no-journal", "verify", "blueprint"], &[]);
-        assert!(v.facts["findings"].as_array().unwrap().iter().any(|f| f["code"] == "release" && f["level"] == "error"), "{head}: {}", v.out);
+    git(&catalog, &["commit", "-qam", "Keep the release with its change"]);
+    git(&catalog, &["clone", "-q", "--depth", "1", &format!("file://{}", catalog.display()), shallow.to_str().unwrap()]);
+    let verify = |args: &[&str]| run_gdd(&shallow, args, &[]);
+    let clean = verify(&["--no-journal", "verify", "--all"]);
+    let subset = verify(&["--no-journal", "verify", "catalog", "blueprint"]);
+    assert_eq!(verify(&["--no-journal", "verify", "--all", "--no-git"]).code, 0);
+    for (id, step) in [("catalog", "ship"), ("blueprint", "release")] {
+        let log = shallow.join(format!("gdd/log/{id}.jsonl"));
+        let mut entries: Vec<serde_json::Value> = std::fs::read_to_string(&log).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        entries.iter_mut().find(|v| v["step"] == step).unwrap()["head"] = json!("a".repeat(40));
+        std::fs::write(log, entries.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
     }
-    // Both endpoints of the real previous release exist, but the commit between them is missing.
-    git(&shallow, &["fetch", "-q", "--depth", "1", "origin", "old-tip"]);
-    std::fs::write(log_path, log.replace(&aside, &old)).unwrap();
-    let v = run_gdd(&shallow, &["--no-journal", "verify", "blueprint"], &[]);
-    assert_eq!(v.facts["errors"], 0, "{}", v.out);
-    assert!(v.facts["findings"].as_array().unwrap().iter().any(|f| f["code"] == "release" && f["level"] == "warning"), "{}", v.out);
+    let wrong = verify(&["--no-journal", "verify", "--all"]);
+    for result in [&clean, &subset, &wrong] {
+        assert_eq!((result.code, &result.facts["errors"]), (1, &json!(1)), "{}", result.out);
+        assert_eq!(result.facts["findings"].as_array().unwrap().len(), 1, "{}", result.out);
+        assert!(result.has("shallow") && result.has("full history") && result.has("fetch-depth: 0"), "{}", result.out);
+    }
+    git(&shallow, &["fetch", "-q", "--unshallow", "origin"]);
+    let full = verify(&["--no-journal", "verify", "--all"]);
+    for code in ["not-merged", "release"] {
+        assert!(full.facts["findings"].as_array().unwrap().iter().any(|f| f["code"] == code && f["level"] == "error"), "{}", full.out);
+    }
 }
 
 #[test]

@@ -699,13 +699,6 @@ fn verify_with_git() {
         codes.contains(&"needs-approval"),
         "a build before the approval yellow asks for: {codes:?}"
     );
-    let shallow = r.dir.path().join("shallow");
-    r.git(&["clone", "-q", "--depth", "1", "--branch", "gdd-seal/v1",
-        &format!("file://{}", r.root.display()), shallow.to_str().unwrap()]);
-    std::fs::create_dir_all(shallow.join("gdd/log")).unwrap();
-    std::fs::copy(r.path("gdd/log/v1.jsonl"), shallow.join("gdd/log/v1.jsonl")).unwrap();
-    let v = run_gdd(&shallow, &["--no-journal", "verify", "v1"], &[]);
-    assert!(v.facts["findings"].as_array().unwrap().iter().any(|f| f["code"] == "seal-hash" && f["level"] == "error"), "{}", v.out);
     // Without git, only what the log alone shows.
     let n = r.gdd(&["verify", "v1", "--no-git"]);
     let codes: Vec<&str> = n.facts["findings"]

@@ -4,6 +4,17 @@ use super::*;
 
 pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
     run("verify", |out| {
+        let use_git = !no_git && git::is_repo(&ctx.root);
+        if use_git && git::out(&ctx.root, &["rev-parse", "--is-shallow-repository"]).as_deref() == Ok("true") {
+            let why = "this checkout is shallow. Fetch the full history and run verify again. In GitHub Actions, set fetch-depth: 0 in actions/checkout";
+            out.fact("logs", 0);
+            out.fact("git", true);
+            out.fact("errors", 1);
+            out.fact("warnings", 0);
+            out.fact("blueprint_warnings", json!([]));
+            out.fact("findings", json!([{"code":"shallow-repository","level":"error","log":null,"line":null,"what":why}]));
+            return Err(Fail::refuse("verify-failed", why, ""));
+        }
         let project = Project::open(&ctx.root);
         let bp = if project.has_blueprint() {
             Some(project.blueprint()?)
@@ -27,7 +38,6 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
                 ));
             }
         }
-        let use_git = !no_git && git::is_repo(&ctx.root);
         if !no_git && !use_git {
             out.say("not a git repository: checking the logs alone, as with --no-git");
         }
