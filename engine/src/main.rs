@@ -348,6 +348,12 @@ enum BacklogCmd {
     },
     Done {
         id: String,
+        /// The person confirming the item was delivered outside GDD.
+        #[arg(long, requires = "why")]
+        who: Option<String>,
+        /// Why it is done, in their words.
+        #[arg(long, requires = "who")]
+        why: Option<String>,
     },
     Briefed {
         id: String,
@@ -696,11 +702,15 @@ fn main() {
                 None,
                 c::backlog_add(&ctx, id, what, color, phase, *setup),
             ),
-            BacklogCmd::Done { id } => ("backlog", None, c::backlog_set(&ctx, id, "done", None)),
+            BacklogCmd::Done { id, who, why } => (
+                "backlog",
+                None,
+                c::backlog_set(&ctx, id, "done", None, who.as_deref().zip(why.as_deref())),
+            ),
             BacklogCmd::Briefed { id, brief } => (
                 "backlog",
                 None,
-                c::backlog_set(&ctx, id, "briefed", Some(brief)),
+                c::backlog_set(&ctx, id, "briefed", Some(brief), None),
             ),
             BacklogCmd::Drop { id, who, why, what } => (
                 "backlog",

@@ -253,34 +253,56 @@ fn administrative_item(project: &Project, item: &backlog::Item) -> R<bool> {
     Ok(owns_item)
 }
 
-/// Reconcile a stale product row against the ship and the exposure Close reads.
-fn shipped_item_in_use(ctx: &Ctx, project: &Project, item: &str) -> R<Option<String>> {
+enum ItemHistory {
+    Unrecorded,
+    Recorded(String),
+    InUse(String),
+}
+
+/// Find the change behind an item, including a stale row whose ship and release can restore it.
+fn item_history(ctx: &Ctx, project: &Project, item: &backlog::Item) -> R<ItemHistory> {
+    let mut history = ItemHistory::Unrecorded;
     let main = git::branch_ref(&git::main_branch(&ctx.root));
+    let named_item = |text: String| {
+        let (front, _) = crate::blueprint::split_front_matter(&text)?;
+        crate::blueprint::read_yaml(front).ok()?["backlog"].as_str().map(str::to_owned)
+    };
     for id in project.log_ids() {
         let entries = project.read_log(&id);
         let events = log::events(&entries);
+        let path = format!("gdd/briefs/{id}.md");
+        let recorded_item = || {
+            let (_, brief) = events.iter().rfind(|(_, v)| log::is_step(v, "brief"))?;
+            let (_, blob) = brief["files"].as_object()?.iter()
+                .find(|(file, _)| file.trim_start_matches("./") == path)?;
+            git::blob_text(&ctx.root, blob.as_str()?).and_then(named_item)
+        };
+        if id == item.id || id == item.brief || recorded_item().as_deref() == Some(&item.id) {
+            history = ItemHistory::Recorded(id.clone());
+        }
         let Some((_, ship)) = events.iter().rfind(|(_, v)| log::is_step(v, "ship")) else { continue };
         let landed = crate::closing::shipped_in(&entries).or_else(|| {
             ship["where"].as_str().filter(|w| log::is_hash(w)).map(str::to_owned)
         });
-        let Some(landed) = landed else { continue };
         let named = ship["backlog"].as_str().map(str::to_owned).or_else(|| {
             // Older ships didn't name their item. Read the brief as it landed.
-            let text = git::show(&ctx.root, &landed, &format!("gdd/briefs/{id}.md"))?;
-            let (front, _) = crate::blueprint::split_front_matter(&text)?;
-            crate::blueprint::read_yaml(front).ok()?["backlog"].as_str().map(str::to_owned)
+            git::show(&ctx.root, landed.as_deref()?, &path).and_then(named_item)
         });
-        if named.as_deref().unwrap_or(&id) != item || !git::is_ancestor(&ctx.root, &landed, &main) {
+        if named.as_deref().unwrap_or(&id) != item.id {
+            continue;
+        }
+        history = ItemHistory::Recorded(id.clone());
+        if !landed.is_some_and(|at| git::is_ancestor(&ctx.root, &at, &main)) {
             continue;
         }
         if log_kind(&id) == LogKind::Setup || load(ctx, &id)?.state.since.is_some() {
-            return Ok(Some(id));
+            return Ok(ItemHistory::InUse(id));
         }
     }
-    Ok(None)
+    Ok(history)
 }
 
-pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>) -> Out {
+pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>, external: Option<(&str, &str)>) -> Out {
     run("backlog", |out| {
         let no_item = |e| Fail::refuse("no-item", e, "gdd backlog list");
         change_backlog(&ctx.root, |text| {
@@ -300,29 +322,41 @@ pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>) -> Out
             }
             let project = Project::open(&ctx.root);
             let mut recovered = None;
-            let allowed = if state == "done" {
-                if administrative_item(&project, item)? {
-                    true
-                } else {
-                    recovered = shipped_item_in_use(ctx, &project, id)?;
-                    recovered.is_some()
+            let mut updated = backlog::set(text, id, "state", state).map_err(no_item)?;
+            let needs_ship = |change: &str| Fail::refuse(
+                "out-of-order",
+                format!("{id} is {}: ship records integration, and the blueprint says when it is in use", item.state),
+                format!("gdd next {change}"),
+            );
+            if state == "done" && !administrative_item(&project, item)? {
+                match item_history(ctx, &project, item)? {
+                    ItemHistory::InUse(change) => recovered = Some(change),
+                    ItemHistory::Recorded(change) => return Err(needs_ship(&change)),
+                    ItemHistory::Unrecorded if state::product_id(id) => {
+                        let Some((who, why)) = external else {
+                            return Err(Fail::refuse("out-of-order",
+                                format!("{id} has no change log"),
+                                format!("gdd next {id}, or for work delivered outside GDD: gdd backlog done {id} --who <person> --why \"<their words>\"")));
+                        };
+                        super::closing::one_line("--who", Some(who))?;
+                        super::closing::one_line("--why", Some(why))?;
+                        let what = format!("{}. Done outside GDD by {}: {}", item.what.trim_end_matches('.'), who.trim(), why.trim());
+                        // Keep the person's punctuation when the table or list renders.
+                        let what = match &item.form {
+                            backlog::Form::Table(_) => what.replace('|', "&#124;"),
+                            backlog::Form::List => what.replace('(', "&#40;").replace(')', "&#41;"),
+                        };
+                        updated = backlog::set(&updated, id, "what", &what).map_err(no_item)?;
+                    }
+                    ItemHistory::Unrecorded => return Err(needs_ship(id)),
                 }
-            } else {
-                !matches!(item.state.as_str(), "done" | "integrated")
-            };
-            if !allowed {
-                let change = if item.brief.is_empty() { id } else { &item.brief };
-                return Err(Fail::refuse(
-                    "out-of-order",
-                    format!("{id} is {}: ship records integration, and the blueprint says when it is in use", item.state),
-                    format!("gdd next {change}"),
-                ));
+            } else if state != "done" && matches!(item.state.as_str(), "done" | "integrated") {
+                return Err(needs_ship(id));
             }
-            let mut t = backlog::set(text, id, "state", state).map_err(no_item)?;
             if let Some(b) = brief.or(recovered.as_deref().filter(|change| *change != id)) {
-                t = backlog::set(&t, id, "brief", b).map_err(no_item)?;
+                updated = backlog::set(&updated, id, "brief", b).map_err(no_item)?;
             }
-            Ok(Some(t))
+            Ok(Some(updated))
         })?;
         out.say(format!("{id} is {state} in the backlog"));
         Ok(())

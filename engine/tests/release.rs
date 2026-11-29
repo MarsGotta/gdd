@@ -537,3 +537,75 @@ fn backlog_done_recovers_an_item_after_its_release() {
     assert_eq!(done().code, 0);
     assert!(r.read("gdd/backlog.md").contains("| g1 | A green change | green | 1 | | done |"));
 }
+
+#[test]
+fn external_completion_keeps_the_person_and_reason_without_a_change_log() {
+    let r = from_a_release();
+    let before = r.read("gdd/backlog.md");
+    let done = || r.gdd(&["backlog", "done", "g1"]);
+    let refused = done();
+    assert!(refused.has("gdd backlog done g1 --who"), "{}", refused.out);
+    assert!(refused.has("--why"), "{}", refused.out);
+    for flags in [vec!["--who", "Sam"], vec!["--why", "Already in use"], vec!["--who", " ", "--why", "Already in use"]] {
+        let mut args = vec!["backlog", "done", "g1"];
+        args.extend(flags);
+        assert_ne!(r.gdd(&args).code, 0);
+        assert_eq!(r.read("gdd/backlog.md"), before);
+    }
+
+    let record = ["backlog", "done", "g1", "--who", "Sam", "--why", "People use the version we delivered last week"];
+    let closed = r.gdd(&record);
+    assert_eq!(closed.code, 0, "{}", closed.out);
+    assert!(r.log_lines("g1").is_empty());
+    let board = r.read("gdd/backlog.md");
+    let row = board.lines().find(|row| row.starts_with("| g1 |")).unwrap();
+    for expected in ["A green change", "outside GDD", "Sam", record[6], "| done |"] {
+        assert!(row.contains(expected), "{row}");
+    }
+    assert_eq!(r.gdd(&record).code, 0);
+    assert_eq!(done().code, 0);
+    assert_eq!(r.read("gdd/backlog.md"), board);
+}
+
+#[test]
+fn external_completion_cannot_replace_a_recorded_change_or_its_release() {
+    let r = from_a_release();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    assert_eq!(r.gdd(&["backlog", "briefed", "y1", "--brief", "g1"]).code, 0);
+    for item in ["g1", "y1"] {
+        let done = r.gdd(&["backlog", "done", item, "--who", "Sam", "--why", "Already in use"]);
+        assert_eq!(done.facts["refused"], "out-of-order", "{}", done.out);
+        assert!(done.has("gdd next g1"), "{}", done.out);
+    }
+    let r = from_a_release();
+    green_shipped(&r, "g1");
+    let done = r.gdd(&["backlog", "done", "g1", "--who", "Sam", "--why", "Already in use"]);
+    assert_eq!(done.facts["refused"], "out-of-order", "{}", done.out);
+    assert!(r.read("gdd/backlog.md").contains("| integrated |"));
+}
+
+#[test]
+fn external_completion_reads_the_item_named_in_the_recorded_brief() {
+    let r = from_a_release();
+    let brief = "gdd/briefs/rename.md";
+    let feature = "features/rename.feature";
+    r.write(brief, "---\nbacklog: g1\n---\n# Change the name\n");
+    r.write(feature, "Feature: Names\nRule: Show the new name\n@brief:rename @id:name\nScenario: Open it\nWhen I open it\nThen I see the new name\n");
+    for args in [
+        vec!["seal", "rename", brief, feature],
+        vec!["brief", "rename", brief, feature, "--paths", "src/core/app.txt"],
+    ] {
+        let run = r.gdd(&args);
+        assert_eq!(run.code, 0, "{}", run.out);
+    }
+    r.write(brief, "---\nbacklog: y1\n---\n# A later draft\n");
+    let before = r.read("gdd/backlog.md");
+    let done = |item| r.gdd(&["backlog", "done", item, "--who", "Sam", "--why", "Already in use"]);
+    let linked = done("g1");
+    assert_eq!(linked.facts["refused"], "out-of-order", "{}", linked.out);
+    assert!(linked.has("gdd next rename"));
+    assert_eq!(r.read("gdd/backlog.md"), before);
+    let unlinked = done("y1");
+    assert_eq!(unlinked.code, 0, "{}", unlinked.out);
+    assert!(r.read("gdd/backlog.md").contains("Done outside GDD by Sam"));
+}
