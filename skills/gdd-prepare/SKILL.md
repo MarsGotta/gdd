@@ -9,11 +9,11 @@ metadata:
 
 # Preparing a project
 
-As orchestrator, prepare the project with the person and the `gdd` skill loaded. Agree on its purpose, delicate areas, gates and constitution. Use the deep level because a wrong blueprint affects every change. The checks belong to `gdd-checks`, and `gdd-review` tries them.
+As orchestrator, load `gdd` and agree on the project's purpose, delicate areas, gates and constitution with the person. Use the deep level because the blueprint affects every change. `gdd-checks` makes the checks and `gdd-review` tries them.
 
 ## When the project is already prepared
 
-If you're here because the blueprint fell short, do only this: a path no zone covers, which `gdd-brief` judged and left in the backlog, a design a change brought, or a project that changed shape. Propose the pathspec or the zone, with its color and why. The person approves that change to the blueprint, and it has to be on the main branch before the next change is briefed, because the color is computed from there. For a new red zone, propose its rules as below. If that color asks for a check the project hasn't set up yet, it gets set up and tried before any change starts there, as the backlog item `standing-checks-<check id>`. The probe and the baseline wait for a new environment. If you're here because an environment or a model of `levels` has to change, do only `references/levels.md`. If a change needs a color the blueprint still has as `provisional`, do only `references/provisional.md`.
+If you're here because the blueprint fell short, do only this: a path no zone covers, which `gdd-brief` judged and left in the backlog, a design a change brought, or a project that changed shape. Propose the pathspec or the zone, with its color and why. The person approves that change to the blueprint, and it has to be on the main branch before the next change is briefed, because the color is computed from there. For a new red zone, propose its rules as below. If that color asks for a check the project hasn't set up yet, it gets set up and tried before any change starts there, as the backlog item `standing-checks-<check id>`. The probe and the baseline wait for a new environment. For a change of environment or model in `levels`, do only `references/levels.md`. If a change needs a color the blueprint still has as `provisional`, do only `references/provisional.md`.
 
 ## The conversation
 
