@@ -1,7 +1,8 @@
-// Checks dist/ after the build, the site made from the design canvas. It stops CI when a page is
-// missing, a hole of the canvas or a link to one of its pages reached a page, a link leads
-// nowhere, the Spanish and English pages differ in structure, a retired word is back, or the
-// Markdown copy for agents leaves out text of its page.
+// Checks dist/ after the build, the site made from the design canvas, its controls drawn with
+// Kimen. It stops CI when a page is missing, a hole of the canvas or a link to one of its pages
+// reached a page, a link leads nowhere or exists only once a script runs, the Spanish and English
+// pages differ in structure, a retired word is back, or the Markdown copy for agents leaves out
+// text of its page.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,8 @@ for (const [r, { $ }] of Object.entries(PAGINAS)) {
 let internos = 0;
 const externos = new Set();
 for (const [r, { $ }] of Object.entries(PAGINAS)) {
+  // Every link is an <a> in the page itself, so it leads on without scripts.
+  if ($('ki-link, ki-button[href]').length) fallos.push(`${r}: un enlace que solo existe con JavaScript`);
   $('a[href]').each((_, a) => {
     const href = $(a).attr('href');
     if (/^https?:/.test(href)) { externos.add(href); return; }
@@ -122,7 +125,7 @@ const RETIRADAS = {
   en: [/\blocks?\b/i, /\bkeys?\b/i, /\bleaks?\b/i, /\breinforcements?\b/i, /rules of the game/i],
 };
 const ESCAPE = /escape room|\bpuerta|\bgate|\bdoor/i;
-const BLOQUES = 'h1, h2, h3, p, li, dt, dd, th, td, figcaption, pre, button, span.g-cap';
+const BLOQUES = 'h1, h2, h3, p, li, dt, dd, th, td, figcaption, pre, button, ki-button, ki-switch, ki-code-block, span.g-cap';
 for (const [r, { idioma, $ }] of Object.entries(PAGINAS)) {
   const idea = r === DOCS['la-idea'][idioma].ruta;
   $(BLOQUES).each((_, n) => {
@@ -143,7 +146,8 @@ for (const [r, { $ }] of Object.entries(PAGINAS)) {
   const copia = path.join(dist, r, 'index.html.md');
   if (!fs.existsSync(copia)) { fallos.push(`Falta la copia en Markdown de ${r}`); continue; }
   const md = llano(fs.readFileSync(copia, 'utf8'));
-  $('main').find('p, li, h2, h3, dt, dd, th, td, pre, button').filter((_, n) => !$(n).closest('[aria-hidden="true"]').length && !$(n).find('p, li, h2, h3, dt, dd, th, td, pre, button').length).each((_, n) => {
+  const LEIDOS = 'p, li, h2, h3, dt, dd, th, td, pre, button, ki-button, ki-switch, ki-code-block';
+  $('main').find(LEIDOS).filter((_, n) => !$(n).closest('[aria-hidden="true"]').length && !$(n).find(LEIDOS).length).each((_, n) => {
     // Its text, piece by piece: the canvas sets some pieces side by side with no space between them.
     const t = llano(textos(n).join(' '));
     if (!t) return;

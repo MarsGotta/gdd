@@ -10,6 +10,8 @@
   "devDependencies": {
     "@fontsource-variable/archivo": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@kimen/elements": "0.7.1",
+    "@kimen/tokens": "0.7.1",
     "cheerio": "^1.2.0",
     "markdown-it": "^14.3.0"
   }

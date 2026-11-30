@@ -16,6 +16,7 @@ import { DOCS, CAPITULOS, ORDEN, REDIRECCIONES } from './estructura.mjs';
 import { aMarkdown } from './markdown.mjs';
 import { SKILLS, CONTRATO, VERSION_METODO } from './versiones.mjs';
 import { DOCUMENTOS, renderizarDocumento, pdfActual, pdfAnterior, archivoPdf } from './documentos.mjs';
+import { conKimen, cabezaKimen, escribirKimen, VERSION_KIMEN } from './kimen.mjs';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(raiz, 'dist');
@@ -83,8 +84,10 @@ const enlazar = (marcado, clave, idioma) => marcado
   .replace(/href="https:\/\/gate-driven\.dev\/[^"]*"( lang="(?:es|en)" hreflang="(?:es|en)")/g, (_, resto) => `href="${ruta(clave, otro(idioma))}"${resto}`);
 
 // --- A page of the site -------------------------------------------------------------------
-const VERSION = createHash('sha256').update(['lienzo/gdd-theme.css', 'lienzo/gdd-site.css', 'src/sitio.css', 'src/lienzo.js'].map(leer).join('')).digest('hex').slice(0, 10);
+const VERSION = createHash('sha256').update(['lienzo/gdd-theme.css', 'lienzo/gdd-site.css', 'src/sitio.css', 'src/lienzo.js', 'src/gdd-kimen.css', 'scripts/kimen.mjs'].map(leer).join('') + VERSION_KIMEN).digest('hex').slice(0, 10);
 
+// The page as published draws its controls with Kimen (scripts/kimen.mjs); its Markdown copy is
+// made from the canvas's own markup.
 const pagina = (clave, idioma, fichero) => {
   const p = leerPagina(fichero, idioma);
   const inicial = marcar(p.marcado, valores(p.codigo, p.props));
@@ -95,7 +98,7 @@ const pagina = (clave, idioma, fichero) => {
   const aqui = ruta(clave, idioma);
   const de = { [idioma]: aqui, [otro(idioma)]: ruta(clave, otro(idioma)) };
   const md = clave !== 'inicio' ? `\n<link rel="alternate" type="text/markdown" href="${DOMINIO}${aqui}index.html.md">` : '';
-  return `<!doctype html>
+  const documento = (marcado, usaKimen) => `<!doctype html>
 <html lang="${idioma}">
 <head>
 <meta charset="utf-8">
@@ -118,19 +121,21 @@ const pagina = (clave, idioma, fichero) => {
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/assets/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/archivo.woff2" as="font" type="font/woff2" crossorigin>${usaKimen ? `\n${cabezaKimen(VERSION)}` : ''}
 <link rel="stylesheet" href="/assets/sitio.css?v=${VERSION}">
-${p.hojas.map((h) => `<link rel="stylesheet" href="/assets/${h}?v=${VERSION}">`).join('\n')}
+${p.hojas.map((h) => `<link rel="stylesheet" href="/assets/${h}?v=${VERSION}">`).join('\n')}${usaKimen ? `\n<link rel="stylesheet" href="/assets/gdd-kimen.css?v=${VERSION}">` : ''}
 ${p.estilo ? `<style>\n${p.estilo}\n</style>` : ''}
 </head>
 <body>
-${cuerpo}
+${marcado}
 <script>window.DC=function(DCLogic){${p.codigo}
 return Component};window.DC_PROPS=${JSON.stringify(p.props)};</script>
 <script src="/assets/lienzo.js?v=${VERSION}" defer></script>
 </body>
 </html>
 `;
+  const kimen = conKimen(cuerpo);
+  return { html: documento(kimen.marcado, kimen.usa), crudo: documento(cuerpo, false) };
 };
 
 // A missing page: the documentation's header from the canvas, and a way back.
@@ -177,7 +182,7 @@ for (const idioma of IDIOMAS) {
       if (idioma === 'en') { console.warn(`AVISO: falta lienzo/en/${fichero}; ${ruta(clave, 'en')} no se publica`); continue; }
       throw new Error(`Falta lienzo/${fichero}`);
     }
-    PAGINAS[ruta(clave, idioma)] = { clave, idioma, html: pagina(clave, idioma, fichero) };
+    PAGINAS[ruta(clave, idioma)] = { clave, idioma, ...pagina(clave, idioma, fichero) };
   }
 }
 for (const [r, { html }] of Object.entries(PAGINAS)) {
@@ -191,9 +196,9 @@ if (fs.existsSync(path.join(raiz, 'lienzo/en/Docs.dc.html'))) fs.writeFileSync(p
 // --- The same pages as Markdown, and llms.txt, their index for agents ----------------------
 const aMd = (r) => `${DOMINIO}${r}index.html.md`;
 const CON_MD = new Set(Object.keys(PAGINAS).filter((r) => PAGINAS[r].clave !== 'inicio'));
-for (const [r, { clave, idioma, html }] of Object.entries(PAGINAS)) {
+for (const [r, { clave, idioma, crudo }] of Object.entries(PAGINAS)) {
   if (clave === 'inicio') continue;
-  const $ = cheerio.load(html);
+  const $ = cheerio.load(crudo);
   const principal = $('main').first().clone();
   const titulo = norm(principal.find('h1').first().text());
   principal.find('h1').first().remove();
@@ -240,6 +245,8 @@ fs.copyFileSync(path.join(raiz, 'lienzo/gdd-theme.css'), path.join(dist, 'assets
 fs.copyFileSync(path.join(raiz, 'lienzo/gdd-site.css'), path.join(dist, 'assets/gdd-site.css'));
 fs.copyFileSync(path.join(raiz, 'src/sitio.css'), path.join(dist, 'assets/sitio.css'));
 fs.copyFileSync(path.join(raiz, 'src/lienzo.js'), path.join(dist, 'assets/lienzo.js'));
+fs.copyFileSync(path.join(raiz, 'src/gdd-kimen.css'), path.join(dist, 'assets/gdd-kimen.css'));
+escribirKimen(path.join(dist, 'assets'));
 const fuente = (paquete, fichero, salida) => fs.copyFileSync(path.join(raiz, 'node_modules', paquete, 'files', fichero), path.join(dist, 'assets', salida));
 fuente('@fontsource-variable/archivo', 'archivo-latin-standard-normal.woff2', 'archivo.woff2');
 fuente('@fontsource-variable/archivo', 'archivo-latin-standard-italic.woff2', 'archivo-italic.woff2');
