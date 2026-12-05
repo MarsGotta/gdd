@@ -71,7 +71,7 @@ fn fetch_main(root: &Path, remote: &str, main: &str) -> Result<String, String> {
     // `--upload-pack` and not `-c`: git takes the config's own value before one given by `-c`.
     let head = format!("refs/heads/{main}");
     let fetch = [
-        "-c", "protocol.ext.allow=never", "fetch", "--quiet", "--no-tags", "--upload-pack=git-upload-pack",
+        "-c", "protocol.ext.allow=never", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--upload-pack=git-upload-pack",
         "--end-of-options", remote, &head,
     ];
     git::out_env(root, &git::guarded(&fetch), &[("GIT_TERMINAL_PROMPT", "0")])?;
