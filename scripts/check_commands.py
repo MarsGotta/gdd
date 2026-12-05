@@ -325,21 +325,21 @@ def layer_cases(binary):
         expect("the layer refuses the report of a build that changed nothing",
                empty.returncode == 1 and "nothing-built" in empty.stdout, empty.stdout[-300:])
         git(repo, "branch", "-d", "work/g1")
-        fetch = command("gdd/references/role-clone.md", r"git fetch [^`\n]+")
+        # A builder in a clone names it in its report block, as role-clone.md shows, and the layer
+        # brings its branch back before reading the report (decision 220).
+        example = command("gdd/references/role-clone.md", r"\n    (clone: /[^\n]+)")
         with tempfile.TemporaryDirectory() as copies:
-            for name in ("first round", "fix round"):
-                builder = Path(copies) / name
-                if name == "first round":
-                    git(repo, "clone", "-q", ".", str(builder))
-                    git(builder, "checkout", "-q", "-b", "work/g1", base)
-                else:
-                    git(repo, "clone", "-q", "-b", "work/g1", ".", str(builder))
-                write(builder, "src/ui/b.js", name + "\n")
-                tip = commit(builder, name)
-                fetched = run(repo, fetch, clone=shlex.quote(str(builder)), branch="work/g1")
-                expect(f"the project fetches the builder's {name} from its clone",
-                       fetched.returncode == 0 and head(repo, "work/g1") == tip, fetched.stderr)
-        built = gdd(repo, "report", "g1", "build", str(report))
+            builder = Path(copies) / "builder"
+            git(repo, "clone", "-q", ".", str(builder))
+            git(builder, "checkout", "-q", "-b", "work/g1", base)
+            write(builder, "src/ui/b.js", "fixed\n")
+            tip = commit(builder, "fix")
+            line = "clone: " + str(builder)
+            expect("role-clone.md shows the line a role ends its report block with", example.startswith("clone: /"), example)
+            report.write_text(BUILD_REPORT.replace("caught: none\n", "caught: none\n" + line + "\n"), encoding="utf-8")
+            built = gdd(repo, "report", "g1", "build", str(report))
+            expect("the layer brings the builder's branch back from its clone",
+                   built.returncode == 0 and head(repo, "work/g1") == tip, built.stdout[-300:])
         report.unlink()
         expect("the layer writes the report of a build that changed something", built.returncode == 0, built.stdout[-300:])
 

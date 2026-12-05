@@ -40,6 +40,10 @@ Many projects already pick their checks by the files a change touches: lint-stag
 
 Run it where the builder can't skip it. A hook on the builder's machine is skipped with `git commit --no-verify`, so on its own it holds only while someone looks: the gates and CI run it again, out of the builder's reach. Where a tool picks its files from what is staged, give it the change's paths from `<start>` to the head instead, or it judges nothing at the gates.
 
+## Failures the change inherited
+
+A check that tells a failure the change brought from one it inherited usually runs the whole suite twice, on the base and on the change, and doubles the minutes of every gate: in one project, two passes of fifteen minutes on every round. Run the change first. Run the base only when something fails outside the debt already written down, and only the test files that failed. A green round then costs one pass, and there is nothing cached to trust. A cache of the base's results is acceptable only where the blueprint's `guarantee` is `rule`, keyed by the full base commit and a hash of the runner's files, and never in a folder the builder can write: above `rule` it would sit within the builder's reach.
+
 ## A run with no tests is no pass
 
 Some runners exit 0 when they found no test to run, and the gate would take that for a pass. Give the `tests` check a `fails_on` with what its runner prints then, such as `Ran 0 tests` for Python's unittest, and see it fail once with the tests moved away.

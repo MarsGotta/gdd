@@ -21,6 +21,8 @@ pub struct ReportArgs {
     pub launch_part: Option<String>,
     /// The layer ran the role itself, with `gdd launch --run`: nobody gave `--went`.
     pub launched: bool,
+    /// The clone a role launched by hand worked in, as `--from` names it.
+    pub from: Option<String>,
     pub went: Vec<(String, String)>,
 }
 
@@ -37,6 +39,7 @@ fn json_file(path: &str) -> R<Vec<Value>> {
 
 pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out {
     run_change(ctx, id, "report", |out| {
+        bring_back(ctx, id, st, text, a.from.as_deref(), &format!("gdd report {id} {st} <its last message>"), out)?;
         let l = load_attempt(ctx, id, st, out)?;
         // A checks report is how a seal moves; any other one says when it moved without one.
         if st != "checks"
@@ -48,6 +51,63 @@ pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out 
         out.fact("line", line);
         Ok(())
     })
+}
+
+/// Bring a role's branch back from the clone it worked in, which `--from` or its report's `clone:`
+/// line names: Codex's sandbox keeps a role from writing the project's .git, and in one night the
+/// orchestrator copied its files by hand instead, which left a stale seal (decision 220). Only the
+/// role's own branch comes, the seal for the checks role and the change's branch for the builder,
+/// fast-forward only, so a seal still only moves forward; git refuses a branch a worktree holds.
+/// A clone with nothing new on it, such as a role that stopped before committing, brings nothing,
+/// and nothing comes into a change that shipped. `again` is the report command the refusal names.
+pub(super) fn bring_back(ctx: &Ctx, id: &str, st: &str, text: &str, from: Option<&str>, again: &str, out: &mut Out) -> R<()> {
+    let Some(clone) = from.map(str::to_owned).or_else(|| report::parse(text).ok()?.clone_path) else {
+        return Ok(());
+    };
+    let branch = match st {
+        "checks" => format!("gdd-seal/{id}"),
+        "build" => ctx.branch.clone().or_else(|| git::change_branch(&ctx.root, id)).unwrap_or(format!("work/{id}")),
+        _ => return Ok(()),
+    };
+    if state::Progress::of(id, &Project::open(&ctx.root).read_log(id)).shipped.is_some() {
+        return Ok(());
+    }
+    let path = Path::new(&clone);
+    if clone.starts_with('-') || !path.is_absolute() || !path.is_dir() {
+        return Err(Fail::refuse(
+            "bad-clone",
+            format!("the role's clone, {clone}, isn't an absolute path to a folder"),
+            format!("name the folder of its clone by its absolute path: {again} --from <the clone>"),
+        ));
+    }
+    let refused = |e: String| {
+        Fail::refuse(
+            "clone-fetch",
+            format!("the layer couldn't bring {branch} back from {clone}: {e}"),
+            format!("in the clone, merge the project's {branch} into its own, and free the project's where a worktree has it checked out; then: {again} --from {}", gates::quote(&clone)),
+        )
+    };
+    let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
+    let git_off = |args: &[&str]| -> Result<String, String> {
+        let mut all = vec!["-c", no_hooks, "-c", "core.fsmonitor=false"];
+        all.extend(args);
+        git::out(&ctx.root, &all)
+    };
+    let reference = format!("refs/heads/{branch}");
+    let listed = git_off(&["ls-remote", "--end-of-options", &clone, &reference]).map_err(refused)?;
+    let Some(tip) = listed.lines().find_map(|l| l.split_once('\t').filter(|(_, r)| *r == reference).map(|(tip, _)| tip.to_owned())) else {
+        return Ok(());
+    };
+    let before = git::commit_of(&ctx.root, &reference);
+    if before.as_deref().is_some_and(|b| b == tip || git::is_ancestor(&ctx.root, &tip, b)) {
+        return Ok(());
+    }
+    let refspec = format!("{reference}:{reference}");
+    git_off(&["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--end-of-options", &clone, &refspec]).map_err(refused)?;
+    if let Some(after) = git::commit_of(&ctx.root, &reference).filter(|a| Some(a) != before.as_ref()) {
+        out.say(format!("brought {branch} back from {clone}, at {}", git::short(&after)));
+    }
+    Ok(())
 }
 
 pub(super) fn level_of(

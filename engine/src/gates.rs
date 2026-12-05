@@ -303,6 +303,26 @@ pub fn zone_gate_checks(feature: &str) -> Vec<String> {
     out
 }
 
+/// The rules of a zone's gates feature, in its order, each with the `@check:<id>` of its scenarios:
+/// the rows of a brief's Gates table for that zone (decision 217).
+pub fn zone_gate_rules(feature: &str) -> Vec<(String, Vec<String>)> {
+    let mut rules: Vec<(String, Vec<String>)> = vec![];
+    for line in feature.lines().map(str::trim) {
+        if let Some(rule) = line.strip_prefix("Rule:") {
+            rules.push((rule.trim().to_string(), vec![]));
+        } else if line.starts_with('@')
+            && let Some((_, checks)) = rules.last_mut()
+        {
+            for id in zone_gate_checks(line) {
+                if !checks.contains(&id) {
+                    checks.push(id);
+                }
+            }
+        }
+    }
+    rules
+}
+
 /// How the reason a check was left out starts when the change touched none of its `when`: it
 /// didn't apply, which is no check that failed to run.
 pub const NOT_TOUCHED: &str = "the change touched none of";

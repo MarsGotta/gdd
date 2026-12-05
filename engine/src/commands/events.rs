@@ -923,6 +923,35 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
         let l = load(ctx, id)?;
+        // A person keeps only what --done would let them keep at that commit (decision 212).
+        if let Some(at) = &at {
+            let (start, judged) = super::shipping::judged_commit(&l).unwrap_or_default();
+            let main = git::main_branch(&ctx.root);
+            match crate::ship::went_in_at(&ctx.root, id, &main, &start, &judged, at) {
+                Err(crate::ship::NotIn { code: "unjudged", at: Some(a), .. }) if &a == at => {}
+                Err(crate::ship::NotIn { code: "unjudged", why, at: None }) => {
+                    return Err(Fail::refuse(
+                        "unjudged",
+                        format!("{why}, and it wrote the layer's own logs or backlog, which nobody keeps"),
+                        format!("it can only be reverted, which is the person's: git revert {at} in {main} (with -m 1 for a merge); then the change ships again, and gdd ship {id} --done <where>"),
+                    ));
+                }
+                Ok(_) => {
+                    return Err(Fail::refuse(
+                        "out-of-order",
+                        format!("{id} went in at {} with nothing nobody judged: no waiver keeps anything there", git::short(at)),
+                        format!("gdd ship {id} --done <where>"),
+                    ));
+                }
+                Err(n) => {
+                    return Err(Fail::refuse(
+                        n.code,
+                        n.why,
+                        format!("the waiver names the commit gdd ship {id} --done named in its refusal"),
+                    ));
+                }
+            }
+        }
         // Setup has its own caps once the item or its work exists.
         let known_setup = log_kind(id) == LogKind::Setup
             && (!l.entries.is_empty() || super::brief::item_state(ctx, id).ok().flatten().is_some());

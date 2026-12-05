@@ -1,6 +1,6 @@
 # Revising a logged brief or taking back a change
 
-Once its hashes are in the log, a brief changes only as a new version: the same file with `version` raised by one, sealed and logged the same way, with `gdd seal` and `gdd brief`. It goes back to the person only if its color asks for `brief-approval` and its rules, its scenarios or what closes it change: what they approved is what they saw. A waiver or a change to the list of paths keeps the same approval when its rules and scenarios still stand. If the person edits their copy, that's a correction: compare it with the seal and make a new version.
+Once its hashes are in the log, a brief changes only as a new version: the same file with `version` raised by one, sealed and logged the same way, with `gdd seal` and `gdd brief`. It goes back to the person only if its color asks for `brief-approval` and its rules, its scenarios or what closes it change: what they approved is what they saw. A waiver or a change to the list of paths keeps the same approval when its rules and scenarios still stand. If the person edits their copy, that's a correction: compare it with the seal and make a new version. Don't write the roles what changed: the layer's prompt gives each role the scenarios added, changed or taken out since the version it last worked on, with the diff of the brief and its features. Send it as it is.
 
 ## When a change comes back
 

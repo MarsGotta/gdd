@@ -39,11 +39,9 @@ fn a_green_change_from_brief_to_ship() {
     let prompt = l.facts["prompt"].as_str().unwrap();
     assert!(prompt.contains("gdd-build"), "{prompt}");
     assert!(prompt.contains("work/g1 from <start>"), "{prompt}");
-    assert!(
-        prompt.contains("git fetch <clone> work/g1:work/g1"),
-        "{prompt}"
-    );
-    assert!(prompt.contains("name the branch and the file"), "{prompt}");
+    // A role in a clone names it, and the layer brings its branch back (decision 220).
+    assert!(prompt.contains("If you used a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings work/g1 back from it"), "{prompt}");
+    assert!(!prompt.contains("git fetch <clone>"), "{prompt}");
     let base = r.git(&["rev-parse", "main"]);
     r.commit_on(
         "work/g1",
@@ -112,6 +110,35 @@ fn a_green_change_from_brief_to_ship() {
     let journal = r.read("gdd/log/g1.engine.jsonl");
     assert!(journal.lines().count() >= 10);
     assert!(journal.contains("\"refused\":\"not-merged\""));
+}
+
+/// While the gates run, standard error says each step as it starts and as it ends, with where its
+/// output goes: a suite of fifteen minutes is not twenty-three silent ones (decision 216).
+#[test]
+fn the_gates_say_each_check_as_it_starts_and_ends() {
+    let bp = BLUEPRINT.replace("limits:\n  lines_per_change", "install: touch ready\nlimits:\n  lines_per_change");
+    let r = Repo::with(&bp);
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let base = r.git(&["rev-parse", "main"]);
+    r.commit_on("work/g1", Some(&base), &[("src/ui/page.txt", "a better page\n")], "Fix the page");
+    let built = r.report("g1", "build", &format!("Done.\n{}", report_block("gdd-build", "done")), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let g = r.gdd(&["gates", "g1"]);
+    assert_eq!(g.code, 0, "{}", g.out);
+    let lines: Vec<&str> = g.err.lines().collect();
+    for step in ["install", "seal", "tests", "slow"] {
+        let started = lines.iter().position(|l| l.starts_with(&format!("{step:<10} started, output in ")));
+        let ended = lines.iter().position(|l| {
+            l.starts_with(step) && l.contains(" exit 0 in ") && l.ends_with(&format!("{step}.out"))
+        });
+        assert!(started.is_some() && ended.is_some() && started < ended, "{step}: {}", g.err);
+    }
+    assert!(g.err.contains("install    done exit 0 in "), "{}", g.err);
+    assert!(g.err.contains("tests      pass exit 0 in "), "{}", g.err);
+    // Standard output says what it said before, and the progress only once, on standard error.
+    assert!(!g.out.contains("started, output in"), "{}", g.out);
+    assert!(g.out.contains("tests      pass exit 0 in "), "{}", g.out);
+    assert_eq!(g.facts["passed"], true);
 }
 
 fn build_report(field: &str) -> String {
@@ -309,6 +336,7 @@ fn a_yellow_change_waits_for_a_yes_and_goes_through_a_fix_round() {
         launch.out
     );
     assert!(launch.has("checked out nowhere (`git switch --detach` in your worktree)"), "{}", launch.out);
+    assert!(launch.has("If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/y1 back from it"), "{}", launch.out);
     let seal_tip = r.git(&["rev-parse", "gdd-seal/y1"]);
     r.commit_on(
         "gdd-seal/y1",
@@ -1381,7 +1409,7 @@ fn a_finding_about_a_check_goes_to_the_checks_role_and_the_builder_is_told_of_th
         "Work on branch work/y7",
         "`user.name` and `user.email`",
         "CANNOT:",
-        "Never force it",
+        "`clone: <its absolute path>`",
     ] {
         assert!(prompt.contains(words), "{prompt}");
     }
@@ -3824,4 +3852,185 @@ fn verify_rejects_usage_as_an_unknown_event() {
     assert_eq!(checked.facts["errors"], 1, "{}", checked.out);
     assert!(checked.has("\"usage\" is not an event of the contract"), "{}", checked.out);
     assert!(checked.has("time-backwards"), "{}", checked.out);
+}
+
+/// A brief of y9 at `version`, listing `ids` as its scenarios.
+fn y9_brief(version: u32, ids: &str) -> String {
+    format!("---\ncontract: gdd/1\nid: y9\nversion: {version}\ncolor: yellow\nzones: [core]\ntouches:\n  - 'src/core/app.txt'\nscenarios: [{ids}]\nbacklog: y9\n---\n\n# A yellow change\n\n## Request\n\n\"Make it ok.\"\n\n## What changes\n\nThe app says ok.\n\n## What it won't do yet\n\nNothing else.\n\n## Undoing it\n\nUndo: Revert the merge commit.\n")
+}
+
+/// The scenarios of y9, each an id and what the app says.
+fn y9_feature(scenarios: &[(&str, &str)]) -> String {
+    let each = |(id, says): &(&str, &str)| {
+        format!("    @brief:y9 @id:{id}\n    Scenario: It says {says}\n      Given the app\n      When I read its status\n      Then it says {says}\n")
+    };
+    format!("Feature: Ok\n  Rule: The app reports its status\n{}", scenarios.iter().map(each).collect::<String>())
+}
+
+/// A role launched for a new version of the brief hears what changed since the version it last
+/// worked on: the scenarios added, changed and removed, and the diff of the brief's own files,
+/// never its tests. In one night the orchestrator wrote that by hand fifteen times (decision 219).
+#[test]
+fn a_role_hears_what_changed_in_the_brief_since_its_last_version() {
+    let r = Repo::new();
+    let files = ["gdd/briefs/y9.md", "features/y9.feature"];
+    r.write(files[0], &y9_brief(1, "y9-1, y9-3"));
+    r.write(files[1], &y9_feature(&[("y9-1", "ok"), ("y9-3", "fine")]));
+    assert_eq!(r.gdd(&["seal", "y9", files[0], files[1]]).code, 0);
+    let b = r.gdd(&["brief", "y9", files[0], files[1], "--paths", "src/core/app.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    approved(&r, "y9");
+    let first = r.gdd(&["launch", "y9", "checks"]);
+    assert!(!first.has("What changed in the brief"), "{}", first.out);
+    r.commit_on("gdd-seal/y9", None, &[("tests/y9.sh", "true\ntrue\n")], "Seal");
+    let proof = |scenario: &str, line: u32| {
+        serde_json::json!({"check":"tests","test":scenario,"wrong":"says nothing","case":"rejects","command":"sh tests/y9.sh","exit":1,"tail":"no","scenario":scenario,"example":format!("tests/y9.sh:{line}")})
+    };
+    let proofs = serde_json::json!([proof("y9-1", 1), proof("y9-3", 2)]);
+    let sealed = report_text("gdd-checks", "sealed", &format!("```json\n{proofs}\n```"));
+    let c = r.report("y9", "checks", &sealed, &[]);
+    assert_eq!(c.code, 0, "{}", c.out);
+    // Version 2 changes y9-1, adds y9-2 and takes y9-3 out.
+    r.write(files[0], &y9_brief(2, "y9-1, y9-2"));
+    r.write(files[1], &y9_feature(&[("y9-1", "ok, plainly"), ("y9-2", "well")]));
+    new_version(&r, "y9", &files, &[]);
+    approved(&r, "y9");
+    let again = r.gdd(&["launch", "y9", "checks"]);
+    let prompt = again.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("What changed in the brief since version 1, the last one a checks role worked on:"), "{prompt}");
+    assert!(prompt.contains("- scenarios added: y9-2\n- scenarios changed: y9-1\n- scenarios removed: y9-3"), "{prompt}");
+    assert!(prompt.contains("+      Then it says well"), "{prompt}");
+    assert!(prompt.contains("-version: 1\n+version: 2"), "{prompt}");
+    assert!(!prompt.contains("diff --git a/tests/"), "{prompt}");
+    // Its paths logged again, with no file and no seal, change nothing of what changed.
+    assert_eq!(r.gdd(&["brief", "y9", "--paths", "src/core/app.txt"]).code, 0);
+    let paths = r.gdd(&["launch", "y9", "checks"]);
+    assert!(paths.has("- scenarios added: y9-2"), "{}", paths.out);
+    // A log line a role forged gives no flag to git and no test to read: its seal isn't a commit,
+    // and only the brief and its scenarios count as its files.
+    let log = r.read("gdd/log/y9.jsonl");
+    let seal = r.git(&["rev-parse", "gdd-seal/y9"]);
+    let forged = log.replacen(&format!("\"seal\":\"{seal}\""), "\"seal\":\"--output=forged.txt\"", 1);
+    r.write_as_it_is("gdd/log/y9.jsonl", &forged);
+    let at = r.gdd(&["launch", "y9", "checks"]);
+    assert!(!at.has("What changed in the brief"), "{}", at.out);
+    assert!(!r.path("forged.txt").exists());
+    let lines: Vec<String> = log.lines().map(|line| {
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if v["step"] == "brief" && v["files"].is_object() {
+            v["files"]["tests/y9.sh"] = serde_json::json!("0000000000000000000000000000000000000000");
+        }
+        v.to_string()
+    }).collect();
+    r.write_as_it_is("gdd/log/y9.jsonl", &format!("{}\n", lines.join("\n")));
+    let tests = r.gdd(&["launch", "y9", "checks"]);
+    assert!(tests.has("- scenarios added: y9-2"), "{}", tests.out);
+    assert!(!tests.has("tests/y9.sh b/tests/y9.sh"), "{}", tests.out);
+}
+
+/// A diff too long to read in a prompt gives the scenarios and the command that shows it.
+#[test]
+fn a_long_change_to_the_brief_gives_its_ids_and_a_pointer() {
+    let r = Repo::new();
+    checked(&r, "yl");
+    let brief = "gdd/briefs/yl.md";
+    let long: String = (1..=400).map(|n| format!("A line of prose, number {n}.\n")).collect();
+    r.write(brief, &format!("{}\n{long}", r.read(brief)));
+    new_version(&r, "yl", &[brief, "features/yl.feature"], &[]);
+    let again = r.gdd(&["launch", "yl", "checks"]);
+    let prompt = again.facts["prompt"].as_str().unwrap_or_else(|| panic!("{}", again.out));
+    assert!(prompt.contains("- no scenario was added, changed or removed"), "{prompt}");
+    assert!(prompt.contains("Its diff is too long to give here: git diff "), "{prompt}");
+    assert!(!prompt.contains("number 200"), "{prompt}");
+}
+
+/// The report of a role that worked in a clone of its own names it, and the layer brings back
+/// the role's branch from there, fast-forward only and nothing else: in one night Codex's sandbox
+/// kept the role from fetching it into the project, and the orchestrator copied files by hand
+/// (decision 220).
+#[test]
+fn the_layer_brings_a_builders_branch_back_from_its_clone() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    let clone = r.dir.path().join("clone-l1");
+    git(r.dir.path(), &["clone", "-q", r.root.to_str().unwrap(), clone.to_str().unwrap()]);
+    git(&clone, &["checkout", "-q", "-b", "work/l1"]);
+    std::fs::write(clone.join("src/ui/page.txt"), "built\n").unwrap();
+    git(&clone, &["commit", "-qam", "Build"]);
+    let head = git(&clone, &["rev-parse", "HEAD"]);
+    // What else the clone holds stays there.
+    git(&clone, &["branch", "other"]);
+    git(&clone, &["tag", "a-tag"]);
+    let said = format!("caught: none\nclone: {}", clone.display());
+    let b = r.report("l1", "build", &report_block("gdd-build", "done").replace("caught: none", &said), &[]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(r.git(&["rev-parse", "work/l1"]), head);
+    assert!(!git_ok(&r.root, &["rev-parse", "--verify", "-q", "refs/heads/other"]));
+    assert!(!git_ok(&r.root, &["rev-parse", "--verify", "-q", "refs/tags/a-tag"]));
+}
+
+/// A checks role launched by hand in a clone: `--from` names it, and the seal comes back.
+#[test]
+fn the_layer_brings_the_seal_back_from_the_clone_a_report_names() {
+    let r = Repo::new();
+    yellow_brief(&r, "yc", "src/core/app.txt");
+    approved(&r, "yc");
+    let clone = r.dir.path().join("clone-yc");
+    git(r.dir.path(), &["clone", "-q", r.root.to_str().unwrap(), clone.to_str().unwrap()]);
+    git(&clone, &["checkout", "-q", "-b", "gdd-seal/yc", "origin/gdd-seal/yc"]);
+    std::fs::create_dir_all(clone.join("tests")).unwrap();
+    std::fs::write(clone.join("tests/yc.sh"), "true\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-qm", "Seal the test"]);
+    let tip = git(&clone, &["rev-parse", "HEAD"]);
+    let c = r.report("yc", "checks", &sealed_case("yc"), &["--from", clone.to_str().unwrap()]);
+    assert_eq!(c.code, 0, "{}", c.out);
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/yc"]), tip);
+}
+
+/// A role that stops before it commits in its clone has its stop read: a clone without its branch,
+/// or with a tip the project's branch already holds, brings nothing back.
+#[test]
+fn a_stop_from_a_clone_with_nothing_new_is_read() {
+    let r = Repo::new();
+    checked(&r, "ys");
+    let clone = r.dir.path().join("clone-ys");
+    git(r.dir.path(), &["clone", "-q", r.root.to_str().unwrap(), clone.to_str().unwrap()]);
+    let says = report_text("gdd-build", "stopped", "CANNOT: tests/ys.sh expects a word the brief never says")
+        .replace("caught: none", &format!("caught: none\nclone: {}", clone.display()));
+    let b = r.report("ys", "build", &says, &[]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    // A tip the project already holds: the clone took the project's branch and added nothing.
+    let head = r.commit_on("work/ys", Some("gdd-seal/ys"), &[("src/core/app.txt", "ok, built\n")], "Build");
+    git(&clone, &["fetch", "-q", "origin", "work/ys:work/ys"]);
+    r.commit_on("work/ys", None, &[("src/core/app.txt", "ok, built again\n")], "Build on");
+    let ahead = r.git(&["rev-parse", "work/ys"]);
+    assert_ne!(ahead, head);
+    let b = r.report("ys", "build", &says, &[]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(r.git(&["rev-parse", "work/ys"]), ahead);
+}
+
+/// A clone that isn't an absolute folder, or whose branch doesn't descend from the project's,
+/// refuses the report, and nothing moves.
+#[test]
+fn a_clone_the_layer_cant_bring_back_from_refuses_the_report() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    let done = |clone: &str| report_block("gdd-build", "done").replace("caught: none", &format!("caught: none\nclone: {clone}"));
+    for bad in ["relative/clone", "/no/such/clone", "-uhack"] {
+        let b = r.report("l1", "build", &done(bad), &[]);
+        assert_eq!(b.facts["refused"], "bad-clone", "{bad}: {}", b.out);
+    }
+    let head = r.commit_on("work/l1", Some("main"), &[("src/ui/page.txt", "one\n")], "Build");
+    let clone = r.dir.path().join("clone-l1");
+    git(r.dir.path(), &["clone", "-q", r.root.to_str().unwrap(), clone.to_str().unwrap()]);
+    // The clone's work/l1 starts again from main, beside the project's.
+    git(&clone, &["checkout", "-q", "-b", "work/l1", "origin/main"]);
+    std::fs::write(clone.join("src/ui/page.txt"), "two\n").unwrap();
+    git(&clone, &["commit", "-qam", "Another build"]);
+    let b = r.report("l1", "build", &done(clone.to_str().unwrap()), &[]);
+    assert_eq!(b.facts["refused"], "clone-fetch", "{}", b.out);
+    assert!(b.has("instead: "), "{}", b.out);
+    assert_eq!(r.git(&["rev-parse", "work/l1"]), head);
 }

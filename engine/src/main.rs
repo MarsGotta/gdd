@@ -229,6 +229,9 @@ enum Cmd {
         /// Where each finding of a reading went, as f1=brief.
         #[arg(long, value_delimiter = ',')]
         went: Vec<String>,
+        /// The clone a role launched by hand worked in, to bring its branch back from.
+        #[arg(long)]
+        from: Option<String>,
     },
     /// What the blueprint's limits still allow a change, as gdd/limits.sh counts it.
     Limits { id: String },
@@ -245,6 +248,10 @@ enum Cmd {
         id: Option<String>,
         #[arg(long, num_args = 1..)]
         paths: Vec<String>,
+        /// With the change's id and --paths: the front matter of its brief and the rows of its
+        /// Gates table, as the layer computes them, to paste. It writes nothing.
+        #[arg(long)]
+        draft: bool,
     },
     /// Find empty zones, uncovered tracked files and checks whose path filters miss a zone.
     Zones,
@@ -567,6 +574,7 @@ fn main() {
             claims,
             closed,
             went,
+            from,
         } => {
             let text = if file == "-" {
                 let mut s = String::new();
@@ -604,6 +612,7 @@ fn main() {
                         launch_reviewed: None,
                         launch_part: None,
                         launched: false,
+                        from: from.clone(),
                     },
                 ),
                 Err(e) if named => gdd::Out::new("report").with_fail(gdd::Fail::missing(
@@ -627,10 +636,10 @@ fn main() {
             },
             c::verify_cmd(&ctx, ids, *all, *no_git),
         ),
-        Cmd::Color { id, paths } => (
+        Cmd::Color { id, paths, draft } => (
             "color",
             id.clone(),
-            c::color_cmd(&ctx, id.as_deref(), paths),
+            c::color_cmd(&ctx, id.as_deref(), paths, *draft),
         ),
         Cmd::Zones => ("zones", None, c::zones_cmd(&ctx)),
         Cmd::Seal {
@@ -775,6 +784,7 @@ fn main() {
             "--proposal",
             "--probe",
             "--levels",
+            "--from",
         ],
     );
     gdd::journal::record(

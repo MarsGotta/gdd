@@ -2,9 +2,8 @@
 
 Use your own worktree inside the project. If git cannot add it, clone the project in your own temporary folder. Copy the project's `user.name` and `user.email` into the clone's git config. Read each value in the project with `git config --get user.name` or `git config --get user.email` and set it in the clone with `git config --local`.
 
-Start from the project's current branch tip when resuming a role. Bring the branch back before reporting: from the project run `git fetch <clone> <branch>:<branch>`. If git refuses the fetch, stop with `CANNOT:`, naming the branch and the file you were working on. Never force it.
+Start from the project's current branch tip when resuming a role, and keep your branch on top of it, merging it in if needed. Don't fetch your branch into the project yourself. End your report block with the clone's absolute path, and the layer brings your branch back from it, that branch alone and fast-forward only. Keep the clone until your report is read.
 
 For example:
 
-    CANNOT: Git refused to fetch work/labels while I was editing labels.txt.
-    I need that branch free in the project to bring the commit back.
+    clone: /tmp/gdd-checks-labels-r2

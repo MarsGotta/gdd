@@ -92,6 +92,8 @@ pub struct RoleReport {
     pub decisions: Option<Vec<String>>,
     /// The part of a split reading of a brief this report is for.
     pub part: Option<String>,
+    /// The clone a role worked in, which the layer brings its branch back from (decision 220).
+    pub clone_path: Option<String>,
     /// What a reader of the brief alone took the change to do, in its words.
     pub understood: String,
     /// A builder's `contested:` lines, as it gave them: `<finding> | <file>:<line> | <why>`.
@@ -507,6 +509,7 @@ pub(crate) fn parse_with_blueprint(
     )
     .join(" ");
     r.part = get("part").map(|part| part.trim_matches('`').to_ascii_lowercase());
+    r.clone_path = get("clone").map(|c| c.trim_matches('`').trim().to_owned()).filter(|c| !c.is_empty() && c != "none");
     match json_block(text) {
         Some(Ok(v)) => {
             if v.as_array()

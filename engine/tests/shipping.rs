@@ -2678,9 +2678,8 @@ fn what_nobody_judged_ships_only_on_the_persons_waiver() {
     let no_at = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--why", "Keep it", "--backlog", "y1-pay"]);
     assert_eq!(no_at.facts["reason"], "usage", "{}", no_at.out);
     let other = r.git(&["rev-parse", "work/y1"]);
-    assert_eq!(keep(&other).code, 0);
-    let s = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    let w = keep(&other);
+    assert_eq!(w.facts["refused"], "out-of-order", "{}", w.out);
     let w = keep(&squash[..12]);
     assert_eq!(w.code, 0, "{}", w.out);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
@@ -2721,10 +2720,29 @@ fn a_squash_that_writes_the_layers_logs_is_never_kept() {
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
     assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
     assert!(!s.has("gdd waiver") && s.has("git revert"), "{}", s.out);
+    // Nor does a waiver take it: it can only be reverted.
     let w = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
-    assert_eq!(w.code, 0, "{}", w.out);
+    assert_eq!(w.facts["refused"], "unjudged", "{}", w.out);
+    assert!(w.facts["instead"].as_str().unwrap().contains(&format!("git revert {squash}")), "{}", w.out);
+    assert!(r.log_lines("y1").iter().all(|e| e["event"] != "waiver"), "{}", w.out);
+}
+
+/// Decision 212: verify holds a kept ship to what --done would keep. A waiver and a ship line
+/// written by hand over a squash that wrote the backlog are an error.
+#[test]
+fn a_kept_ship_that_wrote_the_layers_logs_fails_verify() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let squash = platform_squash(&r, "work/y1", &[("gdd/backlog.md", "a backlog nobody wrote\n")]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
     assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    let log = r.path("gdd/log/y1.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    text.push_str(&format!("{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"y1\",\"event\":\"waiver\",\"who\":\"Person\",\"check\":\"unjudged\",\"why\":\"Keep it\",\"backlog\":\"y1-pay\",\"at\":\"{squash}\"}}\n"));
+    text.push_str(&format!("{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:01Z\",\"brief\":\"y1\",\"event\":\"step\",\"step\":\"ship\",\"where\":\"main\",\"color\":\"yellow\",\"head\":\"{squash}\",\"unjudged\":\"kept\"}}\n"));
+    std::fs::write(&log, text).unwrap();
+    let v = r.gdd(&["verify", "y1"]);
+    assert!(v.has("nobody keeps"), "{}", v.out);
 }
 
 /// Decision 211: a change shipped by pull request verifies in a fresh clone once the next change

@@ -792,6 +792,14 @@ impl GitCheck<'_> {
         if kept && crate::ship::kept_unjudged(p, str_of(v, "head")).is_none() {
             self.found.push(line, "error", "unjudged", "it says the person kept what nobody judged, and no waiver of theirs since its gates names that commit".into());
         }
+        // And only what --done would let them keep: nothing that wrote the layer's own logs.
+        let start = p.last_gates.as_ref().map(|g| g.start.as_str()).unwrap_or_default();
+        if kept
+            && let (Some(h), Some(g)) = (v["head"].as_str(), &g)
+            && !crate::ship::keepable(root, id, self.main, start, g, h)
+        {
+            self.found.push(line, "error", "unjudged", format!("what it kept at {h} nobody keeps: it wrote the layer's own logs or backlog, or isn't where the change went in with what nobody judged"));
+        }
         if let (Some(h), Some(g)) = (v["head"].as_str(), &g)
             && h != g
             && !kept

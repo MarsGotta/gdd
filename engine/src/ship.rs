@@ -274,6 +274,19 @@ pub fn kept_unjudged<'a>(p: &'a crate::state::Progress, at: &str) -> Option<&'a 
     p.left_by(UNJUDGED).filter(|w| w.line > gates && w.at.as_deref() == Some(at))
 }
 
+/// What went in at `at`, taken for the main branch's tip, of a change judged at `judged` from
+/// `start`: what `--done` finds there. A person keeps it only where this is `unjudged` with that
+/// very `at`, which never wrote the layer's logs or backlog; a waiver and verify hold it to that.
+pub fn went_in_at(root: &Path, id: &str, main: &str, start: &str, judged: &str, at: &str) -> Result<WentIn, NotIn> {
+    let stands = |c: &str| c == judged || crate::judged::only_bookkeeping(root, id, judged, c);
+    went_in(root, id, main, at, start, judged, None, &stands)
+}
+
+/// Whether a person may keep what nobody judged at `at` ([`went_in_at`]).
+pub fn keepable(root: &Path, id: &str, main: &str, start: &str, judged: &str, at: &str) -> bool {
+    matches!(went_in_at(root, id, main, start, judged, at), Err(NotIn { code: "unjudged", at: Some(a), .. }) if a == at)
+}
+
 /// In the main branch at `at`, with what nobody judged; never to keep when it wrote the layer's
 /// logs or the backlog, which the layer alone writes (decision 212).
 fn unjudged(at: &str, wrote_logs: bool, why: String) -> NotIn {

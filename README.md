@@ -71,7 +71,7 @@ You never call a skill by name: in a project with a blueprint, your agent loads 
 
 **What you need:**
 
-- **A git repository,** with git 2.38 or later.
+- **A git repository,** with git 2.38 or later, and 2.45.1 or later (or a distribution's git with its May 2024 security fixes) where an agent works in a clone of the project: the layer fetches from that clone, and older versions could run code a crafted repository planted.
 - **An agent that loads skills:** Claude Code, Codex or Antigravity.
 - **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, `gdd`: once in each copy of your project, and in your CI. The first build downloads what it depends on from crates.io, so it needs the network that once.
 - **macOS or Linux.** Nobody has tried it on Windows yet.

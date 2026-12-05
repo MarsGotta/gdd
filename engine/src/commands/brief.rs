@@ -637,6 +637,30 @@ pub(super) fn scenarios(
     (listed || !result.is_empty()).then_some(result)
 }
 
+/// The ids of the scenarios tagged `@brief:<id>` in the copy's feature files, in the order of their
+/// files: what a draft of its brief lists, for the orchestrator to check (decision 217).
+pub(super) fn tagged_ids(root: &Path, id: &str) -> Vec<String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("features"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|f| f.extension().is_some_and(|e| e == "feature"))
+        .collect();
+    files.sort();
+    let mut ids: Vec<String> = vec![];
+    for text in files.iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
+        for s in feature(&text, true).scenarios.iter().filter(|s| s.for_brief(id) == Some(true)) {
+            if let Some(case) = s.tags().find_map(|t| t.strip_prefix("@id:")).filter(|c| crate::valid_id(c))
+                && !ids.iter().any(|i| i == case)
+            {
+                ids.push(case.to_string());
+            }
+        }
+    }
+    ids
+}
+
 fn changed_feature<'a>(text: &'a str, original: &str) -> Feature<'a> {
     let old = feature(original, false);
     let mut copies = HashMap::new();
@@ -1427,6 +1451,18 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ));
         }
         out.say(format!("wrote the brief step, line {line}"));
+        if let Some((front, _)) = l.project.brief(id) {
+            for said in front_differs(id, &front, &c) {
+                out.act(said);
+            }
+        }
+        let cited = cited_elsewhere(ctx, &base, a.files, &c.paths);
+        if !cited.is_empty() {
+            out.act(format!(
+                "tests outside its paths cite scenarios this version changes or takes out, and will expect what they said: {}. Add them to the brief's touches and to --paths, so the builder may change them",
+                cited.join(", ")
+            ));
+        }
         // Said once, when the change starts: a later version of its brief starts nothing.
         if log_kind(id) == LogKind::Change && l.state.progress.brief_line.is_none() {
             setup_ahead(ctx, &l.bp, &c, &planned, out);
@@ -1443,6 +1479,91 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         out.fact("line", line);
         Ok(())
     })
+}
+
+/// The scenario ids a feature file had at the base that this version changes or takes out: those
+/// whose heading and steps, tags aside, it no longer holds.
+fn ids_it_changes(original: &str, text: &str) -> Vec<String> {
+    let steps = |s: &Scenario| -> Vec<String> {
+        s.block.iter().filter(|l| !l.starts_with('@')).map(|l| l.to_string()).collect()
+    };
+    let now: HashSet<Vec<String>> = feature(text, true).scenarios.iter().map(steps).collect();
+    feature(original, true)
+        .scenarios
+        .iter()
+        .filter(|s| !now.contains(&steps(s)))
+        .filter_map(|s| s.tags().find_map(|t| t.strip_prefix("@id:")))
+        .filter(|id| crate::valid_id(id))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The files outside a change's paths that cite, as `gdd:<id>`, a scenario the base had and this
+/// version changes or takes out, each with that id: they will expect what it said, and the
+/// builder may not touch them (decision 218). Read at the base, so nothing a role wrote counts.
+fn cited_elsewhere(ctx: &Ctx, base: &str, files: &[String], paths: &[String]) -> Vec<String> {
+    if !crate::log::is_hash(base) {
+        return vec![];
+    }
+    let mut ids = vec![];
+    for file in files.iter().filter(|f| f.ends_with(".feature")) {
+        let Some(original) = git::show(&ctx.root, base, file) else { continue };
+        let text = std::fs::read_to_string(ctx.root.join(file)).unwrap_or_default();
+        ids.extend(ids_it_changes(&original, &text));
+    }
+    let inside = |f: &str| paths.iter().any(|p| f == p || f.starts_with(&format!("{p}/")));
+    let mut cited = vec![];
+    for id in ids {
+        for f in git::citing(&ctx.root, base, &id).into_iter().filter(|f| !inside(f)) {
+            let f: String = f.chars().filter(|c| !c.is_control()).collect();
+            cited.push(format!("{f} (gdd:{id})"));
+        }
+    }
+    cited
+}
+
+/// Where the brief file's front matter says otherwise than the step: its `touches` against
+/// `--paths`, its `color` and `zones` against what the layer computed. A line each and no refusal:
+/// the step judges, and the file is what the person and the roles read (decision 217).
+fn front_differs(id: &str, front: &Value, c: &color::Colored) -> Vec<String> {
+    let listed = |key: &str| -> Option<BTreeSet<String>> {
+        let items = front[key].as_array()?.iter().filter_map(Value::as_str);
+        Some(items.map(|p| color::clean_path(p).unwrap_or_else(|_| p.to_string())).collect())
+    };
+    let mut said = vec![];
+    if let Some(touches) = listed("touches") {
+        let paths = c.paths.iter().cloned().collect();
+        if let Some(more) = only_in(&touches, &paths) {
+            said.push(format!("the brief file says touches: {more}, which --paths doesn't name: add it to --paths, or take it out of the file in its next version"));
+        }
+        if let Some(more) = only_in(&paths, &touches) {
+            said.push(format!("--paths names {more}, which the brief file's touches don't: add it to the file in its next version, or take it out of --paths"));
+        }
+    }
+    // A color judgment raised and the step left out is never to be lowered in the file.
+    if let Some(color) = front["color"].as_str().filter(|f| *f != c.color) {
+        said.push(if crate::color_rank(color) > crate::color_rank(&c.color) {
+            format!("the brief file says color: {color}, higher than the step's {}: if judgment raised it, run gdd brief {id} again with --color {color} --why \"<its reason>\"; if not, correct the file in its next version", c.color)
+        } else {
+            format!("the brief file says color: {color}, lower than the step's {}, and a color never goes down: correct the file in its next version", c.color)
+        });
+    }
+    if let Some(zones) = listed("zones") {
+        let reached = c.zones.keys().cloned().collect();
+        if let Some(more) = only_in(&zones, &reached) {
+            said.push(format!("the brief file says zones: {more}, which its paths don't reach: add the path that falls there to --paths, or take the zone out of the file in its next version"));
+        }
+        if let Some(more) = only_in(&reached, &zones) {
+            said.push(format!("its paths fall in zones: {more}, which the brief file doesn't name: name them in the file in its next version"));
+        }
+    }
+    said
+}
+
+/// What the first set holds and the second doesn't, as a list, when there is any.
+fn only_in(a: &BTreeSet<String>, b: &BTreeSet<String>) -> Option<String> {
+    let more: Vec<&str> = a.difference(b).map(String::as_str).collect();
+    (!more.is_empty()).then(|| more.join(", "))
 }
 
 /// How a red change is undone, or that it can't be, from its brief file as sealed: read whenever

@@ -1174,3 +1174,49 @@ fn a_planted_session_never_reaches_the_command_line() {
     let verify = r.gdd(&["verify", "l1"]);
     assert!(verify.has("report.session is not a session id"), "{}", verify.out);
 }
+
+/// A role the layer runs that worked in a clone of its own names it, and its branch comes back
+/// before its report is read (decision 220).
+#[test]
+fn a_role_run_in_a_clone_has_its_branch_brought_back() {
+    let r = Repo::with(&BLUEPRINT.replace("the Agent tool, with its model field", "sh role.sh <model>"));
+    let clone = r.dir.path().join("clone-l1");
+    r.write(
+        "role.sh",
+        &format!(
+            "set -e\ngit clone -q \"$PWD\" '{c}' 2>/dev/null\ncd '{c}'\ngit checkout -q -b work/l1\necho built > src/ui/page.txt\ngit -c user.name=T -c user.email=t@e commit -qam Build\nprintf '```gdd-report\\nskill: gdd-build 0.10.1\\nresult: done\\ncaught: none\\nclone: {c}\\n```\\n'\n",
+            c = clone.display()
+        ),
+    );
+    r.commit("A role that works in a clone");
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    let run = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.has("brought work/l1 back from"), "{}", run.out);
+    assert_eq!(r.git(&["rev-parse", "work/l1"]), git(&clone, &["rev-parse", "HEAD"]));
+}
+
+/// A role the layer ran whose clone it can't bring back from is refused with a report command
+/// that keeps the round as measured, from the file its last message was kept in (decision 220).
+#[test]
+fn a_run_role_whose_clone_cant_come_back_keeps_its_message_and_measures() {
+    let r = Repo::with(&BLUEPRINT.replace("the Agent tool, with its model field", "sh role.sh <model>"));
+    let clone = r.dir.path().join("clone-l1");
+    r.write(
+        "role.sh",
+        &format!(
+            "set -e\ngit clone -q \"$PWD\" '{c}' 2>/dev/null\ncd '{c}'\ngit checkout -q -b work/l1 origin/main\necho other > src/ui/page.txt\ngit -c user.name=T -c user.email=t@e commit -qam Other\nprintf '```gdd-report\\nskill: gdd-build 0.10.1\\nresult: done\\ncaught: none\\nclone: {c}\\n```\\n'\n",
+            c = clone.display()
+        ),
+    );
+    r.commit("A role whose clone starts again from main");
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/l1", Some("main"), &[("src/ui/page.txt", "built\n")], "Build");
+    let run = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(run.facts["refused"], "clone-fetch", "{}", run.out);
+    let instead = run.out.lines().find_map(|l| l.strip_prefix("instead: ")).unwrap();
+    assert!(instead.contains("last-message.md --model model-a --level light --seconds "), "{instead}");
+    assert!(!instead.contains("<its last message>"), "{instead}");
+    let kept = instead.split_whitespace().find(|w| w.ends_with("last-message.md")).unwrap();
+    assert!(std::fs::read_to_string(kept.trim_matches('\'')).unwrap().contains("clone: "));
+}

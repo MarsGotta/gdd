@@ -885,8 +885,9 @@ fn install_in(
     out: &mut Out,
 ) -> R<Value> {
     let file = outputs.join("install.out");
+    started("install", &file);
     let r = gates::run_check(dir, "install", cmd, &file, 5, timeout, gates::PAST_AN_INSTALL);
-    out.say(format!(
+    let said = format!(
         "{:<10} {} exit {} in {} s",
         "install",
         if r.passed { "done" } else { "FAILED" },
@@ -894,7 +895,9 @@ fn install_in(
             .map(|e| e.to_string())
             .unwrap_or_else(|| "none".into()),
         r.seconds.unwrap_or(0.0),
-    ));
+    );
+    eprintln!("{said}, output in {}", file.display());
+    out.say(said);
     if !r.passed {
         return Err(Fail::refuse(
             "environment",
@@ -913,6 +916,12 @@ fn install_in(
         ));
     }
     Ok(json!({"command": cmd, "seconds": r.seconds, "exit": r.exit}))
+}
+
+/// Said on standard error as a check starts, with the file its output goes to: a whole suite can
+/// take many minutes, and the gates' own lines come only at their end (decision 216).
+fn started(check: &str, output: &Path) {
+    eprintln!("{check:<10} started, output in {}", output.display());
 }
 
 /// Run the planned checks in their order: the seal, then each round's, then the ones before the
@@ -947,23 +956,25 @@ fn run_checks(
             let command = commands.get(&p.check).cloned().unwrap_or_default();
             let lines = if maps.contains(&p.check) { gates::MAP_LINES } else { 5 };
             let output = outputs.join(format!("{}.out", p.check));
+            started(&p.check, &output);
             let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
             let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
             r.reports = reporting.contains(&p.check);
-            out.say(format!(
-                "{:<10} {} exit {} in {} s{}",
+            let said = format!(
+                "{:<10} {} exit {} in {} s",
                 r.check,
                 if r.blocks() { "FAIL" } else { r.result() },
                 r.exit
                     .map(|e| e.to_string())
                     .unwrap_or_else(|| "none".into()),
                 r.seconds.unwrap_or(0.0),
-                if r.passed || r.tail.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", r.tail.lines().last().unwrap_or(""))
-                }
-            ));
+            );
+            eprintln!("{said}, output in {}", output.display());
+            if r.passed || r.tail.is_empty() {
+                out.say(said);
+            } else {
+                out.say(format!("{said}: {}", r.tail.lines().last().unwrap_or("")));
+            }
             let failed_seal = r.check == "seal" && !r.passed;
             ran.push(r);
             if failed_seal {

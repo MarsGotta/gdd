@@ -276,6 +276,67 @@ fn review_examples(s: &mut Vec<String>, l: &Loaded, id: &str) {
     }
 }
 
+/// What changed in the brief since the version a role last worked on, when that was an earlier
+/// one: the scenarios added, changed and taken out, and the diff of the brief's own files between
+/// their seals, never the tests. A diff too long for a prompt gives the command that shows it. In
+/// one night the orchestrator wrote this by hand fifteen times (decision 219).
+fn brief_changes(s: &mut Vec<String>, l: &Loaded, id: &str, role: &str) {
+    let events = log::events(&l.entries);
+    // Only a version with files has a seal to compare: one that logs its paths again has none.
+    let briefs: Vec<(usize, &Value)> = events.iter().copied().filter(|(_, v)| step(v) == "brief" && v["seal"].is_string()).collect();
+    let Some(&(now, new)) = briefs.last() else { return };
+    let Some(&(ran, _)) = events.iter().rev().find(|(_, v)| step(v) == role && v["by"] != "layer") else { return };
+    let Some(&(_, old)) = briefs.iter().rev().find(|(line, _)| *line < ran) else { return };
+    // The log is a file a role can write: a seal that isn't a commit hash compares nothing, and
+    // only the brief and its scenarios are its files, never a test.
+    let (Some(from), Some(to)) = (old["seal"].as_str(), new["seal"].as_str()) else { return };
+    if ran > now || from == to || !log::is_hash(from) || !log::is_hash(to) {
+        return;
+    }
+    let root = &l.project.root;
+    let brief = format!("gdd/briefs/{id}.md");
+    let its_own = |f: &String| color::clean_path(f).is_ok_and(|p| p == *f && (p == brief || p.starts_with("features/")));
+    let mut files: Vec<String> = [old, new].iter().filter_map(|b| b["files"].as_object()).flat_map(|f| f.keys().cloned()).filter(its_own).collect();
+    files.sort();
+    files.dedup();
+    // A progress that holds only these files is what reading their scenarios takes.
+    let mut both = state::Progress::default();
+    both.brief_files = files.iter().map(|f| (f.clone(), String::new())).collect();
+    let at = |commit: &str| super::brief::scenarios(&both, id, |f| git::show(root, commit, f)).unwrap_or_default();
+    let (before, after) = (at(from), at(to));
+    let join = |ids: Vec<&String>| ids.iter().map(|i| i.as_str()).collect::<Vec<_>>().join(", ");
+    let added = join(after.keys().filter(|k| !before.contains_key(*k)).collect());
+    let removed = join(before.keys().filter(|k| !after.contains_key(*k)).collect());
+    let changed = join(
+        after
+            .iter()
+            .filter(|(k, a)| before.get(*k).is_some_and(|b| b.text != a.text || b.tags != a.tags))
+            .map(|(k, _)| k)
+            .collect(),
+    );
+    let version = &old["version"];
+    let mut said = vec![format!("What changed in the brief since version {version}, the last one a {role} role worked on:")];
+    for (what, ids) in [("added", added), ("changed", changed), ("removed", removed)] {
+        if !ids.is_empty() {
+            said.push(format!("- scenarios {what}: {ids}"));
+        }
+    }
+    if said.len() == 1 {
+        said.push("- no scenario was added, changed or removed".into());
+    }
+    said.push(format!("If you worked on version {version}, read only this: the rest of the brief is as it was."));
+    let mut args = vec!["-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", from, to, "--"];
+    args.extend(files.iter().map(String::as_str));
+    let diff = git::out(root, &args).unwrap_or_default();
+    if diff.lines().count() <= 150 && diff.len() <= 12_000 {
+        said.push(format!("```diff\n{diff}\n```"));
+    } else {
+        let quoted: Vec<String> = files.iter().map(|f| gates::quote(f)).collect();
+        said.push(format!("Its diff is too long to give here: git diff {from} {to} -- {}", quoted.join(" ")));
+    }
+    s.push(said.join("\n"));
+}
+
 /// What a role gets for a change: its brief, its seal, and what its own role needs.
 fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     let PromptFor {
@@ -356,6 +417,9 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         {
             s.push(format!("The person's request, word for word: \"{r}\""));
         }
+        if matches!(role, "checks" | "build" | "review") {
+            brief_changes(s, l, id, role);
+        }
     } else {
         match &p.request {
             Some(r) => s.push(format!("There is no brief. The person's request, word for word: \"{r}\"")),
@@ -392,7 +456,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         .unwrap_or_else(|| format!("work/{id}"));
     match role {
         "checks" => s.push(format!(
-            "Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal case in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named case on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours."
+            "Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal case in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named case on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours."
         )),
         "build" => {
             // In three runs of three, the first build beside the standing checks stopped on a check
@@ -421,7 +485,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
                 "from its current tip in the project (merge <start> into it if needed)"
             };
             s.push(format!(
-                "Work on branch {branch} {from} and commit there. Use your own worktree inside the project. If git cannot add it, clone the project in your own temporary folder. Copy the project's `user.name` and `user.email` into the clone's git config. If you used a clone, run `git fetch <clone> {branch}:{branch}` from the project before reporting. If git refuses the fetch, stop with CANNOT: and name the branch and the file you were working on. Never force it."
+                "Work on branch {branch} {from} and commit there. Use your own worktree inside the project. If git cannot add it, clone the project in your own temporary folder. Copy the project's `user.name` and `user.email` into the clone's git config. If you used a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings {branch} back from it, fast-forward only, so keep {branch} there on top of the project's."
             ));
         }
         "review" => {
@@ -1215,7 +1279,20 @@ fn run_role(
         ..ReportArgs::default()
     };
     // The role sealed or committed while it ran: its report is judged against the project as it
-    // left it, not as it was when it was launched.
+    // left it, not as it was when it was launched, with what its clone held brought back.
+    // Refused, the round it measured is reported again from its last message, kept in a file.
+    let message = runs.join(LAST_MESSAGE);
+    let mut again = format!("gdd report {id} {role} {} --model {} --level {level} --seconds {}", gates::quote(&message.to_string_lossy()), gates::quote(model), seen.seconds);
+    if let Some(t) = tokens {
+        again.push_str(&format!(" --tokens {t}"));
+    }
+    if let Some(t) = said.tokens_read {
+        again.push_str(&format!(" --tokens-read {t}"));
+    }
+    if let Err(f) = super::reports::bring_back(ctx, id, role, &said.text, None, &again, out) {
+        let _ = crate::runs::write_new(&message, said.text.as_bytes());
+        return Err(f);
+    }
     let l = &load_attempt(ctx, id, role, out)?;
     let written = write_report(ctx, l, id, role, &said.text, &ra, out);
     // A report sent back goes to the reviewer who wrote it, and its session is the way there.

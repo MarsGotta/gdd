@@ -17,6 +17,8 @@ pub fn repo_root() -> PathBuf {
 pub struct Run {
     pub code: i32,
     pub out: String,
+    /// What it said on standard error, such as the gates' progress while they run.
+    pub err: String,
     pub facts: Value,
 }
 
@@ -74,6 +76,7 @@ pub fn run_gdd(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Run {
     Run {
         code: o.status.code().unwrap_or(-1),
         out,
+        err,
         facts,
     }
 }

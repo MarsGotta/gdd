@@ -65,15 +65,9 @@ pub(super) fn plan_for(
         let Some(file) = z.gates.filter(|_| sample.zones.contains_key(&z.id)) else {
             continue;
         };
-        let path = root.join(color::clean_path(&file).map_err(Fail::usage)?);
-        if let Ok(p) = path.canonicalize()
-            && p.starts_with(&root)
-            && p.is_file()
-        {
-            let text = std::fs::read_to_string(&p).map_err(|e| crate::out::io(&p, e))?;
-            extra.extend(gates::zone_gate_checks(&text));
-        } else {
-            out.say(format!("  zone {}: {file} is unavailable in the project, so its own checks could not be previewed", z.id));
+        match gate_feature(&root, &file)? {
+            Some(text) => extra.extend(gates::zone_gate_checks(&text)),
+            None => out.say(format!("  zone {}: {file} is unavailable in the project, so its own checks could not be previewed", z.id)),
         }
     }
     let matching = |when: &[String]| git::match_paths(&root, files, when);
@@ -95,13 +89,24 @@ pub(super) fn plan_for(
     Ok((gates::plan(bp, &sample.color, &touched, &extra), other))
 }
 
+/// The text of a zone's gates feature, when it is a file inside the project (`root`, canonical).
+fn gate_feature(root: &Path, file: &str) -> R<Option<String>> {
+    let path = root.join(color::clean_path(file).map_err(Fail::usage)?);
+    match path.canonicalize() {
+        Ok(p) if p.starts_with(root) && p.is_file() => {
+            Ok(Some(std::fs::read_to_string(&p).map_err(|e| crate::out::io(&p, e))?))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn preview(
     out: &mut Out,
     root: &Path,
     bp: &Blueprint,
     sample: &color::Colored,
     files: &[String],
-) -> R<()> {
+) -> R<(Vec<gates::Planned>, Vec<String>)> {
     let (plan, other) = plan_for(out, root, bp, sample, files)?;
     let root = root.canonicalize().map_err(|e| crate::out::io(root, e))?;
     show_gaps(out, bp, "sampled", |when: &[String]| git::match_paths(&root, files, when))?;
@@ -110,7 +115,75 @@ fn preview(
         out.say(format!("  reviewer or person: {}", other.join(", ")));
     }
     out.fact("other_checks", json!(other));
-    Ok(())
+    Ok((plan, other))
+}
+
+/// The front matter of a change's brief and the rows of its Gates table, for these paths, as the
+/// layer computes them, for the orchestrator to paste and correct (decision 217). Its color is the
+/// floor and what the log holds: raising it by judgment is still the orchestrator's, with `--color`.
+fn draft_of(
+    ctx: &Ctx,
+    l: &Loaded,
+    id: &str,
+    bp: &Blueprint,
+    c: &color::Colored,
+    (plan, other): (&[gates::Planned], &[String]),
+) -> R<(String, String)> {
+    let p = &l.state.progress;
+    let version = if p.brief_line.is_some() { p.version.unwrap_or(1) + 1 } else { 1 };
+    let ids = super::brief::tagged_ids(&ctx.root, id);
+    let scenarios = if ids.is_empty() {
+        "<ids of the scenarios it adds or changes>".to_string()
+    } else {
+        ids.join(", ")
+    };
+    let item = l.project.brief(id).and_then(|(f, _)| f["backlog"].as_str().map(str::to_string)).filter(|b| crate::valid_id(b));
+    let item = item.or_else(|| {
+        let (_, text) = read_backlog(ctx).ok()?;
+        backlog::items(&text).into_iter().find(|i| i.id == id).map(|i| i.id)
+    });
+    let touches: String = c.paths.iter().map(|p| format!("  - '{}'\n", p.replace('\'', "''"))).collect();
+    let front = format!(
+        "---\ncontract: gdd/1\nid: {id}\nversion: {version}\ncolor: {}\nzones: [{}]\ntouches:\n{touches}scenarios: [{scenarios}]\nbacklog: {}\n---\n",
+        c.color,
+        c.zones.keys().cloned().collect::<Vec<_>>().join(", "),
+        item.as_deref().unwrap_or("<item id>"),
+    );
+    let applying: Vec<&str> = plan.iter().filter(|p| p.skipped.is_none()).map(|p| p.check.as_str()).collect();
+    let listed = |checks: Vec<&str>| if checks.is_empty() { "none".to_string() } else { checks.join(", ") };
+    let cell = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>().replace('|', "\\|");
+    let context = |of: &dyn Fn(&str) -> bool| {
+        let names: Vec<String> = bp
+            .context()
+            .into_iter()
+            .filter(|x| x.targets.iter().any(|t| of(t)))
+            .map(|x| cell(&if x.kind == "file" { x.name } else { format!("{} {}", x.kind, x.name) }))
+            .collect();
+        if names.is_empty() { "none".to_string() } else { names.join(", ") }
+    };
+    let mut table = format!(
+        "| Gate | Checks | Context |\n|---|---|---|\n| its own scenarios | {} | {} |\n",
+        listed(applying.clone()),
+        context(&|t| c.zones.contains_key(t))
+    );
+    let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
+    for z in bp.zones().into_iter().filter(|z| c.zones.contains_key(&z.id)) {
+        let Some(text) = z.gates.as_deref().map(|f| gate_feature(&root, f)).transpose()?.flatten() else {
+            continue;
+        };
+        for (rule, checks) in gates::zone_gate_rules(&text) {
+            let checks = checks.iter().map(String::as_str).filter(|k| applying.contains(k) || other.iter().any(|o| o == k));
+            let own = format!("{}/{rule}", z.id);
+            table.push_str(&format!(
+                "| {}/{} | {} | {} |\n",
+                z.id,
+                cell(&rule),
+                listed(checks.collect()),
+                context(&|t| t == z.id || t == own)
+            ));
+        }
+    }
+    Ok((front, table))
 }
 
 /// The kinds of file, by extension, and the checks that look only at some paths which look at
@@ -180,8 +253,13 @@ pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
     out.fact("skipped", json!(skipped));
 }
 
-pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
+pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> Out {
     run("color", |out| {
+        if draft && (id.is_none_or(|i| log_kind(i) != LogKind::Change) || paths.is_empty()) {
+            return Err(Fail::usage(
+                "--draft drafts the brief of a change: give its id and the paths it will touch, gdd color <id> --paths <path>... --draft",
+            ));
+        }
         if let Some(id) = id.filter(|id| log_kind(id) != LogKind::Setup) {
             check_product_id(id)?;
         }
@@ -271,7 +349,15 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String]) -> Out {
                 .collect();
             files.sort();
             files.dedup();
-            preview(out, &ctx.root, bp, &c, &files)?;
+            let planned = preview(out, &ctx.root, bp, &c, &files)?;
+            if draft && let (Some(i), Some(l)) = (id, change.as_ref()) {
+                let (front, gates) = draft_of(ctx, l, i, bp, &c, (&planned.0, &planned.1))?;
+                out.say(format!("A draft of gdd/briefs/{i}.md from these paths, to paste and correct; nothing was written. Its front matter:"));
+                out.say(front.trim_end());
+                out.say("The rows of its Gates table:");
+                out.say(gates.trim_end());
+                out.fact("draft", json!({"front_matter": front, "gates": gates}));
+            }
             if super::brief::provisional_colors(ctx, bp).contains(&c.color) {
                 out.say(format!(
                     "{}: {}, before its brief",

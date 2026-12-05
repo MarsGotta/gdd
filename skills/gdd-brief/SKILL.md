@@ -56,7 +56,7 @@ Each answer ends up in a rule, a scenario, a technical decision, a path or a lin
 
 Use `assets/scenarios.feature`. Tag each scenario with `@brief:<id> @id:<capability>-<n>`. Both tags belong to the scenario alone.
 
-Use `assets/brief.md`, never an older brief as the model. On yellow, six sections suffice: Request, Closing it, Rules (the feature files), What it won't do yet, Undoing it and What it touches. Red fills them all. Keep the scenario ids in the front matter.
+Use `assets/brief.md`, filled from `gdd color <id> --paths <path>... --draft`, never an older brief as the model. On yellow, six sections suffice: Request, Closing it, Rules (the feature files), What it won't do yet, Undoing it and What it touches. Red fills them all. Keep the scenario ids in the front matter.
 
 - **What it touches.** Include:
   - the twins: a document and its translation, a feature and its reference page;

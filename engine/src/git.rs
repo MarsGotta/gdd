@@ -303,6 +303,28 @@ pub fn blob_bytes(root: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
     o.status.success().then_some(o.stdout)
 }
 
+/// The files at a commit that cite a scenario as `gdd:<id>`, as tests name theirs, outside `gdd/`
+/// and `features/`: none when nothing does, or when git can't say. The commit comes from a log a
+/// role can write, so it goes after `--end-of-options`: an option there would run what it names.
+pub fn citing(root: &Path, commit: &str, id: &str) -> Vec<String> {
+    let pattern = format!("gdd:{id}([^a-z0-9-]|$)");
+    let args = [
+        "grep", "-l", "-z", "-E", "-e", &pattern, "--end-of-options", commit, "--", ".",
+        ":(exclude)gdd", ":(exclude)features",
+    ];
+    let Ok(o) = run(root, &args) else {
+        return vec![];
+    };
+    if !o.status.success() {
+        return vec![];
+    }
+    let at = format!("{commit}:");
+    z_list(&o.stdout)
+        .into_iter()
+        .map(|f| f.strip_prefix(&at).map(str::to_string).unwrap_or(f))
+        .collect()
+}
+
 /// `git hash-object <file>`, the blob hash of a file in the working copy.
 pub fn hash_object(root: &Path, path: &str) -> Result<String, String> {
     out(root, &["hash-object", "--", path])
