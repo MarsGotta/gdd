@@ -3,7 +3,7 @@ name: gdd-adjust
 description: Adjusts the gates of a Gate-Driven Development (GDD) project, adding a check after something slipped through or keeps repeating, relaxing or retiring a gate that adds nothing, or exploring a zone. Loaded by the GDD orchestrator, with the person, when a failure gets past the gates, when the logs show it coming back, or when a gate costs more than it catches. Not for fixing the failure itself.
 license: MIT
 metadata:
-  version: "0.23.0"
+  version: "0.23.1"
   contract: gdd/1
 ---
 
