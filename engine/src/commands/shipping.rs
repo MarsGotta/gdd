@@ -660,7 +660,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
             git::short(&main_tip)
         ));
         let line = write_ship(&l, id, &main_tip, &tip, (None, &[], None), out)?;
-        remove_copies(ctx, id, Some(&branch), &main_tip, out);
+        remove_copies(ctx, id, out);
         out.fact("line", line);
         out.fact("head", json!(tip));
         out.fact("merge", json!(main_tip));
@@ -939,58 +939,81 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         if let Some((from, tip)) = &fetched {
             follow_main(ctx, id, &main, from, tip, out);
         }
-        remove_copies(ctx, id, gv.branch.as_deref(), &landed, out);
+        remove_copies(ctx, id, out);
         out.fact("line", line);
         out.fact("head", json!(shipped));
         Ok(())
     })
 }
 
-/// Once a change is in, the copies its roles worked in are left over: remove the worktrees inside
-/// the project that have its branch or its seal checked out, or whose HEAD is a commit the change
-/// made: one its branch or its seal holds and the main branch didn't before `landed`, where it
-/// went in. A plain `git worktree remove` keeps any with uncommitted files. Never one at a commit
-/// of the main branch, such as a session's fresh worktree, the project's own checkout, the one
-/// running this, one outside the project, nor a branch (decision 222).
-fn remove_copies(ctx: &Ctx, id: &str, branch: Option<&str>, landed: &str, out: &mut Out) {
+/// Once a change is in, the copies its roles worked in are left over: the worktrees the launch
+/// prompts put at `.gdd/copies/<id>-<role>-<round>` in the project. Those go, known by their place
+/// alone, with a plain `git worktree remove`, which keeps one with uncommitted or untracked files;
+/// what git ignores in it goes with it. One whose commits no branch holds stays too. Never another
+/// worktree, the one running this, the one this process is in, nor a branch (decision 222).
+fn remove_copies(ctx: &Ctx, id: &str, out: &mut Out) {
     let root = &ctx.root;
-    let Ok(list) = git::out(root, &["worktree", "list", "--porcelain"]) else { return };
-    let Some(before) = git::commit_of(root, &format!("{landed}^1")) else { return };
+    let Ok(list) = git::run(root, &["worktree", "list", "--porcelain", "-z"]) else { return };
+    let list = String::from_utf8_lossy(&list.stdout).into_owned();
+    let field = |block: &str, key: &str| block.split('\0').find_map(|f| f.strip_prefix(key)).map(str::to_string);
     let real = |p: &str| std::fs::canonicalize(p).ok();
+    let all: Vec<(String, String, Option<PathBuf>)> = list
+        .split("\0\0")
+        .filter_map(|b| {
+            let path = field(b, "worktree ")?;
+            Some((path.clone(), field(b, "HEAD ").unwrap_or_default(), real(&path)))
+        })
+        .collect();
+    let Some(project) = all.first().and_then(|w| w.2.clone()) else { return };
+    // Only the project's own `.gdd/copies`, not one a symlink takes elsewhere.
+    let copies = project.join(".gdd/copies");
+    if real(&copies.to_string_lossy()).as_ref() != Some(&copies) {
+        return;
+    }
+    let common = git::out(root, &["rev-parse", "--git-common-dir"]).ok().and_then(|c| real(&root.join(c).to_string_lossy()));
     let here = git::out(root, &["rev-parse", "--show-toplevel"]).ok().and_then(|p| real(&p));
-    let seal = format!("gdd-seal/{id}");
-    let own: Vec<String> = [branch, Some(seal.as_str())].into_iter().flatten().map(git::branch_ref).collect();
-    let tips: Vec<String> = own.iter().filter_map(|b| git::commit_of(root, b)).collect();
-    let made = |c: &str| tips.iter().any(|t| git::is_ancestor(root, c, t)) && !git::is_ancestor(root, c, &before);
-    let mut blocks = list.split("\n\n").map(|b| {
-        let field = |k: &str| b.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_default();
-        (field("worktree "), field("HEAD "), field("branch "))
-    });
-    let Some(project) = blocks.next().and_then(|(p, _, _)| real(p)) else { return };
+    let cwd = std::env::current_dir().ok().and_then(|d| real(&d.to_string_lossy()));
+    // `<id>-<role>-<round>`, read from its end: the id itself may have hyphens.
+    let ours = |name: &str| {
+        name.strip_prefix(id).and_then(|r| r.strip_prefix('-')).and_then(|r| r.split_once('-'))
+            .is_some_and(|(role, round)| ["checks", "build"].contains(&role) && !round.is_empty() && round.bytes().all(|b| b.is_ascii_digit()))
+    };
+    // Git registered it under that very name: a worktree moved there keeps the name it had.
+    let registered = |name: &str, dir: &Path| {
+        let gitdir = common.as_ref().and_then(|c| std::fs::read_to_string(c.join("worktrees").join(name).join("gitdir")).ok());
+        gitdir.and_then(|g| Path::new(g.trim()).parent().and_then(|p| real(&p.to_string_lossy()))).as_deref() == Some(dir)
+    };
+    let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
     let (mut removed, mut kept) = (0, vec![]);
-    for (path, head, on) in blocks {
-        let Some(dir) = real(path).filter(|d| d.starts_with(&project) && Some(d) != here.as_ref()) else {
-            continue;
-        };
-        if !own.iter().any(|b| b == on) && !made(head) {
-            // Not this change's, unless it went on from a commit of the change.
-            let from = tips.iter().find_map(|t| git::merge_base(root, head, t));
-            if from.is_some_and(|f| made(&f)) {
-                kept.push(format!("{}: commits nothing else holds", dir.display()));
-            }
+    for (path, head, dir) in &all[1..] {
+        let Some(dir) = dir else { continue };
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let busy = here.as_ref() == Some(dir) || cwd.as_ref().is_some_and(|c| c.starts_with(dir));
+        if dir.parent() != Some(copies.as_path()) || !ours(name) || !registered(name, dir) || busy {
             continue;
         }
-        match git::out(root, &["worktree", "remove", "--", path]) {
+        if all.iter().any(|(_, _, other)| other.as_ref().is_some_and(|o| o != dir && o.starts_with(dir))) {
+            kept.push(format!("{name}: another worktree inside it"));
+            continue;
+        }
+        let held = git::out(root, &["for-each-ref", "--count=1", "--contains", head, "refs/heads"]);
+        if !held.is_ok_and(|h| !h.is_empty()) {
+            kept.push(format!("{name}: commits no branch holds"));
+            continue;
+        }
+        // Nothing the copy set for itself runs: no file monitor, no hook.
+        let remove = ["-c", "core.fsmonitor=false", "-c", no_hooks, "worktree", "remove", "--", path];
+        match git::out(root, &remove) {
             Ok(_) => removed += 1,
-            Err(e) if e.contains("modified or untracked") => kept.push(format!("{}: uncommitted files", dir.display())),
-            Err(e) => kept.push(format!("{}: {}", dir.display(), e.lines().last().unwrap_or_default())),
+            Err(e) if e.contains("modified or untracked") => kept.push(format!("{name}: uncommitted files")),
+            Err(e) => kept.push(format!("{name}: {}", e.lines().last().unwrap_or_default())),
         }
     }
     if removed + kept.len() > 0 {
-        out.say(format!("removed {removed} worktree{} the roles of {id} left, at commits its branch holds", if removed == 1 { "" } else { "s" }));
+        out.say(format!("removed {removed} cop{} of {id}'s roles from .gdd/copies", if removed == 1 { "y" } else { "ies" }));
     }
     for k in kept {
-        out.say(format!("kept the worktree {k}"));
+        out.say(format!("kept the copy {k}"));
     }
 }
 

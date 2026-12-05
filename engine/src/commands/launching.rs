@@ -451,9 +451,12 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         .branch
         .clone()
         .unwrap_or_else(|| format!("work/{id}"));
+    // Where a role's worktree goes, which the layer removes once the change ships (decision 222).
+    let copy = |round: i64| format!("Use your own worktree, at {}.", root.join(".gdd/copies").join(format!("{id}-{role}-{round}")).display());
     match role {
         "checks" => s.push(format!(
-            "Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal case in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named case on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours."
+            "{} Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal case in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named case on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
+            copy(1 + p.checks_runs)
         )),
         "build" => {
             // In three runs of three, the first build beside the standing checks stopped on a check
@@ -482,7 +485,8 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
                 "from its current tip in the project (merge <start> into it if needed)"
             };
             s.push(format!(
-                "Work on branch {branch} {from} and commit there. Use your own worktree inside the project. If git cannot add it, clone the project in your own temporary folder. Copy the project's `user.name` and `user.email` into the clone's git config. If you used a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings {branch} back from it, fast-forward only, so keep {branch} there on top of the project's."
+                "Work on branch {branch} {from} and commit there. {} If git cannot add it, clone the project in your own temporary folder. Copy the project's `user.name` and `user.email` into the clone's git config. If you used a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings {branch} back from it, fast-forward only, so keep {branch} there on top of the project's.",
+                copy(1 + p.builds)
             ));
         }
         "review" => {

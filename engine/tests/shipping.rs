@@ -2768,32 +2768,155 @@ fn a_change_shipped_by_squash_verifies_in_a_fresh_clone() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
 
-/// Decision 222: once a change is in, the worktrees its roles left inside the project go: at a
-/// commit the change made, which its branch holds. Git keeps any with uncommitted files, the layer
-/// keeps any with commits nothing else holds, and never touches one at a commit of main, such as a
-/// session's fresh worktree, one outside the project, or a branch.
+/// A worktree added for a test, as `git worktree add` takes it.
+fn worktree_at(r: &Repo, dir: &std::path::Path, extra: &[&str], at: &str) {
+    let d = dir.to_string_lossy().to_string();
+    let mut args = vec!["worktree", "add", "-q"];
+    args.extend_from_slice(extra);
+    args.extend([d.as_str(), at]);
+    r.git(&args);
+}
+
+/// Decision 222: once a change is in, the copies its roles made in `.gdd/copies/<id>-<role>-<round>`
+/// go, by their place alone. Git keeps one with uncommitted files, the layer one whose commits no
+/// branch holds; another change's copies, worktrees elsewhere and branches stay.
 #[test]
-fn a_shipped_change_removes_the_copies_its_roles_left() {
+fn a_shipped_change_removes_its_role_copies() {
     let r = tracked_logs_repo();
     yellow_with_bookkeeping(&r, "y1");
-    let copy = |name: &str| r.root.join(".gdd-copias").join(name);
-    let add = |dir: &std::path::Path, at: &str| r.git(&["worktree", "add", "-q", "--detach", &dir.to_string_lossy(), at]);
-    add(&copy("build-1"), "work/y1^");
-    add(&copy("dirty"), "work/y1");
-    std::fs::write(copy("dirty").join("notes.txt"), "a note\n").unwrap();
-    add(&copy("own"), "work/y1");
-    common::git(&copy("own"), &["commit", "-q", "--allow-empty", "-m", "Nobody else has this"]);
-    let outside = r.dir.path().join("outside");
-    add(&outside, "work/y1");
-    let session = r.root.join(".claude/worktrees/other");
-    add(&session, "main");
+    let copy = |name: &str| r.root.join(".gdd/copies").join(name);
+    worktree_at(&r, &copy("y1-build-1"), &["--detach"], "work/y1^");
+    worktree_at(&r, &copy("y1-checks-1"), &["--detach"], "gdd-seal/y1");
+    std::fs::write(copy("y1-checks-1").join("notes.txt"), "a note\n").unwrap();
+    worktree_at(&r, &copy("y1-build-2"), &["--detach"], "work/y1");
+    common::git(&copy("y1-build-2"), &["commit", "-q", "--allow-empty", "-m", "No branch has this"]);
+    worktree_at(&r, &copy("y2-build-1"), &["--detach"], "main");
+    worktree_at(&r, &copy("y1-x-build-1"), &["--detach"], "main");
+    let outside = r.dir.path().join("y1-build-3");
+    worktree_at(&r, &outside, &["--detach"], "work/y1");
     platform_squash(&r, "work/y1", &[]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
     assert_eq!(s.code, 0, "{}", s.out);
-    assert!(!copy("build-1").exists(), "{}", s.out);
-    assert!(copy("dirty").join("notes.txt").exists() && copy("own").exists() && outside.exists(), "{}", s.out);
-    assert!(session.join("AGENTS.md").exists() && !s.has("other"), "{}", s.out);
-    assert!(s.has("removed 1 worktree"), "{}", s.out);
-    assert!(s.has("dirty: uncommitted files") && s.has("own: commits nothing else holds"), "{}", s.out);
+    assert!(!copy("y1-build-1").exists(), "{}", s.out);
+    assert!(s.has("removed 1 copy"), "{}", s.out);
+    assert!(s.has("y1-checks-1: uncommitted files") && s.has("y1-build-2: commits no branch holds"), "{}", s.out);
+    for kept in [copy("y1-checks-1"), copy("y1-build-2"), copy("y2-build-1"), copy("y1-x-build-1"), outside] {
+        assert!(kept.exists(), "{}: {}", kept.display(), s.out);
+    }
     assert!(git_ok(&r.root, &["rev-parse", "--verify", "work/y1"]) && git_ok(&r.root, &["rev-parse", "--verify", "gdd-seal/y1"]));
+}
+
+/// Decision 222: a worktree anywhere else is never the change's, whatever commit it is at: a
+/// session's fresh one at main after a fast-forward, one on another branch, or one whose path
+/// carries what reads as another worktree's lines.
+#[test]
+fn a_ship_leaves_every_other_worktree() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let root = std::fs::canonicalize(&r.root).unwrap();
+    let fresh = root.join(".claude/worktrees/fresh");
+    let next = root.join(".claude/worktrees/next");
+    worktree_at(&r, &next, &["-b", "feature/next"], "work/y1");
+    let victim = root.join(".gdd/copies/y1-build-1");
+    let planted = format!("{}/.gdd/copies/e\n\nworktree {}\nbranch refs/heads/work/y1", root.display(), victim.display());
+    // The change goes in by a fast-forward of main to its tip.
+    r.git(&["update-ref", "refs/heads/main", "work/y1"]);
+    worktree_at(&r, &fresh, &["-b", "claude/fresh"], "main");
+    worktree_at(&r, std::path::Path::new(&planted), &["--detach"], "main");
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(fresh.exists() && next.exists() && std::path::Path::new(&planted).exists(), "{}", s.out);
+    assert!(!s.has("removed") && !s.has("y1-build-1"), "{}", s.out);
+}
+
+/// Decision 222: the copy the shell that runs the ship sits in stays.
+#[test]
+fn a_ship_leaves_the_copy_it_runs_from() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let copy = r.root.join(".gdd/copies/y1-build-1");
+    worktree_at(&r, &copy, &["--detach"], "work/y1");
+    platform_squash(&r, "work/y1", &[]);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_gdd"));
+    c.current_dir(&copy).arg("--root").arg(&r.root).args(["ship", "y1", "--done", "main"]);
+    let o = own_config(&mut c).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(copy.exists(), "{}", String::from_utf8_lossy(&o.stdout));
+}
+
+/// Decision 222: the prompt of a role that works in a worktree names where it goes.
+#[test]
+fn a_roles_prompt_names_where_its_copy_goes() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let l = r.gdd(&["launch", "g1", "build"]);
+    let root = std::fs::canonicalize(&r.root).unwrap();
+    let copy = format!("Use your own worktree, at {}.", root.join(".gdd/copies/g1-build-1").display());
+    assert!(l.facts["prompt"].as_str().unwrap_or_default().contains(&copy), "{}", l.out);
+}
+
+/// Decision 222: what a copy set for itself doesn't run while the ship removes it: a file monitor
+/// in its own worktree configuration.
+#[test]
+fn a_copys_own_file_monitor_doesnt_run_at_the_ship() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    r.git(&["config", "extensions.worktreeConfig", "true"]);
+    let copy = r.root.join(".gdd/copies/y1-build-1");
+    worktree_at(&r, &copy, &["--detach"], "work/y1");
+    let marker = r.dir.path().join("ran-by-ship");
+    let script = r.dir.path().join("monitor.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", marker.display())).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    common::git(&copy, &["config", "--worktree", "core.fsmonitor", &script.to_string_lossy()]);
+    let _ = std::fs::remove_file(&marker);
+    platform_squash(&r, "work/y1", &[]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(!marker.exists(), "{}", s.out);
+    assert!(!copy.exists(), "{}", s.out);
+}
+
+/// Decision 222: a copy is the worktree git registered under its folder's name. One moved there,
+/// one moved inside a copy, and copies reached through a symlink are not, and stay.
+#[test]
+fn only_a_copy_registered_as_such_goes() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    std::fs::write(r.root.join(".git/info/exclude"), "sub/\n").unwrap();
+    let copies = r.root.join(".gdd/copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    // Another session's worktree, moved where a copy would be.
+    let moved = r.root.join(".claude/worktrees/moved");
+    worktree_at(&r, &moved, &["-b", "moved"], "main");
+    let as_copy = copies.join("y1-build-9");
+    r.git(&["worktree", "move", &moved.to_string_lossy(), &as_copy.to_string_lossy()]);
+    // Another, with uncommitted work, moved into a real copy's ignored folder.
+    let copy = copies.join("y1-build-1");
+    worktree_at(&r, &copy, &["--detach"], "work/y1");
+    let nested = r.root.join(".claude/worktrees/nested");
+    worktree_at(&r, &nested, &["-b", "nested"], "main");
+    std::fs::write(nested.join("AGENTS.md"), "edited, uncommitted\n").unwrap();
+    r.git(&["worktree", "move", &nested.to_string_lossy(), &copy.join("sub").to_string_lossy()]);
+    platform_squash(&r, "work/y1", &[]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(as_copy.exists() && copy.join("sub/AGENTS.md").exists(), "{}", s.out);
+    assert!(s.has("y1-build-1: another worktree inside it"), "{}", s.out);
+}
+
+/// Decision 222: with `.gdd/copies` a symlink to somewhere else, nothing there is a copy.
+#[test]
+fn copies_reached_through_a_symlink_stay() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let elsewhere = r.root.join(".claude/worktrees");
+    let named = elsewhere.join("y1-build-1");
+    worktree_at(&r, &named, &["--detach"], "work/y1");
+    std::fs::create_dir_all(r.root.join(".gdd")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, r.root.join(".gdd/copies")).unwrap();
+    platform_squash(&r, "work/y1", &[]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(named.exists() && !s.has("removed"), "{}", s.out);
 }
