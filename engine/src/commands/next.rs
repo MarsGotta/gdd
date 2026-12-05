@@ -152,10 +152,27 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
 pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
     run("next", |out| {
         let Some(id) = id else {
+            let project = Project::open(&ctx.root);
+            let mut questions = vec![];
+            for id in project.log_ids() {
+                super::waiting::show_role_questions(&project.read_log(&id), &id, out, &mut questions);
+            }
+            if !questions.is_empty() {
+                out.fact("questions", json!(questions));
+            }
             return next_project(ctx, out);
         };
         let l = load_next(ctx, id)?;
         let s = &l.state;
+        let mut questions = vec![];
+        super::waiting::show_role_questions(&l.entries, id, out, &mut questions);
+        if !questions.is_empty() {
+            out.fact("questions", json!(questions));
+        }
+        if !s.progress.builder_test_edits.is_empty() {
+            out.say(format!("Tests edited by the builder: {}", s.progress.builder_test_edits.join(", ")));
+            out.fact("test_edits", json!(s.progress.builder_test_edits));
+        }
         if l.entries.is_empty() {
             out.say(format!("{id} has no log yet"));
         }

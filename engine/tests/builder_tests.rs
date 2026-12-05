@@ -1,0 +1,247 @@
+mod common;
+use common::*;
+
+fn assert_ok(run: Run) -> Run {
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    run
+}
+
+fn repo(tests_are_protected: bool) -> Repo {
+    let r = Repo::new();
+    assert_ok(r.gdd(&["upgrade-blueprint", "--split"]));
+    r.write("gdd/trust.feature", "Feature: Trusted zones\n  Rule: ui\n    2026-12-05 because its gates caught regressions.\n    Scenario: UI files\n      Given a change that touches \"src/ui/**\"\n      Then its color is green\n");
+    if tests_are_protected {
+        r.write("gdd/protected", "/src/ui/private/ @owner\n");
+    }
+    r.write("src/ui/widget.test.js", "// existing check\n");
+    r.commit("Adopt the split plan and track a test");
+    r
+}
+
+fn build(r: &Repo, id: &str, paths: &[(&str, &str)]) -> Run {
+    r.commit_on(
+        &format!("work/{id}"),
+        Some("main"),
+        paths,
+        "Build and test the widget",
+    );
+    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]))
+}
+
+#[test]
+fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
+    let r = repo(false);
+    assert_ok(r.gdd(&["brief", "widget", "--paths", "src/ui/widget.js"]));
+    build(
+        &r,
+        "widget",
+        &[
+            ("src/ui/widget.js", "// product\n"),
+            ("src/ui/widget.test.js", "// look at the container\n"),
+            ("src/ui/new.test.js", "// builder's own test\n"),
+        ],
+    );
+    let step = r.log_lines("widget").pop().unwrap();
+    let files = serde_json::json!(["src/ui/widget.test.js"]);
+    assert_eq!(step["test_edits"], files);
+    let next = assert_ok(r.gdd(&["next", "widget"]));
+    assert_eq!(next.facts["test_edits"], files);
+    assert_eq!(next.facts["touched_color"], "yellow");
+    assert_ok(r.gdd(&["gates", "widget"]));
+    let launch = assert_ok(r.gdd(&["launch", "widget", "review"]));
+    assert!(launch.has("src/ui/widget.test.js"));
+    let pass = launch.with_reviewed(&format!("pass\n{}", report_block("gdd-review", "pass")));
+    let refused = r.report("widget", "review", &pass, &[]);
+    assert_eq!(
+        refused.facts["refused"], "test-edits-unreviewed",
+        "{}",
+        refused.out
+    );
+    let loosened = pass.replace(
+        "caught: none",
+        "caught: none\ntest-edit: src/ui/widget.test.js | loosened",
+    );
+    assert_ok(r.report("widget", "review", &loosened, &[]));
+    assert_eq!(
+        r.gdd(&["next", "widget"]).facts["state"]["next"]["step"],
+        "checks"
+    );
+}
+
+#[test]
+fn a_protected_change_fails_its_seal_if_the_builder_edits_tests() {
+    let r = repo(true);
+    assert_ok(r.gdd(&["brief", "private-widget", "--paths", "src/ui/widget.js"]));
+    build(
+        &r,
+        "private-widget",
+        &[
+            ("src/ui/private/widget.js", "// product\n"),
+            ("src/ui/widget.test.js", "// a changed test\n"),
+        ],
+    );
+    let run = r.gdd(&["gates", "private-widget"]);
+    assert_ne!(run.code, 0, "{}", run.out);
+    assert_eq!(run.facts["gates"][0]["gate"], "seal");
+    assert_eq!(run.facts["gates"][0]["result"], "fail");
+}
+
+#[test]
+fn the_mutation_gate_receives_tests_from_the_whole_change() {
+    let r = repo(false);
+    let plan = r.read("gdd/gates.yaml").replacen("gates:\n", "gates:\n- id: mutation\n  type: machine\n  mutates: touched-tests\n  command: printf '%s\\\\n' <touched>\n", 1);
+    r.write("gdd/gates.yaml", &plan);
+    r.commit("Configure a mutation gate");
+    assert_ok(r.gdd(&[
+        "brief",
+        "mutation",
+        "--nature",
+        "around",
+        "--retires",
+        "--paths",
+        "src/ui/widget.js",
+    ]));
+    let sealed = r.commit_on(
+        "gdd-seal/mutation",
+        Some("main"),
+        &[
+            (
+                "src/ui/widget.test.js",
+                "// retired check fixed by checks\n",
+            ),
+            ("src/ui/retired.test.js", "// corrected during the sweep\n"),
+        ],
+        "Seal the retirement sweep",
+    );
+    assert_ok(r.report(
+        "mutation",
+        "checks",
+        &report_block("gdd-checks", "sealed"),
+        &[],
+    ));
+    r.commit_on(
+        "work/mutation",
+        Some(&sealed),
+        &[
+            ("src/ui/widget.js", "// source\n"),
+            ("src/ui/widget.test.js", "// retarget the sealed check\n"),
+            ("src/ui/extra.test.js", "// another check\n"),
+        ],
+        "Build with the sealed check",
+    );
+    assert_ok(r.report("mutation", "build", &report_block("gdd-build", "done"), &[]));
+    assert_eq!(
+        r.log_lines("mutation").last().unwrap()["test_edits"],
+        serde_json::json!(["src/ui/widget.test.js"])
+    );
+    assert_ok(r.gdd(&["gates", "mutation"]));
+    let event = r.log_lines("mutation").pop().unwrap();
+    let run = event["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gate| gate["gate"] == "mutation")
+        .unwrap();
+    let command = run["command"].as_str().unwrap();
+    assert!(
+        command.contains("src/ui/widget.test.js") && command.contains("src/ui/extra.test.js"),
+        "{command}"
+    );
+    assert!(command.contains("src/ui/retired.test.js"), "{command}");
+    assert!(!command.contains("src/ui/widget.js"), "{command}");
+    assert!(assert_ok(r.gdd(&["launch", "mutation", "review"])).has("Mutation evidence"));
+}
+
+#[test]
+fn the_checks_prompt_asks_for_hidden_examples_in_a_provisional_zone_only() {
+    let r = repo(false);
+    let plan = r
+        .read("gdd/gates.yaml")
+        .replace("guarantee: rule", "guarantee: platform");
+    r.write(
+        "gdd/gates.yaml",
+        &format!("{plan}\nhidden: an external tests repository\n"),
+    );
+    r.commit("Set a location for hidden examples");
+    for (id, path, hidden) in [
+        ("trusted", "src/ui/widget.js", false),
+        ("provisional", "src/core/widget.js", true),
+    ] {
+        assert_ok(r.gdd(&["brief", id, "--nature", "fix", "--paths", path]));
+        let launched = assert_ok(r.gdd(&["launch", id, "checks"]));
+        assert_eq!(
+            launched.has("Write hidden examples"),
+            hidden,
+            "{}",
+            launched.out
+        );
+    }
+}
+
+#[test]
+fn the_checks_report_records_the_hidden_commit_when_the_plan_asks() {
+    let r = repo(false);
+    let plan = r
+        .read("gdd/gates.yaml")
+        .replace("guarantee: rule", "guarantee: platform");
+    r.write(
+        "gdd/gates.yaml",
+        &format!("{plan}\nhidden: an external tests repository\n"),
+    );
+    r.commit("Set a location for hidden examples");
+    assert_ok(r.gdd(&[
+        "brief",
+        "hidden-proof",
+        "--nature",
+        "checks",
+        "--paths",
+        "src/core/widget.js",
+    ]));
+    r.commit_on(
+        "gdd-seal/hidden-proof",
+        Some("main"),
+        &[("tests/widget.test.js", "// a visible test\n")],
+        "Seal the visible tests",
+    );
+    let message = report_block("gdd-checks", "sealed");
+    let refused = r.report("hidden-proof", "checks", &message, &[]);
+    assert_eq!(
+        refused.facts["refused"], "hidden-examples-missing",
+        "{}",
+        refused.out
+    );
+    let hidden = "d".repeat(40);
+    let message = message.replace("caught: none", &format!("caught: none\nhidden: {hidden}"));
+    assert_ok(r.report("hidden-proof", "checks", &message, &[]));
+    assert_eq!(
+        r.log_lines("hidden-proof").last().unwrap()["seal"]["hidden"],
+        hidden
+    );
+}
+
+#[test]
+fn a_protected_test_patch_goes_to_the_checks_role() {
+    let r = repo(true);
+    assert_ok(r.gdd(&[
+        "brief",
+        "proposal",
+        "--nature",
+        "around",
+        "--paths",
+        "src/ui/private/widget.js",
+    ]));
+    let patch = "proposes:\n```diff\ndiff --git a/src/ui/widget.test.js b/src/ui/widget.test.js\n--- a/src/ui/widget.test.js\n+++ b/src/ui/widget.test.js\n@@ -1 +1 @@\n-// existing check\n+// corrected check\n```";
+    r.commit_on(
+        "work/proposal",
+        Some("main"),
+        &[("src/ui/private/widget.js", "// the protected change\n")],
+        "Build without applying the test patch",
+    );
+    let message = format!("{patch}\n{}", report_block("gdd-build", "proposed"));
+    let reported = assert_ok(r.report("proposal", "build", &message, &[]));
+    assert_eq!(reported.facts["next"], "checks", "{}", reported.out);
+    let gates = r.gdd(&["gates", "proposal"]);
+    assert_eq!(gates.facts["refused"], "out-of-order", "{}", gates.out);
+    let launch = assert_ok(r.gdd(&["launch", "proposal", "checks"]));
+    assert!(launch.has("+// corrected check"), "{}", launch.out);
+}

@@ -31,6 +31,10 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             "a question to the person".into(),
             format!("gdd ask {id} --of <kind> \"<the question>\""),
         ),
+        ("question", _) => (
+            "a role's question".into(),
+            format!("gdd report {id} <role> <the role's last message>"),
+        ),
         ("answer", _) => (
             "an answer".into(),
             format!("gdd answer {id} \"<their words>\""),

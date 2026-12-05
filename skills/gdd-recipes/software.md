@@ -32,7 +32,21 @@ A change that brings one of these when no gate of its zone covers it waits for t
 
 ## Planted faults when tests change
 
-Mutation testing changes the code a little at a time and sees which faults the tests catch. If the change edits the tests, give the gate a `looks_at` for those files and let the runner work out which code they cover. A scheduled whole pass can check the rest. With `state: reports`, the reviewer gets the last 60 lines of output. End with the surviving mutations and give each one's file, line and what changed. The reviewer sends work back to whoever wrote the tests when a survivor breaks a scenario they were meant to prove.
+Mutation testing changes production code a little at a time and measures which faults the tests catch. Set `mutates: touched-tests` so the layer passes the changed test paths as separate arguments. The reviewer gets the output, including any mutants that survived. A second gate with `on: schedule` can run the full suite.
+
+```yaml
+- id: mutation-changed-tests
+  type: machine
+  mutates: touched-tests
+  looks_at: [':(glob)tests/**/*.test.js']
+  command: sh tools/mutate-tests.sh <touched>
+- id: mutation-full
+  type: machine
+  on: schedule
+  command: npx stryker run
+```
+
+With StrykerJS, have the wrapper take the test paths, leave out deleted files, and join the remaining paths into the comma-separated argument to `--testFiles`. For example, `npx stryker run --testFiles 'tests/cart.test.js,tests/coupons.test.js'` runs just those tests against mutants. If the list is empty, explain why and exit before starting Stryker. Keep production mutation targets in the project's `mutate` configuration. Use the configuration's `testFiles` array directly if you need to pass patterns containing commas. End the report with each survivor's file, line and mutation. [StrykerJS configuration](https://stryker-mutator.io/docs/stryker-js/configuration/#testfiles)
 
 ## What the project already runs by what a change touches
 

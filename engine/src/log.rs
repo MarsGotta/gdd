@@ -345,7 +345,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 12] = [
+pub const EVENTS: [&str; 13] = [
     "approval",
     "waiver",
     "lower",
@@ -358,6 +358,7 @@ pub const EVENTS: [&str; 12] = [
     "seat",
     "goal",
     "confirm",
+    "question",
 ];
 pub const STEPS: [&str; 14] = [
     "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
@@ -466,6 +467,17 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("ask", Int, Writes),
         ],
         ("confirm", _) => vec![("scenario", Str, Must), ("file", Str, Must), ("text", Str, Must)],
+        ("role-answer", _) => vec![
+            ("what", Str, Must),
+            ("question", Int, Must),
+            ("by", OneOf(&["orchestrator", "person"]), Must),
+        ],
+        ("question", _) => vec![
+            ("role", OneOf(&["checks", "build", "review", "reading"]), Must),
+            ("what", Str, Must),
+            ("proof", Str, Must),
+            ("person_required", Bool, May),
+        ],
         ("goal", _) => vec![
             ("goal", Obj, Must),
         ],
@@ -688,7 +700,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         return (a.errors, a.warnings);
     }
     let stopped = obj.get("stop").is_some();
-    let decision = decision_kind(v);
+    let decision = if event == "answer" && v.get("question").is_some() { "role-answer" } else { decision_kind(v) };
     if event == "seat" {
         use Need::Must;
         a.check("action", T::OneOf(&["assigned", "yes", "waiver"]), Must, obj.get("action"), "");

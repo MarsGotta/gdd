@@ -1012,6 +1012,37 @@ fn prompt_for(
     if fresh {
         s.push(relay(&l.entries, role, setup));
     }
+    s.extend(super::waiting::role_answers(&l.entries, role));
+    if role == "review" && !p.builder_test_edits.is_empty() {
+        s.push(format!(
+            "The builder edited these tests: {}. For each file, does it still demand what the scenario says? Add a `test-edit: <file> | kept` or `test-edit: <file> | loosened` line to your gdd-report block.",
+            p.builder_test_edits.join(", ")
+        ));
+    }
+    if role == "review"
+        && let Some(run) = p.last_gates.as_ref().and_then(|g| l.entries.get(g.line - 1)).and_then(Entry::event)
+    {
+        for gate in run["gates"].as_array().into_iter().flatten().filter(|g| super::sealing::mutation_gate(&l.bp, str_of(g, "gate"))) {
+            s.push(format!("Mutation evidence from {} (exit {}): {}", str_of(gate, "gate"), gate["exit"], json!(str_of(gate, "tail"))));
+        }
+    }
+    if role == "checks"
+        && let Some(fix) = p.checks_fix.as_ref().filter(|_| p.needs_checks_fix())
+        && let Some(event) = l.entries.get(fix.line - 1).and_then(Entry::event)
+    {
+        if let Some(diff) = event["proposes"].as_str() {
+            s.push(format!("The builder proposes this test patch for the protected change. Review it against the scenarios and seal the correction yourself. Proposed diff (quoted): {}", json!(diff)));
+        }
+        if let Some(edits) = event["test_edits"].as_object() {
+            let files: Vec<_> = edits.iter().filter(|(_, answer)| *answer == "loosened").map(|(path, _)| path.as_str()).collect();
+            if !files.is_empty() {
+                s.push(format!("The reviewer found that these tests no longer demand what their scenarios say: {}. Restore those demands on the seal.", files.join(", ")));
+            }
+        }
+    }
+    if role == "checks" && super::sealing::hidden_examples(l).unwrap_or(false) {
+        s.push("Write hidden examples of the same scenarios in the plan's location outside the builder's reach. Run them only when judging. Give their commit with `hidden: <commit>` in your gdd-report block.".into());
+    }
     let reviewed = if role == "review" {
         review_stamp(l).map(|(stamp, _)| stamp)
     } else {
@@ -1117,6 +1148,7 @@ fn prompt_for(
         }
         _ => {}
     }
+    s.push("If you need a decision, continue the work that can proceed. In the gdd-report block give one `question:` line and a `proof:` line with what you measured, the version, the result and how to repeat it. Add `question-scope: goal` if it changes the goal or `question-scope: protected` if it concerns a protected zone.".into());
     s.push("End your last message with its gdd-report block, filled in.".into());
     (s.join("\n"), reviewed)
 }
@@ -1519,6 +1551,7 @@ fn merged_tests_only(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
         ("claims", json!([])),
     ]);
     m.insert("seal_only".into(), json!(true));
+    m.insert("test_edits".into(), json!(super::sealing::builder_test_edits(ctx, l, Some(&merged))?));
     m.insert("by".into(), json!("layer"));
     let line = write(l, id, &new_event(id, "step", &time::now_string(), m))?;
     out.say(format!(

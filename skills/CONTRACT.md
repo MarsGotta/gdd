@@ -1138,7 +1138,9 @@ The seal of a change is a git ref, `gdd-seal/<id>`, that holds its brief, its sc
 git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'
 ```
 
-It shows nothing when nothing that judges was touched. The log and the backlog are left out because they are the orchestrator's bookkeeping, which it adds to the change when it's about to ship: until then, a change that carries either has touched what isn't its own. On `rule` a builder that shares the repository can still fool this command, so the reviewer runs it in a fresh clone in its temporary folder and compares each sealed check with its blob hash in the log. Who can write to the seal depends on the blueprint's `guarantee`:
+The layer always protects the brief and scenario files. In protected zones it also rejects test edits on the build branch. Outside these zones `<sealed paths>` leaves out check code. A builder can correct where a test looks or fix an old test the brief makes obsolete. The build step's `test_edits` lists changed paths that are test files at the start or belong to a checks seal. The start includes the checks role's commits. A file solely introduced on the build branch is the builder's. The list raises the change to at least yellow and goes to `gdd next` and the reviewer. Each `test-edit: <file> | kept` or `test-edit: <file> | loosened` line answers whether the test still demands what the scenario says. The review keeps its answers in `test_edits` and returns a loosened test to checks. In a protected change the builder can send a `proposes:` header followed by a fenced `diff` before its `gdd-report` block, with `result: proposed`. The checks role receives the diff and seals the correction.
+
+The log and backlog are the orchestrator's bookkeeping. The reviewer checks the seal from a fresh clone and uses the logged blob hashes for the protected files. Who can write to the seal depends on the blueprint's `guarantee`:
 
 - `rule`: nothing stops the builder, and the `seal` gate catches it afterwards. It's a rule that git helps with, not a guarantee.
 - `platform`: a ruleset protects `gdd-seal/*`, and the builder works with credentials of its own.
@@ -1146,7 +1148,11 @@ It shows nothing when nothing that judges was touched. The log and the backlog a
 
 No seal carries what the person approves in Prepare: `gdd/blueprint.md`, `gdd/constitution.md`, `gdd/check.sh`, `gdd/limits.sh`, `gdd/exam.md`, `gdd/gates/`, `AGENTS.md`, `CLAUDE.md`, `.agents/` and `.claude/`. `gdd seal` refuses them (`needs-approval`), regardless of capitalization, for a change and for a setup log, and the gates fail the seal of a change that touches a path whose capitalization alone differs from a file the seal protects: they change in Prepare or Adjust, with the person's approval. What the project gate setup builds to run them, such as a scanner's configuration or the CI workflow, is sealed by that setup and judged by its trial.
 
-Hidden examples exist only from `platform` up. They live where the builder's credentials can't read them, such as another repository or a CI secret, never in a branch of the same repository, and their commit is in the log from the moment they're sealed.
+At `platform` or `engine`, a plan with a `hidden` location or gate asks for hidden examples in provisional and protected zones. Keep them somewhere the builder's credentials cannot read, for example another repository. The checks report names their commit as `hidden: <commit>`, which the layer keeps in `seal.hidden`. Run them only when judging.
+
+A gate with `mutates: touched-tests` gets test files from the whole change in `<touched>`, subject to its `looks_at` filter. It runs after the blocking gates when the test list has entries and sends its output to review. A scheduled mutation gate can run the full suite from main. [Configure a mutation gate](gdd-recipes/software.md#planted-faults-when-tests-change)
+
+A role question is a `question` event carrying `role`, `what` and `proof` from its report block. The layer shows open role questions first in `gdd next <id>`. The role can continue without spending a stop. Answer with `gdd answer <id> --question <line> "<answer>" --by orchestrator|person`. The `answer` event carries `question`, `what` and `by`. The next prompt for that role quotes the answer. Protected paths and questions marked `question-scope: protected` or `question-scope: goal` need `--by person`. Add `--changes-goal` if the intended answer changes the goal.
 
 ## Finding what's missing
 

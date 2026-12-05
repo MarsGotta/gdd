@@ -10,14 +10,14 @@ metadata:
 
 # Building a change
 
-Gates decide when you're done. Never orchestrate, write checks, approve or launch agents.
+Gates decide when you're done. The checks role writes the scenario tests. Leave orchestration, approval and launching agents to their respective roles.
 
 - Build from the brief (otherwise the request) within its paths. Commit on your branch.
 - Use your own worktree inside the project, from `<start>`, later the project's branch tip. If git cannot add it, follow `../gdd/references/role-clone.md`.
-- Never touch sealed checks, `gdd/`, `features/` or agents' files. Never seek hidden examples. Never weaken, skip, delete or retry a test or raise its timeout to pass.
+- Keep the sealed brief, scenarios and files that govern the project's gates intact. Outside protected zones, you can fix where a test looks or correct an old test a scenario makes obsolete. Cite the scenario that justifies each edit and keep its demands. In a protected zone send the desired patch under `proposes:` in a fenced `diff`, with `result: proposed` in the report block. Leave hidden examples to the checks and review roles.
 - Save output, read its tail: `<command> >out 2>&1; echo $?; tail -5 out`. Don't print unchanged files twice. Run every gate with the constitution's command. Read the scenario of a failed check.
-- Prove pre-existing failures on the base. Leave them alone.
-- Stop when you need a file outside your paths, a check looks wrong or contradicts the brief, or the work is impossible. Start your last message with `CANNOT:`, why, what would unblock you and every other test that expects the same. Never fake a solution or copy code around a path limit. A fake solution wastes everyone's time.
+- Prove unrelated pre-existing failures on the base.
+- When the scenario leaves a decision open, give one `question:` line and a `proof:` line with what you measured, the version, the result and how to repeat it. Keep working on what you can. Stop when you cannot proceed or a check contradicts the brief in a way you cannot correct. Start your last message with `CANNOT:`, why, what would unblock you and every other test that expects the same. Never fake a solution or copy code around a path limit. A fake solution wastes everyone's time.
 
 End with three lines (work, each gate's evidence, anything unchecked), then one filled block. Write `result: done` when finished, `result: stopped` after `CANNOT:`. Give each product choice still in the change one `decision:` line.
 

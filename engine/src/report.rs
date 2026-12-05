@@ -107,8 +107,9 @@ pub fn repeats(
         .join(", ");
     let occurrence = if count == 3 { "third stop".into() } else { format!("stop {count}") };
     let role = if roles == 1 { "role" } else { "roles" };
+    let last = step(events.last()?);
     Some(format!(
-        "{occurrence} naming {name}, from {roles} {role} ({rounds}). Something is repeating. Split the change, ask whoever decides, or relaunch with fresh eyes."
+        "{occurrence} naming {name}, from {roles} {role} ({rounds}). Split the change, ask whoever decides, or relaunch with fresh eyes: gdd launch {id} {last} --fresh --why \"<the repetition>\"."
     ))
 }
 
@@ -207,6 +208,12 @@ pub struct RoleReport {
     pub understood: String,
     /// A builder's `contested:` lines, as it gave them: `<finding> | <file>:<line> | <why>`.
     pub contested: Vec<String>,
+    pub test_edits: Vec<String>,
+    pub proposes: Option<String>,
+    pub hidden: Option<String>,
+    pub question: Option<String>,
+    pub proof: Option<String>,
+    pub question_scope: Option<String>,
     /// The reason and what would unblock it, when the role stopped with `CANNOT:`.
     pub cannot: Option<(String, String)>,
     /// The reviewer's first word: `pass`, `fix` or `stop`.
@@ -243,6 +250,7 @@ fn plain(line: &str) -> String {
 /// The last fenced `json` block that closes before the `gdd-report` block, read as JSON.
 fn json_block(text: &str) -> Option<Result<serde_json::Value, String>> {
     let lines: Vec<&str> = text.lines().collect();
+
     let report = lines
         .iter()
         .rposition(|l| {
@@ -513,12 +521,23 @@ pub(crate) fn parse_with_blueprint(
     let mut words = skill_line.split_whitespace();
     let skill = words.next().unwrap_or("").to_string();
     let version = words.next().map(str::to_string);
+    if fields.iter().filter(|(key, _)| key == "question").count() > 1 {
+        return Err("give one question per report".into());
+    }
+    let question = get("question");
     let mut r = RoleReport {
         skill,
         agent: get("agent").filter(|name| !name.trim().is_empty()),
         version,
-        result: get("result").ok_or("its gdd-report block has no result line")?,
+        result: if question.is_some() {
+            "question".into()
+        } else {
+            get("result").ok_or("its gdd-report block has no result line")?
+        },
         caught: get("caught").unwrap_or_else(|| "none".into()),
+        question,
+        proof: get("proof"),
+        question_scope: get("question-scope"),
         ..RoleReport::default()
     };
     let mut choices = fields
@@ -553,6 +572,16 @@ pub(crate) fn parse_with_blueprint(
                 .any(|hex| hex.len() == 40)
         });
     let lines: Vec<&str> = text.lines().collect();
+    r.test_edits = fields.iter().filter(|(k, _)| k == "test-edit")
+        .map(|(_, v)| v.clone()).collect();
+    r.hidden = get("hidden");
+    r.proposes = lines.windows(2)
+        .position(|pair| pair[0].trim() == "proposes:" && pair[1].trim() == "```diff")
+        .and_then(|i| {
+            let body = &lines[i + 2..];
+            let end = body.iter().position(|line| line.trim() == "```")?;
+            (end > 0).then(|| body[..end].join("\n"))
+        });
     if let Some(i) = lines.iter().position(|l| plain(l).starts_with("CANNOT:")) {
         let reason = plain(lines[i])
             .trim_start_matches("CANNOT:")

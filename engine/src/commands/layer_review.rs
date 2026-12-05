@@ -51,6 +51,9 @@ fn nothing_left(
     let p = &l.state.progress;
     let (root, start) = (&ctx.root, gates.start.as_str());
     let head = gates.head.as_deref().unwrap_or_default();
+    if !p.builder_test_edits.is_empty() {
+        return Err("the builder edited existing tests, and a reviewer must judge each one".into());
+    }
     // Once a reviewer has reviewed it, every later review is a reviewer's: a finding stays open
     // until whoever found it looks again, whatever the fix undid of what brought them in.
     // The journal says so too where the layer refused the reviewer's report and wrote no step.

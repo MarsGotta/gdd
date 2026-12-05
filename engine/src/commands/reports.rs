@@ -160,9 +160,15 @@ pub(super) fn write_report(
     }
     // What the state allows comes before anything git says about the step.
     allowed(l, id, st, None)?;
+    if r.result == "question" {
+        let line = super::waiting::record_question(l, id, st, &r, a, out)?;
+        return Ok((line, r));
+    }
     let p = &l.state.progress;
+    let proposal = st == "build" && (r.proposes.is_some() || r.result == "proposed");
     let seal_only = st == "build"
         && p.merging_checks_fix()
+        && !proposal
         && !stopped(&r)
         && l.state
             .git
@@ -219,7 +225,7 @@ pub(super) fn write_report(
         "review" => p.reviews,
         _ => p.readings_n,
     };
-    let stopped = stopped(&r);
+    let stopped = !proposal && stopped(&r);
     // A stop of the checks role names what stops it: in one run, five rounds stopped on "the
     // eleven scenarios" and wrote no test. Many scenarios are no reason to stop.
     if st == "checks" && stopped {
@@ -239,7 +245,9 @@ pub(super) fn write_report(
             ));
         }
     }
-    let result = if stopped {
+    let mut result = if proposal {
+        "proposed".to_string()
+    } else if stopped {
         "stopped".to_string()
     } else if st == "review" || st == "reading" {
         r.verdict.clone().unwrap_or(r.result.clone())
@@ -278,22 +286,31 @@ pub(super) fn write_report(
     if let Some(session) = a.session.as_ref().filter(|s| launch::valid_session(s)) {
         m["report"]["session"] = json!(session);
     }
-    if let Some((reason, needs)) = &r.cannot {
+    if stopped && let Some((reason, needs)) = &r.cannot {
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
     match st {
         "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m)?,
         "build" => {
-            report_build(l, id, a, &r, &mut m)?;
+            report_build(ctx, l, id, a, &r, proposal, &mut m)?;
             if l.state.git.around_judges {
                 m.insert("around_judges".into(), json!(true));
             }
-            if let Some((paths, color)) = super::brief::touched_color(ctx, l)? {
+            if let Some((paths, mut color)) = super::brief::touched_color(ctx, l)? {
+                if m["test_edits"].as_array().is_some_and(|files| !files.is_empty()) {
+                    color = crate::higher(&color, "yellow").into();
+                }
                 m.insert("touched".into(), json!(paths));
                 m.insert("touched_color".into(), json!(color));
             }
         }
-        "review" => report_review(ctx, l, id, a, &r, out, &mut m)?,
+        "review" => {
+            report_review(ctx, l, id, a, &r, out, &mut m)?;
+            if result == "pass" && m["verdict"] == "fix" {
+                result = "fix".into();
+                m["report"]["result"] = json!(result);
+            }
+        }
         "reading" => report_reading(ctx, l, a, &r, out, &mut m)?,
         _ => {}
     }
@@ -314,7 +331,7 @@ pub(super) fn write_report(
             .map(|m| format!(" on {m}"))
             .unwrap_or_default()
     ));
-    if let Some((reason, _)) = &r.cannot {
+    if stopped && let Some((reason, _)) = &r.cannot {
         out.say(format!("it stopped: CANNOT: {reason}"));
     }
     if (stopped || result == "stop")
@@ -390,6 +407,14 @@ fn report_checks(
     m: &mut Map<String, Value>,
 ) -> R<()> {
     let p = &l.state.progress;
+    let hidden = r.hidden.as_deref().filter(|value| log::is_hash(value));
+    if hidden.is_none() && (r.hidden.is_some() || super::sealing::hidden_examples(l).map_err(Fail::usage)?) {
+        return Err(Fail::refuse(
+            "hidden-examples-missing",
+            "the checks report needs the commit of the hidden examples in a place the builder cannot read",
+            format!("ask the checks role to record `hidden: <commit>` in its report: gdd launch {id} checks"),
+        ));
+    }
     if p.retires
         && !p.checks_done
         && (p.nature() != "new" || !p.has_brief())
@@ -398,7 +423,7 @@ fn report_checks(
         && l.state.git.seal_tip.as_ref() == p.start.as_ref().filter(|_| p.sealed_any)
     {
         m.insert("seal".into(), json!({
-            "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [],
+            "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [], "hidden": hidden,
         }));
         out.say("the checks role reported its retirement sweep with no changes to seal");
         return Ok(());
@@ -553,7 +578,7 @@ fn report_checks(
     let n = proofs.len();
     m.insert(
         "seal".into(),
-        json!({"ref": format!("gdd-seal/{id}"), "commit": tip, "checks": checks, "hidden": null, "proofs": proofs}),
+        json!({"ref": format!("gdd-seal/{id}"), "commit": tip, "checks": checks, "hidden": hidden, "proofs": proofs}),
     );
     // A setup log's color is the one the paths it sealed give, from where it was cut.
     if log_kind(id) == LogKind::Setup {
@@ -948,15 +973,17 @@ fn standing_checks(
 /// What a build step adds: what the builder says each check gave. A build that left nothing to
 /// judge is refused.
 fn report_build(
+    ctx: &Ctx,
     l: &Loaded,
     id: &str,
     a: &ReportArgs,
     r: &RoleReport,
+    proposal: bool,
     m: &mut Map<String, Value>,
 ) -> R<()> {
     let p = &l.state.progress;
-    let stopped = stopped(r);
-    if !stopped && l.state.git.available && l.state.git.head.is_none() {
+    let stopped = stopped(r) && !proposal;
+    if !stopped && !proposal && l.state.git.available && l.state.git.head.is_none() {
         return Err(Fail::missing(
             format!("the branch of {id}"),
             format!(
@@ -964,7 +991,7 @@ fn report_build(
             ),
         ));
     }
-    if !stopped
+    if !stopped && !proposal
         && let (Some(h), Some(s)) = (&l.state.git.head, &p.start)
         && h == s
     {
@@ -1014,6 +1041,22 @@ fn report_build(
     if !r.contested.is_empty() {
         m.insert("contested".into(), Value::Array(contests(l, r)?));
     }
+    let edits = super::sealing::builder_test_edits(ctx, l, l.state.git.head.as_deref())?;
+    if proposal {
+        let paths = super::brief::touched_color(ctx, l)?.map(|(paths, _)| paths).unwrap_or_default();
+        let protected = super::sealing::protected(l, &paths).map_err(Fail::usage)?
+            || super::sealing::protected(l, &p.paths).map_err(Fail::usage)?;
+        let diff = r.proposes.as_deref().filter(|diff| diff.starts_with("diff --git ") || diff.starts_with("--- "));
+        if !protected || diff.is_none() || paths.iter().any(|path| super::sealing::test_file(l, path)) {
+            return Err(Fail::refuse(
+                "test-proposal",
+                "a proposal needs a fenced diff for a protected change, with its test edits kept off the build branch",
+                format!("restore any test edits on the branch and report the proposed diff, or report a normal build outside protected zones: gdd report {id} build <file>"),
+            ));
+        }
+        m.insert("proposes".into(), json!(diff));
+    }
+    m.insert("test_edits".into(), json!(edits));
     Ok(())
 }
 
@@ -1115,7 +1158,7 @@ fn report_review(
 ) -> R<()> {
     let p = &l.state.progress;
     let stopped = stopped(r);
-    let Some(verdict) = r.verdict.clone().or(stopped.then(|| "stop".to_string())) else {
+    let Some(mut verdict) = r.verdict.clone().or(stopped.then(|| "stop".to_string())) else {
         return Err(Fail::refuse(
             "no-verdict",
             "its first word isn't pass, fix or stop: that isn't a pass",
@@ -1152,8 +1195,8 @@ fn report_review(
             launch_review()
         } else {
             format!(
-                "Ask the reviewer who wrote it to send its whole report again with the reviewed: line from its prompt, or run {}",
-                launch_review()
+                "Have the reviewer resend its whole report with the reviewed: line from its prompt. Get the prompt with {}. To start clean: gdd launch {id} review --fresh --why \"<reason>\"",
+                launch_review(),
             )
         };
         return Err(Fail::refuse(
@@ -1163,6 +1206,39 @@ fn report_review(
         ));
     }
     let head = review_head(l).map(str::to_owned);
+    if p.last_build.and_then(|(line, _)| l.entries.get(line - 1)).and_then(Entry::event)
+        .is_some_and(|build| build["test_edits"].is_array())
+        && super::sealing::builder_test_edits(ctx, l, head.as_deref())? != p.builder_test_edits
+    {
+        return Err(Fail::refuse(
+            "test-edits-unreported",
+            "the tested commit's list of edits to existing tests differs from the last build report",
+            format!("report the build that changed those tests, then run its gates: gdd report {id} build <file>, then gdd gates {id}"),
+        ));
+    }
+    let mut edits = BTreeMap::new();
+    for edit in &r.test_edits {
+        let parsed = edit.rsplit_once('|').map(|(path, answer)| (path.trim(), answer.trim()));
+        if let Some((path, answer @ ("kept" | "loosened"))) = parsed
+            && p.builder_test_edits.iter().any(|file| file == path)
+            && edits.insert(path, answer).is_none()
+        {
+            continue;
+        }
+        return Err(unreviewed_tests(id, &format!("invalid or repeated test-edit entry {edit:?}")));
+    }
+    let missing: Vec<_> = p.builder_test_edits.iter().filter(|file| !edits.contains_key(file.as_str())).cloned().collect();
+    if !missing.is_empty() {
+        return Err(unreviewed_tests(id, &format!("no answer for {}", missing.join(", "))));
+    }
+    let loosened = edits.values().any(|answer| *answer == "loosened");
+    let passed_in_report = verdict == "pass";
+    if loosened && passed_in_report {
+        verdict = "fix".into();
+    }
+    if !edits.is_empty() {
+        m.insert("test_edits".into(), json!(edits));
+    }
     // What a setup log's trial judges is all it sealed, from where its seal was cut.
     let start = if log_kind(id) == LogKind::Setup {
         p.base.clone().or(p.start.clone()).unwrap_or_default()
@@ -1170,6 +1246,7 @@ fn report_review(
         p.start.clone().unwrap_or_default()
     };
     let raise = r.color.as_ref().map(|c| c.0.as_str());
+    let raise = if edits.is_empty() { raise } else { Some(crate::higher(raise.unwrap_or("yellow"), "yellow")) };
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
             let touched = touched(ctx, &start, h)?;
@@ -1196,9 +1273,9 @@ fn report_review(
     let ran_one = ran
         .iter()
         .any(|x| !str_of(x, "command").trim().is_empty() && x["exit"].is_i64());
-    let back = if verdict == "fix" && !rose {
+    let back = if verdict == "fix" && !rose && (!loosened || !r.findings.is_empty()) {
         Some(("unbacked-fix", unbacked(l, id, r)))
-    } else if verdict == "pass" && !ran_one && runs_the_change(l, id) {
+    } else if passed_in_report && !ran_one && runs_the_change(l, id) {
         Some((
             "unbacked-pass",
             vec![
@@ -1241,8 +1318,12 @@ fn report_review(
                 .collect::<Vec<_>>()
         ),
     );
-    if verdict == "fix" && log_kind(id) == LogKind::Change {
-        m.insert("fix_role".into(), json!(p.fix_role(&m["findings"])));
+    if log_kind(id) == LogKind::Change && (verdict == "fix" || loosened) {
+        let role = p.fix_role(&m["findings"]);
+        let role = if loosened && r.findings.is_empty() { "checks" }
+            else if loosened && role == "build" { "checks-then-build" }
+            else { role };
+        m.insert("fix_role".into(), json!(role));
     }
     let previous = log::events(&l.entries)
         .into_iter()
@@ -1264,6 +1345,14 @@ fn report_review(
         m.insert("notes".into(), json!(r.notes));
     }
     Ok(())
+}
+
+fn unreviewed_tests(id: &str, why: &str) -> Fail {
+    Fail::refuse(
+        "test-edits-unreviewed",
+        format!("the review must say whether each test still demands what the scenario says: {why}"),
+        format!("have the reviewer send the whole report again with a `test-edit: <file> | kept` or `test-edit: <file> | loosened` line for each listed file: gdd launch {id} review"),
+    )
 }
 
 fn closed_findings(text: &str, previous: &[Value]) -> Option<Vec<Value>> {

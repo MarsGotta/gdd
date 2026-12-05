@@ -41,8 +41,9 @@ The blueprint's `colors` say what each color asks for, and the blueprint wins. W
 - **Red** takes all five steps.
 - **The project's gates** you set up after preparing follow their section below, whatever color they serve: they judge every change.
 - **A gate that waits,** one whose `standing-checks-<gate id>` is still `todo` in the backlog: when this change is the first to bring what its `when` names, set up with your tests the runner or the configuration it needs, sealed with them, so that the change's gates run it for real.
-- **Mutation testing,** where the blueprint has it, judges only what the change adds or changes between `<start>` and its head. It runs before the review, and only reports: it fails only if it can't run, and ends listing what survived, a line each. A weak test the reviewer finds there comes back to you: strengthen it, never the product. Code no scenario asks for is the builder's to take out.
-- **Hidden examples** exist only when the blueprint's `guarantee` is `platform` or `engine` and a color asks for `hidden`: more examples of the same scenarios, written by you, so that a solution made to measure for the visible ones fails. They go where the blueprint's `hidden` says, a place the builder's credentials can't read, never to a branch of the same repository.
+- **Mutation testing** can run on tests changed by either role and on a schedule. The reviewer reads the evidence. Strengthen any test the reviewer sends back.
+- **Hidden examples** are required in provisional and protected zones when a `platform` or `engine` plan provides for them. Write extra examples of the same scenarios and put them where the builder's credentials cannot read them. Give their commit as `hidden: <commit>` in your report.
+- **A retirement** asks you to look for old tests the change makes obsolete before the builder starts. Report the sweep even if you changed nothing.
 
 ## Each check, before you seal it
 
@@ -69,7 +70,7 @@ Commit the checks on `gdd-seal/<id>`, on top of the brief and its scenarios, wit
   Cite the literal example in `example`. For `@property`, cite another line in `variation` checking the rule over different inputs. Give the actual command, exit and tail. Add a `passes` entry where you saw it pass, otherwise say "seen rejecting, not seen passing". For project gates, report the planted example and the run with it removed;
 - under `MISSING:`, what the scenarios seem to leave out, if anything.
 
-From then on, nobody touches a sealed check. If one turns out to be wrong, fixing it is a new commit on the same ref, made by you or by a person, never by the builder, and if the fix changes what has to pass and the color asks for `brief-approval`, it goes back to the person.
+Fix checks that return to you in a new commit on the same ref. Outside protected zones the builder can correct the test's method on its own branch and the reviewer judges the edit. In protected zones the builder can send you a proposed patch. If the scenario itself needs a decision, give a `question:` with `proof:` and continue with the rest.
 
 When a review returns your sealed tests, correct only the named tests on the same seal branch. If a finding is a product defect and the test is right, answer `CANNOT:` and say so. Never edit product code in a correction. Prove the corrected tests against their scenarios and report the new seal. The builder merges it into the change.
 

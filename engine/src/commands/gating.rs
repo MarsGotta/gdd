@@ -258,14 +258,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // only reports said then still maps it: in one run, five minutes of mutation each round
         // for a map the reviewer of that round doesn't read (decision 154).
         if legacy && !red && changed_tests(&l, &head).is_some() {
-            for p in plan.iter_mut().filter(|p| p.skipped.is_none()) {
+            for p in plan.iter_mut().filter(|p| p.skipped.is_none() && !super::sealing::mutation_gate(&l.bp, &p.check)) {
                 if let Some(line) = still_maps(&l, &p.check) {
                     p.skipped = Some(format!("the product is the one reviewed, with only its sealed tests corrected: what it said at the gates of line {line} {STILL_MAPS}"));
                 }
             }
         }
         let quarantined = super::gate_states::quarantined(&l.project, &l.bp, id);
-        let reporting: Vec<String> = if red {
+        let mut reporting: Vec<String> = if red {
             vec![]
         } else {
             l.bp.checks()
@@ -276,7 +276,11 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         };
         // What the blueprint has report is the reviewer's map on every color, red included, where
         // it blocks: its output is kept longer, whatever it exits with (decision 150).
-        let maps: Vec<String> = l.bp.checks().into_iter().filter(|c| c.reports()).map(|c| c.id).collect();
+        let mut maps: Vec<String> = l.bp.checks().into_iter().filter(|c| c.reports()).map(|c| c.id).collect();
+        for gate in plan.iter().filter(|p| super::sealing::mutation_gate(&l.bp, &p.check)) {
+            reporting.push(gate.check.clone());
+            maps.push(gate.check.clone());
+        }
         let order = gates::order(&mut plan, &l.entries);
         if list {
             list_gates(&plan, &commands, out);
@@ -292,7 +296,13 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
         let failed: Vec<&str> = ran.iter().filter(|r| r.blocks()).map(|r| r.check.as_str()).collect();
         let passed = failed.is_empty();
-        let gates: Vec<Value> = ran.iter().map(gates::Ran::to_json).collect();
+        let gates: Vec<Value> = ran.iter().map(|run| {
+            let mut gate = run.to_json();
+            if super::sealing::mutation_gate(&l.bp, &run.check) {
+                gate["mutation"] = json!(true);
+            }
+            gate
+        }).collect();
         let mut m = obj(vec![
             ("step", json!("gates")),
             ("start", json!(start)),
@@ -520,7 +530,8 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
     let l = judged_from_start(l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
     let mut seal = gates::Planned::seal(&l.bp);
-    seal.fails_for = seal_case_twin(ctx, &l, &start, &touched);
+    let protects_tests = super::sealing::protected(&l, &touched).map_err(Fail::usage)?;
+    seal.fails_for = super::sealing::seal_problem(ctx, &l, &start, &touched, protects_tests);
     let mut plan = vec![seal];
     if check != "seal" {
         let c = l.bp.check(check).filter(|c| c.kind == "machine").ok_or_else(|| {
@@ -967,10 +978,19 @@ fn plan_for(
         vec![]
     };
     let mut plan = gates::plan(&l.bp, &color, &touched_by, &zone_checks);
+    if plan.iter().any(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
+        let files = mutation_tests(ctx, l, start)?;
+        for gate in plan.iter_mut().filter(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
+            let selected = gates::paths_for(&ctx.root, &files, &gate.looks_at).map_err(Fail::usage)?;
+            gate.skipped = selected.is_empty().then(|| "the change touched no tests this gate looks at".into());
+            gate.tier = "before review".into();
+        }
+    }
     // The seal's command names what it protects as it is spelled: a path that differs only by
     // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
     if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
-        seal.fails_for = seal_case_twin(ctx, l, start, &touched);
+        let protects_tests = super::sealing::protected(l, &touched).map_err(Fail::usage)?;
+        seal.fails_for = super::sealing::seal_problem(ctx, l, start, &touched, protects_tests);
     }
     // A check whose `runs` is neither tier would be left out without a word, and the gates
     // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
@@ -1028,9 +1048,17 @@ fn legacy_zone_gates(ctx: &Ctx, l: &Loaded, id: &str, start: &str, touched: &[St
     Ok(zone_checks)
 }
 
-fn seal_case_twin(ctx: &Ctx, l: &Loaded, start: &str, touched: &[String]) -> Option<String> {
-    let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
-    super::sealing::case_twin(&ctx.root, start, &sealed, touched)
+/// Mutation targets come from the whole change, including the checks role's work.
+fn mutation_tests(ctx: &Ctx, l: &Loaded, start: &str) -> R<Vec<String>> {
+    let paths = if l.state.id == "blueprint" {
+        git::out(&ctx.root, &["ls-tree", "-r", "-z", "--name-only", start])
+            .map_err(Fail::usage)?.split_terminator('\0').map(str::to_owned).collect()
+    } else {
+        let Some(head) = l.state.git.head.as_deref() else { return Ok(vec![]) };
+        let from = l.state.git.main_tip.as_deref().or(l.state.progress.base.as_deref()).unwrap_or(start);
+        touched(ctx, from, head)?
+    };
+    Ok(paths.into_iter().filter(|path| super::sealing::test_file(l, path)).collect())
 }
 
 /// Fill each applicable gate's command and reject missing arguments before any gate runs.
@@ -1042,7 +1070,7 @@ fn fill_commands(
     touched: &[String],
     plan: &[gates::Planned],
 ) -> R<std::collections::BTreeMap<String, String>> {
-    let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
+    let sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched);
     let base = l
         .state
         .progress
@@ -1064,10 +1092,17 @@ fn fill_commands(
         touched,
     };
     let mut commands: std::collections::BTreeMap<String, String> = Default::default();
+    let mutation = plan.iter().any(|gate| gate.skipped.is_none() && super::sealing::mutation_gate(&l.bp, &gate.check))
+        .then(|| mutation_tests(ctx, l, start)).transpose()?;
     for p in plan.iter().filter(|p| p.skipped.is_none()) {
         let raw = if p.check == "seal" && p.command.is_empty() { gates::SEAL_COMMAND } else { &p.command };
         let paths = if raw.contains("<touched>") {
-            gates::paths_for(&ctx.root, touched, &p.looks_at).map_err(|why| Fail::refuse(
+            let paths = if super::sealing::mutation_gate(&l.bp, &p.check) {
+                mutation.as_deref().unwrap_or_default()
+            } else {
+                touched
+            };
+            gates::paths_for(&ctx.root, paths, &p.looks_at).map_err(|why| Fail::refuse(
                 "bad-blueprint",
                 format!("git could not match the files gate {} looks at: {why}", p.check),
                 format!("check its looks_at pathspecs in gdd/blueprint.md, then run gdd gates {id} again"),

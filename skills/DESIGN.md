@@ -1025,6 +1025,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 244. **The spender cannot raise its caps, and a delegated yes has its own record.** At Sapphik the orchestrator raised its caps seven times. The person can seat an independent agent for a reversible change. The seat records whose decision it represents, and its yeses and waivers remain visible apart from the person's.
 
+245. **Seal what the scenario demands.** At Sapphik, a check looked for the focus ring on an input while the product drew it on the container. A builder can correct where a test looks outside protected zones. Git lists the tests the builder changed that already belonged to the project or the checks role, the change rises to at least yellow, and the reviewer says whether each test still demands what its scenario says. In a protected zone the builder sends the proposed patch to the checks role. A retirement gets a sweep of old tests before the build.
+
+246. **Run mutation when tests change.** A passing test alone could miss a weakened assertion. A gate marked `mutates: touched-tests` takes the test paths from the whole change, including the checks role's work. The reviewer gets the output, and a scheduled gate can run the full mutation suite.
+
+247. **Ask for hidden examples where the plan needs them.** A test built to the visible examples can pass without satisfying the rule. Where the plan supports hidden examples, the checks role adds them for provisional and protected zones. A trusted zone keeps its existing examples.
+
+248. **Let a role ask with proof.** A brief asked for a label that the accessibility tool rejected, and the role had to stop. A role can send a one-line question with what it measured, the version and result, and how to repeat it. The orchestrator sees it first. The next round gets the answer, and changes of goal or questions about a protected zone go to the person.
+
 249. **Measure the gates the project already has.** Sapphik spent 500 minutes setting up gates before its first real change, and the design gate was wrong three times when that change arrived. Inventory runs each candidate twice at the current commit and shows how it did, how long it took and whether both runs agreed. A failing command is proposed as reporting, with its failures listed as proposed debt. The person decides what to add to the blueprint and the debt list.
 
 250. **Compare against the failures a piece already owes.** In Sapphik, one suite pass took 2,777 seconds and comparing with the base ran it twice. Keep the missing scenarios, missing checks and known failures beside each piece. A comparison gate uses the recorded failures for the paths the change touched. It warns about old failures, blocks on new ones and records the failures it paid down. A scenario copied from existing behavior stays observed until a person confirms it.

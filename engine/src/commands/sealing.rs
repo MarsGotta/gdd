@@ -29,6 +29,128 @@ pub(crate) fn judges_every_change(path: &str) -> bool {
 /// What the blueprint's `seal` command protects, as its template names them.
 pub(super) const SEALED_ROOTS: [&str; 6] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude"];
 
+pub(super) fn test_file(l: &Loaded, path: &str) -> bool {
+    let p = &l.state.progress;
+    !path.ends_with(".feature")
+        && !p.brief_files.contains_key(path)
+        && !judges_every_change(path)
+        && (crate::judged::test_path(path) || p.checks_sealed.contains_key(path))
+}
+
+pub(super) fn mutation_gate(bp: &Blueprint, id: &str) -> bool {
+    id != "seal"
+        && bp.front[bp.gate_key()]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|gate| gate["id"] == id && gate["mutates"] == "touched-tests")
+}
+
+pub(super) fn protected(l: &Loaded, paths: &[String]) -> Result<bool, String> {
+    let (zones, _) = color::sort_paths(&l.project.root, &l.bp, paths)?;
+    Ok(l.bp
+        .zones()
+        .iter()
+        .any(|zone| zone.color == "red" && zones.contains_key(&zone.id)))
+}
+
+pub(super) fn hidden_examples(l: &Loaded) -> Result<bool, String> {
+    if log_kind(&l.state.id) != LogKind::Change
+        || !matches!(
+            l.bp.front["guarantee"].as_str(),
+            Some("platform" | "engine")
+        )
+        || l.bp.front["hidden"].is_null() && l.bp.check("hidden").is_none()
+    {
+        return Ok(false);
+    }
+    let p = &l.state.progress;
+    let mut paths = p.paths.clone();
+    if let (Some(base), Some(head)) = (p.base.as_deref(), l.state.git.head.as_deref()) {
+        let from = git::merge_base(
+            &l.project.root,
+            l.state.git.main_tip.as_deref().unwrap_or(base),
+            head,
+        )
+        .unwrap_or_else(|| base.to_owned());
+        paths.extend(git::diff_names(&l.project.root, &from, head)?);
+    }
+    let (zones, uncovered) = color::sort_paths(&l.project.root, &l.bp, &paths)?;
+    Ok((!uncovered.is_empty() || paths.is_empty()) && l.bp.split()
+        || l.bp
+            .zones()
+            .iter()
+            .any(|zone| zone.color != "green" && zones.contains_key(&zone.id))
+        || paths.is_empty() && p.color.as_deref() == Some("red"))
+}
+
+/// Use the logged start (which includes the checks role's latest seal). Tests already there
+/// belong to the project or checks role. A test first added on the build branch is the builder's.
+pub(super) fn builder_test_edits(ctx: &Ctx, l: &Loaded, head: Option<&str>) -> R<Vec<String>> {
+    let p = &l.state.progress;
+    let (Some(start), Some(head)) = (&p.start, head) else {
+        return Ok(vec![]);
+    };
+    let main = l.state.git.main_tip.as_deref().unwrap_or(start);
+    let start = if p.sealed_any { start } else { main };
+    let base = git::merge_base(&ctx.root, start, head).unwrap_or_else(|| start.to_string());
+    Ok(changes(ctx, &base, head)?
+        .into_iter()
+        .filter(|path| {
+            test_file(l, path)
+                && (p.checks_sealed.contains_key(path)
+                    || git::blob_at(&ctx.root, &base, path).is_some())
+        })
+        .collect())
+}
+
+pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String]) -> Vec<String> {
+    let mut sealed: Vec<_> = l
+        .state
+        .progress
+        .sealed
+        .keys()
+        .filter(|path| protects_tests || !test_file(l, path))
+        .cloned()
+        .collect();
+    if !protects_tests {
+        // The template also names entire roots. Let a test within one change without
+        // dropping protection for the rest of that root.
+        sealed.extend(
+            touched
+                .iter()
+                .filter(|path| {
+                    test_file(l, path)
+                        && path
+                            .split_once('/')
+                            .is_some_and(|(root, _)| SEALED_ROOTS.contains(&root))
+                })
+                .map(|path| format!(":(exclude,literal){path}")),
+        );
+    }
+    sealed
+}
+
+pub(super) fn seal_problem(
+    ctx: &Ctx,
+    l: &Loaded,
+    start: &str,
+    paths: &[String],
+    protects_tests: bool,
+) -> Option<String> {
+    let all = sealed_paths(l, true, &[]);
+    case_twin(&ctx.root, start, &all, paths).or_else(|| {
+        let changed = paths.iter().find(|f| {
+            f.ends_with(".feature")
+                || l.state.progress.brief_files.contains_key(*f)
+                || protects_tests && test_file(l, f)
+        })?;
+        Some(format!(
+            "the seal protects {changed}: it changed on the build branch"
+        ))
+    })
+}
+
 /// Why the seal fails for what a change touched, when one of those paths differs only by case
 /// from a file the seal protects at `<start>`: a file under the roots its command names, or a
 /// sealed path. The command compares names as they are spelled, and a checkout on a disk that

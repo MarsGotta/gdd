@@ -65,13 +65,22 @@ enum Cmd {
         #[arg(long)]
         message: Option<String>,
     },
-    /// The person's answer to the open question, in their words.
+    /// Record the person's answer or answer a question from a role.
     Answer {
         id: String,
         words: String,
         /// For an agreed split, repeat once for each agreed change id. Omit to keep it whole.
         #[arg(long = "part")]
         parts: Vec<String>,
+        /// The log line of the role's question.
+        #[arg(long, conflicts_with = "parts")]
+        question: Option<usize>,
+        /// Who answered a role's question: orchestrator or person.
+        #[arg(long, requires = "question")]
+        by: Option<String>,
+        /// This answer changes the goal and needs the person.
+        #[arg(long, requires = "question")]
+        changes_goal: bool,
     },
     /// The person's approval, with each file's blob hash as they saw it.
     Approve {
@@ -518,7 +527,12 @@ fn main() {
         Cmd::UpgradeBlueprint { split } => ("upgrade-blueprint", None, c::upgrade_blueprint(&ctx, *split)),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),
         Cmd::Ask { id, of, what, message } => ("ask", Some(id.clone()), c::ask(&ctx, id, of, what, message.as_deref())),
-        Cmd::Answer { id, words, parts } => ("answer", Some(id.clone()), c::answer(&ctx, id, words, parts)),
+        Cmd::Answer { id, words, parts, question, by, changes_goal } => (
+            "answer", Some(id.clone()), match question {
+                Some(line) => c::answer_role(&ctx, id, *line, words, by.as_deref(), *changes_goal),
+                None => c::answer(&ctx, id, words, parts),
+            }
+        ),
         Cmd::Close {
             id,
             verdict,

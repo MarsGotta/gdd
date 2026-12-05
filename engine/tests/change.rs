@@ -1616,8 +1616,9 @@ fn a_manual_pass_requires_the_reviewed_line_from_its_prompt() {
         // It names the way on and not the value: only the reviewer can say what it read.
         assert!(
             !refused.has(launch.reviewed())
-                && refused.has("Ask the reviewer")
-                && refused.has("gdd launch stamp review"),
+                && refused.has("Have the reviewer resend")
+                && refused.has("gdd launch stamp review")
+                && refused.has("gdd launch stamp review --fresh --why"),
             "{}",
             refused.out
         );

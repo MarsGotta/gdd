@@ -237,6 +237,8 @@ pub struct Progress {
     /// Product choices still in the change, when the builder reported them.
     pub decisions: Option<Vec<String>>,
     pub build_stop: Option<String>,
+    pub builder_test_edits: Vec<String>,
+    builder_raised_to_yellow: bool,
     pub last_gates: Option<GatesRun>,
     /// Gates that failed and a person's decision set aside, a lowering or a check left for
     /// afterwards: they are judged again, on the commit they judged and no other.
@@ -362,7 +364,7 @@ impl Progress {
     }
 
     pub fn brief_approval_applies(&self) -> bool {
-        matches!(self.nature(), "new" | "debt")
+        !self.builder_raised_to_yellow && matches!(self.nature(), "new" | "debt")
     }
 
     pub fn needs_first_checks(&self) -> bool {
@@ -422,7 +424,8 @@ impl Progress {
             if f.from_gates {
                 self.last_gates.as_ref().is_some_and(|g| g.line == f.line)
             } else {
-                self.last_review.is_some()
+                self.last_review.as_ref().is_some_and(|r| r.verdict != "stop" || self.stop_told)
+                    || self.built_since_seal && self.last_build.is_some_and(|(line, _)| line == f.line)
             }
         })
     }
@@ -661,7 +664,8 @@ impl Progress {
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
         let project_gates = self.kind == Some(LogKind::Blueprint) && log::is_step(v, "gates");
-        let own_record = project_gates || matches!(k, "goal" | "confirm")
+        let own_record = project_gates || matches!(k, "goal" | "confirm" | "question")
+            || k == "answer" && v["question"].is_u64()
             || k == "close" && v["goal_id"].is_string()
             || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research" | "inventory");
         if k != "ask"
@@ -846,6 +850,7 @@ impl Progress {
                     _ => {}
                 }
                 self.checks_fix = None;
+                self.builder_raised_to_yellow = false;
                 let color = v["color"]["color"]
                     .as_str()
                     .filter(|c| crate::color_rank(c).is_some())
@@ -992,6 +997,19 @@ impl Progress {
             }
             "build" => {
                 self.builds += 1;
+                if let Some(files) = v["test_edits"].as_array() {
+                    self.builder_test_edits = files.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                    if !self.builder_test_edits.is_empty() {
+                        self.builder_raised_to_yellow |= self.color.as_deref() == Some("green");
+                        let yellow = |c: Option<String>| Some(crate::higher(c.as_deref().unwrap_or("yellow"), "yellow").to_string());
+                        self.color = yellow(self.color.take());
+                        self.raised_color = yellow(self.raised_color.take());
+                        self.floor = yellow(self.floor.take());
+                        if self.lowered.as_ref().is_some_and(|lowered| lowered.to == "green") {
+                            self.lowered = None;
+                        }
+                    }
+                }
                 self.around_judges |= v["around_judges"] == true;
                 let stopped = result(v) == "stopped" || v.get("stop").is_some();
                 self.build_stop = stopped.then(|| str_of(&v["stop"], "reason").to_string());
@@ -1007,6 +1025,9 @@ impl Progress {
                 self.last_gates = None;
                 self.set_aside = None;
                 self.last_review = None;
+                if v["proposes"].is_string() {
+                    self.checks_fix = Some(ChecksFix { line, tests_only: false, from_gates: false, head: None, paths: Default::default() });
+                }
                 self.stop_told = false;
                 self.seal_told = false;
             }
@@ -1079,7 +1100,11 @@ impl Progress {
                             tests_only: v["fix_role"] == "checks",
                             from_gates: false,
                             head: self.last_gates.as_ref().and_then(|g| g.head.clone()),
-                            paths: self.checks_sealed.keys().cloned().collect(),
+                            paths: self.checks_sealed.keys().cloned().chain(
+                                v["test_edits"].as_object().into_iter().flatten()
+                                    .filter(|(_, answer)| *answer == "loosened")
+                                    .map(|(path, _)| path.clone())
+                            ).collect(),
                         },
                     );
                 self.last_review = Some(Review {
@@ -1314,6 +1339,12 @@ impl Progress {
             return Err((
                 "out-of-order",
                 "the checks agent corrects its sealed tests first".into(),
+            ));
+        }
+        if st == "gates" && self.needs_checks_fix() && self.last_review.is_none() && self.last_gates.is_none() {
+            return Err((
+                "out-of-order",
+                "the checks role answers the proposed patch before the gates run".into(),
             ));
         }
         if st == "gates" && self.merging_checks_fix() && !self.skips_build() {

@@ -140,6 +140,9 @@ fn gates_cost(v: &Value, late: &[String]) -> (f64, f64, bool) {
     let (mut each, mut before, mut late_ran) = (0f64, 0f64, false);
     if let Some(Value::Array(items)) = v.get("gates") {
         for g in items {
+            if g["mutation"] == true {
+                continue;
+            }
             let Some(c) = g.get("gate").and_then(Value::as_str) else {
                 continue;
             };
@@ -206,7 +209,8 @@ impl Tally {
             if self.first.is_none() {
                 self.first = Some(t);
             }
-            if self.waiting && self.shipped.is_none() {
+            let role_question = kind(v) == "question" || kind(v) == "answer" && v["question"].is_u64();
+            if self.waiting && self.shipped.is_none() && !role_question {
                 self.waited += t - self.asked;
                 self.waiting = false;
             }
@@ -234,6 +238,9 @@ impl Tally {
         }
         if st == "brief" && crate::color_rank(result(v)).is_some() {
             self.color = result(v).to_string();
+        }
+        if st == "build" && v["test_edits"].as_array().is_some_and(|files| !files.is_empty()) {
+            self.color = crate::higher(&self.color, "yellow").into();
         }
         // A person lowered it: its caps are the lower color's from here on, never a higher one's,
         // and a build whose gates failed waits to be judged again, as a finished build always is.

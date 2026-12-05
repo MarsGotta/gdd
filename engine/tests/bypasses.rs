@@ -208,7 +208,7 @@ fn a_squash_merge_ships_only_when_main_holds_what_was_judged() {
 
 #[test]
 fn log_refuses_every_event_that_has_a_command_of_its_own() {
-    let r = Repo::new();
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "  - id: protected-test\n    color: red\n    paths: [tests/l1.sh]\ncontext: []"));
     let id = "l1";
     let seal = yellow_sealed(&r, id);
     let loose = loosened_and_built(&r, id, &seal);
@@ -245,6 +245,7 @@ fn log_refuses_every_event_that_has_a_command_of_its_own() {
             "gdd lower",
         ),
         (r#"{"event":"ask","of":"decision","what":"x"}"#, "gdd ask"),
+        (r#"{"event":"question","role":"build","what":"x","proof":"run at HEAD"}"#, "gdd report"),
         (r#"{"event":"answer","what":"yes"}"#, "gdd answer"),
         (
             r#"{"event":"correction","line":1,"what":"x"}"#,

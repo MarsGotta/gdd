@@ -66,4 +66,5 @@ fn a_check_repeats_across_roles_even_if_one_stop_was_voided() {
             .contains("third stop naming tests, from 3 roles (build r13, review r19, checks r20)"),
         "{warning}"
     );
+    assert!(warning.contains("gdd launch fonts checks --fresh --why \"<the repetition>\""), "{warning}");
 }
