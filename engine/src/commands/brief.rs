@@ -256,7 +256,7 @@ pub fn goal(ctx: &Ctx, id: &str, what: &str, know: &str, place: &str) -> Out {
     })
 }
 
-fn recorded_goal<'a>(entries: &'a [Entry], id: &str) -> Option<&'a Value> {
+pub(super) fn recorded_goal<'a>(entries: &'a [Entry], id: &str) -> Option<&'a Value> {
     log::events(entries).into_iter().find_map(|(_, v)| {
         (log::kind(v) == "goal" && v["goal"]["id"] == id).then_some(&v["goal"])
     })
@@ -715,6 +715,70 @@ pub(super) fn scenarios(
         }
     }
     (listed || !result.is_empty()).then_some(result)
+}
+
+fn confirmation(scenario: &Scenario<'_>) -> String {
+    scenario.tags().filter(|tag| *tag != "@observed")
+        .chain(scenario.block.iter().copied().skip_while(|line| line.starts_with('@')))
+        .collect::<Vec<_>>().join("\n")
+}
+
+pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, debt: Option<&[Entry]>) -> R<()> {
+    for s in feature(text, true).scenarios {
+        if s.tags().any(|tag| tag == "@observed") {
+            let scenario = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
+            let instead = scenario.map_or_else(
+                || format!("give the scenario an @id, then have the person run gdd confirm {id} <scenario>"),
+                |case| format!("have the person run gdd confirm {id} {case}, then seal the confirmed scenario"),
+            );
+            return Err(Fail::refuse("observed", format!("{file}:{} still has an observed scenario", s.line), instead));
+        }
+    }
+    if let Some(entries) = debt {
+        let events = log::events(entries);
+        for s in changed_feature(text, original).scenarios {
+            let case = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
+            let confirmed = case.is_some_and(|case| {
+                let snapshot = confirmation(&s);
+                events.iter().any(|(_, v)| log::kind(v) == "confirm" && v["scenario"] == case
+                    && v["file"] == file.trim_start_matches("./") && v["text"] == snapshot)
+            });
+            if !confirmed {
+                return Err(Fail::refuse("observed", format!("{file}:{} needs the person's confirmation of the scenario as written", s.line),
+                    format!("tag the scenario @observed with its @id, then have the person run gdd confirm {id} {}", case.unwrap_or("<scenario>"))));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn confirmed_texts(text: &str, id: &str, case: &str) -> Vec<(String, String)> {
+    let tag = format!("@id:{case}");
+    feature(text, true).scenarios.iter().filter(|s| {
+        s.for_brief(id) != Some(false) && s.tags().any(|t| t == tag) && s.tags().any(|t| t == "@observed")
+    }).map(|s| {
+        let lines: Vec<_> = text.split_inclusive('\n').collect();
+        let tags = lines[..s.line - 1].iter().rposition(|line| {
+            let line = line.trim();
+            !line.is_empty() && !line.starts_with(['@', '#'])
+        }).map_or(0, |i| i + 1);
+        let mut edited = String::new();
+        for (i, line) in lines.into_iter().enumerate() {
+            let body = line.trim_start();
+            if (tags..s.line - 1).contains(&i) && body.starts_with('@') && body.split_whitespace().any(|word| word == "@observed") {
+                let remaining: Vec<_> = body.split_whitespace().filter(|word| *word != "@observed").collect();
+                if !remaining.is_empty() {
+                    let end = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+                    edited.push_str(&line[..line.len() - body.len()]);
+                    edited.push_str(&remaining.join(" "));
+                    edited.push_str(end);
+                }
+            } else {
+                edited.push_str(line);
+            }
+        }
+        (edited, confirmation(s))
+    }).collect()
 }
 
 /// The ids of the scenarios tagged `@brief:<id>` in the copy's feature files, in the order of their
@@ -1259,6 +1323,12 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             .iter()
             .filter(|f| f.ends_with(".feature") && !logged(f))
         {
+            if let Ok(text) = std::fs::read_to_string(ctx.root.join(file)) {
+                let original = git::show(&ctx.root, &base, file.trim_start_matches("./")).unwrap_or_default();
+                if text != original {
+                    check_observed(id, file, &text, &original, (nature == "debt").then_some(&l.entries))?;
+                }
+            }
             check_form(ctx, &base, file, out, &mut faults)?;
         }
         if !faults.is_empty() {

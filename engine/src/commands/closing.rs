@@ -50,9 +50,52 @@ fn verdict_owner(l: &Loaded) -> String {
         .unwrap_or_else(|| "the change's author".into())
 }
 
+fn verdict_fields(verdict: &str, a: &CloseArgs) -> R<Vec<(&'static str, Value)>> {
+    if !closing::VERDICTS.contains(&verdict) {
+        return Err(Fail::usage(format!(
+            "--verdict is one of {}",
+            closing::VERDICTS.join(", ")
+        )));
+    }
+    let mut fields = vec![("verdict", json!(verdict))];
+    for (flag, key, value) in [
+        ("--who", "who", a.who),
+        ("--where", "where", a.place),
+        ("--saw", "saw", a.saw),
+    ] {
+        let Some(value) = one_line(flag, value)? else {
+            return Err(Fail::usage(format!(
+                "{flag} is missing: who gave the verdict, where, and what they saw"
+            )));
+        };
+        fields.push((key, json!(value)));
+    }
+    if let Some(then) = one_line("--then", a.then)? {
+        fields.push(("then", json!(then)));
+    }
+    Ok(fields)
+}
+
 /// Without a verdict: what the brief expected and how to gather what is seen. With one: the
 /// `close` event, in the person's words.
 pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
+    if crate::valid_id(id) {
+        let project = Project::open(&ctx.root);
+        let entries = project.read_log("blueprint");
+        let p = state::Progress::of(id, &project.read_log(id));
+        let linked = p.goal.as_ref().and_then(|g| g["id"].as_str());
+        let target = if super::brief::recorded_goal(&entries, id).is_some() || linked == Some(id) {
+            Some(id)
+        } else {
+            let main = git::branch_ref(&git::main_branch(&ctx.root));
+            linked.filter(|_| project.blueprint_at(&main).or_else(|| project.blueprint().ok())
+                .is_some_and(|bp| bp.gate_key() == "gates"))
+        };
+        if let Some(goal) = target {
+            return close_goal(ctx, goal, a);
+        }
+    }
+
     let Some(verdict) = a.verdict else {
         return run("close", |out| {
             if a.who.or(a.place).or(a.saw).or(a.then).is_some() {
@@ -64,28 +107,7 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         });
     };
     run_change(ctx, id, "close", |out| {
-        if !closing::VERDICTS.contains(&verdict) {
-            return Err(Fail::usage(format!(
-                "--verdict is one of {}",
-                closing::VERDICTS.join(", ")
-            )));
-        }
-        let mut fields = vec![("verdict", json!(verdict))];
-        for (flag, key, value) in [
-            ("--who", "who", a.who),
-            ("--where", "where", a.place),
-            ("--saw", "saw", a.saw),
-        ] {
-            let Some(value) = one_line(flag, value)? else {
-                return Err(Fail::usage(format!(
-                    "{flag} is missing: who gave the verdict, where, and what they saw"
-                )));
-            };
-            fields.push((key, json!(value)));
-        }
-        if let Some(then) = one_line("--then", a.then)? {
-            fields.push(("then", json!(then)));
-        }
+        let mut fields = verdict_fields(verdict, a)?;
         let l = load(ctx, id)?;
         // A yes says it helped whoever uses it, and until a release holds it nobody does.
         let standing = in_use(&l, id)?;
@@ -280,6 +302,9 @@ fn put_in_use(project: &Project, bp: &Blueprint, line: usize) -> R<Vec<String>> 
         for id in project.log_ids().into_iter().filter(|id| log_kind(id) == LogKind::Change) {
             let entries = project.read_log(&id);
             let p = state::Progress::of(&id, &entries);
+            if closing::maintenance(&p) {
+                continue;
+            }
             let Some((ship_line, _)) = p.shipped.as_ref() else { continue };
             let withdrawn = reverts.as_ref().and_then(|r| closing::withdrawn(r, &entries));
             let held = released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref());
@@ -298,7 +323,9 @@ fn put_in_use(project: &Project, bp: &Blueprint, line: usize) -> R<Vec<String>> 
                         .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
                 }
             }
-            if held.line == Some(line) && p.closed_by().is_none() {
+            let goal_closed = p.goal.as_ref().and_then(|g| g["id"].as_str())
+                .is_some_and(|goal| closing::goal_verdict(&blueprint_log, goal, &id).is_some());
+            if held.line == Some(line) && p.closed_by().is_none() && !goal_closed {
                 ids.push(id);
             }
         }
@@ -385,4 +412,160 @@ fn ask_step(id: &str, question: &str) -> state::Next {
         command: format!("gdd ask {id} --of close \"{question}\""),
         blocked: None,
     }
+}
+
+struct GoalMember {
+    id: String,
+    progress: state::Progress,
+    held: closing::Held,
+    since: Option<i64>,
+    undone: Option<git::Undone>,
+    closed: bool,
+}
+
+struct GoalUse {
+    goal: Value,
+    members: Vec<GoalMember>,
+}
+
+impl GoalUse {
+    fn waiting_since(&self) -> Option<i64> {
+        self.members.iter().filter(|m| !m.closed && m.undone.is_none())
+            .filter_map(|m| m.since).min()
+    }
+}
+
+fn goals_in_use(project: &Project, bp: &Blueprint, entries: &[Entry], now: i64) -> std::collections::BTreeMap<String, GoalUse> {
+    let mut goals = std::collections::BTreeMap::new();
+    let mut reverts = None;
+    for id in project.log_ids().into_iter().filter(|id| log_kind(id) == LogKind::Change) {
+        let change = project.read_log(&id);
+        let p = state::Progress::of(&id, &change);
+        if p.shipped.is_none() {
+            continue;
+        }
+        let Some(goal) = &p.goal else { continue };
+        let Some(goal_id) = goal["id"].as_str().filter(|g| crate::valid_id(g)) else { continue };
+        let r = reverts.get_or_insert_with(|| git::Reverts::read(&project.root)).as_ref();
+        let withdrawn = r.and_then(|r| closing::withdrawn(r, &change));
+        let held = released(&project.root, bp, entries, &change, withdrawn.as_ref());
+        let since = closing::since(&p, bp, held.since, now);
+        let closed = closing::maintenance(&p) || goal["implicit"] == true && p.closed_by().is_some()
+            || closing::goal_verdict(entries, goal_id, &id).is_some();
+        let in_use = goals.entry(goal_id.to_owned()).or_insert_with(|| GoalUse {
+            goal: super::brief::recorded_goal(entries, goal_id).unwrap_or(goal).clone(),
+            members: Vec::new(),
+        });
+        in_use.members.push(GoalMember { id, progress: p, held, since, undone: r.and_then(|r| closing::undone(r, &change)), closed });
+    }
+    goals
+}
+
+pub(super) fn say_open_goals(project: &Project, bp: &Blueprint, now: i64, out: &mut Out) -> usize {
+    let main = git::branch_ref(&git::main_branch(&project.root));
+    let committed = project.blueprint_at(&main);
+    let bp = committed.as_ref().unwrap_or(bp);
+    let entries = project.read_log("blueprint");
+    let goals = goals_in_use(project, bp, &entries, now);
+    let mut waiting: Vec<_> = goals.iter().filter_map(|(id, used)| Some((used.waiting_since()?, id, used))).collect();
+    waiting.sort_by_key(|(since, id, _)| (*since, *id));
+    let rows: Vec<_> = waiting.iter().map(|(since, id, used)| {
+        let goal = &used.goal;
+        out.say(format!("Goal {id} has been in use for {} and waits for a verdict. {}. Run gdd close {id}.",
+            time::waited(now - since), str_of(goal, "what")));
+        json!({"id": id, "goal": goal, "since": time::format(*since), "seconds": now - since,
+            "changes": used.members.iter().map(|m| &m.id).collect::<Vec<_>>()})
+    }).collect();
+    if let Some(cap) = bp.front["open_goals"].as_u64().or_else(|| bp.front["limits"]["open_goals"].as_u64())
+        && rows.len() as u64 > cap
+    {
+        out.say(format!("Warning. The open_goals cap is {cap} and {} goals wait for a verdict.", rows.len()));
+        out.fact("open_goals_cap", cap);
+    }
+    let count = rows.len();
+    out.fact("open_goals", json!(rows));
+    count
+}
+
+fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
+    run("close", |out| {
+        let l = load(ctx, "blueprint")?;
+        let main = git::branch_ref(&git::main_branch(&ctx.root));
+        let bp = l.project.blueprint_at(&main).unwrap_or_else(|| l.bp.clone());
+        let now = time::now();
+        let all = goals_in_use(&l.project, &bp, &l.entries, now);
+        let used = all.get(id).ok_or_else(|| Fail::refuse(
+            "out-of-order", format!("Goal {id} has no shipped changes"), "run gdd waiting to see the goals in use",
+        ))?;
+        let members: Vec<_> = used.members.iter().filter(|m| !m.closed).map(|m| m.id.as_str()).collect();
+        if members.is_empty() {
+            return Err(Fail::refuse("out-of-order", format!("Goal {id} is closed"), "run gdd waiting for the goals that still need a verdict"));
+        }
+        out.fact("goal_id", id);
+        super::brief::show_goal(out, &used.goal);
+        let evidence: Vec<_> = used.members.iter().map(|m| {
+            let p = &m.progress;
+            let (line, place) = p.shipped.as_ref().unwrap();
+            let exposure = m.since.filter(|_| m.undone.is_none()).map_or_else(
+                || "currently out of use".to_owned(), |since| format!("in use for {}", time::waited(now - since)),
+            );
+            out.say(format!("{} shipped via {place}, log line {line}, and is {exposure}.", m.id));
+            if let Some(undo) = &m.undone {
+                out.say(format!("{} was reverted in {}.", m.id, git::short(&undo.by)));
+            }
+            if let Some(places) = m.held.places_said() {
+                out.say(places);
+            }
+            if let Some(owing) = closing::owed_said(&m.id, p) {
+                out.say(owing);
+            }
+            for item in &p.unchecked {
+                out.say(format!("Unchecked for {}. {item}", m.id));
+            }
+            if let Some(expected) = closing::expected(p) {
+                out.say(format!("{} expected {expected}. Look for {} in {}.", m.id,
+                    str_of(p.closing.as_ref().unwrap(), "signal"), str_of(p.closing.as_ref().unwrap(), "where")));
+            }
+            json!({"id": m.id, "ship_line": line, "where": place, "commit": p.shipped_in,
+                "since": m.since.map(time::format), "in_use_at": m.held.at, "unchecked": p.unchecked,
+                "closing": p.closing, "owes": p.owes(), "undone": m.undone.as_ref().map(|u| &u.by)})
+        }).collect();
+        out.fact("changes", json!(evidence));
+        let Some(verdict) = a.verdict else {
+            if a.who.or(a.place).or(a.saw).or(a.then).is_some() {
+                return Err(Fail::usage("--who, --where, --saw and --then go with --verdict"));
+            }
+            if let Some((_, last)) = log::events(&l.entries).into_iter().rfind(|(_, v)| v["goal_id"] == id) {
+                out.say(format!("{} last said {} after seeing {}.", str_of(last, "who"), str_of(last, "verdict"), str_of(last, "saw")));
+            }
+            out.act(format!("Gather what is visible at the places listed above. Give each fact its date and source. Ask {} for the verdict, then record it with {}.",
+                bp.closing_who().unwrap_or_else(|| "the person who owns the goal".into()), closing::verdict_command(id)));
+            return Ok(());
+        };
+        let mut fields = verdict_fields(verdict, a)?;
+        if verdict == "yes" && (
+            used.waiting_since().is_none()
+            || used.members.iter().any(|m| !m.progress.owes().is_empty())
+        ) {
+            return Err(Fail::refuse(
+                "out-of-order", "a yes needs a change for the goal in use and all owed gates paid",
+                format!("run gdd close {id} to see what shipped and which gates are owed"),
+            ));
+        }
+        fields.push(("goal_id", json!(id)));
+        fields.push(("changes", json!(members)));
+        let event = new_event("blueprint", "close", &time::now_string(), obj(fields));
+        let line = write(&l, "blueprint", &event)?;
+        out.fact("line", line);
+        out.fact("verdict", verdict);
+        out.say(if verdict == "not-yet" {
+            format!("The goal stays in use awaiting a verdict. Recorded at blueprint log line {line}.")
+        } else {
+            format!("Recorded {verdict} for goal {id} and {} at blueprint log line {line}.", members.join(", "))
+        });
+        if verdict != "yes" && event["then"] != "none" {
+            super::items::goal_follow_up(&l.project, id, line, &event, out);
+        }
+        Ok(())
+    })
 }

@@ -739,7 +739,7 @@ fn write_ship(
             let Some(i) = items.iter().find(|i| Some(&i.id) == item_id.as_ref()) else {
                 return Ok(None);
             };
-            let state = if log_kind(id) == LogKind::Change && own.closes_from_release() {
+            let state = if log_kind(id) == LogKind::Change && own.closes_from_release() && !crate::closing::maintenance(&l.state.progress) {
                 let entries = l.project.read_log(id);
                 let reverts = git::Reverts::read(&l.project.root);
                 let withdrawn = reverts.as_ref().and_then(|r| crate::closing::withdrawn(r, &entries));

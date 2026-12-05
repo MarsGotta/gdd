@@ -850,3 +850,67 @@ mod tests {
         assert_eq!(b.problems[0].line, 0);
     }
 }
+
+/// A row in the piece debt table. Older tables with a numeric baseline stay readable as prose.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Debt {
+    pub piece: String,
+    pub kind: String,
+    pub gate: String,
+    pub what: String,
+}
+
+impl Debt {
+    pub(crate) fn record(&self) -> serde_json::Value {
+        serde_json::json!({"piece": self.piece, "kind": self.kind, "gate": self.gate, "what": self.what})
+    }
+
+    fn from_record(v: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            piece: v["piece"].as_str()?.into(),
+            kind: v["kind"].as_str()?.into(),
+            gate: v["gate"].as_str()?.into(),
+            what: v["what"].as_str()?.into(),
+        })
+    }
+}
+
+/// The committed list, less the rows a subsequent comparison recorded as paid.
+pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
+    let Some(text) = crate::git::show(&project.root, at, "gdd/debt.md") else {
+        return vec![];
+    };
+    let mut in_table = false;
+    let mut outstanding = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let Some(row) = cells(line) else {
+            in_table = false;
+            continue;
+        };
+        if row.iter().map(|s| s.to_ascii_lowercase()).eq(["piece", "kind", "gate", "what"].map(str::to_owned)) {
+            in_table = true;
+        } else if in_table
+            && let [piece, kind, gate, what] = row.as_slice()
+            && matches!(kind.as_str(), "scenarios" | "checks" | "failures")
+        {
+            let piece = clean(piece);
+            let gate = clean(gate);
+            let what = clean(what).replace("&#124;", "|");
+            if !piece.is_empty() && !what.is_empty() && (kind != "failures" || crate::valid_id(&gate)) {
+                outstanding.insert(Debt { piece, kind: kind.clone(), gate, what });
+            }
+        }
+    }
+    if !outstanding.is_empty() {
+        for id in project.log_ids() {
+            for (_, event) in crate::log::events(&project.read_log(&id)) {
+                if crate::log::is_step(event, "gates") {
+                    for paid in event["debt_paid"].as_array().into_iter().flatten().filter_map(Debt::from_record) {
+                        outstanding.remove(&paid);
+                    }
+                }
+            }
+        }
+    }
+    outstanding.into_iter().collect()
+}

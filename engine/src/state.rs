@@ -661,8 +661,9 @@ impl Progress {
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
         let project_gates = self.kind == Some(LogKind::Blueprint) && log::is_step(v, "gates");
-        let own_record = project_gates || k == "goal"
-            || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research");
+        let own_record = project_gates || matches!(k, "goal" | "confirm")
+            || k == "close" && v["goal_id"].is_string()
+            || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research" | "inventory");
         if k != "ask"
             && k != "correction"
             && v["owed"] != true
@@ -809,7 +810,7 @@ impl Progress {
                     self.start = Some(to.into());
                 }
             }
-            "close" => self.verdicts.push(Verdict {
+            "close" if v["goal_id"].is_null() => self.verdicts.push(Verdict {
                 line,
                 verdict: str_of(v, "verdict").into(),
                 before_use: v["verdict"] == "no" && v["before_use"] == true,
@@ -1145,6 +1146,13 @@ impl Progress {
             "goal" if self.kind != Some(LogKind::Blueprint) => {
                 Err(("out-of-order", "a goal is recorded in the blueprint log".into()))
             }
+            "close" if v["goal_id"].is_string() => {
+                if self.kind == Some(LogKind::Blueprint) {
+                    Ok(())
+                } else {
+                    Err(("out-of-order", "a goal verdict goes in the blueprint log".into()))
+                }
+            }
             "close" => self.allows_close(str_of(v, "verdict")),
             "lower" => self.allows_lower(str_of(v, "to")),
             "seat" => self.allows_seat(v),
@@ -1295,7 +1303,7 @@ impl Progress {
         let kind = self.kind.unwrap_or(LogKind::Change);
         if kind == LogKind::Blueprint {
             return match st {
-                "prepare" | "research" | "adjust" | "exam" | "explore" | "release" => Ok(()),
+                "prepare" | "research" | "adjust" | "exam" | "explore" | "release" | "inventory" => Ok(()),
                 _ => Err(("out-of-order", format!("the project log cannot hold a {st} step"))),
             };
         }

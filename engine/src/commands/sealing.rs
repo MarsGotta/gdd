@@ -211,6 +211,17 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                 }
             }
         }
+        for file in files.iter().filter(|file| file.ends_with(".feature")) {
+            let relative = color::clean_path(file).map_err(Fail::usage)?;
+            let path = ctx.root.join(&relative);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let original = git::show(&ctx.root, &parent, &relative).unwrap_or_default();
+                if text != original {
+                    let debt = (l.state.progress.nature() == "debt").then_some(l.entries.as_slice());
+                    super::brief::check_observed(id, file, &text, &original, debt)?;
+                }
+            }
+        }
         let msg = format!("Seal {id}: what judges it, before anyone builds");
         let s = seal::seal(&ctx.root, id, &parent, files, &msg)
             .map_err(|e| Fail::refuse("seal", e, format!("gdd next {id}")))?;

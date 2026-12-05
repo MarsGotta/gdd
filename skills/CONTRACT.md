@@ -25,7 +25,7 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 | `gdd/exam.md` | The reviewer's exam: the changes that got past a reviewer, as commits of the main branch | `gdd-adjust`, with the person | Like the blueprint |
 | `gdd/backlog.md` | What to build, each item with its expected color | `gdd-prepare`, `gdd-brief`, `gdd`, `gdd-adjust` | Freely |
 | `.gdd/profile.md` | What the orchestrator has learned about who it works with, a person or each person of a team: what they know, how much they want explained and what they asked it to do differently. A few plain lines, nothing private | `gdd` | Freely, by the orchestrator and by the person. Local to each copy: the project's `.gitignore` leaves `.gdd/` out, which the orchestrator checks before it first writes, so it is never committed and no role is given it. It changes how the orchestrator talks, never what a person approves or what has to pass |
-| `gdd/debt.md` | Known debt, with the baseline of each gate | `gdd-prepare`, and `gdd` when a person waives a gate | Down freely; up only with the person's approval |
+| `gdd/debt.md` | Approved missing scenarios, missing checks and known failures by piece | `gdd-prepare`, and `gdd` when a person waives a gate | The person approves additions. Gate logs record payments. |
 | `gdd/briefs/<id>.md` | What has to pass for one change, which the person approves when its color asks for `brief-approval` | `gdd-brief` | Never once its hashes are in the log: a change makes a new version (the same file, with `version` raised by one), which goes back to the person only if its color asks for `brief-approval` and what has to pass changes |
 | `features/<capability>.feature` | Product rules and the Gherkin scenarios that check them, grouped by capability | `gdd-brief`, with the person | Only through a brief |
 | `gdd/log/<id>.jsonl` | Everything that happens to a brief, one event per line | The layer, from what the orchestrator and each role report | Only appended |
@@ -737,6 +737,12 @@ Measured on <date>, over <n> changes, before GDD: <time from request to release>
 <The figure that would make this team relax or retire a gate, or drop a question of the reviewer's, as something its logs can count: how many changes it ran on without catching anything real, or what it may cost each one.>
 ````
 
+Use `gdd close <goal-id>` when a goal links several changes. The layer shows its signal and the place to gather evidence, together with every shipped change under the goal. The person's verdict adds one `close` event to the blueprint log. It has the usual verdict fields plus `goal_id` and the covered change ids in `changes`. A `yes` or `no` closes those members. A `not-yet` keeps the goal in use and awaiting a verdict. Both `not-yet` and `no` open follow-up work unless the person gives `--then none`. Change ids still work for historical per-change Close. Maintenance natures close at ship and come back when a failure is recorded or the change is undone.
+
+The top-level `open_goals` cap is a warning in `gdd next`, `gdd waiting` and `gdd sitting`. These commands list in-use goals awaiting a verdict from oldest to newest.
+
+`gdd sitting` uses the failure causes from decision 231 and the elapsed seconds recorded in gate runs. The last catch is the latest run attributed to a product failure. It counts shipped changes by their recorded zones and records a first hidden-example pass when the first run of `hidden` passes. It counts reviewer findings beyond the recorded failures on the same head. Set `adjust.trust_after` to the number of consecutive shipped changes with real reviews and no new findings for a provisional zone. Mark a zone with `state: provisional`, or use the yellow default. The layer also proposes machine gates after `adjust.silent_runs` without a product failure. The person decides what to change in the blueprint.
+
 ## The gates of the project
 
 Each project gate has a feature. It is the gate's specification, and the layer runs what the blueprint says. Under `Rule: When it asks for what`, say which colors and paths it applies to. Under `Rule: It closes`, give the example in its `breaks` that it must reject. The trial of the project's gates compares the features with the blueprint's `colors`, `when` and `runs`.
@@ -836,6 +842,22 @@ What already failed a gate when GDD arrived, or a gate a person waived. A baseli
 | <gate id> | `<command>` | <number and unit> | <commit>, <date> | <zone> | <item id> |
 ```
 
+Keep the old baseline table for projects that use it. Add a table of individual debts so that a gate can recognize each recorded failure:
+
+```markdown
+| Piece | Kind | Gate | What |
+|---|---|---|---|
+| src/cart | scenarios | | Decline an expired coupon |
+| src/cart | checks | | Check the discount total |
+| src/cart | failures | tests | expired-coupon |
+```
+
+`Piece` is a Git pathspec. Write one failure id or literal output line per `failures` row. Use `&#124;` for a pipe inside the failure text. When the gate prints `gdd-failure: <id>` lines, the ids are its complete failure list. Cargo and pytest failure summaries also yield test ids. For other commands the layer uses nonempty trimmed output lines. Shell errors, timeouts and failures forced by `fails_on` stay outside the comparison.
+
+`gdd inventory` measures existing commands at HEAD. Its blueprint log step holds `head`, `proposals` and proposed `debt`. Each proposal has `passes`, `seconds` and `same_twice`. A failing command is proposed as `state: reports`, with failures initially scoped to the whole project. The person chooses the gates and approves each piece's debt. On a new project, Prepare starts with protected zones and the default caps. Add the first real gate with the change that needs it.
+
+With `debt: compare`, a full change pass reads the approved debt at its start and uses the rows for the pieces touched that the gate looks at. A failure already on that list is a warning. A new one blocks as the gate normally would. The `gates` step records each failure paid down in `debt_paid`, with `piece`, `kind`, `gate` and `what`. Later passes and `gdd sitting` subtract those rows from outstanding debt. Use the same records when trimming the approved table. When a change supplies a missing scenario or check, remove its row after reviewing the seal.
+
 ## A brief
 
 Keep status and seals in the log. Keep `scenarios` in the front matter for the layer. The person reads the request, links to the feature files, what waits and how to undo the change, in under 150 words. Color, gates and technical decisions follow for the roles. Any old `touches` list or optional `--paths` is a planning estimate. The layer measures the paths touched in the round.
@@ -844,7 +866,9 @@ Record a goal with `gdd goal <id> "<what for>" --know "<how you will know it hel
 
 A brief records `nature`, with `new` as the default. New work requires a goal. A `fix` needs a regression check from the checks role. `tidy`, `text` and `around` go directly to build and use the existing gates. Touching what judges an `around` change requires the person's review. The checks role handles `checks` and `debt`, and debt keeps the product as it is. `undo` takes its revert straight to gates. `--retires` records `retires: true`, raises the color by one step and asks for a sweep of old checks before building. Older brief events may omit the new fields.
 
-The brief output includes `clashes` with the open change id, goal, shared features and scenario ids. Review those alongside any other open goals the brief shows. Bring contradictions to whoever decides before building. Earlier briefs with the previous headings and `gdd/1` still verify.
+In a debt change, give each scenario copied from existing behavior an `@id` and `@observed`. Have the person run `gdd confirm <id> <scenario>` once they agree the behavior is what the product should do. The command removes `@observed` in the working copy and records the scenario id, file and confirmed text in a `confirm` event. Both sealing paths refuse scenarios that still carry the tag. A new or edited scenario in a debt change needs a confirmation that matches the text it seals.
+
+The brief output includes `clashes` with the open change id, goal, shared features and scenario ids. Review those alongside any other goals the brief shows. Bring contradictions to whoever decides before building. Earlier briefs with the previous headings and `gdd/1` still verify.
 
 `Closing it` says how the change closes once it is in use, before anyone builds it: three lines, `Expected:`, `Signal:` and `Where:`, each filled in, or the single line `Nothing to close: <why>` when the change promises nothing to whoever uses the product, as the blueprint's `Closing` says. It is sealed with the brief, so the builder can't touch it, and the person approves it with the rest. `gdd brief` refuses a new or changed brief file that says neither and keeps what it read in `closing`, in the `brief` step. A change with no brief file promises nothing, unless `gdd brief` was given `--expected`, `--signal` and `--where` for it, all three: then it waits for the person's verdict like any change that promised something. When a request was split into parts, each part says how it closes, since each is of value by itself: only a piece the person had cut apart, which serves nobody by itself, says `Nothing to close: a part of <the request>, which <id> closes`. The last part has a scenario that goes through what the parts deliver together. A first `brief` step with files and no `gdd/briefs/<id>.md` is refused too. How the change closes is part of what the person approves: a new version that changes it needs their approval again, and a `brief` step that names no brief file keeps what the last one said.
 

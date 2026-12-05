@@ -345,7 +345,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 11] = [
+pub const EVENTS: [&str; 12] = [
     "approval",
     "waiver",
     "lower",
@@ -357,10 +357,11 @@ pub const EVENTS: [&str; 11] = [
     "close",
     "seat",
     "goal",
+    "confirm",
 ];
-pub const STEPS: [&str; 13] = [
+pub const STEPS: [&str; 14] = [
     "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
-    "explore", "release", "research",
+    "explore", "release", "research", "inventory",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
 pub const ASK_OF: [&str; 12] = [
@@ -464,6 +465,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("of", Str, Writes),
             ("ask", Int, Writes),
         ],
+        ("confirm", _) => vec![("scenario", Str, Must), ("file", Str, Must), ("text", Str, Must)],
         ("goal", _) => vec![
             ("goal", Obj, Must),
         ],
@@ -475,6 +477,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("files", Hashes, May),
         ],
         ("close", _) => vec![
+            ("goal_id", Str, May),
+            ("changes", Arr, May),
             ("verdict", OneOf(&crate::closing::VERDICTS), Must),
             ("who", Str, Must),
             ("where", Str, Must),
@@ -521,6 +525,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             // What an emergency left for afterwards, and the run of it once the change shipped.
             ("left", Arr, May),
             ("owed", Bool, May),
+            ("debt_paid", Arr, May),
         ],
         ("step", "review") => vec![
             ("verdict", OneOf(&["pass", "fix", "stop"]), Must),
@@ -570,6 +575,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
         // What the main branch holds at `head` is in use, and where, when someone said.
         ("step", "release") => vec![("head", Str, Must), ("where", Str, May)],
         // What Prepare looked up, each copy in gdd/context/ by its blob, or why nothing was.
+        ("step", "inventory") => vec![("head", Str, Must), ("proposals", Arr, Must), ("debt", Arr, Must)],
         ("step", "research") => vec![("sources", Arr, May), ("none", Str, May)],
         _ => vec![],
     }
@@ -712,6 +718,13 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         });
         a.check(key, t, need, value, "");
     }
+    if event == "close" && (obj.contains_key("goal_id") || obj.contains_key("changes"))
+        && !(crate::valid_id(str_of(v, "goal_id"))
+            && v["changes"].as_array().is_some_and(|ids| !ids.is_empty()
+                && ids.iter().all(|id| id.as_str().is_some_and(crate::state::product_id))))
+    {
+        a.errors.push("a goal verdict needs its goal_id and the ids of its shipped changes".into());
+    }
     if is_step(v, "adjust") {
         let reduction = matches!(v["action"].as_str(), Some("relax" | "retire"));
         if writing
@@ -765,7 +778,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
             _ => a.errors.push("a research step has its sources or why nothing was looked up (none), one of the two".into()),
         }
     }
-    if event == "step" && !matches!(step, "gates" | "ship" | "exam" | "release" | "research") {
+    if event == "step" && !matches!(step, "gates" | "ship" | "exam" | "release" | "research" | "inventory") {
         match obj.get("report") {
             Some(r) if r.is_object() => {
                 for (key, t, need) in REPORT {

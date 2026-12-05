@@ -294,6 +294,58 @@ impl Standing {
     }
 }
 
+/// Maintenance finishes at ship. A later adjustment, owed failure or revert brings it back.
+pub(crate) fn maintenance(p: &Progress) -> bool {
+    p.nature() != "new"
+}
+
+fn covers(v: &Value, goal: &str, change: &str) -> bool {
+    log::kind(v) == "close" && v["goal_id"] == goal
+        && v["changes"].as_array().is_some_and(|ids| ids.iter().any(|id| id == change))
+}
+
+/// The verdict given in one sitting covers the shipped members it names.
+pub(crate) fn goal_verdict<'a>(entries: &'a [Entry], goal: &str, change: &str) -> Option<(usize, &'a Value)> {
+    log::events(entries).into_iter().find(|(_, v)| {
+        covers(v, goal, change) && matches!(str_of(v, "verdict"), "yes" | "no")
+    })
+}
+
+pub(crate) fn resolve_goal_ask(p: &mut Progress, id: &str, entries: &[Entry]) {
+    let Some(goal) = p.goal.as_ref().and_then(|v| v["id"].as_str()) else { return };
+    let Some(ask) = p.asks.last_mut().filter(|a| a.of == "close" && a.ended_by.is_none()) else { return };
+    if let Some((_, verdict)) = log::events(entries).into_iter()
+        .find(|(_, v)| covers(v, goal, id) && log::ts(v) >= ask.ts)
+    {
+        ask.ended_by = Some("close".into());
+        ask.ended_at = log::ts(verdict);
+        ask.answered = true;
+    }
+}
+
+pub(crate) fn apply_goal_verdict(state: &mut crate::state::State, entries: &[Entry], now: i64) {
+    let p = &mut state.progress;
+    let Some(goal) = p.goal.as_ref().and_then(|goal| goal["id"].as_str()) else { return };
+    if p.shipped.is_none() {
+        return;
+    }
+    let relevant = || log::events(entries).into_iter().rfind(|(_, v)| covers(v, goal, &state.id));
+    if p.closed_by().is_none()
+        && let Some((line, v)) = relevant()
+    {
+        let who = str_of(v, "who");
+        let verdict = str_of(v, "verdict");
+        p.verdicts.push(crate::state::Verdict {
+            line, verdict: verdict.into(), who: who.into(), ts: log::ts(v), before_use: false,
+        });
+        if matches!(verdict, "yes" | "no") && p.owes().is_empty() {
+            state.standing = Some(Standing::Closed(format!("{who} said {verdict} for goal {goal}, blueprint log line {line}")));
+        }
+    }
+    resolve_goal_ask(p, &state.id, entries);
+    state.next = next(&state.id, p, state.standing.as_ref(), state.since, now);
+}
+
 /// Where a change stands at Close, or `None` before it ships and for a log that is no change:
 /// setting up checks promises nothing to anyone and has nothing to close. `named` is when an adjustment record
 /// first named it, `undone` the revert of what it shipped, when the main branch holds one, and
@@ -326,6 +378,16 @@ pub fn standing(
             v.who, v.verdict, v.line
         )));
     }
+    if maintenance(p) {
+        let shipped = p.shipped_at.unwrap_or(now);
+        return Some(if undone.is_some() {
+            Standing::Waiting("what it shipped was reverted".into())
+        } else if owed_failed(p) || named.iter().any(|t| *t >= shipped) {
+            Standing::Waiting("a failure was recorded after it shipped".into())
+        } else {
+            Standing::Closed("at ship".into())
+        });
+    }
     // Where the blueprint counts from a release, nobody uses it until one holds it.
     let Some(since) = since else {
         return Some(match (rolled_back, undone) {
@@ -337,6 +399,11 @@ pub fn standing(
     // A fix of what shipped closes once Adjust has looked at what let it through.
     if let Some((fixed, false)) = fix {
         return Some(Standing::Unadjusted(fixed));
+    }
+    if bp.gate_key() == "gates"
+        && let Some(goal) = p.goal.as_ref().filter(|goal| goal["implicit"] != true)
+    {
+        return Some(Standing::Waiting(format!("goal {}. {}", goal["id"], str_of(goal, "what"))));
     }
     if let Some(e) = expected(p) {
         return Some(Standing::Waiting(format!("expected: {e}")));
@@ -446,7 +513,7 @@ pub fn next(
     // What it owes runs first, also while the person is asked for a verdict: a yes waits for it,
     // as it waits for a release to hold the change.
     let first = matches!(standing, Some(Standing::Owing(_) | Standing::Unreleased | Standing::Reverted | Standing::RolledBack));
-    if let Some(a) = p.open_ask().filter(|a| a.of == "close" && !first) {
+    if let Some(a) = p.open_ask().filter(|a| a.of == "close" && !first && !matches!(standing, Some(Standing::Closed(_)))) {
         let waited =
             a.ts.map(|t| crate::time::waited(now - t))
                 .unwrap_or_default();
@@ -499,7 +566,9 @@ pub fn next(
                 "in-use",
                 format!(
                     "{shipped}: in use for {in_use}, with no verdict that closes it{looked}; {why}. {}",
-                    waits_note(id)
+                    waits_note(p.goal.as_ref().and_then(|goal| {
+                        why.starts_with("goal ").then(|| str_of(goal, "id"))
+                    }).unwrap_or(id))
                 ),
             )
         }

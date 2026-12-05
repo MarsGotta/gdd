@@ -335,3 +335,205 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
         Ok(())
     })
 }
+
+pub fn confirm(ctx: &Ctx, id: &str, scenario: &str) -> Out {
+    run_change(ctx, id, "confirm", |out| {
+        check_product_id(id)?;
+        check_id(scenario)?;
+        let l = load(ctx, id)?;
+        if l.state.progress.shipped.is_some() {
+            return Err(Fail::refuse("out-of-order", format!("{id} has shipped"), "open a debt change to confirm the scenario"));
+        }
+        let listing = git::run(&ctx.root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "features/"])
+            .map_err(Fail::usage)?;
+        if !listing.status.success() {
+            return Err(Fail::missing("feature files", String::from_utf8_lossy(&listing.stderr)));
+        }
+        let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
+        let listed = String::from_utf8_lossy(&listing.stdout);
+        let files = listed.split('\0').filter(|file| file.ends_with(".feature"))
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut found = Vec::new();
+        for file in files {
+            let path = ctx.root.join(file);
+            let Ok(real) = path.canonicalize() else { continue };
+            if real != root.join(file) || !real.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&real).map_err(|e| crate::out::io(&real, e))?;
+            for (edit, snapshot) in super::brief::confirmed_texts(&text, id, scenario) {
+                found.push((file, real.clone(), text.clone(), edit, snapshot));
+            }
+        }
+        let [(file, path, original, confirmed, snapshot)] = found.as_slice() else {
+            return Err(Fail::refuse(
+                "observed",
+                format!("expected one @observed scenario with @id:{scenario} for {id}, found {}", found.len()),
+                format!("give the observed scenario a unique @id in features/, then run gdd confirm {id} {scenario}"),
+            ));
+        };
+        use std::io::Write;
+        let io = |e| crate::out::io(path, e);
+        let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(io)?;
+        temp.write_all(confirmed.as_bytes()).map_err(io)?;
+        temp.as_file().set_permissions(std::fs::metadata(path).map_err(io)?.permissions()).map_err(io)?;
+        let event = new_event(id, "confirm", &time::now_string(), obj(vec![
+            ("scenario", json!(scenario)), ("file", json!(file)), ("text", json!(snapshot)),
+        ]));
+        if std::fs::read_to_string(path).map_err(io)? != *original {
+            return Err(Fail::refuse("file-moved", format!("{file} changed during confirmation"),
+                format!("review its current text and run gdd confirm {id} {scenario}")));
+        }
+        let line = write(&l, id, &event)?;
+        temp.persist(path).map_err(|e| io(e.error))?;
+        out.say(format!("Confirmed @id:{scenario} in {file}. The log records it at line {line}."));
+        out.act(format!("Seal the confirmed scenario with gdd seal {id} {file} when its checks are ready."));
+        out.fact("line", line);
+        out.fact("scenario", scenario);
+        Ok(())
+    })
+}
+
+#[derive(Default)]
+struct ZoneChange {
+    at: i64,
+    reviewed: bool,
+    new_findings: usize,
+    hidden_first_pass: bool,
+}
+
+fn zone_change(entries: &[Entry], p: &state::Progress) -> ZoneChange {
+    let events = log::events(entries);
+    let mut new = std::collections::BTreeSet::new();
+    let mut reviewed = false;
+    let mut first_hidden = None;
+    let mut failed = Vec::new();
+    for (_, event) in events {
+        match step(event) {
+            "gates" => {
+                for run in event["gates"].as_array().into_iter().flatten() {
+                    let result = str_of(run, "result");
+                    if run["gate"] == "hidden" && matches!(result, "pass" | "fail" | "reported") {
+                        first_hidden.get_or_insert(result == "pass");
+                    }
+                    if matches!(result, "fail" | "reported") {
+                        failed.push((&event["head"], run));
+                    }
+                }
+            }
+            "review" if event["by"] != "layer" => {
+                reviewed = true;
+                for finding in event["findings"].as_array().into_iter().flatten() {
+                    let what = str_of(finding, "what");
+                    let body = report::ran_of(what).map_or(what, |(rest, _)| rest);
+                    let message = body.split('|').next().unwrap_or("").trim();
+                    let head = &event["color"]["head"];
+                    let caught = !message.is_empty() && head.is_string() && failed.iter().any(|(on, gate)| {
+                        *on == head && str_of(gate, "tail").lines().any(|line| line.trim() == message)
+                    });
+                    if !caught {
+                        new.insert((str_of(finding, "where"), message));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ZoneChange {
+        at: p.shipped_at.unwrap_or_default(), reviewed, new_findings: new.len(),
+        hidden_first_pass: first_hidden.unwrap_or(false),
+    }
+}
+
+pub fn sitting(ctx: &Ctx) -> Out {
+    run("sitting", |out| {
+        use std::collections::BTreeMap;
+        let project = Project::open(&ctx.root);
+        let main = git::branch_ref(&git::main_branch(&ctx.root));
+        let bp = match project.checked_blueprint_at(&main)? {
+            Some(bp) => bp,
+            None => project.blueprint()?,
+        };
+        let mut gates: BTreeMap<String, Vec<metrics::Row>> = bp.checks().into_iter().map(|g| (g.id, Vec::new())).collect();
+        let mut changes = BTreeMap::new();
+        for id in project.log_ids() {
+            let entries = project.read_log(&id);
+            for row in metrics::gate_history(&id, &entries, &ctx.root) {
+                if let Some(gate) = row["gate"].as_str().filter(|gate| !gate.is_empty())
+                    && matches!(row["result"].as_str(), Some("pass" | "fail" | "reported"))
+                {
+                    gates.entry(gate.into()).or_default().push(row);
+                }
+            }
+            if log_kind(&id) == LogKind::Change {
+                let p = state::Progress::of(&id, &entries);
+                if p.shipped.is_some() {
+                    changes.insert(id, (p.touched_zones().to_vec(), zone_change(&entries, &p)));
+                }
+            }
+        }
+        let mut gate_rows = Map::new();
+        let mut silent = Vec::new();
+        let silent_after = bp.adjust_figure("silent_runs");
+        for (gate, mut runs) in gates {
+            runs.sort_by_key(|row| row.get("ts").and_then(Value::as_str).and_then(time::parse));
+            let mut causes = BTreeMap::from([("product", 0), ("gate", 0), ("environment", 0), ("open", 0)]);
+            for row in runs.iter().filter(|row| row["result"] == "fail") {
+                let cause = row["failure_cause"].as_str().unwrap_or("open");
+                *causes.entry(cause).or_default() += 1;
+            }
+            let seconds: Vec<_> = runs.iter().filter_map(|row| row["seconds"].as_f64()).collect();
+            let median = (!seconds.is_empty()).then(|| metrics::median(seconds));
+            let last_product = runs.iter().rposition(|row| row["failure_cause"] == "product");
+            let last_caught = last_product.and_then(|i| runs[i].get("ts")).and_then(Value::as_str);
+            let since = &runs[last_product.map_or(0, |i| i + 1)..];
+            if gate != "seal" && bp.check(&gate).is_some_and(|g| g.kind == "machine")
+                && causes["open"] == 0 && silent_after.is_some_and(|n| since.len() >= n)
+            {
+                silent.push(gate.clone());
+            }
+            let median_said = median.map_or_else(|| "no times".into(), |seconds| format!("{seconds:.1} s median"));
+            out.say(format!("{gate}. {} runs, {} product failures, {} gate failures, {} environment failures, {} open. {median_said}. Last product failure {}.",
+                runs.len(), causes["product"], causes["gate"], causes["environment"], causes["open"], last_caught.unwrap_or("unrecorded")));
+            gate_rows.insert(gate, json!({"runs": runs.len(), "failures": causes, "median_seconds": median, "last_caught": last_caught}));
+        }
+        let mut zone_rows = Map::new();
+        let mut trusted = Vec::new();
+        for zone in bp.front["zones"].as_array().into_iter().flatten() {
+            let Some(id) = zone["id"].as_str() else { continue };
+            let mut touched: Vec<_> = changes.iter().filter_map(|(change, (zones, result))| {
+                zones.iter().any(|z| z == id).then_some((change, result))
+            }).collect();
+            touched.sort_by_key(|(id, r)| (r.at, *id));
+            let findings: usize = touched.iter().map(|(_, r)| r.new_findings).sum();
+            let hidden = touched.iter().filter(|(_, r)| r.hidden_first_pass).count();
+            let provisional = zone["state"] == "provisional" || zone["state"].is_null() && zone["color"] == "yellow";
+            if provisional && zone["color"] != "red"
+                && bp.adjust_figure("trust_after").is_some_and(|n| touched.len() >= n
+                    && touched.iter().rev().take(n).all(|(_, r)| r.reviewed && r.new_findings == 0))
+            {
+                trusted.push(id);
+            }
+            out.say(format!("{id}. {} shipped changes, {findings} findings missed by gates, {hidden} first hidden-example passes.", touched.len()));
+            zone_rows.insert(id.into(), json!({"changes": touched.len(), "new_findings": findings, "hidden_first_pass": hidden}));
+        }
+        for id in &trusted {
+            out.say(format!("Consider trusting zone {id}. Its last reviewed changes brought no new findings."));
+        }
+        for id in &silent {
+            out.say(format!("Consider retiring {id}. It has caught no product failure in the last {} runs.", silent_after.unwrap()));
+        }
+        super::closing::say_open_goals(&project, &bp, time::now(), out);
+        let debt: Vec<_> = backlog::debt(&project, &main).iter().map(backlog::Debt::record).collect();
+        for row in &debt {
+            out.say(format!("{} owes {}. {}", row["piece"], row["kind"], row["what"]));
+        }
+        out.fact("debt", json!(debt));
+        out.fact("gates", gate_rows);
+        out.fact("zones", zone_rows);
+        out.fact("proposals", json!({
+            "trusted_zones": trusted, "silent_gates": silent, "open_goals": out.facts["open_goals"]
+        }));
+        Ok(())
+    })
+}

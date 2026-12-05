@@ -5,8 +5,10 @@ use super::*;
 /// Each log whose last event is a question with no answer yet, with that question.
 pub(super) fn open_questions(project: &Project) -> Vec<(String, state::Ask)> {
     let mut open = vec![];
+    let blueprint = project.read_log("blueprint");
     for id in project.log_ids() {
-        let p = state::Progress::of(&id, &project.read_log(&id));
+        let mut p = state::Progress::of(&id, &project.read_log(&id));
+        crate::closing::resolve_goal_ask(&mut p, &id, &blueprint);
         if let Some(a) = p.open_ask() {
             open.push((id, a.clone()));
         }
@@ -29,7 +31,9 @@ pub fn waiting(ctx: &Ctx) -> Out {
                 time::waited(now - t)
             ));
         }
-        if open.is_empty() {
+        let goals = project.blueprint().ok().or_else(|| project.blueprint_at(&git::branch_ref(&git::main_branch(&ctx.root))))
+            .map_or(0, |bp| super::closing::say_open_goals(&project, &bp, now, out));
+        if open.is_empty() && goals == 0 {
             out.say("nothing waits for the person");
         }
         out.fact(

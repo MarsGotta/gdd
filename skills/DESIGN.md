@@ -1025,6 +1025,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 244. **The spender cannot raise its caps, and a delegated yes has its own record.** At Sapphik the orchestrator raised its caps seven times. The person can seat an independent agent for a reversible change. The seat records whose decision it represents, and its yeses and waivers remain visible apart from the person's.
 
+249. **Measure the gates the project already has.** Sapphik spent 500 minutes setting up gates before its first real change, and the design gate was wrong three times when that change arrived. Inventory runs each candidate twice at the current commit and shows how it did, how long it took and whether both runs agreed. A failing command is proposed as reporting, with its failures listed as proposed debt. The person decides what to add to the blueprint and the debt list.
+
+250. **Compare against the failures a piece already owes.** In Sapphik, one suite pass took 2,777 seconds and comparing with the base ran it twice. Keep the missing scenarios, missing checks and known failures beside each piece. A comparison gate uses the recorded failures for the paths the change touched. It warns about old failures, blocks on new ones and records the failures it paid down. A scenario copied from existing behavior stays observed until a person confirms it.
+
+251. **Close the goal once for the changes that serve it.** Sapphik let Close go first when the work piled up. Show which goals are in use, oldest first, and warn when the open-goal cap is over. Keep the person's verdict once, with the shipped changes it covered. Maintenance ends at ship and returns if someone reports a failure or it is undone.
+
+252. **Bring the gate numbers to one sitting.** Sapphik's log could tell us that a run failed, but the project's owner had to piece together what the gate caught and how much it cost. Show the run counts, failure causes and times beside what reviews and hidden examples found in each zone. Use that record to propose where to extend trust, where to reconsider a gate and which goals to close.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

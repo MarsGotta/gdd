@@ -36,7 +36,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             format!("gdd answer {id} \"<their words>\""),
         ),
         ("close", _) => (
-            "a person's verdict on a change in use".into(),
+            "a person's verdict on a goal or change in use".into(),
             crate::closing::verdict_command(id),
         ),
         ("correction", _) => (
@@ -47,6 +47,8 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             "a goal".into(),
             "gdd goal <goal-id> \"<what for>\" --know \"<how you will know it helped>\" --where \"<where you will look>\"".into(),
         ),
+        ("confirm", _) => ("an observed scenario confirmation".into(), format!("gdd confirm {id} <scenario>")),
+        ("step", "inventory") => ("an inventory step".into(), "gdd inventory [--command '<id>=<cmd>']".into()),
         ("seal", _) => (
             "a move of the seal".into(),
             format!("gdd seal {id} <file>..., or gdd seal {id} --merge-main"),

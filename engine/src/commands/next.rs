@@ -405,6 +405,7 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
     let mut under_way = vec![];
     // Only changes not shipped are under way, and no adjustment record speaks of them.
     let named = std::collections::BTreeMap::new();
+    let blueprint_log = project.read_log("blueprint");
 
     // A setup or first brief can be refused twice before it writes its first event.
     let ids: std::collections::BTreeSet<_> = project
@@ -414,7 +415,8 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
         .collect();
     for lid in ids {
         let e = project.read_log(&lid);
-        let p = state::Progress::of(&lid, &e);
+        let mut p = state::Progress::of(&lid, &e);
+        crate::closing::resolve_goal_ask(&mut p, &lid, &blueprint_log);
         if let Some(a) = p.open_ask() {
             let what = match who_answers(bp, &p) {
                 Some((answers, _)) => format!("{} ({answers})", a.what),
@@ -462,6 +464,7 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
     );
     out.fact("under_way", json!(under_way));
     say_in_use(project, bp, now, out);
+    super::closing::say_open_goals(project, bp, now, out);
 }
 
 /// What is in use and waits for a person's verdict, oldest first, and what shipped and no
@@ -493,6 +496,10 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
         let released = released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref());
         let since = crate::closing::since(&p, bp, released.since, now);
         let standing = crate::closing::standing(&p, bp, mine, fix, undone.as_ref(), (since, released.rolled_back), now);
+        let goal = p.goal.as_ref().and_then(|g| g["id"].as_str());
+        if p.owes().is_empty() && goal.is_some_and(|goal| crate::closing::goal_verdict(&blueprint_log, goal, &lid).is_some()) {
+            continue;
+        }
         let why = match standing {
             Some(crate::closing::Standing::Unreleased) => {
                 unreleased.push(lid);
@@ -506,6 +513,8 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
                 rolled_back.push(lid);
                 continue;
             }
+            Some(crate::closing::Standing::Waiting(_)) if bp.gate_key() == "gates" && goal.is_some()
+                && p.goal.as_ref().is_some_and(|g| g["implicit"] != true) && !crate::closing::maintenance(&p) => continue,
             Some(crate::closing::Standing::Waiting(why)) => why,
             Some(crate::closing::Standing::Unadjusted(fixed)) => format!(
                 "it fixed what {fixed} shipped, and waits for an adjustment record that names {fixed} (gdd-adjust)"

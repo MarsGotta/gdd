@@ -1021,7 +1021,7 @@ impl Blueprint {
         }
         if let Value::Object(figures) = &self.front[figures_key] {
             for (key, v) in figures {
-                if !["sent_back", "approved_unchanged", "silent_runs", "explore_after"].contains(&key.as_str()) {
+                if !["sent_back", "approved_unchanged", "silent_runs", "explore_after", "trust_after"].contains(&key.as_str()) {
                     p.push(format!("{figures_key} has {key}, which the layer doesn't count: it opens nothing"));
                 } else if self.adjust_figure(key).is_none() && !v.is_null() {
                     p.push(format!("{figures_key}.{key} is not a whole number from 1 on: it opens nothing"));

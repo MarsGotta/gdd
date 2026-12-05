@@ -29,6 +29,7 @@ mod counting;
 mod events;
 mod gate_states;
 mod gating;
+mod inventory;
 mod items;
 mod launching;
 mod layer_review;
@@ -48,6 +49,7 @@ pub use closing::*;
 pub use counting::*;
 pub use events::*;
 pub use gating::*;
+pub use inventory::*;
 pub use items::*;
 pub use launching::*;
 pub use measuring::*;
@@ -284,7 +286,9 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
         None => copy?,
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
-    let state = state::derive(id, &bp, &entries, gv, &named, undone, released, time::now());
+    let now = time::now();
+    let mut state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
+    crate::closing::apply_goal_verdict(&mut state, &blueprint_log, now);
     Ok(Loaded {
         project,
         bp,

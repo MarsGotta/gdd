@@ -507,6 +507,13 @@ fn report_checks(
             &format!("the checks role takes it off the seal and seals its checks without it: gdd launch {id} checks"),
         ));
     }
+    for file in changed.iter().filter(|file| file.ends_with(".feature")) {
+        if let Some(text) = git::show(&ctx.root, &tip, file) {
+            let original = git::show(&ctx.root, &from, file).unwrap_or_default();
+            let debt = (p.nature() == "debt").then_some(l.entries.as_slice());
+            super::brief::check_observed(id, file, &text, &original, debt)?;
+        }
+    }
     let mut checks = Map::new();
     for f in changed.iter().filter(|f| !p.brief_files.contains_key(*f)) {
         if let Some(h) = git::blob_at(&ctx.root, &tip, f) {

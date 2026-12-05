@@ -1,0 +1,117 @@
+mod common;
+use common::*;
+
+fn goal(r: &Repo, id: &str) {
+    let run = r.gdd_as_is(&[
+        "goal",
+        id,
+        "Help shoppers use coupons",
+        "--know",
+        "Fewer coupon questions",
+        "--where",
+        "Support inbox",
+    ]);
+    assert_eq!(run.code, 0, "{}", run.out);
+}
+
+fn ship(r: &Repo, id: &str, flags: &[&str]) {
+    let path = "src/ui/page.txt";
+    let mut args = vec!["brief", id, "--paths", path];
+    args.extend(flags);
+    let b = r.gdd_as_is(&args);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let branch = format!("work/{id}");
+    r.commit_on(&branch, Some("main"), &[(path, id)], "Change page");
+    assert_eq!(
+        r.report(id, "build", &report_block("gdd-build", "done"), &[])
+            .code,
+        0
+    );
+    assert_eq!(r.gdd(&["gates", id]).code, 0);
+    assert_eq!(
+        r.report(id, "review", &r.review_pass(id, "green", ""), &[])
+            .code,
+        0
+    );
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge change", &branch]);
+    let shipped = r.gdd(&["ship", id, "--done", "main"]);
+    assert_eq!(shipped.code, 0, "{}", shipped.out);
+}
+
+#[test]
+fn one_verdict_closes_two_shipped_changes() {
+    let bp = BLUEPRINT
+        .replace("contract: gdd/1", "contract: gdd/2")
+        .replace("checks:", "gates:")
+        .replace("    cases: each change\n", "");
+    let r = Repo::with(&bp);
+    goal(&r, "coupon-help");
+    ship(&r, "coupon-form", &["--goal", "coupon-help"]);
+    ship(&r, "coupon-errors", &["--goal", "coupon-help"]);
+    let next = r.gdd(&["next", "coupon-form"]);
+    assert_eq!(
+        next.facts["state"]["next"]["step"], "in-use",
+        "{}",
+        next.out
+    );
+    let look = r.gdd(&["close", "coupon-help"]);
+    assert_eq!(look.code, 0, "{}", look.out);
+    assert_eq!(look.facts["changes"].as_array().unwrap().len(), 2);
+    assert!(look.has("Support inbox"), "{}", look.out);
+    let verdict = r.gdd(&[
+        "close",
+        "coupon-help",
+        "--verdict",
+        "yes",
+        "--who",
+        "Person",
+        "--where",
+        "Support inbox",
+        "--saw",
+        "Two fewer coupon questions",
+    ]);
+    assert_eq!(verdict.code, 0, "{}", verdict.out);
+    let records = r.log_lines("blueprint");
+    let closed = records.last().unwrap();
+    assert_eq!(closed["goal_id"], "coupon-help");
+    assert_eq!(closed["changes"].as_array().unwrap().len(), 2);
+    for id in ["coupon-form", "coupon-errors"] {
+        let next = r.gdd(&["next", id]);
+        assert_eq!(next.facts["state"]["close"], "closed", "{}", next.out);
+        assert!(r.log_lines(id).iter().all(|e| e["event"] != "close"));
+    }
+    assert_eq!(
+        r.gdd(&["waiting"]).facts["open_goals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let verify = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(verify.code, 0, "{}", verify.out);
+    let metrics = r.gdd(&["metrics", "coupon-form", "--format", "json"]);
+    let tables: serde_json::Value = serde_json::from_str(&metrics.out).unwrap();
+    assert_eq!(tables["tables"]["changes"][0]["close"], "closed");
+}
+
+#[test]
+fn tidy_is_done_at_ship_and_the_open_goal_cap_only_warns() {
+    let r = Repo::with(&BLUEPRINT.replace(
+        "context: []",
+        "open_goals: 1\nclosing:\n  days: 7\ncontext: []",
+    ));
+    ship(&r, "tidy-page", &["--nature", "tidy"]);
+    let tidy = r.gdd(&["next", "tidy-page"]);
+    assert_eq!(tidy.facts["state"]["close"], "closed", "{}", tidy.out);
+    for (goal_id, change_id) in [("goal-one", "page-one"), ("goal-two", "page-two")] {
+        goal(&r, goal_id);
+        ship(&r, change_id, &["--goal", goal_id]);
+    }
+    for cmd in ["next", "waiting"] {
+        let run = r.gdd(&[cmd]);
+        assert_eq!(run.code, 0, "{}", run.out);
+        assert_eq!(run.facts["open_goals"].as_array().unwrap().len(), 2);
+        assert_eq!(run.facts["open_goals"][0]["id"], "goal-one");
+        assert!(run.has("open_goals cap is 1"), "{}", run.out);
+    }
+}

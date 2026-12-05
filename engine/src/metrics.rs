@@ -122,7 +122,8 @@ fn cap_keys() -> [(&'static str, &'static str, &'static str); 6] {
 /// Build every table from the changes given. `named` is when an adjustment record first named
 /// each change, from the blueprint's log, which may not be among the inputs.
 pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64>>, now: i64) -> Tables {
-    tables_in(bp, inputs, named, now, None)
+    let blueprint = inputs.iter().find(|input| input.id == "blueprint").map_or(&[][..], |input| input.entries);
+    tables_in(bp, inputs, named, now, None, blueprint)
 }
 
 pub(crate) fn tables_in(
@@ -131,6 +132,7 @@ pub(crate) fn tables_in(
     named: &BTreeMap<String, Vec<i64>>,
     now: i64,
     root: Option<&Path>,
+    blueprint: &[Entry],
 ) -> Tables {
     let mut t = Tables::default();
     for input in inputs {
@@ -144,7 +146,7 @@ pub(crate) fn tables_in(
             .collect();
         let events = log::events(input.entries);
         let layer = crate::journal::lines_written(input.journal, input.entries);
-        let state = crate::state::derive(
+        let mut state = crate::state::derive(
             id,
             bp,
             input.entries,
@@ -154,6 +156,7 @@ pub(crate) fn tables_in(
             input.git.released.clone(),
             now,
         );
+        crate::closing::apply_goal_verdict(&mut state, blueprint, now);
         let mut n = Totals::default();
         step_rows(&mut t.steps, &mut n, id, &events, &layer);
         let first_check = t.checks.len();
@@ -339,6 +342,21 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
             ]));
         }
     }
+}
+
+pub(crate) fn gate_history(id: &str, entries: &[Entry], root: &Path) -> Vec<Row> {
+    let events = log::events(entries);
+    let sealed = crate::state::Progress::of(id, entries).sealed;
+    let mut rows = Vec::new();
+    check_rows(&mut rows, &mut Totals::default(), id, &events, &[]);
+    attribute_failures(&mut rows, &sealed, Some(root));
+    let times: BTreeMap<_, _> = events.iter().map(|(line, v)| (*line, &v["ts"])).collect();
+    for row in &mut rows {
+        if let Some(ts) = row["line"].as_u64().and_then(|line| times.get(&(line as usize))) {
+            row.insert("ts".into(), (*ts).clone());
+        }
+    }
+    rows
 }
 
 /// Work back through one change's runs so the nearest subsequent pass wins. Skips and runs
@@ -879,7 +897,7 @@ pub fn jsonl(t: &Tables, name: &str) -> String {
     out
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
+pub(crate) fn median(mut v: Vec<f64>) -> f64 {
     if v.is_empty() {
         return 0.0;
     }

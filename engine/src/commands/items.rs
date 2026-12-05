@@ -298,7 +298,11 @@ fn item_history(ctx: &Ctx, project: &Project, item: &backlog::Item) -> R<ItemHis
         if !landed.is_some_and(|at| git::is_ancestor(&ctx.root, &at, &main)) {
             continue;
         }
-        if log_kind(&id) == LogKind::Setup || load(ctx, &id)?.state.since.is_some() {
+        let shipped = load(ctx, &id)?;
+        if log_kind(&id) == LogKind::Setup
+            || shipped.state.since.is_some()
+            || crate::closing::maintenance(&shipped.state.progress) && shipped.state.undone.is_none()
+        {
             return Ok(ItemHistory::InUse(id));
         }
     }
@@ -364,4 +368,35 @@ pub fn backlog_set(ctx: &Ctx, id: &str, state: &str, brief: Option<&str>, extern
         out.say(format!("{id} is {state} in the backlog"));
         Ok(())
     })
+}
+
+pub(super) fn goal_follow_up(project: &Project, goal: &str, line: usize, event: &Value, out: &mut Out) {
+    let action = if event["verdict"] == "not-yet" { "Revisit" } else { "Follow up on" };
+    let then = str_of(event, "then");
+    let id = format!("goal-follow-up-{line}");
+    let item = backlog::Item {
+        id: id.clone(),
+        what: format!("{action} goal {goal} after the verdict at blueprint log line {line}. {}",
+            if then.is_empty() { "Bring the evidence to the person.".into() } else { then.replace('|', "&#124;") }),
+        color: "yellow".into(),
+        state: "todo".into(),
+        ..backlog::Item::default()
+    };
+    let opened = change_backlog(&project.root, |text| {
+        let items = backlog::items(text);
+        if let Some(existing) = items.iter().find(|i| i.id == then || i.id == id) {
+            out.fact("follow_up", existing.id.as_str());
+            return Ok(None);
+        }
+        let added = backlog::add(text, &item).map_err(Fail::usage)?;
+        Ok(Some(added))
+    });
+    match opened {
+        Ok(()) if !out.facts.contains_key("follow_up") => {
+            out.say(format!("Opened {id} in the backlog."));
+            out.fact("follow_up", id);
+        }
+        Ok(()) => {}
+        Err(_) => out.act(format!("The verdict is recorded. Open its follow-up with gdd backlog add {id} --what \"<what comes next>\" --color yellow.")),
+    }
 }

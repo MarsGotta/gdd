@@ -41,6 +41,15 @@ enum Cmd {
         #[arg(long)]
         split: bool,
     },
+    /// Confirm an observed scenario for a change.
+    Confirm { id: String, scenario: String },
+    /// Show gate and zone numbers, adjustment proposals and goals awaiting a verdict.
+    Sitting,
+    /// Measure candidate gates on the current commit and print proposed YAML.
+    Inventory {
+        #[arg(long = "command", value_name = "ID=CMD")]
+        commands: Vec<String>,
+    },
     /// Writes nothing: it refuses an event an agent composed and names the command that writes it.
     Log { id: String, event: String },
     /// Start waiting for the person: written at the moment the question goes out.
@@ -124,7 +133,7 @@ enum Cmd {
         #[arg(long)]
         why: String,
     },
-    /// What a change in use was expected to give; with --verdict, the person's verdict on it.
+    /// Gather a goal’s evidence or record the person’s verdict. Also reads legacy change ids.
     Close {
         id: String,
         /// yes, not-yet or no.
@@ -845,6 +854,9 @@ fn main() {
                 c::backlog_drop(&ctx, id, who, why, what.as_deref()),
             ),
         },
+        Cmd::Confirm { id, scenario } => ("confirm", Some(id.clone()), c::confirm(&ctx, id, scenario)),
+        Cmd::Sitting => ("sitting", None, c::sitting(&ctx)),
+        Cmd::Inventory { commands } => ("inventory", None, c::inventory(&ctx, commands)),
         Cmd::Waiting => ("waiting", None, c::waiting(&ctx)),
         Cmd::Metrics {
             ids,
@@ -902,7 +914,7 @@ fn main() {
     if !matches!(cli.command, Cmd::Gates { list: true, .. }) {
         gdd::journal::record(
             &ctx.root,
-            id.as_deref(),
+            if out.facts.get("goal_id").is_some_and(serde_json::Value::is_string) && name == "close" { None } else { id.as_deref() },
             name,
             &args,
             started.elapsed().as_millis(),

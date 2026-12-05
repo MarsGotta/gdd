@@ -12,7 +12,7 @@ enum Place {
 
 #[derive(Clone, Copy)]
 enum Pass<'a> {
-    Change,
+    Change(&'a [backlog::Debt]),
     Probe(&'a str),
     Project(&'a str),
 }
@@ -284,8 +284,9 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         out.say(format!("order: {order}"));
         out.fact("order", order);
-        let Judged { installed, ran, skipped, place, outputs } =
-            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change, out)?;
+        let debt = comparison_debt(ctx, &l, &start, &head, &plan)?;
+        let Judged { installed, ran, skipped, place, outputs, debt_paid } =
+            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change(&debt), out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
@@ -299,6 +300,13 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             ("head", json!(head)),
             ("gates", json!(gates)),
         ]);
+        if !debt_paid.is_empty() {
+            m.insert("debt_paid".into(), json!(debt_paid));
+            out.fact("debt_paid", json!(debt_paid));
+            for paid in &debt_paid {
+                out.say(format!("Paid failure debt for {} on {}. {}", paid["gate"], paid["piece"], paid["what"]));
+            }
+        }
         // A failure of a gate that judges the change's own tests goes back to whoever wrote them
         // (decision 142).
         let to_checks = failed
@@ -564,6 +572,7 @@ struct Judged {
     skipped: Vec<Value>,
     place: &'static str,
     outputs: PathBuf,
+    debt_paid: Vec<Value>,
 }
 
 /// Run a plan on one commit: in the directory given, or in a fresh copy with what `install`, the
@@ -590,13 +599,18 @@ fn judge(
     let command = match pass {
         Pass::Probe(check) => format!("gdd gates {id} --only {}", gates::quote(check)),
         Pass::Project(trigger) => format!("gdd gates --{trigger}"),
-        Pass::Change => format!("gdd gates {id}"),
+        Pass::Change(_) => format!("gdd gates {id}"),
     };
     let probe = matches!(pass, Pass::Probe(_));
     let project = matches!(pass, Pass::Project(_));
     // A probe consults the seal before spending time preparing the selected check.
     let (seal, checks) = plan.split_at(usize::from(probe));
-    let mut ran = run_checks(&dir, &outputs, seal, commands, reporting, maps, false, out);
+    let debt = match pass {
+        Pass::Change(debt) => debt,
+        _ => &[],
+    };
+    let mut debt_paid = Vec::new();
+    let mut ran = run_checks(&dir, &outputs, seal, commands, reporting, maps, false, (&[], &mut debt_paid), out);
     let installed = (|| -> R<_> {
         if (probe && ran.iter().any(gates::Ran::blocks)) || ((probe || project) && checks.is_empty()) {
             return Ok(None);
@@ -604,7 +618,7 @@ fn judge(
         let installed = install.as_deref().map(|cmd| {
             install_in(&dir, &outputs, cmd, (&command, head), crate::blueprint::CHECK_TIMEOUT, out)
         }).transpose()?;
-        ran.extend(run_checks(&dir, &outputs, checks, commands, reporting, maps, project, out));
+        ran.extend(run_checks(&dir, &outputs, checks, commands, reporting, maps, project, (debt, &mut debt_paid), out));
         Ok(installed)
     })();
     if matches!(place, Place::Worktree) {
@@ -644,6 +658,7 @@ fn judge(
         skipped,
         place: place.label(),
         outputs,
+        debt_paid,
     })
 }
 
@@ -844,7 +859,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, ou
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.
     let Judged { installed, ran, place, outputs, .. } =
-        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], Pass::Change, out)?;
+        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], Pass::Change(&[]), out)?;
     let mut m = obj(vec![
         ("step", json!("gates")),
         ("start", json!(start)),
@@ -1174,6 +1189,64 @@ fn started(check: &str, output: &Path) {
     eprintln!("{check:<10} started, output in {}", output.display());
 }
 
+/// Compare only the recorded failures of pieces the running gate actually looks at.
+fn comparison_debt(ctx: &Ctx, l: &Loaded, start: &str, head: &str, plan: &[gates::Planned]) -> R<Vec<backlog::Debt>> {
+    let compares: Vec<_> = plan.iter().filter(|p| {
+        p.check != "seal" && p.skipped.is_none()
+            && l.bp.front[l.bp.gate_key()].as_array().into_iter().flatten()
+                .any(|gate| gate["id"] == p.check && gate["debt"] == "compare")
+    }).collect();
+    if compares.is_empty() {
+        return Ok(vec![]);
+    }
+    let outstanding = backlog::debt(&l.project, start);
+    let paths = touched(ctx, start, head)?;
+    let mut relevant = Vec::new();
+    let problem = |why| Fail::refuse("bad-debt", why, "fix the path patterns in gdd/debt.md on main and bring the seal up to date");
+    for plan in compares {
+        let seen = gates::paths_for(&ctx.root, &paths, &plan.looks_at).map_err(&problem)?;
+        for row in outstanding.iter().filter(|r| r.kind == "failures" && r.gate == plan.check) {
+            if !git::match_paths(&ctx.root, &seen, std::slice::from_ref(&row.piece)).map_err(&problem)?.is_empty() {
+                relevant.push(row.clone());
+            }
+        }
+    }
+    Ok(relevant)
+}
+
+fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt], paid: &mut Vec<Value>, out: &mut Out) {
+    let rows: Vec<_> = debt.iter().filter(|row| row.gate == ran.check).collect();
+    if rows.is_empty() {
+        return;
+    }
+    if ran.passed {
+        paid.extend(rows.into_iter().map(backlog::Debt::record));
+        return;
+    }
+    // Timeouts, shell errors and failures forced by fails_on have no comparable list.
+    if !matches!(ran.exit, Some(1..=125)) {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(output) else { return };
+    let failures = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes));
+    if failures.is_empty() {
+        return;
+    }
+    let mut new = failures.clone();
+    for row in rows {
+        if failures.contains(&row.what) {
+            new.remove(&row.what);
+            out.say(format!("Warning. {} still owes {} on {}.", ran.check, row.what, row.piece));
+        } else {
+            paid.push(row.record());
+        }
+    }
+    ran.reports |= new.is_empty();
+    for failure in new {
+        out.say(format!("{} found a new failure. {failure}", ran.check));
+    }
+}
+
 /// Run the planned checks in their order: the seal, then each round's, then the ones before the
 /// review, which wait for the rest to pass. A seal that fails stops everything: what judges the
 /// change was touched.
@@ -1186,6 +1259,7 @@ fn run_checks(
     reporting: &[String],
     maps: &[String],
     project: bool,
+    (debt, paid): (&[backlog::Debt], &mut Vec<Value>),
     out: &mut Out,
 ) -> Vec<gates::Ran> {
     let mut ran: Vec<gates::Ran> = vec![];
@@ -1212,6 +1286,7 @@ fn run_checks(
             let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
             let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
             r.reports = reporting.contains(&p.check);
+            compare_failures(&mut r, &output, debt, paid, out);
             let said = format!(
                 "{:<10} {} exit {} in {} s",
                 r.check,
