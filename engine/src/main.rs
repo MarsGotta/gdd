@@ -135,14 +135,19 @@ enum Cmd {
         #[arg(long)]
         at: Option<String>,
     },
-    /// Correct a line of a log with a new event; --void takes that line out of the change's state.
+    /// Correct a line of a log. Voiding it needs the name and words of whoever decided.
     Correct {
         id: String,
         #[arg(long)]
         line: usize,
         #[arg(long)]
         void: bool,
-        what: String,
+        #[arg(long, requires = "void")]
+        who: Option<String>,
+        #[arg(long, requires = "void")]
+        why: Option<String>,
+        #[arg(required_unless_present = "void")]
+        what: Option<String>,
     },
     /// The brief step: the planned color from the paths, the base, and the sealed files' hashes.
     Brief {
@@ -270,6 +275,9 @@ enum Cmd {
         /// A directory already at that commit with a clean tree, such as a CI checkout.
         #[arg(long)]
         at: Option<PathBuf>,
+        /// Probe one machine check after the seal, without writing a gates step.
+        #[arg(long)]
+        only: Option<String>,
     },
     /// The exact command and prompt of a role; with --run, launch it and write its step.
     Launch {
@@ -281,6 +289,12 @@ enum Cmd {
         /// A launch command with <model> and <prompt> (or <prompt file>), instead of the blueprint's.
         #[arg(long)]
         command: Option<String>,
+        /// Start with a clean session.
+        #[arg(long, requires = "why")]
+        fresh: bool,
+        /// The reason for a clean start.
+        #[arg(long, requires = "fresh")]
+        why: Option<String>,
         #[arg(long)]
         level: Option<String>,
         /// Seconds within which the role must have written something.
@@ -531,11 +545,13 @@ fn main() {
             id,
             line,
             void,
+            who,
+            why,
             what,
         } => (
             "correct",
             Some(id.clone()),
-            c::correct(&ctx, id, *line, what, *void),
+            c::correct(&ctx, id, *line, what.as_deref(), *void, who.as_deref(), why.as_deref()),
         ),
         Cmd::Brief {
             id,
@@ -671,16 +687,18 @@ fn main() {
             Some(id.clone()),
             c::seal_cmd(&ctx, id, files, *merge_main),
         ),
-        Cmd::Gates { id, at } => (
+        Cmd::Gates { id, at, only } => (
             "gates",
             Some(id.clone()),
-            c::gates_cmd(&ctx, id, at.as_deref()),
+            c::gates_cmd(&ctx, id, at.as_deref(), only.as_deref()),
         ),
         Cmd::Launch {
             id,
             role,
             run,
             command,
+            fresh: _,
+            why,
             level,
             start_wait,
             timeout,
@@ -696,6 +714,7 @@ fn main() {
                 &c::LaunchArgs {
                     run: *run,
                     command: command.clone(),
+                    fresh: why.clone(),
                     level: level.clone(),
                     start_wait: Duration::from_secs(*start_wait),
                     timeout: timeout.map(Duration::from_secs),

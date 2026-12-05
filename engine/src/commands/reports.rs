@@ -221,11 +221,14 @@ pub(super) fn write_report(
     // eleven scenarios" and wrote no test. Many scenarios are no reason to stop.
     if st == "checks" && stopped {
         let (reason, needs) = r.cannot.clone().unwrap_or_default();
-        if !names_a_blocker(&ctx.root, &format!("{reason} {needs}")) {
+        let text = format!("{reason} {needs}");
+        if !names_a_blocker(&ctx.root, &text)
+            && !report::blocker_checks(&text).any(|id| l.bp.check(id).is_some())
+        {
             return Err(Fail::refuse(
                 "vague-stop",
                 format!(
-                    "a stop of the checks role names what stops it, a scenario by its @id or a file it needs, and this one names neither: \"{reason}\". Many scenarios are no reason to stop"
+                    "a stop of the checks role names what stops it, a scenario by its @id, a file it needs or a check in the blueprint. This one says \"{reason}\". Many scenarios are no reason to stop"
                 ),
                 format!(
                     "launch it again, to write and seal them one after another: gdd launch {id} checks"
@@ -299,6 +302,12 @@ pub(super) fn write_report(
     if let Some((reason, _)) = &r.cannot {
         out.say(format!("it stopped: CANNOT: {reason}"));
     }
+    if (stopped || result == "stop")
+        && let Some(warning) = report::repeats(id, &l.entries, Some(&ev), &l.bp)
+    {
+        out.say(format!("warning: {warning}"));
+        out.fact("repeats", warning);
+    }
     for f in &r.findings {
         out.say(format!("  {} {} {}", f.id, f.place, f.what));
     }
@@ -344,22 +353,9 @@ fn names_a_blocker(root: &Path, text: &str) -> bool {
                 .collect::<Vec<_>>()
         })
         .collect();
-    let file_like = |w: &str| {
-        let name = w.rsplit('/').next().unwrap_or(w);
-        name.rsplit_once('.').is_some_and(|(stem, ext)| {
-            !stem.is_empty()
-                && ext.len() <= 6
-                && ext.starts_with(|c: char| c.is_ascii_alphabetic())
-                && ext.chars().all(|c| c.is_ascii_alphanumeric())
-        })
-    };
-    text.split(|c: char| c.is_whitespace() || "`'\"()[]{},;<>".contains(c))
-        .map(|w| w.trim_end_matches(['.', ':']).trim_start_matches("gdd:").trim_start_matches("@id:"))
-        .map(|w| match w.split_once(':') {
-            Some((file, at)) if at.bytes().all(|b| b.is_ascii_digit() || b == b':') => file,
-            _ => w,
-        })
-        .any(|w| !w.is_empty() && (ids.iter().any(|i| i == w) || file_like(w)))
+    report::blocker_words(text)
+        .map(|w| w.trim_start_matches("gdd:").trim_start_matches("@id:"))
+        .any(|w| ids.iter().any(|i| i == w) || report::blocker_file(w).is_some())
 }
 
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.

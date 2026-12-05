@@ -61,11 +61,8 @@ pub(super) fn model_for(
     Ok((e.name.clone(), model.to_string(), launch))
 }
 
-/// A role can run and report in one call where the blueprint's launch is a command. A returned
-/// role, a build or checks after the first or a reviewer sent back, does only where `--run`
-/// resumes the session that did the work: the launch's own check (decision 224). Elsewhere it gets
-/// the prompt for the agent that did the work, which may have been launched by hand.
-pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State, entries: &[Entry]) {
+/// A role can run and report in one call where the blueprint's launch is a command.
+pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State, _entries: &[Entry]) {
     let next = &mut state.next;
     if !next.command.starts_with("gdd launch ") {
         return;
@@ -78,10 +75,7 @@ pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State, entries: 
     let role = next.step.as_str();
     let level = level_of(bp, p, role, None);
     let Ok((_, _, Some(template))) = model_for(bp, &ctx.env, role, &level) else { return };
-    let sent_back = role == "review" && review_sent_back(&ctx.root, &state.id).is_some();
-    let journal = Project::open(&ctx.root).journal_path(&state.id);
-    let resumes = || resume_launch(entries, &journal, &state.id, role, None, Some(&template)).is_ok();
-    if launch::is_command(&template) && (!returned_role(p, role, sent_back) || resumes()) {
+    if launch::is_command(&template) {
         next.command.push_str(" --run");
     }
 }
@@ -95,8 +89,7 @@ fn returned_role(p: &state::Progress, role: &str, sent_back: bool) -> bool {
 }
 
 /// What the layer said the last report of the change's reviewer lacked, when it sent it back and
-/// nothing was written since: that reviewer's session still holds what it found, and a fresh one
-/// would start over.
+/// nothing was written since.
 pub(super) fn review_sent_back(root: &Path, id: &str) -> Option<(String, Vec<String>)> {
     crate::journal::sent_back(&Project::open(root).journal_path(id))
 }
@@ -865,6 +858,94 @@ fn judges_context(s: &mut Vec<String>, l: &Loaded, setup: bool) {
 /// prompt names the file.
 const CONSTITUTION_LINES: usize = 80;
 
+fn relay_excerpt(text: &str, max: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
+    }
+}
+
+fn relay_round(line: usize, event: &Value, setup: bool) -> String {
+    let role = step(event);
+    let asked = match role {
+        "checks" if setup => "set up or correct the project's checks",
+        "checks" => "write or correct the sealed scenario tests",
+        "build" => "build the change or fix what sent it back",
+        "review" if setup => "try the sealed checks",
+        "review" => "review the change and run it where required",
+        _ => "read the brief before approval",
+    };
+    let report = &event["report"];
+    let round = report["round"].as_u64().map(|n| format!(" round {n}")).unwrap_or_default();
+    let result = report["result"].as_str().or(event["verdict"].as_str()).unwrap_or("unrecorded");
+    let result = relay_excerpt(result, 50);
+    let mut text = format!("- Log line {line}, {role}{round}. Asked to {asked}. Reported {result}.");
+    if let Some(part) = event["part"].as_str() {
+        text.push_str(&format!(" Reading part {}.", relay_excerpt(part, 24)));
+    }
+    if let Some(reason) = event["stop"]["reason"].as_str() {
+        text.push_str(&format!(" Stopped with {}", relay_excerpt(reason, 240)));
+        if let Some(needs) = event["stop"]["needs"].as_str().filter(|n| !n.is_empty()) {
+            text.push_str(&format!(" Needed {}", relay_excerpt(needs, 120)));
+        }
+    } else if event["verdict"] == "stop"
+        && let Some(finding) = event["findings"].as_array().and_then(|f| f.first())
+    {
+        text.push_str(&format!(
+            " Stopped with {} {}",
+            relay_excerpt(str_of(finding, "where"), 100),
+            relay_excerpt(str_of(finding, "what"), 240),
+        ));
+    }
+    text
+}
+
+fn relay(entries: &[Entry], role: &str, setup: bool) -> String {
+    let events = log::events(entries);
+    let mut lines = vec!["Relay from the change log".into()];
+    let mut rounds = vec![];
+    // Keep up to two rounds per role. One busy role cannot hide the others or the last stop.
+    let other_roles = ["checks", "build", "review", "reading"].into_iter().filter(|r| *r != role);
+    for past_role in std::iter::once(role).chain(other_roles) {
+        rounds.extend(events.iter().rev().copied()
+            .filter(|(_, v)| step(v) == past_role && v["by"] != "layer").take(2));
+    }
+    if let Some(stop) = events.iter().rev().copied()
+        .find(|(_, v)| v["stop"]["reason"].is_string() || v["verdict"] == "stop")
+        && !rounds.iter().any(|(line, _)| *line == stop.0)
+    {
+        rounds.push(stop);
+    }
+    if rounds.is_empty() {
+        lines.push("No earlier role rounds are recorded.".into());
+    }
+    lines.extend(rounds.into_iter().map(|(line, v)| relay_round(line, v, setup)));
+    if let Some((line, event)) = events.iter().rev().find(|(_, v)| step(v) == "gates") {
+        let failed: Vec<_> = event["gates"].as_array().into_iter().flatten()
+            .filter(|g| g["result"] == "fail" || g["result"] == "reported").collect();
+        if failed.is_empty() {
+            lines.push(format!("Last gates run, log line {line}. No checks failed."));
+        } else {
+            lines.push(format!("Checks that failed in the last gates run, log line {line}."));
+            for check in failed.iter().take(8) {
+                let tail = relay_excerpt(output_tail(str_of(check, "tail"), 160), 160);
+                lines.push(format!(
+                    "- {} (exit {}). {}",
+                    relay_excerpt(str_of(check, "check"), 100),
+                    check["exit"],
+                    tail,
+                ));
+            }
+            if failed.len() > 8 {
+                lines.push(format!("See that log line for {} more.", failed.len() - 8));
+            }
+        }
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
 fn prompt_for(
     l: &Loaded,
     id: &str,
@@ -872,6 +953,7 @@ fn prompt_for(
     part: Option<&str>,
     level: &str,
     sent_back: Option<&(String, Vec<String>)>,
+    fresh: bool,
 ) -> (String, Option<String>) {
     let p = &l.state.progress;
     let mut s = vec![];
@@ -901,6 +983,9 @@ fn prompt_for(
     }
     if matches!(role, "review" | "reading") {
         judges_context(&mut s, l, setup);
+    }
+    if fresh {
+        s.push(relay(&l.entries, role, setup));
     }
     let reviewed = if role == "review" {
         review_stamp(l).map(|(stamp, _)| stamp)
@@ -980,11 +1065,16 @@ fn prompt_for(
         }
         "review" => {
             if let Some((why, lacks)) = sent_back {
-                s.push("The layer sent your last report back. What it lacked:".into());
+                s.push(if fresh {
+                    "The layer sent the previous reviewer's report back. What it lacked:".into()
+                } else {
+                    "The layer sent your last report back. What it lacked:".into()
+                });
                 s.extend(lacks.iter().map(|x| format!("- {x}")));
                 s.push(format!(
-                    "{} Send your whole report again.",
-                    super::reports::backed(why)
+                    "{} {}",
+                    super::reports::backed(why),
+                    if fresh { "Write your own complete report." } else { "Send your whole report again." }
                 ));
             }
             s.push(
@@ -1009,11 +1099,19 @@ fn prompt_for(
 pub struct LaunchArgs {
     pub run: bool,
     pub command: Option<String>,
+    pub fresh: Option<String>,
     pub level: Option<String>,
     pub start_wait: Duration,
     pub timeout: Option<Duration>,
     pub adapter: Option<String>,
     pub part: Option<String>,
+}
+
+impl LaunchArgs {
+    /// Ask for a clean session on this attempt, with a reason the layer will record.
+    pub fn start_fresh(&mut self, reason: impl Into<String>) {
+        self.fresh = Some(reason.into());
+    }
 }
 
 /// The part of a split reading a launch is for: the one asked for, or the next one nobody read.
@@ -1158,6 +1256,13 @@ struct Launched<'a> {
     part: Option<&'a str>,
 }
 
+fn unavailable(out: &mut Out, code: &str, why: String) -> Fail {
+    // An environment outage is not a report refusal by the role.
+    out.attempt = None;
+    out.act(format!("Tell the person. {why}"));
+    Fail::refuse(code, why, "tell the person what the tool reported, and launch again when it is available")
+}
+
 /// Run the role's command, journal what was seen of it and write its step from its last message.
 fn run_role(
     ctx: &Ctx,
@@ -1166,6 +1271,7 @@ fn run_role(
     a: &LaunchArgs,
     argv: &[String],
     runs: &Path,
+    resuming: bool,
     out: &mut Out,
 ) -> R<()> {
     let Launched {
@@ -1192,60 +1298,63 @@ fn run_role(
     out.say(format!("running, standard input closed, output to {} and errors to {}; it must write to one within {} s; timeout {} s", output.display(), errors.display(), a.start_wait.as_secs(), timeout.as_secs()));
     let seen =
         launch::run(argv, &ctx.root, &output, &errors, a.start_wait, timeout).map_err(|e| {
-            Fail::refuse(
-                "not-started",
-                e,
-                "the environment failed, not the change: retry once, or tell the person",
-            )
+            let why = format!("the tool is unavailable. {e}");
+            if resuming {
+                Fail::refuse("not-started", why, "retry with a clean session")
+            } else {
+                unavailable(out, "not-started", why)
+            }
         })?;
     // A role answers on its standard output. One that wrote only to the other still said something.
     // Whatever its encoding: read as text, a last message with one stray byte came out empty.
     let read = |p: &Path| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned();
-    let raw = Some(read(&output))
-        .filter(|o| !o.trim().is_empty())
-        .unwrap_or_else(|| read(&errors));
+    let stdout = read(&output);
+    let stderr = read(&errors);
+    let raw = if stdout.trim().is_empty() { &stderr } else { &stdout };
     // A voided step still counts against the cap and still took the thread to its recorded reading.
     let previous = l
         .entries
         .iter()
         .rev()
         .filter_map(|e| e.event())
-        .filter(|v| matches!(role, "build" | "checks") && step(v) == role)
+        .filter(|v| !out.facts.contains_key("fresh") && matches!(role, "build" | "checks") && step(v) == role)
         .map(|v| &v["report"]["codex_thread"]);
-    let said = launch::read_round(adapter, &raw, model, previous);
+    let said = launch::read_round(adapter, raw, model, previous);
     let tokens = said.tokens();
-    if adapter == Adapter::Codex && tokens.is_none() {
-        out.say("The token cost of this Codex round is unknown. The thread has no comparable reading for the cap, so tokens is null.");
-    }
-    if matches!(role, "build" | "checks")
-        && let Some(session) = &said.session_id
-    {
-        out.say(format!(
-            "session for {id} {role}: {session}, which a fix round resumes"
-        ));
-        out.fact("session_id", session.as_str());
-    }
-    let journal = json!({"launch": {
+    out.journal.get_or_insert_with(|| json!({}))["launch"] = json!({
         "ran": true, "role": role, "environment": env, "level": level, "model": model, "adapter": adapter.name(), "session": said.session_id,
         "started": seen.started, "first_output": seen.first_output, "seconds": seen.seconds, "timed_out": seen.timed_out,
         "exit": seen.exit, "tokens": tokens, "usage": if said.usage.is_empty() { Value::Null } else { said.usage_json() },
-    }});
-    out.journal = Some(journal);
+    });
     out.fact("started", seen.started);
     out.fact("seconds", seen.seconds);
     out.fact("timed_out", seen.timed_out);
     out.fact("tokens", json!(tokens));
+    if let Some(line) = launch::limit_line(&stdout, &stderr)
+        && report::parse(&said.text).is_err()
+    {
+        return Err(unavailable(out, "tool-unavailable", format!("the tool is unavailable. It reported {line:?}")));
+    }
     if !seen.started {
+        let detail = match seen.exit {
+            Some(exit) => format!("it exited with code {exit} before writing any output"),
+            None => format!("it wrote nothing within {} s", a.start_wait.as_secs()),
+        };
+        let why = format!("the tool is unavailable for {role}. {detail}");
+        return Err(if resuming {
+            Fail::refuse("not-started", why, "retry with a clean session")
+        } else {
+            unavailable(out, "not-started", why)
+        });
+    }
+    if resuming && (seen.exit != Some(0) || said.error.is_some())
+        && let Some(line) = launch::resume_error(&stdout, &stderr)
+        && report::parse(&said.text).is_err()
+    {
         return Err(Fail::refuse(
-            "not-started",
-            format!(
-                "the {role} wrote nothing within {} s{}: it didn't start, and it was stopped",
-                a.start_wait.as_secs(),
-                seen.exit
-                    .map(|e| format!(" (exit {e})"))
-                    .unwrap_or_default()
-            ),
-            "the environment failed, not the change: retry once, or tell the person",
+            "resume-failed",
+            format!("the tool could not resume the {role} session. It reported {line:?}"),
+            "retry with a clean session",
         ));
     }
     if seen.timed_out {
@@ -1257,6 +1366,13 @@ fn run_role(
             ),
             "the environment failed, not the change: retry once, or tell the person",
         ));
+    }
+    if adapter == Adapter::Codex && tokens.is_none() {
+        out.say("The token cost of this Codex round is unknown. The thread has no comparable reading for the cap, so tokens is null.");
+    }
+    if matches!(role, "build" | "checks") && let Some(session) = &said.session_id {
+        out.say(format!("session for {id} {role}: {session}, which a fix round resumes"));
+        out.fact("session_id", session.as_str());
     }
     out.say(format!(
         "it ran {} s, first output after {} s, exit {}",
@@ -1294,8 +1410,21 @@ fn run_role(
         let _ = crate::runs::write_new(&message, said.text.as_bytes());
         return Err(f);
     }
-    let l = &load_attempt(ctx, id, role, out)?;
-    let written = write_report(ctx, l, id, role, &said.text, &ra, out);
+    let mut l = load_attempt(ctx, id, role, out)?;
+    l.fresh_launch = out.facts.get("fresh").cloned();
+    let written = write_report(ctx, &l, id, role, &said.text, &ra, out).map_err(|f| {
+        if f.reason != "no-report" {
+            return f;
+        }
+        let relaunch = format!(
+            "launch the role again with its skill: gdd launch {id} {role} --fresh --why \"the last run gave no report\""
+        );
+        let instead = match &said.session_id {
+            Some(session) => format!("resume session {session} and ask it for its report, or {relaunch}"),
+            None => relaunch,
+        };
+        Fail::refuse("no-report", f.why.to_string(), instead)
+    });
     // A report sent back goes to the reviewer who wrote it, and its session is the way there.
     if let (Err(f), Some(session)) = (&written, &said.session_id)
         && matches!(f.reason.as_str(), "unbacked-fix" | "unbacked-pass")
@@ -1383,50 +1512,33 @@ fn adapter_of(named: Option<&str>, program: &str) -> R<Adapter> {
     }
 }
 
-/// The launch that takes a returned role run by the layer back to its session, and that session:
-/// the last run of the same role in this change, as its step names it (Codex's thread in older
-/// lines), or for a reviewer sent back, as the journal kept it. Never another role's. Without one,
-/// or with a launch whose resume the layer doesn't know, it refuses and names the command to pass
-/// (decision 208).
-fn resume_launch(entries: &[Entry], journal: &Path, id: &str, role: &str, adapter: Option<&str>, template: Option<&str>) -> R<(String, String)> {
+/// Resume only the last session of this role. For a reviewer sent back before writing a step,
+/// the journal is what holds its session.
+fn resume_launch(
+    l: &Loaded,
+    id: &str,
+    role: &str,
+    adapter: Option<&str>,
+    template: &str,
+) -> Result<(String, String), String> {
     let session = match role {
-        "review" => crate::journal::sent_back_session(journal),
-        _ => entries
+        "review" => crate::journal::sent_back_session(&l.project.journal_path(id)),
+        _ => l.entries
             .iter()
             .rev()
-            .filter_map(|e| e.event())
+            .filter_map(Entry::event)
             .find(|v| step(v) == role && v["by"] != "layer")
             .and_then(|v| v["report"]["session"].as_str().or(v["report"]["codex_thread"]["id"].as_str()))
             .map(str::to_owned),
     };
-    // The log and the journal are files anyone who commits can write: an id that could read as a
-    // flag is no session, and nothing runs with it.
-    let session = session.filter(|s| launch::valid_session(s));
-    let words = template.and_then(|t| launch::argv(t, "<model>", "<prompt>", "<prompt file>").ok());
-    // The resumed launch keeps its placeholders, filled in as any launch is.
-    let resumed = |s: &str| {
-        let w = words.clone()?;
-        let w = launch::resumed(adapter_of(adapter, &w[0]).ok()?, w, "<prompt>", s)?;
-        Some(w.iter().map(|w| gates::quote(w)).collect::<Vec<_>>().join(" "))
-    };
-    if let Some(s) = &session
-        && let Some(resuming) = resumed(s)
-    {
-        return Ok((s.clone(), resuming));
-    }
-    let why = match &session {
-        None => format!("this change's log names no session the layer can resume for its last {role}"),
-        Some(s) => format!("its session is {s}, and the layer resumes only a launch of codex or claude (or one --adapter names)"),
-    };
-    let command = resumed(session.as_deref().unwrap_or("<its session id>"))
-        .unwrap_or_else(|| "<the command that resumes it>".to_string());
-    Err(Fail::refuse(
-        "resume-required",
-        format!("the {role} round goes back to the session that did the work: {why}"),
-        format!(
-            "resume it with gdd launch {id} {role} --run --command \"{command}\". If it cannot resume, get the prompt with gdd launch {id} {role}, launch by hand, then gdd report {id} {role} <file>"
-        ),
-    ))
+    let session = session.filter(|s| launch::valid_session(s))
+        .ok_or_else(|| format!("the log names no usable session for the last {role}"))?;
+    let words = launch::argv(template, "<model>", "<prompt>", "<prompt file>")?;
+    let adapter = adapter_of(adapter, &words[0]).map_err(|f| f.why.to_string())?;
+    let words = launch::resumed(adapter, words, "<prompt>", &session)
+        .ok_or_else(|| format!("the launch cannot resume the {role} session {session}"))?;
+    let template = words.iter().map(|w| gates::quote(w)).collect::<Vec<_>>().join(" ");
+    Ok((session, template))
 }
 
 pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
@@ -1434,12 +1546,16 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         if !["checks", "build", "review", "reading"].contains(&role) {
             return Err(Fail::usage("the role is checks, build, review or reading"));
         }
+        let fresh = a.fresh.as_deref().map(str::trim);
+        if fresh == Some("") {
+            return Err(Fail::usage("--fresh needs a reason in --why"));
+        }
         let l = load_attempt(ctx, id, role, out)?;
         may_launch(ctx, &l, id, role)?;
-        if role == "build" && merged_tests_only(ctx, &l, id, out)? {
+        if fresh.is_none() && role == "build" && merged_tests_only(ctx, &l, id, out)? {
             return Ok(());
         }
-        if role == "review" && super::layer_review::review(ctx, &l, id, out)? {
+        if fresh.is_none() && role == "review" && super::layer_review::review(ctx, &l, id, out)? {
             return Ok(());
         }
         let sent_back = (role == "review")
@@ -1448,98 +1564,140 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let returned = returned_role(&l.state.progress, role, sent_back.is_some());
         let level = level_of(&l.bp, &l.state.progress, role, a.level.as_deref());
         let (env, model, launch_text) = model_for(&l.bp, &ctx.env, role, &level)?;
-        let mut template = a
-            .command
-            .clone()
-            .or_else(|| launch_text.clone().filter(|t| launch::is_command(t)));
-        // A returned role goes back to the session that did the work, never to a fresh one by
-        // accident (decision 79). Run by the layer, it resumes the one the log names for that same
-        // role, with the launch's own settings (decision 208).
-        if a.run && a.command.is_none() && returned {
-            let journal = l.project.journal_path(id);
-            let (session, resuming) = resume_launch(&l.entries, &journal, id, role, a.adapter.as_deref(), template.as_deref())?;
-            out.say(format!("resuming the session of the last {role}: {session}"));
-            out.fact("resumed", json!(session));
-            template = Some(resuming);
-        }
+        let template = a.command.as_deref().or_else(|| {
+            launch_text.as_deref().filter(|t| launch::is_command(t))
+        });
         let part = reading_part(&l, role, a.part.as_deref())?;
-        let (prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref());
-        out.say(format!("{role} for {id}: {env}, {level}, model {model}"));
-        out.fact("role", role);
-        out.fact("environment", json!(env));
-        out.fact("level", json!(level));
-        out.fact("model", json!(model));
-        let runs = runs_dir(&ctx.root, id, role, out)?;
-        // A role the orchestrator starts itself answers in a file the layer names, so its report
-        // reaches the log as the role wrote it and not as someone typed it again. With --run
-        // the layer reads its output itself.
-        let last_message = runs.join(LAST_MESSAGE);
-        let prompt = match a.run {
-            true => prompt,
-            false => format!(
-                "{prompt}\nWhen you are done, write your whole last message, exactly as it is, to the file {}: the layer reads your report from there.",
-                last_message.display()
-            ),
-        };
-        out.fact("prompt", json!(prompt));
-        let prompt_file = runs.join("prompt.txt");
-        crate::runs::write_new(&prompt_file, prompt.as_bytes())
-            .map_err(|e| crate::out::io(&prompt_file, e))?;
-        let Some(template) = template else {
-            if returned {
-                out.say(format!(
-                    "resume the agent that did this {role}, never a fresh one, with this prompt"
-                ));
-            }
-            let said = say_by_hand(
-                out,
+        let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
+            let (prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some());
+            let who = Launched {
                 id,
                 role,
-                &model,
-                &prompt_file,
-                launch_text.as_deref(),
-                a.run,
-            );
-            if let Some(agent) = reader_agent(&l.bp, &env, role) {
-                out.say(format!(
-                    "A reading only reads. With Claude Code's subagents, launch it as `{agent}` (`gdd:{agent}` when it comes from a plugin), which can't write or run anything, and not as `gdd-review`. Where it isn't installed, launch it as the blueprint says."
-                ));
-                out.fact("agent", json!(agent));
-            }
-            return said;
+                env: &env,
+                level: &level,
+                model: &model,
+                reviewed,
+                part,
+            };
+            launch_once(ctx, &l, who, a, template, launch_text.as_deref(), returned,
+                prompt, fresh, resuming, out)
         };
-        let argv = launch::argv(&template, &model, &prompt, &prompt_file.to_string_lossy())
-            .map_err(Fail::usage)?;
-        let shown: Vec<String> = argv
-            .iter()
-            .map(|w| {
-                if w == &prompt {
-                    "<prompt>".to_string()
-                } else {
-                    gates::quote(w)
-                }
-            })
-            .collect();
-        out.say(format!("command: {}", shown.join(" ")));
-        out.say(format!("prompt: {}", prompt_file.display()));
-        out.fact("argv", json!(shown));
-        if !a.run {
-            if returned {
-                out.say(format!("resume the session that did this {role} with this prompt on {model}: with --run the layer resumes the one the log names. If you resume it by hand: gdd report {id} {role} <file>"));
-            } else {
-                out.say(format!("run it with --run, or launch it yourself and then: gdd report {id} {role} <file>"));
-            }
-            return Ok(());
+        if let Some(why) = fresh {
+            return start(template, Some(why), false, out);
         }
-        let who = Launched {
+        if !(a.run && a.command.is_none() && returned) {
+            return start(template, None, false, out);
+        }
+        let resume = template
+            .ok_or_else(|| format!("the blueprint gives the layer no command to resume {role}"))
+            .and_then(|t| resume_launch(&l, id, role, a.adapter.as_deref(), t));
+        let why = match resume {
+            Ok((session, resuming)) => {
+                out.say(format!("resuming the session of the last {role}: {session}"));
+                out.fact("resumed", session.as_str());
+                match start(Some(&resuming), None, true, out) {
+                    Err(f) if matches!(f.reason.as_str(), "not-started" | "resume-failed") => {
+                        out.facts.remove("resumed");
+                        let journal = out.journal.get_or_insert_with(|| json!({}));
+                        let attempt = journal["launch"].take();
+                        journal["resume_attempt"] = json!({
+                            "session": session, "why": f.why, "launch": attempt,
+                        });
+                        f.why.to_string()
+                    }
+                    result => return result,
+                }
+            }
+            Err(why) => why,
+        };
+        start(template, Some(&why), false, out)
+    })
+}
+
+fn launch_once(
+    ctx: &Ctx,
+    l: &Loaded,
+    who: Launched,
+    a: &LaunchArgs,
+    template: Option<&str>,
+    launch_text: Option<&str>,
+    returned: bool,
+    prompt: String,
+    fresh: Option<&str>,
+    resuming: bool,
+    out: &mut Out,
+) -> R<()> {
+    let Launched { id, role, env, model, level, .. } = who;
+    if let Some(why) = fresh {
+        let start = json!({"why": why});
+        out.say(format!("starting {role} with a clean session ({why})"));
+        out.fact("fresh", start.clone());
+        out.journal.get_or_insert_with(|| json!({}))["fresh"] = start;
+    }
+    out.say(format!("{role} for {id}: {env}, {level}, model {model}"));
+    out.fact("role", role);
+    out.fact("environment", json!(env));
+    out.fact("level", json!(level));
+    out.fact("model", json!(model));
+    let runs = runs_dir(&ctx.root, id, role, out)?;
+    // A role the orchestrator starts itself answers in a file the layer names, so its report
+    // reaches the log as the role wrote it and not as someone typed it again. With --run
+    // the layer reads its output itself.
+    let last_message = runs.join(LAST_MESSAGE);
+    let prompt = match a.run && template.is_some() {
+        true => prompt,
+        false => format!(
+            "{prompt}\nWhen you are done, write your whole last message, exactly as it is, to the file {}: the layer reads your report from there.",
+            last_message.display()
+        ),
+    };
+    out.fact("prompt", json!(prompt));
+    let prompt_file = runs.join("prompt.txt");
+    crate::runs::write_new(&prompt_file, prompt.as_bytes())
+        .map_err(|e| crate::out::io(&prompt_file, e))?;
+    let Some(template) = template else {
+        if returned && fresh.is_none() {
+            out.say(format!("resume the agent that did this {role} with this prompt, or ask for a clean start with --fresh --why"));
+        }
+        let said = say_by_hand(
+            out,
             id,
             role,
-            env: &env,
-            level: &level,
-            model: &model,
-            reviewed,
-            part,
-        };
-        run_role(ctx, &l, who, a, &argv, &runs, out)
-    })
+            &model,
+            &prompt_file,
+            launch_text,
+            a.run,
+        );
+        if let Some(agent) = reader_agent(&l.bp, &env, role) {
+            out.say(format!(
+                "A reading only reads. With Claude Code's subagents, launch it as `{agent}` (`gdd:{agent}` when it comes from a plugin), which can't write or run anything, and not as `gdd-review`. Where it isn't installed, launch it as the blueprint says."
+            ));
+            out.fact("agent", json!(agent));
+        }
+        return said;
+    };
+    let argv = launch::argv(template, &model, &prompt, &prompt_file.to_string_lossy())
+        .map_err(Fail::usage)?;
+    let shown: Vec<String> = argv
+        .iter()
+        .map(|w| {
+            if w == &prompt {
+                "<prompt>".to_string()
+            } else {
+                gates::quote(w)
+            }
+        })
+        .collect();
+    out.say(format!("command: {}", shown.join(" ")));
+    out.say(format!("prompt: {}", prompt_file.display()));
+    out.fact("argv", json!(shown));
+    if !a.run {
+        if returned && fresh.is_none() {
+            out.say(format!("with --run the layer resumes the last {role} session when it can. If you resume it by hand: gdd report {id} {role} <file>"));
+        } else {
+            out.say(format!("run it with --run, or launch it yourself and then: gdd report {id} {role} <file>"));
+        }
+        return Ok(());
+    }
+    run_role(ctx, l, who, a, &argv, &runs, resuming, out)
 }

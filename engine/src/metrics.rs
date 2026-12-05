@@ -8,6 +8,7 @@ use crate::log::{self, Entry, kind, step, str_of, ts};
 use crate::state::{LogKind, log_kind};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub const SCHEMA: &str = "gdd-metrics/2";
 pub const TABLES: [&str; 8] = [
@@ -117,6 +118,16 @@ fn cap_keys() -> [(&'static str, &'static str, &'static str); 6] {
 /// Build every table from the changes given. `named` is when an adjustment record first named
 /// each change, from the blueprint's log, which may not be among the inputs.
 pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64>>, now: i64) -> Tables {
+    tables_in(bp, inputs, named, now, None)
+}
+
+pub(crate) fn tables_in(
+    bp: &Blueprint,
+    inputs: &[Input],
+    named: &BTreeMap<String, Vec<i64>>,
+    now: i64,
+    root: Option<&Path>,
+) -> Tables {
     let mut t = Tables::default();
     for input in inputs {
         let id = input.id;
@@ -141,7 +152,9 @@ pub fn tables(bp: &Blueprint, inputs: &[Input], named: &BTreeMap<String, Vec<i64
         );
         let mut n = Totals::default();
         step_rows(&mut t.steps, &mut n, id, &events, &layer);
+        let first_check = t.checks.len();
         check_rows(&mut t.checks, &mut n, id, &events, &late);
+        attribute_failures(&mut t.checks[first_check..], &state.progress.sealed, root);
         claim_rows(&mut t.claims, id, &events);
         adjustment_rows(&mut t.adjustments, &events);
         ask_rows(&mut t.asks, &mut n, id, &state.progress.asks, now);
@@ -318,9 +331,86 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
                     },
                 ),
                 ("why", g["why"].clone()),
+                ("failure_cause", Value::Null),
             ]));
         }
     }
+}
+
+/// Work back through one change's runs so the nearest subsequent pass wins. Skips and runs
+/// of other checks leave that pass alone.
+fn attribute_failures(
+    rows: &mut [Row],
+    sealed: &BTreeMap<String, String>,
+    root: Option<&Path>,
+) {
+    let mut next_pass = BTreeMap::<&str, &Row>::new();
+    let mut diffs = BTreeMap::new();
+    let runs = rows.chunk_by_mut(|a, b| a["run"] == b["run"]);
+    for run in runs.rev() {
+        for failure in run.iter_mut().filter(|r| r["result"] == "fail") {
+            let check = failure["check"].as_str().unwrap_or_default();
+            let cause = match next_pass.get(check) {
+                None => Some("open"),
+                Some(&pass) => (|| {
+                    let a = failure["head"].as_str().filter(|h| !h.is_empty())?;
+                    let b = pass["head"].as_str().filter(|h| !h.is_empty())?;
+                    if a == b {
+                        return Some("environment");
+                    }
+                    let root = root?;
+                    let paths = diffs
+                        .entry((a.to_owned(), b.to_owned()))
+                        .or_insert_with(|| crate::git::diff_names(root, a, b).ok())
+                        .as_ref()?;
+                    Some(if paths.is_empty() {
+                        "environment"
+                    } else if gate_changes(root, a, b, paths, sealed, failure, pass) {
+                        "gate"
+                    } else {
+                        "product"
+                    })
+                })(),
+            };
+            failure.insert("failure_cause".into(), json!(cause));
+        }
+        for pass in run.iter().filter(|r| r["result"] == "pass") {
+            if let Some(check) = pass["check"].as_str() {
+                next_pass.insert(check, pass);
+            }
+        }
+    }
+}
+
+fn gate_changes(
+    root: &Path,
+    before: &str,
+    after: &str,
+    paths: &[String],
+    sealed: &BTreeMap<String, String>,
+    failure: &Row,
+    pass: &Row,
+) -> bool {
+    let named: BTreeSet<_> = [failure, pass]
+        .into_iter()
+        .filter_map(|run| crate::launch::split(run["command"].as_str()?).ok())
+        .flatten()
+        .filter_map(|word| {
+            let path = word.split_once('=').map_or(word.as_str(), |(_, value)| value);
+            let path = path.strip_prefix("./").unwrap_or(path);
+            path.starts_with("gdd/").then(|| path.to_owned())
+        })
+        .collect();
+    paths.iter().all(|path| {
+        sealed.contains_key(path)
+            || named.contains(path)
+            || (path == "gdd/blueprint.md" && {
+                let project = crate::project::Project::open(root);
+                let check = failure["check"].as_str().unwrap_or_default();
+                let definition = |head| project.blueprint_at(head).and_then(|bp| bp.check(check));
+                definition(before) != definition(after)
+            })
+    })
 }
 
 fn claim_rows(rows: &mut Vec<Row>, id: &str, events: &Events) {
@@ -983,7 +1073,8 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
     struct Evidence<'a> {
         runs: usize,
         failed: usize,
-        seconds: Option<f64>,
+        causes: BTreeMap<&'a str, usize>,
+        seconds: Vec<f64>,
         untimed: usize,
         skipped: BTreeMap<&'a str, usize>,
         builder_failures: Option<u128>,
@@ -1001,9 +1092,12 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
             continue;
         }
         e.runs += 1;
-        e.failed += usize::from(c["result"] == "fail");
+        if c["result"] == "fail" {
+            e.failed += 1;
+            *e.causes.entry(c["failure_cause"].as_str().unwrap_or("unknown")).or_default() += 1;
+        }
         if let Some(s) = c["seconds"].as_f64() {
-            *e.seconds.get_or_insert(0.0) += s;
+            e.seconds.push(s);
         } else {
             e.untimed += 1;
         }
@@ -1019,22 +1113,31 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
         }
     }
     if !checks.is_empty() {
-        out.push("check | gate failures/runs | builder-reported failures | claims missing counts | skipped | measured gate seconds | untimed runs".into());
+        out.push("check | gate failures/runs | builder-reported failures | claims missing counts | skipped | measured gate seconds | untimed runs | product | gate | environment | open | unknown | median seconds".into());
     }
     for (check, e) in checks {
-        let seconds = e
-            .seconds
-            .map_or_else(|| "unknown".into(), |s| format!("{s:.1}"));
+        let (seconds, middle) = if e.seconds.is_empty() {
+            ("unknown".into(), "unknown".into())
+        } else {
+            let seconds = e.seconds.iter().sum::<f64>();
+            (format!("{seconds:.1}"), format!("{:.1}", median(e.seconds)))
+        };
+        let count = |cause| e.causes.get(cause).copied().unwrap_or(0);
         let failures = e
             .builder_failures
             .map_or_else(|| "unknown".into(), |n| n.to_string());
         out.push(format!(
-            "  {check} | {}/{} | {failures} | {} | {} | {seconds} | {}",
+            "  {check} | {}/{} | {failures} | {} | {} | {seconds} | {} | {} | {} | {} | {} | {} | {middle}",
             e.failed,
             e.runs,
             e.missing_claim_counts,
             e.skipped.values().sum::<usize>(),
-            e.untimed
+            e.untimed,
+            count("product"),
+            count("gate"),
+            count("environment"),
+            count("open"),
+            count("unknown"),
         ));
         for (reason, n) in e.skipped {
             out.push(format!("  {n} skipped: {reason}"));

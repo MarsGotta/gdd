@@ -941,6 +941,7 @@ fn a_fix_already_on_the_seal_after_a_merge_gets_its_new_trial() {
         "--line",
         &line,
         "--void",
+        "--who", "P", "--why",
         "the role changed what only the person approves",
     ]);
     assert_eq!(v.code, 0, "{}", v.out);

@@ -2,8 +2,10 @@
 //! moves it. Read from where the log stands, what its limits allow and what git says.
 
 use crate::blueprint::Blueprint;
+use crate::gates;
 use crate::judged::GitView;
 use crate::limits::Limits;
+use crate::log::Entry;
 use crate::state::{GatesRun, LogKind, Next, Progress, log_kind};
 
 fn n(step: &str, say: impl Into<String>, command: impl Into<String>) -> Next {
@@ -13,6 +15,28 @@ fn n(step: &str, say: impl Into<String>, command: impl Into<String>) -> Next {
         command: command.into(),
         blocked: None,
     }
+}
+
+pub(crate) fn gates_price(id: &str, entries: &[Entry]) -> Option<String> {
+    let mut runs = gates::full_runs(entries);
+    let last = runs.next_back()?;
+    let mut times = gates::checks_in(last).filter_map(gates::recorded_seconds)
+        .chain(gates::recorded_seconds(&last["install"]));
+    let total = times.next()? + times.sum::<f64>();
+    let total = (total * 100.0).round() / 100.0;
+    let Some(failed) = gates::first_failure(last) else {
+        return Some(format!("The last full gates pass took {total} s and passed."));
+    };
+    let check = failed["check"].as_str()?;
+    let seconds = gates::recorded_seconds(failed).or_else(|| {
+        runs.rev().flat_map(gates::checks_in).filter(|c| c["check"] == check)
+            .find_map(gates::recorded_seconds)
+    });
+    let timing = seconds.map_or_else(String::new, |s| format!("{s} s last time, "));
+    Some(format!(
+        "The last full gates pass took {total} s. {check} failed. Probe with gdd gates {id} --only {} ({timing}spends no pass).",
+        gates::quote(check),
+    ))
 }
 
 fn blocked(step: &str, code: &str, say: impl Into<String>, command: impl Into<String>) -> Next {

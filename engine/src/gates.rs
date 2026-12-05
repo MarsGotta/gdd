@@ -1,7 +1,10 @@
 //! The gates: which checks a change's color asks for, in which order, and running each one with
 //! its command, its exit code, its seconds by the clock and its last lines. Nothing paraphrased.
 
-use crate::blueprint::Blueprint;
+use crate::blueprint::{Blueprint, Check};
+use crate::log::{self, Entry};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
@@ -23,6 +26,37 @@ pub struct Planned {
     /// Why it fails whatever its command gives, when the layer saw what the command can't: for
     /// the seal, a path that differs only by case from one it protects.
     pub fails_for: Option<String>,
+}
+
+impl Planned {
+    pub(crate) fn machine(check: Check, touched: &dyn Fn(&[String]) -> bool) -> Self {
+        let skipped = if !check.when.is_empty() && !touched(&check.when) {
+            Some(format!("{NOT_TOUCHED} {}", check.when.join(" ")))
+        } else if check.id != "seal" && check.command.is_none() {
+            Some("it has no command".into())
+        } else {
+            None
+        };
+        Self {
+            check: check.id,
+            command: check.command.unwrap_or_default(),
+            tier: check.runs,
+            skipped,
+            timeout: check.timeout,
+            fails_on: check.fails_on,
+            fails_for: None,
+        }
+    }
+
+    fn tier_order(&self) -> u8 {
+        if self.check == "seal" {
+            0
+        } else if self.tier == "before review" {
+            2
+        } else {
+            1
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,34 +276,71 @@ pub fn plan(
         if check.kind != "machine" {
             continue;
         }
-        let skipped = if !check.when.is_empty() && !touched(&check.when) {
-            Some(format!("{NOT_TOUCHED} {}", check.when.join(" ")))
-        } else if id != "seal" && check.command.is_none() {
-            Some("it has no command".into())
-        } else {
-            None
-        };
-        out.push(Planned {
-            check: id.clone(),
-            command: check.command.clone().unwrap_or_default(),
-            tier: check.runs.clone(),
-            skipped,
-            timeout: check.timeout,
-            fails_on: check.fails_on,
-            fails_for: None,
-        });
+        out.push(Planned::machine(check, touched));
     }
     // seal first, then each round, then before review, each in the blueprint's order.
-    out.sort_by_key(|p| {
-        if p.check == "seal" {
-            0
-        } else if p.tier == "before review" {
-            2
-        } else {
-            1
-        }
-    });
+    out.sort_by_key(Planned::tier_order);
     out
+}
+
+/// Passes that judged the change. Owed checks run after shipping, and probes live in the journal.
+pub(crate) fn full_runs(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Value> {
+    log::events(entries).into_iter().map(|(_, v)| v)
+        .filter(|v| log::step(v) == "gates" && v["owed"] != true)
+}
+
+pub(crate) fn checks_in(run: &Value) -> impl Iterator<Item = &Value> {
+    run["gates"].as_array().into_iter().flatten()
+}
+
+pub(crate) fn first_failure(run: &Value) -> Option<&Value> {
+    checks_in(run).find(|c| c["result"] == "fail" && c["reports"] != true && c["check"].is_string())
+}
+
+pub(crate) fn recorded_seconds(record: &Value) -> Option<f64> {
+    record["seconds"].as_f64().filter(|s| s.is_finite() && *s >= 0.0)
+}
+
+/// Keep the tiers and use the log to order the checks within them.
+pub(crate) fn order(plan: &mut [Planned], entries: &[Entry]) -> String {
+    let mut runs = full_runs(entries);
+    let last = runs.next_back();
+    let failed = last.and_then(first_failure)
+        .and_then(|c| c["check"].as_str());
+    let mut samples: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for check in runs.chain(last).flat_map(checks_in) {
+        if let (Some(id), Some(seconds)) = (check["check"].as_str(), recorded_seconds(check)) {
+            samples.entry(id).or_default().push(seconds);
+        }
+    }
+    let median: BTreeMap<_, _> = samples.into_iter().map(|(id, mut times)| {
+        times.sort_by(f64::total_cmp);
+        let middle = times.len() / 2;
+        let seconds = if times.len() % 2 == 0 {
+            times[middle - 1].midpoint(times[middle])
+        } else {
+            times[middle]
+        };
+        (id, seconds)
+    }).collect();
+    let failed_last = |p: &Planned| Some(p.check.as_str()) == failed;
+    let seconds = |p: &Planned| median.get(p.check.as_str()).copied().unwrap_or(f64::INFINITY);
+    // The sort is stable, so ties and untimed checks follow the blueprint.
+    plan.sort_by(|a, b| {
+        a.tier_order().cmp(&b.tier_order())
+            .then_with(|| failed_last(b).cmp(&failed_last(a)))
+            .then_with(|| seconds(a).total_cmp(&seconds(b)))
+    });
+    plan.iter().filter(|p| p.skipped.is_none()).map(|p| {
+        match p.check.as_str() {
+            "seal" => "seal (always first)".into(),
+            check if failed_last(p) => format!("{check} (failed last)"),
+            check => match median.get(check) {
+                Some(seconds) => format!("{check} {seconds:.1} s"),
+                None => format!("{check} (blueprint order)"),
+            },
+        }
+    }).collect::<Vec<_>>().join(", ")
 }
 
 /// The last `n` lines of an output, without trailing blank lines.

@@ -185,12 +185,20 @@ fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> Loaded
     Loaded { bp, ..l }
 }
 
-pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
+pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> Out {
     run_change(ctx, id, "gates", |out| {
-        let l = load_attempt(ctx, id, "gates", out)?;
+        if let Some(check) = only {
+            out.say(format!("probe of {check}, with no pass spent. To judge the change, run gdd gates {id}"));
+            out.fact("probe", check);
+            out.journal = Some(json!({"probe": check}));
+        }
+        let l = if only.is_some() { load(ctx, id)? } else { load_attempt(ctx, id, "gates", out)? };
         need_repo(ctx, "the gates judge a commit")?;
         if at.is_none() {
             git_writes(ctx)?;
+        }
+        if let Some(check) = only {
+            return probe(ctx, l, id, at, check, out);
         }
         // Once it shipped, its gates run only what an emergency left for afterwards.
         if !l.state.progress.owes().is_empty() {
@@ -211,10 +219,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
             let code = if hold.blocked.as_deref() == Some("waits-for") { "waits-for" } else { "standing-checks" };
             return Err(Fail::refuse(code, hold.say, hold.command));
         }
-        let head = l.state.git.head.clone().ok_or(Fail::missing(
-            format!("the branch of {id}"),
-            format!("no branch for {id} (work/{id}, gdd-build/{id} or build/{id}): pass --branch or --head"),
-        ))?;
+        let head = gate_head(&l, id)?.to_owned();
         if !l.state.limits.stop.is_empty() {
             return Err(Fail::refuse(
                 "cap-spent",
@@ -228,18 +233,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         if l.state.limits.spent {
             out.say("a cap has no room left, but a finished build is judged all the same: no new round starts after it");
         }
-        let start = judged_start(ctx, &l, &head, out)?;
-        if !git::is_ancestor(&ctx.root, &start, &head) {
-            return Err(Fail::refuse(
-                "wrong-start",
-                format!(
-                    "{} doesn't start from <start> {}",
-                    git::short(&head),
-                    git::short(&start)
-                ),
-                "merge the seal's tip into the change's branch first",
-            ));
-        }
+        let start = gate_start(ctx, &l, &head, out)?;
         // What an emergency may leave is read as before, from the copy, the main branch and the
         // judged commit, which all have to hold the blueprint the person last approved.
         // What an emergency may leave is the list the person approved, in the copy and in the
@@ -274,8 +268,11 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         // What the blueprint has report is the reviewer's map on every color, red included, where
         // it blocks: its output is kept longer, whatever it exits with (decision 150).
         let maps: Vec<String> = l.bp.checks().into_iter().filter(|c| c.reports()).map(|c| c.id).collect();
+        let order = gates::order(&mut plan, &l.entries);
+        out.say(format!("order: {order}"));
+        out.fact("order", order);
         let Judged { installed, ran, skipped, place, outputs } =
-            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, out)?;
+            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, None, out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
@@ -349,12 +346,97 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>) -> Out {
         out.fact("start", json!(start));
         out.fact("passed", passed);
         out.fact("line", line);
-        out.fact("checks", json!(ran.iter().map(|r| json!({"check": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit})).collect::<Vec<_>>()));
+        out.fact("checks", check_facts(&ran));
         if !passed {
             out.code = 1;
         }
         Ok(())
     })
+}
+
+fn gate_head<'a>(l: &'a Loaded, id: &str) -> R<&'a str> {
+    l.state.git.head.as_deref().ok_or_else(|| Fail::missing(
+        format!("the branch of {id}"),
+        format!("no branch for {id} (work/{id}, gdd-build/{id} or build/{id}): pass --branch or --head"),
+    ))
+}
+
+fn gate_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
+    let start = judged_start(ctx, l, head, out)?;
+    if !git::is_ancestor(&ctx.root, &start, head) {
+        return Err(Fail::refuse(
+            "wrong-start",
+            format!("{} doesn't start from <start> {}", git::short(head), git::short(&start)),
+            "merge the seal's tip into the change's branch first",
+        ));
+    }
+    Ok(start)
+}
+
+fn check_facts(ran: &[gates::Ran]) -> Value {
+    json!(ran.iter().map(|r| json!({
+        "check": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit,
+    })).collect::<Vec<_>>())
+}
+
+fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &mut Out) -> R<()> {
+    let head = gate_head(&l, id)?.to_owned();
+    let start = gate_start(ctx, &l, &head, out)?;
+    let l = judged_from_start(ctx, l, &start, out);
+    let touched = touched(ctx, &start, &head)?;
+    let mut seal = l.bp.check("seal")
+        .map(|c| gates::Planned::machine(c, &|_| true))
+        .unwrap_or_else(|| gates::Planned {
+            check: "seal".into(),
+            command: String::new(),
+            tier: "each round".into(),
+            skipped: None,
+            timeout: crate::blueprint::CHECK_TIMEOUT,
+            fails_on: vec![],
+            fails_for: None,
+        });
+    seal.fails_for = seal_case_twin(ctx, &l, &start, &touched);
+    let mut plan = vec![seal];
+    if check != "seal" {
+        let c = l.bp.check(check).filter(|c| c.kind == "machine").ok_or_else(|| {
+            let mut ids = vec!["seal".to_string()];
+            ids.extend(l.bp.checks().into_iter()
+                .filter(|c| c.id != "seal" && c.kind == "machine" && c.command.is_some())
+                .map(|c| c.id));
+            Fail::refuse(
+                "unknown-check",
+                format!("{check:?} does not name a machine check in the blueprint"),
+                format!("use gdd gates {id} --only <check> with one of {}", ids.join(", ")),
+            )
+        })?;
+        if c.command.is_none() {
+            return Err(Fail::refuse(
+                "bad-blueprint",
+                format!("the machine check {check} has no command"),
+                "give it a command in gdd/blueprint.md and have the person approve the blueprint",
+            ));
+        }
+        let mut selected = gates::Planned::machine(c, &|specs| {
+            git::match_paths(&ctx.root, &touched, specs).map(|m| !m.is_empty()).unwrap_or(true)
+        });
+        if let Some(why) = selected.skipped.take() {
+            out.say(format!("the when filter would skip {check} ({why}). The probe runs it anyway"));
+        }
+        selected.tier = "each round".into();
+        plan.push(selected);
+    }
+    let commands = fill_commands(ctx, &l, id, &start, &plan)?;
+    out.journal = Some(json!({"probe": check, "head": head, "start": start}));
+    out.fact("head", head.as_str());
+    out.fact("start", start.as_str());
+    let Judged { ran, skipped, place, outputs, .. } =
+        judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Some(check), out)?;
+    let passed = ran.iter().all(|r| r.passed);
+    out.say(format!("probed {} in {place}. Outputs in {}", git::short(&head), outputs.display()));
+    out.fact("skipped", skipped);
+    out.fact("passed", passed);
+    out.code = i32::from(!passed);
+    Ok(())
 }
 
 /// What one run of the gates gave: what the blueprint's install said, what ran, what was left out
@@ -379,6 +461,7 @@ fn judge(
     (plan, commands): (&[gates::Planned], &std::collections::BTreeMap<String, String>),
     reporting: &[String],
     maps: &[String],
+    only: Option<&str>,
     out: &mut Out,
 ) -> R<Judged> {
     let outputs = runs_dir(&ctx.root, id, "gates", out)?;
@@ -387,21 +470,34 @@ fn judge(
     // need. Only a linked worktree also needs removing from the project.
     let fresh = at.is_none();
     let install = install.filter(|_| fresh);
-    let judged = (|| -> R<_> {
-        let installed = match &install {
-            Some(cmd) => {
-                let limit = crate::blueprint::CHECK_TIMEOUT;
-                Some(install_in(&dir, &outputs, cmd, (id, head), limit, out)?)
-            }
-            None => None,
-        };
-        let (ran, skipped) = run_checks(&dir, &outputs, plan, commands, reporting, maps, out);
-        Ok((installed, ran, skipped))
+    let command = match only {
+        Some(check) => format!("gdd gates {id} --only {}", gates::quote(check)),
+        None => format!("gdd gates {id}"),
+    };
+    // A probe consults the seal before spending time preparing the selected check.
+    let (seal, checks) = plan.split_at(usize::from(only.is_some()));
+    let mut ran = run_checks(&dir, &outputs, seal, commands, reporting, maps, out);
+    let installed = (|| -> R<_> {
+        if only.is_some() && (checks.is_empty() || ran.iter().any(gates::Ran::blocks)) {
+            return Ok(None);
+        }
+        let installed = install.as_deref().map(|cmd| {
+            install_in(&dir, &outputs, cmd, (&command, head), crate::blueprint::CHECK_TIMEOUT, out)
+        }).transpose()?;
+        ran.extend(run_checks(&dir, &outputs, checks, commands, reporting, maps, out));
+        Ok(installed)
     })();
     if matches!(place, Place::Worktree) {
         let _ = git::worktree_remove(&ctx.root, &dir);
     }
-    let (installed, ran, skipped) = judged?;
+    if let Some(j) = &mut out.journal {
+        let checks = check_facts(&ran);
+        j["checks"] = checks.clone();
+        out.fact("checks", checks);
+    }
+    let installed = installed?;
+    let blocking: Vec<_> = ran.iter().filter(|r| r.blocks()).cloned().collect();
+    let skipped = show_skipped(plan, &ran, &blocking, out);
     // "Command not found" in a fresh copy nobody prepared is the copy lacking what the check
     // needs, not the change failing: nothing is written, and no round is counted.
     if fresh
@@ -417,7 +513,7 @@ fn judge(
                 r.check
             ),
             format!(
-                "run the gates where the dependencies are installed: gdd gates {id} --at <a directory with {} checked out, and clean>. For good, the blueprint names the command that installs them (install: <command>), a change to the blueprint the person approves",
+                "run the gates where the dependencies are installed: {command} --at <a directory with {} checked out, and clean>. For good, the blueprint names the command that installs them (install: <command>), a change to the blueprint the person approves",
                 git::short(head)
             ),
         ));
@@ -618,7 +714,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.
     let Judged { installed, ran, place, outputs, .. } =
-        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], out)?;
+        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], None, out)?;
     let mut m = obj(vec![
         ("step", json!("gates")),
         ("start", json!(start)),
@@ -757,8 +853,7 @@ fn plan_for(
     // The seal's command names what it protects as it is spelled: a path that differs only by
     // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
     if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
-        let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
-        seal.fails_for = super::sealing::case_twin(&ctx.root, start, &sealed, &touched);
+        seal.fails_for = seal_case_twin(ctx, l, start, &touched);
     }
     // A check whose `runs` is neither tier would be left out without a word, and the gates
     // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
@@ -779,6 +874,11 @@ fn plan_for(
     }
     let commands = fill_commands(ctx, l, id, start, &plan)?;
     Ok((plan, commands))
+}
+
+fn seal_case_twin(ctx: &Ctx, l: &Loaded, start: &str, touched: &[String]) -> Option<String> {
+    let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
+    super::sealing::case_twin(&ctx.root, start, &sealed, touched)
 }
 
 /// The command of each check of a plan that runs, with what the layer knows in it: `<start>` and
@@ -880,7 +980,7 @@ fn install_in(
     dir: &Path,
     outputs: &Path,
     cmd: &str,
-    (id, head): (&str, &str),
+    (command, head): (&str, &str),
     timeout: u64,
     out: &mut Out,
 ) -> R<Value> {
@@ -902,7 +1002,7 @@ fn install_in(
         return Err(Fail::refuse(
             "environment",
             format!(
-                "the fresh copy couldn't be prepared: the blueprint's install, `{cmd}`, ended with exit {}: {}. No check ran and nothing was written: its output is in {}",
+                "the fresh copy couldn't be prepared: the blueprint's install, `{cmd}`, ended with exit {}: {}. The checks that need the install did not run and no gates step was written. Its output is in {}",
                 r.exit
                     .map(|e| e.to_string())
                     .unwrap_or_else(|| "none".into()),
@@ -910,7 +1010,7 @@ fn install_in(
                 outputs.join("install.out").display()
             ),
             format!(
-                "if it is the environment (no network, a registry that is down), try once more, or run the gates where the dependencies are installed: gdd gates {id} --at <a directory with {} checked out, and clean>. If the change broke it, it is the builder's to fix: tell the person",
+                "if it is the environment (no network, a registry that is down), try once more, or run the gates where the dependencies are installed: {command} --at <a directory with {} checked out, and clean>. If the change broke it, it is the builder's to fix: tell the person",
                 git::short(head)
             ),
         ));
@@ -926,7 +1026,7 @@ fn started(check: &str, output: &Path) {
 
 /// Run the planned checks in their order: the seal, then each round's, then the ones before the
 /// review, which wait for the rest to pass. A seal that fails stops everything: what judges the
-/// change was touched. Returns what ran and what was left out, with why.
+/// change was touched.
 fn run_checks(
     dir: &Path,
     outputs: &Path,
@@ -935,7 +1035,7 @@ fn run_checks(
     reporting: &[String],
     maps: &[String],
     out: &mut Out,
-) -> (Vec<gates::Ran>, Vec<Value>) {
+) -> Vec<gates::Ran> {
     let mut ran: Vec<gates::Ran> = vec![];
     let mut stop_rest = false;
     for tier in ["seal", "each round", "before review"] {
@@ -989,10 +1089,7 @@ fn run_checks(
             break;
         }
     }
-    // A failed earlier tier cannot hide a path filter in a later one.
-    let blocking: Vec<gates::Ran> = ran.iter().filter(|r| r.blocks()).cloned().collect();
-    let skipped = show_skipped(plan, &ran, &blocking, out);
-    (ran, skipped)
+    ran
 }
 
 pub(super) fn show_skipped(
@@ -1025,7 +1122,7 @@ mod tests {
     fn an_install_that_waits_for_ever_is_stopped_and_judges_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let mut out = Out::new("gates");
-        let stopped = install_in(dir.path(), dir.path(), "sleep 30", ("g1", "abc"), 2, &mut out);
+        let stopped = install_in(dir.path(), dir.path(), "sleep 30", ("gdd gates g1", "abc"), 2, &mut out);
         let fail = stopped.unwrap_err();
         assert_eq!(fail.reason, "environment");
         let said = fail.lines.join("\n");

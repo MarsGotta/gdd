@@ -279,7 +279,7 @@ fn verify_says_when_a_release_names_no_commit_of_the_main_branch() {
     assert!(codes.contains(&"release"), "{}", v.out);
     assert!(v.has("is no commit of main"), "{}", v.out);
     // Voided, it says nothing more.
-    let void = r.gdd(&["correct", "blueprint", "--line", "1", "--void", "written from the wrong branch"]);
+    let void = r.gdd(&["correct", "blueprint", "--line", "1", "--void", "--who", "P", "--why", "written from the wrong branch"]);
     assert_eq!(void.code, 0, "{}", void.out);
     assert_eq!(r.gdd(&["verify", "blueprint"]).code, 0);
 }

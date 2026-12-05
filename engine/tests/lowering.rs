@@ -465,25 +465,25 @@ fn a_void_never_moves_a_color() {
     // A brief above its floor: voiding it would bring the change back at green.
     raised(&r, "c1");
     let brief = r.log_lines("c1").len().to_string();
-    let v = r.gdd(&["correct", "c1", "--line", &brief, "--void", "start over at green"]);
+    let v = r.gdd(&["correct", "c1", "--line", &brief, "--void", "--who", "P", "--why", "start over at green"]);
     refused("a void of the brief", &v, "never-voided", "gdd ask c1 --of brief");
     assert!(v.has(lowers), "{}", v.out);
     // A review above its floor: voiding it would take back what the reviewer found.
     reviewed(&r, "c2", &[PAGE], "yellow");
     let review = r.log_lines("c2").len().to_string();
-    let v = r.gdd(&["correct", "c2", "--line", &review, "--void", "it stays green"]);
+    let v = r.gdd(&["correct", "c2", "--line", &review, "--void", "--who", "P", "--why", "it stays green"]);
     refused("a void of the review", &v, "never-voided", "gdd brief c2");
     assert!(v.has(lowers), "{}", v.out);
     // A person's lowering: steps since may rest on it, and the color rises with its brief.
     assert_eq!(lower(&r, "c1", "green").code, 0);
     let lowering = r.log_lines("c1").len().to_string();
-    let v = r.gdd(&["correct", "c1", "--line", &lowering, "--void", "it was yellow after all"]);
+    let v = r.gdd(&["correct", "c1", "--line", &lowering, "--void", "--who", "P", "--why", "it was yellow after all"]);
     refused("a void of the lowering", &v, "never-voided", "gdd launch c1 checks");
     assert!(v.has("the color rises again with its brief, gdd brief --color"), "{}", v.out);
     // A brief at its floor holds nothing above it, and is voided as before.
     yellow_brief(&r, "y1", "src/core/app.txt");
     let at_floor = r.log_lines("y1").len().to_string();
-    let v = r.gdd(&["correct", "y1", "--line", &at_floor, "--void", "written twice"]);
+    let v = r.gdd(&["correct", "y1", "--line", &at_floor, "--void", "--who", "P", "--why", "written twice"]);
     assert_eq!(v.code, 0, "{}", v.out);
 }
 
@@ -552,7 +552,7 @@ fn a_review_with_no_git_is_all_the_reviewers_word() {
     ];
     r.write("gdd/log/x.jsonl", &(log.join("\n") + "\n"));
     // With no floor of its own, its yellow is judgment: no void takes it back, and a person can.
-    let v = r.gdd(&["correct", "x", "--line", "4", "--void", "it stays green"]);
+    let v = r.gdd(&["correct", "x", "--line", "4", "--void", "--who", "P", "--why", "it stays green"]);
     refused("a void of the review", &v, "never-voided", "gdd brief x");
     let l = lower(&r, "x", "green");
     assert_eq!(l.code, 0, "{}", l.out);

@@ -686,17 +686,7 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":%s,"cached_input_toke
     assert!(first.facts["seconds"].is_number());
     let failed = r.named(first.facts["next_command"].as_str().unwrap());
     assert_eq!(failed.code, 1, "{}", failed.out);
-    assert_eq!(failed.facts["next_command"], "gdd launch l1 build");
-    let before = r.log_lines("l1");
-    let launches = r.read("launches");
-    assert!(!launches.is_empty());
-    let bare = ["launch", "l1", "build", "--run"];
-    assert_eq!(r.gdd(&bare).facts["refused"], "resume-required");
-    let fresh = r.gdd(&bare);
-    assert_eq!(fresh.code, 1, "{}", fresh.out);
-    assert!(fresh.has("--run --command") && fresh.has("gdd report l1 build"));
-    assert_eq!(r.log_lines("l1"), before);
-    assert_eq!(r.read("launches"), launches);
+    assert_eq!(failed.facts["next_command"], "gdd launch l1 build --run");
     assert_eq!(
         r.gdd(&["next", "l1"]).facts["state"]["next"]["step"],
         "build"
@@ -1154,6 +1144,125 @@ fn a_returned_builder_resumes_the_session_its_log_names() {
     assert_eq!(runs.matches(resumed).count(), 1, "{runs}");
 }
 
+#[test]
+fn a_returned_builder_can_start_fresh_for_a_recorded_reason() {
+    let (r, args) = returned_codex_builder();
+    let log = r.read("gdd/log/l1.jsonl");
+    let no_session = log
+        .replace("\"session\":\"s-build\",", "")
+        .replace("\"id\":\"s-build\",", "");
+    assert_ne!(no_session, log);
+    r.write_as_it_is("gdd/log/l1.jsonl", &no_session);
+    assert_eq!(r.gdd(&["launch", "l1", "build", "--fresh"]).code, 2);
+    assert_eq!(
+        r.gdd(&["launch", "l1", "build", "--fresh", "--why", "  "]).code,
+        2
+    );
+    let why = "Give the fix a second look";
+    let fresh = r.gdd(&["launch", "l1", "build", "--run", "--fresh", "--why", why]);
+    assert_eq!(fresh.code, 0, "{}", fresh.out);
+    assert_eq!(fresh.facts["round"], 2);
+    assert_eq!(fresh.facts["fresh"]["why"], why);
+    assert_eq!(fresh.facts["tokens"], 11);
+    assert_eq!(r.log_lines("l1").last().unwrap()["report"]["fresh"]["why"], why);
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert!(!runs.contains("resume s-build"), "{runs}");
+}
+
+#[test]
+fn a_session_the_adapter_cannot_open_falls_back_to_a_clean_start() {
+    let (r, args) = returned_codex_builder();
+    let path = args.with_file_name("codex");
+    let codex = std::fs::read_to_string(&path).unwrap().replace(
+        "cat <<'END'",
+        "if test \"$7\" = resume; then\n  echo 'Error: no session found for s-build' >&2\n  exit 1\nfi\ncat <<'END'",
+    ).replace("\"thread_id\":\"s-build\"", "\"thread_id\":\"new-build\"");
+    std::fs::write(path, codex).unwrap();
+    let fix = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(fix.code, 0, "{}", fix.out);
+    assert_eq!(fix.facts["round"], 2);
+    assert!(fix.facts["fresh"]["why"].as_str().unwrap().contains("no session found"), "{}", fix.out);
+    let step = r.log_lines("l1").pop().unwrap();
+    assert_eq!(step["report"]["session"], "new-build");
+    assert_eq!(step["report"]["fresh"], fix.facts["fresh"]);
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert_eq!(runs.matches("exec --sandbox").count(), 3, "{runs}");
+    assert_eq!(runs.matches("resume s-build").count(), 1, "{runs}");
+}
+
+#[test]
+fn a_codex_report_counts_after_a_rate_limit_retry() {
+    let (r, args) = returned_codex_builder();
+    let path = args.with_file_name("codex");
+    let codex = std::fs::read_to_string(&path).unwrap().replacen(
+        "cat <<'END'",
+        "echo 'rate limit exceeded, retrying in 2s' >&2\ncat <<'END'",
+        1,
+    );
+    std::fs::write(path, codex).unwrap();
+
+    let fixed = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(fixed.code, 0, "{}", fixed.out);
+    assert_eq!(fixed.facts["round"], 2);
+    let step = r.log_lines("l1").pop().unwrap();
+    assert_eq!(step["step"], "build");
+    assert_eq!(step["report"]["result"], "done");
+    assert_eq!(step["report"]["round"], 2);
+}
+
+#[test]
+fn a_usage_limit_makes_the_tool_unavailable_without_spending_a_round() {
+    let (r, args) = returned_codex_builder();
+    let before = r.log_lines("l1");
+    let limit = "You've hit your usage limit. Try again at 17:00.";
+    let event = serde_json::json!({"type": "turn.failed", "error": {"message": limit}});
+    for (diagnostic, redirect) in [(limit.to_owned(), ">&2"), (event.to_string(), "")] {
+        std::fs::write(
+            args.with_file_name("codex"),
+            format!(
+                "#!/bin/sh\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-build\"}}'\ncat {redirect} <<'END'\n{diagnostic}\nEND\nexit 1\n"
+            ),
+        ).unwrap();
+        let failed = r.gdd(&["launch", "l1", "build", "--run"]);
+        assert_eq!(failed.facts["refused"], "tool-unavailable", "{}", failed.out);
+        assert!(failed.facts["why"].as_str().unwrap().contains(limit), "{}", failed.out);
+        assert!(failed.has("to do: Tell the person"), "{}", failed.out);
+        assert_eq!(r.log_lines("l1"), before);
+    }
+}
+
+#[test]
+fn a_fresh_prompt_relays_the_last_stop_and_failed_check() {
+    let r = Repo::new();
+    r.write("tests/run.sh", "echo 'app output was empty'; exit 1\n");
+    r.commit("A failing check");
+    approved(&r, "c1");
+    let stop = "Expected output missing at src/core/app.txt:1";
+    let stopped = r.report(
+        "c1", "checks",
+        &format!("CANNOT: {stop}\n{}", report_block("gdd-checks", "stopped")),
+        &[],
+    );
+    assert_eq!(stopped.code, 0, "{}", stopped.out);
+    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal the check");
+    let sealed = r.report("c1", "checks", &sealed_case("c1"), &[]);
+    assert_eq!(sealed.code, 0, "{}", sealed.out);
+    r.commit_on("work/c1", Some("gdd-seal/c1"), &[("src/core/app.txt", "built\n")], "Build");
+    let built = r.report("c1", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let gates = r.gdd(&["gates", "c1"]);
+    assert_eq!(gates.code, 1, "{}", gates.out);
+    let launch = r.gdd(&["launch", "c1", "build", "--fresh", "--why", "Check the failure again"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    let relay = prompt.split_once("Relay from the change log\n").unwrap().1
+        .split_once("\n\n").unwrap().0;
+    assert!(relay.contains(stop), "{relay}");
+    assert!(relay.contains("tests") && relay.contains("app output was empty"), "{relay}");
+    assert!(relay.contains("build") && relay.contains("done") && relay.contains("checks"), "{relay}");
+    assert!(relay.lines().count() <= 25, "{relay}");
+}
+
 /// The log is a file anyone who commits can write: a session planted there that could read as a
 /// flag is no session, and nothing runs with it (decision 208).
 #[test]
@@ -1165,20 +1274,21 @@ fn a_planted_session_never_reaches_the_command_line() {
         .replace("\"id\":\"s-build\"", "\"id\":\"--some-flag\"");
     assert_ne!(planted, log);
     r.write_as_it_is("gdd/log/l1.jsonl", &planted);
-    let refused = r.gdd(&["launch", "l1", "build", "--run"]);
-    assert_eq!(refused.facts["refused"], "resume-required", "{}", refused.out);
-    assert!(!refused.has("--some-flag"), "{}", refused.out);
+    let fresh = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(fresh.code, 0, "{}", fresh.out);
+    assert!(fresh.facts["fresh"]["why"].as_str().unwrap().contains("no usable session"));
+    assert!(!fresh.has("--some-flag"), "{}", fresh.out);
     let runs = std::fs::read_to_string(&args).unwrap();
-    assert_eq!(runs.matches("exec --sandbox").count(), 1, "{runs}");
+    assert_eq!(runs.matches("exec --sandbox").count(), 2, "{runs}");
     assert!(!runs.contains("--some-flag"), "{runs}");
     let verify = r.gdd(&["verify", "l1"]);
     assert!(verify.has("report.session is not a session id"), "{}", verify.out);
 }
 
 /// The way on proposes `--run` for a returned builder whose session the log names, which the
-/// launch resumes, and leaves it off where the launch would refuse (decision 224).
+/// launch resumes, or starts clean when the log names no usable session.
 #[test]
-fn the_way_on_runs_a_returned_builder_only_with_its_session() {
+fn the_way_on_runs_a_returned_builder_with_or_without_its_session() {
     let (r, _) = returned_codex_builder();
     // The branch as the failed gates left it, before the fix the helper commits.
     r.git(&["update-ref", "refs/heads/work/l1", "work/l1~1"]);
@@ -1186,7 +1296,7 @@ fn the_way_on_runs_a_returned_builder_only_with_its_session() {
     assert_eq!(next(&r), "gdd launch l1 build --run");
     let log = r.read("gdd/log/l1.jsonl");
     r.write_as_it_is("gdd/log/l1.jsonl", &log.replace("s-build", "--some-flag"));
-    assert_eq!(next(&r), "gdd launch l1 build");
+    assert_eq!(next(&r), "gdd launch l1 build --run");
 }
 
 /// A role the layer runs that worked in a clone of its own names it, and its branch comes back

@@ -264,6 +264,76 @@ pub fn read_output(adapter: Adapter, raw: &str, model: &str) -> Said {
     read_round(adapter, raw, model, std::iter::empty())
 }
 
+/// Read diagnostics from the tool's two streams. In a JSON stream the messages and command
+/// output of a working role are separate from the tool's errors.
+fn diagnostic_lines<'a>(stdout: &'a str, stderr: &'a str) -> impl Iterator<Item = String> + 'a {
+    stderr.lines().chain(stdout.lines()).flat_map(|line| {
+        let Ok(ev) = serde_json::from_str::<Value>(line) else {
+            return vec![line.to_string()];
+        };
+        let error = &ev["error"];
+        match ev["type"].as_str() {
+            Some("turn.failed" | "error") | None if !error.is_null() || ev["message"].is_string() => [
+                ev["message"].as_str(),
+                error["message"].as_str(),
+                error.as_str(),
+                error["code"].as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+            .collect(),
+            Some("result") if ev["is_error"] == true
+                || ev["subtype"].as_str().is_some_and(|s| s.starts_with("error")) => ev["result"]
+                .as_str()
+                .into_iter()
+                .chain(ev["errors"].as_array().into_iter().flatten().filter_map(Value::as_str))
+                .map(str::to_owned)
+                .collect(),
+            Some("assistant") if error.is_string() => [
+                ev.pointer("/message/content/0/text").and_then(Value::as_str),
+                error.as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+            .collect(),
+            _ => vec![],
+        }
+    })
+}
+
+pub(crate) fn limit_line(stdout: &str, stderr: &str) -> Option<String> {
+    diagnostic_lines(stdout, stderr).find_map(|message| {
+        message.lines().map(str::trim).find(|line| {
+            let line = line.to_ascii_lowercase().replace(['_', '-'], " ");
+            let limit = ["usage limit", "rate limit", "quota"]
+                .iter()
+                .any(|word| line.contains(word));
+            matches!(line.as_str(), "rate limit" | "usage limit")
+                || line.contains("you've hit your limit")
+                || line.contains("429 too many requests")
+                || (limit && ["hit", "reach", "exceed", "insufficient", "exhaust", "too many", "limit error"]
+                    .iter()
+                    .any(|word| line.contains(word)))
+        }).map(str::to_owned)
+    })
+}
+
+pub(crate) fn resume_error(stdout: &str, stderr: &str) -> Option<String> {
+    diagnostic_lines(stdout, stderr).find_map(|message| {
+        message.lines().map(str::trim).find(|line| {
+            let line = line.to_ascii_lowercase();
+            ["session", "thread", "conversation", "rollout", "resume"]
+                .iter()
+                .any(|word| line.contains(word))
+                && ["not found", "no session", "no saved session", "no thread", "no conversation", "no rollout", "failed to", "cannot", "could not", "unable to", "invalid", "unknown", "does not exist", "unexpected argument", "no such"]
+                    .iter()
+                    .any(|word| line.contains(word))
+        }).map(str::to_owned)
+    })
+}
+
 /// A returned role has a previous step, even when it has no recorded Codex counters.
 pub(crate) fn read_round<'a>(
     adapter: Adapter,

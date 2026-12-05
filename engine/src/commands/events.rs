@@ -1185,7 +1185,15 @@ pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
     })
 }
 
-pub fn correct(ctx: &Ctx, id: &str, line: usize, what: &str, void: bool) -> Out {
+pub fn correct(
+    ctx: &Ctx,
+    id: &str,
+    line: usize,
+    what: Option<&str>,
+    void: bool,
+    who: Option<&str>,
+    why: Option<&str>,
+) -> Out {
     run_change(ctx, id, "correct", |out| {
         let l = load(ctx, id)?;
         if !l.entries.iter().any(|e| e.line == line) {
@@ -1193,6 +1201,7 @@ pub fn correct(ctx: &Ctx, id: &str, line: usize, what: &str, void: bool) -> Out 
                 "gdd/log/{id}.jsonl has no line {line}"
             )));
         }
+        let mut m = obj(vec![("line", json!(line)), ("what", json!(what))]);
         if void {
             // Nothing that judged a change stops counting once it shipped. A verdict written
             // wrong is the exception: voiding it leaves the change in use, waiting for the right one.
@@ -1220,18 +1229,27 @@ pub fn correct(ctx: &Ctx, id: &str, line: usize, what: &str, void: bool) -> Out 
                     way_on(&l, id),
                 ));
             }
-        }
-        let mut m = obj(vec![("line", json!(line)), ("what", json!(what))]);
-        if void {
+            let again = format!("gdd correct {id} --line {line} --void --who \"<name>\" --why \"<their words>\"");
+            let who = theirs("--who", who.unwrap_or_default(), "voiding a line", &again)?;
+            let why = theirs("--why", why.unwrap_or_default(), "voiding a line", &again)?;
+            if what.is_none() {
+                m.insert("what".into(), json!(why));
+            }
             m.insert("void".into(), json!(true));
+            m.insert("who".into(), json!(who));
+            m.insert("why".into(), json!(why));
         }
         let ev = new_event(id, "correction", &time::now_string(), m);
-        let n = log::append(&l.project.log_path(id), &ev).map_err(|e| {
-            Fail::refuse(
-                "bad-shape",
-                e,
-                format!("gdd verify {id}: it shows the log as it is, line by line"),
-            )
+        let n = write(&l, id, &ev).map_err(|fail| {
+            if fail.reason == "bad-shape" {
+                Fail::refuse(
+                    "bad-shape",
+                    fail.why.to_string(),
+                    format!("gdd verify {id}: it shows the log as it is, line by line"),
+                )
+            } else {
+                fail
+            }
         })?;
         out.say(format!(
             "wrote a correction of line {line}, line {n}{}; no line was rewritten",

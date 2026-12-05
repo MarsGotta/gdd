@@ -2,6 +2,115 @@
 //! its verdict, its color, its findings and what it leaves for later.
 
 use crate::blueprint::Blueprint;
+use crate::log::{self, Entry, step, str_of};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) fn blocker_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || "`'\"()[]{},;<>|".contains(c))
+        .map(|w| w.trim_end_matches(['.', ':', '!', '?']))
+        .filter(|w| !w.is_empty())
+}
+
+pub(crate) fn blocker_file(word: &str) -> Option<&str> {
+    let word = word.strip_prefix("./").unwrap_or(word);
+    if let Some((file, at)) = word.split_once(':') {
+        return (file.chars().any(|c| c.is_alphabetic() || c == '/' || c == '.')
+            && at.split(':').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        .then_some(file);
+    }
+    // Older stops also named files without a line.
+    let name = word.rsplit('/').next().unwrap_or(word);
+    name.rsplit_once('.')
+        .is_some_and(|(stem, ext)| {
+            !stem.is_empty()
+                && ext.len() <= 6
+                && ext.starts_with(|c: char| c.is_ascii_alphabetic())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .then_some(word)
+}
+
+pub(crate) fn blocker_checks(text: &str) -> impl Iterator<Item = &str> {
+    let mut words = blocker_words(text).peekable();
+    std::iter::from_fn(move || {
+        words.find(|word| word.eq_ignore_ascii_case("check"))?;
+        Some(words.peek().copied().unwrap_or(""))
+    })
+    .filter(|id| crate::valid_id(id))
+}
+
+fn stop_subjects<'a>(event: &'a Value, checks: &BTreeSet<String>) -> Option<BTreeSet<&'a str>> {
+    if !matches!(step(event), "checks" | "build" | "review" | "reading")
+        || (!matches!(log::result(event), "stopped" | "stop")
+            && str_of(event, "verdict") != "stop"
+            && !event["stop"].is_object())
+    {
+        return None;
+    }
+    let stop = &event["stop"];
+    let findings = event["findings"].as_array().into_iter().flatten();
+    let mut subjects = BTreeSet::new();
+    for text in [str_of(stop, "reason"), str_of(stop, "needs")]
+        .into_iter()
+        .chain(findings.flat_map(|f| [str_of(f, "where"), str_of(f, "what")]))
+    {
+        subjects.extend(blocker_words(text).filter_map(blocker_file));
+        subjects.extend(blocker_checks(text).filter(|id| checks.contains(*id)));
+    }
+    Some(subjects)
+}
+
+/// Count a role's pending stop, or the latest recorded stop when `current` is absent.
+/// A voided stop still happened and counts toward the warning.
+pub fn repeats(
+    id: &str,
+    entries: &[Entry],
+    current: Option<&Value>,
+    blueprint: &Blueprint,
+) -> Option<String> {
+    let checks = blueprint.checks().into_iter().map(|check| check.id).collect();
+    let subjects_of = |event| stop_subjects(event, &checks);
+    let history = entries
+        .iter()
+        .filter_map(Entry::event)
+        .filter(|event| str_of(event, "brief") == id);
+    let subjects = match current {
+        Some(event) if str_of(event, "brief") == id => subjects_of(event),
+        Some(_) => None,
+        None => history.clone().rev().find_map(subjects_of),
+    }?;
+    let mut matches: BTreeMap<_, Vec<_>> = subjects.into_iter().map(|name| (name, vec![])).collect();
+    for event in history.chain(current) {
+        for name in subjects_of(event).into_iter().flatten() {
+            if let Some(events) = matches.get_mut(name) {
+                events.push(event);
+            }
+        }
+    }
+    let (name, events) = matches.into_iter().max_by_key(|(_, events)| events.len())?;
+    let count = events.len();
+    if count < 3 {
+        return None;
+    }
+    let roles = events.iter().map(|e| step(e)).collect::<BTreeSet<_>>().len();
+    let rounds = events
+        .iter()
+        .map(|e| {
+            let role = step(e);
+            match e["report"]["round"].as_u64() {
+                Some(round) => format!("{role} r{round}"),
+                None => role.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let occurrence = if count == 3 { "third stop".into() } else { format!("stop {count}") };
+    let role = if roles == 1 { "role" } else { "roles" };
+    Some(format!(
+        "{occurrence} naming {name}, from {roles} {role} ({rounds}). Something is repeating. Split the change, ask whoever decides, or relaunch with fresh eyes."
+    ))
+}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Finding {

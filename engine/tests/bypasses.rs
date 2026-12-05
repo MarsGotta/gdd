@@ -848,7 +848,7 @@ fn what_the_reviewer_sent_back_is_not_judged_again_or_voided() {
     );
     refused(
         "a void of the fix",
-        &r.gdd(&["correct", "y7", "--line", &line, "--void", "it was wrong"]),
+        &r.gdd(&["correct", "y7", "--line", &line, "--void", "--who", "P", "--why", "it was wrong"]),
         "never-voided",
         way,
     );
@@ -881,6 +881,7 @@ fn what_the_reviewer_sent_back_is_not_judged_again_or_voided() {
             "--line",
             &lines.to_string(),
             "--void",
+            "--who", "P", "--why",
             "the reviewer was wrong",
         ]),
         "never-voided",
@@ -1049,7 +1050,7 @@ fn a_voided_round_is_still_a_round() {
         builds += usize::from(e["step"] == "build");
         if e["step"] == "gates" || e["step"] == "build" && builds > 1 {
             let line = (n + 1).to_string();
-            let c = r.gdd(&["correct", "y9", "--line", &line, "--void", "noise"]);
+            let c = r.gdd(&["correct", "y9", "--line", &line, "--void", "--who", "P", "--why", "noise"]);
             assert_eq!(c.code, 0, "{}", c.out);
         }
     }

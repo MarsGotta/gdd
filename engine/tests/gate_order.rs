@@ -1,0 +1,140 @@
+mod common;
+use common::*;
+use serde_json::{Value, json};
+
+const ID: &str = "ordered";
+const PAGE: &str = "src/ui/page.txt";
+const LOG: &str = "gdd/log/ordered.jsonl";
+
+fn blueprint() -> String {
+    let checks = [
+        ("lint", "each round", "true"),
+        ("unmeasured-z", "each round", "true"),
+        ("unmeasured-a", "each round", "true"),
+        ("navegador", "before review", "true"),
+        ("design-lite", "before review", "true"),
+        ("diseno", "before review", "exit 1"),
+    ]
+    .map(|(id, tier, command)| {
+        format!("  - id: {id}\n    type: machine\n    command: '{command}'\n    runs: {tier}\n")
+    })
+    .concat();
+    BLUEPRINT.replace("  - id: review\n", &format!("{checks}  - id: review\n"))
+        .replace(
+            "checks: [seal, tests, slow, review]",
+            "checks: [seal, lint, unmeasured-z, tests, unmeasured-a, navegador, design-lite, diseno, review]",
+        )
+        .replacen("rounds_per_change: 1", "rounds_per_change: 8", 1)
+        .replacen("runs_before_review: 1", "runs_before_review: 8", 1)
+        .replacen("fix_rounds_per_gate: 1", "fix_rounds_per_gate: 8", 1)
+}
+
+fn report_build(r: &Repo, files: &[(&str, &str)], from: Option<&str>) -> String {
+    let head = r.commit_on("work/ordered", from, files, "Change the page");
+    let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    head
+}
+
+fn log_pass(r: &Repo, head: &str, checks: &[Value]) {
+    let mut log = r.read(LOG);
+    let pass = json!({
+        "contract": "gdd/1", "brief": ID, "ts": r.log_lines(ID).last().unwrap()["ts"],
+        "event": "step", "step": "gates", "start": r.git(&["rev-parse", "main"]),
+        "head": head, "gates": checks,
+    });
+    log.push_str(&format!("{pass}\n"));
+    r.write(LOG, &log);
+}
+
+fn check(id: &str, seconds: impl Into<Value>, result: &str) -> Value {
+    json!({"check": id, "seconds": seconds.into(), "result": result})
+}
+
+#[test]
+fn failed_last_then_median_time_then_blueprint_order_within_each_tier() {
+    let r = Repo::with(&blueprint());
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let head = report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    for (tests, lint) in [(10.0, 40), (33.25678, 35), (100.0, 15)] {
+        log_pass(&r, &head, &[
+            check("seal", 1, "pass"),
+            check("tests", tests, "pass"),
+            check("lint", lint, "pass"),
+            check("navegador", 317, "pass"),
+            check("design-lite", 5, "pass"),
+            check("diseno", 68, "fail"),
+        ]);
+    }
+    report_build(&r, &[(PAGE, "second try\n")], None);
+
+    let pass = r.gdd(&["gates", ID]);
+    assert_eq!(pass.code, 1, "{}", pass.out);
+    let order = "seal (always first), tests 33.3 s, lint 35.0 s, unmeasured-z (blueprint order), unmeasured-a (blueprint order), diseno (failed last), design-lite 5.0 s, navegador 317.0 s";
+    assert_eq!(pass.facts["order"], order, "{}", pass.out);
+    assert!(pass.out.lines().any(|line| line == format!("order: {order}")), "{}", pass.out);
+    assert!(!pass.err.lines().any(|line| line.starts_with("order:")), "{}", pass.err);
+    let ran: Vec<_> = pass.facts["checks"].as_array().unwrap().iter().map(|c| &c["check"]).collect();
+    assert_eq!(ran, ["seal", "tests", "lint", "unmeasured-z", "unmeasured-a", "diseno"]);
+    assert_eq!(pass.facts["skipped"], json!([
+        {"check": "design-lite", "why": "diseno failed first"},
+        {"check": "navegador", "why": "diseno failed first"},
+    ]));
+}
+
+#[test]
+fn a_full_pass_reports_all_each_round_failures_and_waits_to_run_before_review() {
+    let r = Repo::with(&blueprint().replace("command: 'true'\n    runs: each round", "command: 'exit 1'\n    runs: each round"));
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    let pass = r.gdd(&["gates", ID]);
+    assert_eq!(pass.code, 1, "{}", pass.out);
+    let failures: Vec<_> = pass.facts["checks"].as_array().unwrap().iter()
+        .filter(|c| c["result"] == "fail").map(|c| &c["check"]).collect();
+    assert_eq!(failures, ["lint", "unmeasured-z", "unmeasured-a"]);
+    assert_eq!(pass.facts["skipped"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn next_prices_the_last_full_pass_and_offers_the_failed_check() {
+    let r = Repo::with(&blueprint());
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let head = report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    let initial = r.gdd(&["next", ID]);
+    assert_eq!(initial.facts["state"]["next"]["command"], "gdd gates ordered");
+    assert!(!initial.has("last full gates pass") && !initial.has("--only"), "{}", initial.out);
+
+    log_pass(&r, &head, &[
+        check("seal", 1, "pass"),
+        check("tests", 10, "pass"),
+        check("navegador", 317, "pass"),
+        check("diseno", 68, "fail"),
+    ]);
+    report_build(&r, &[(PAGE, "second try\n")], None);
+    let probe = r.gdd(&["gates", ID, "--only", "tests"]);
+    assert_eq!(probe.code, 0, "{}", probe.out);
+
+    let next = r.gdd(&["next", ID]);
+    assert_eq!(next.facts["state"]["next"]["command"], "gdd gates ordered");
+    assert!(next.has("The last full gates pass took 396 s. diseno failed."), "{}", next.out);
+    assert!(next.has("gdd gates ordered --only diseno (68 s last time, spends no pass)"), "{}", next.out);
+}
+
+#[test]
+fn next_keeps_quiet_about_an_untimed_legacy_pass() {
+    let r = Repo::with(&blueprint());
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let head = report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    log_pass(&r, &head, &[
+        json!({"check": "seal", "result": "pass"}),
+        json!({"check": "diseno", "result": "fail"}),
+    ]);
+    report_build(&r, &[(PAGE, "second try\n")], None);
+    let next = r.gdd(&["next", ID]);
+    assert_eq!(next.facts["state"]["next"]["command"], "gdd gates ordered");
+    assert!(!next.has("last full gates pass") && !next.has("--only"), "{}", next.out);
+}

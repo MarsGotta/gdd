@@ -270,6 +270,7 @@ fn a_fresh_review_after_bookkeeping_can_run_on_the_head_it_will_judge() {
             "--line",
             &line,
             "--void",
+            "--who", "P", "--why",
             "Record a fresh review"
         ])
         .code,
@@ -544,7 +545,7 @@ fn an_uncited_fix_goes_back_to_its_reviewer() {
             .unwrap()
             .contains("The layer sent your last report back. What it lacked:\n- f1: no citation\n- f2: no citation\nEach numbered finding")
     );
-    assert!(prompt.has("resume the agent that did this review, never a fresh one"));
+    assert!(prompt.has("resume the agent that did this review") && prompt.has("--fresh --why"));
     let cited = review_text(
         "fix",
         "yellow",
@@ -583,16 +584,17 @@ fn a_launched_fix_without_numbered_findings_goes_back_to_the_same_reviewer() {
     assert!(fix.has("no numbered finding") && fix.has("session of that reviewer: rv1"));
     assert_eq!(fix.facts["session_id"], "rv1");
     assert!(!r.log_lines("p1").iter().any(|e| e["step"] == "review"));
-    // A plain run would start a fresh reviewer.
+    // The blueprint gives a command, so the suggested launch can run it.
     let next = r.gdd(&["next", "p1"]);
     assert_eq!(
         next.facts["state"]["next"]["command"],
-        "gdd launch p1 review"
+        "gdd launch p1 review --run"
     );
-    // A program whose resume the layer doesn't know is refused, with the session it knows.
+    // Without an adapter that can resume rv1, the launch starts clean. The plain adapter
+    // cannot read the Claude stream this fixture writes.
     let fresh = r.gdd(&["launch", "p1", "review", "--run"]);
-    assert_eq!(fresh.facts["refused"], "resume-required", "{}", fresh.out);
-    assert!(fresh.has("rv1") && fresh.has("--run --command"), "{}", fresh.out);
+    assert_eq!(fresh.facts["refused"], "no-report", "{}", fresh.out);
+    assert!(fresh.facts["fresh"]["why"].as_str().unwrap().contains("rv1"), "{}", fresh.out);
     std::fs::write(
         &again,
         said(
@@ -618,8 +620,9 @@ fn a_launched_fix_without_numbered_findings_goes_back_to_the_same_reviewer() {
     assert_eq!(r.log_lines("p1").last().unwrap()["report"]["session"], "rv1");
     // The builder, reported by hand, left no session: it never takes the reviewer's.
     let build = r.gdd(&["launch", "p1", "build", "--run", "--adapter", "claude"]);
-    assert_eq!(build.facts["refused"], "resume-required", "{}", build.out);
-    assert!(!build.has("rv1"), "{}", build.out);
+    assert_eq!(build.facts["refused"], "wrong-skill", "{}", build.out);
+    assert!(build.facts["fresh"]["why"].as_str().unwrap().contains("no usable session"), "{}", build.out);
+    assert!(!build.facts["argv"].to_string().contains("rv1"), "{}", build.out);
 }
 
 #[test]
@@ -712,7 +715,7 @@ const RAN: &str =
     "```json\n[{\"command\":\"sh tests/r1.sh\",\"exit\":0,\"tail\":\"1 passed\"}]\n```";
 
 /// On red the reviewer runs the change: a pass that ran nothing didn't look, and goes back to the
-/// reviewer who wrote it, never to a fresh one.
+/// reviewer who wrote it by default. A fresh reviewer can still use the prompt.
 #[test]
 fn a_red_pass_that_ran_nothing_goes_back_to_its_reviewer() {
     let r = Repo::new();
@@ -726,8 +729,9 @@ fn a_red_pass_that_ran_nothing_goes_back_to_its_reviewer() {
         blind.out
     );
     assert!(!r.log_lines("r1").iter().any(|e| e["step"] == "review"));
-    let fresh = r.gdd(&["launch", "r1", "review", "--run"]);
-    assert_eq!(fresh.facts["refused"], "resume-required", "{}", fresh.out);
+    let fresh = r.gdd(&["launch", "r1", "review", "--fresh", "--why", "Review red from scratch"]);
+    assert_eq!(fresh.code, 0, "{}", fresh.out);
+    assert!(fresh.facts["prompt"].as_str().unwrap().contains("Write your own complete report."));
     let again = r.gdd(&["launch", "r1", "review"]);
     let prompt = again.facts["prompt"].as_str().unwrap();
     assert!(
@@ -951,10 +955,8 @@ fn a_report_sent_back_stays_with_its_reviewer_after_another_refusal() {
     assert!(next.has("resume that reviewer"), "{}", next.out);
     assert_eq!(
         next.facts["state"]["next"]["command"],
-        "gdd launch p1 review"
+        "gdd launch p1 review --run"
     );
-    let fresh = r.gdd(&["launch", "p1", "review", "--run"]);
-    assert_eq!(fresh.facts["refused"], "resume-required", "{}", fresh.out);
     let prompt = r.gdd(&["launch", "p1", "review"]);
     assert!(
         prompt.facts["prompt"]

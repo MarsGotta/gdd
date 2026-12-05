@@ -103,6 +103,8 @@ struct Loaded {
     bp: Blueprint,
     entries: Vec<Entry>,
     state: State,
+    /// Reason for a clean launch, carried to the step its report writes.
+    fresh_launch: Option<Value>,
 }
 
 /// The blueprint a change obeys, which is never the copy's: an edit of the copy that nobody
@@ -214,6 +216,7 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
         bp,
         entries,
         state,
+        fresh_launch: None,
     })
 }
 
@@ -349,8 +352,11 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
             format!("gdd next {id}, and then this command again if it is still the next one"),
         ));
     }
-    // Which branch was taken for the main one, when it isn't the one the repository shows.
     let mut named = event.clone();
+    if let Some(fresh) = &l.fresh_launch {
+        named["report"]["fresh"] = fresh.clone();
+    }
+    // Which branch was taken for the main one, when it isn't the one the repository shows.
     if let Some(main) = git::main_taken(&l.project.root) {
         named["main"] = json!(main);
     }

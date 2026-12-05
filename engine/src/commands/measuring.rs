@@ -165,7 +165,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
                 obeyed: o.as_ref(),
             })
             .collect();
-        let mut t = metrics::tables(&bp, &inputs, &named, time::now());
+        let mut t = metrics::tables_in(&bp, &inputs, &named, time::now(), use_git.then_some(&ctx.root));
         // Journals of ids with no log of their own, such as blueprint.engine.jsonl, or a call
         // refused before its change wrote anything: every call of the layer is in `engine`.
         if a.ids.is_empty() {

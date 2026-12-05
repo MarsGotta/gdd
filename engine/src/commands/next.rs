@@ -140,6 +140,12 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
         let with = crate::next::ask_again_with(&lines);
         l.state.next.say = l.state.next.say.replace(crate::next::ASK_AGAIN, &with);
     }
+    if l.state.next.command == format!("gdd gates {id}")
+        && let Some(price) = crate::next::gates_price(id, &l.entries)
+    {
+        l.state.next.say.push_str(". ");
+        l.state.next.say.push_str(&price);
+    }
     Ok(l)
 }
 

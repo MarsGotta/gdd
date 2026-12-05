@@ -257,7 +257,7 @@ fn correcting_the_split_to_whole_reopens_the_parent_only() {
     assert_eq!(answer.code, 0, "{}", answer.out);
     assert_eq!(brief(&r, "texts", &files, CORE, &[]).facts["refused"], "part-not-agreed");
     let line = answer.facts["line"].to_string();
-    assert_eq!(r.gdd(&["correct", "texts", "--void", "--line", &line, "Keep the request whole"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "texts", "--void", "--line", &line, "--who", "P", "--why", "Keep the request whole"]).code, 0);
     assert_eq!(r.gdd(&["answer", "texts", "Both at once"]).code, 0);
     assert_eq!(brief(&r, "texts", &files, CORE, &[]).code, 0);
     let part = sealed_brief(&r, "footer");
@@ -281,7 +281,7 @@ fn a_legacy_parts_answer_names_its_correction_before_briefing_a_child() {
     assert_eq!(refused.facts["refused"], "part-not-agreed");
     assert!(refused.has(&format!("gdd correct texts --line {line} --void")), "{}", refused.out);
     assert!(refused.has("gdd answer texts") && refused.has("--part"), "{}", refused.out);
-    assert_eq!(r.gdd(&["correct", "texts", "--line", &line, "--void", "Name the parts agreed in this answer"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "texts", "--line", &line, "--void", "--who", "P", "--why", "Name the parts agreed in this answer"]).code, 0);
     assert_eq!(r.gdd(&["answer", "texts", words, "--part", "header", "--part", "footer"]).code, 0);
     assert_eq!(child().code, 0);
 }

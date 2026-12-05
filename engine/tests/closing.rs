@@ -485,7 +485,7 @@ fn a_verdict_written_wrong_is_voided_and_the_change_waits_again() {
     assert_eq!(verdict(&r, "y1", "yes", "Fewer messages").code, 0);
     let line = r.log_lines("y1").len().to_string();
     // No line that judged the change is voided once it shipped. Its verdict can be.
-    let ship = r.gdd(&["correct", "y1", "--line", &shipped, "--void", "reopen it"]);
+    let ship = r.gdd(&["correct", "y1", "--line", &shipped, "--void", "--who", "P", "--why", "reopen it"]);
     assert_eq!(ship.facts["refused"], "out-of-order", "{}", ship.out);
     let void = r.gdd(&[
         "correct",
@@ -493,6 +493,7 @@ fn a_verdict_written_wrong_is_voided_and_the_change_waits_again() {
         "--line",
         &line,
         "--void",
+        "--who", "P", "--why",
         "they said not yet",
     ]);
     assert_eq!(void.code, 0, "{}", void.out);
@@ -803,6 +804,7 @@ fn a_change_named_by_an_adjustment_has_nothing_to_gather_and_metrics_see_it() {
         "--line",
         "1",
         "--void",
+        "--who", "P", "--why",
         "wrong change",
     ]);
     assert_eq!(void.code, 0, "{}", void.out);

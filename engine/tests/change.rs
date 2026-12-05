@@ -97,7 +97,7 @@ fn a_green_change_from_brief_to_ship() {
     assert_eq!(n.facts["state"]["next"]["step"], "done");
     // A closed log is closed: a correction can still say what was wrong, and voids nothing.
     let line = r.log_lines("g1").len().to_string();
-    let void = r.gdd(&["correct", "g1", "--line", &line, "--void", "reopen it"]);
+    let void = r.gdd(&["correct", "g1", "--line", &line, "--void", "--who", "P", "--why", "reopen it"]);
     assert_eq!(void.facts["refused"], "out-of-order", "{}", void.out);
     let note = r.gdd(&["correct", "g1", "--line", &line, "a typo in its place"]);
     same_as_next(&r, "g1", &note);
@@ -697,7 +697,7 @@ fn refusals() {
     assert_eq!(r.gdd(&["next", "Not An Id"]).code, 2);
     // A correction appends, never rewrites.
     let before = r.read("gdd/log/y3.jsonl");
-    let c = r.gdd(&["correct", "y3", "--line", "2", "--void", "written twice"]);
+    let c = r.gdd(&["correct", "y3", "--line", "2", "--void", "--who", "P", "--why", "written twice"]);
     assert_eq!(c.code, 0, "{}", c.out);
     let after = r.read("gdd/log/y3.jsonl");
     assert!(after.starts_with(&before));
@@ -1265,6 +1265,7 @@ fn checks_sealed_before_a_merge_of_main_still_count_once_their_step_is_voided() 
         "--line",
         &line,
         "--void",
+        "--who", "P", "--why",
         "logged too early",
     ]);
     assert_eq!(v.code, 0, "{}", v.out);

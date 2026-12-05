@@ -518,7 +518,7 @@ fn a_voided_waiver_approval_keeps_the_check_owed() {
     let waiver = r.log_lines("g1").into_iter().find(|v| v["event"] == "waiver").unwrap();
     let line = waiver["blueprint_approval"].as_u64().unwrap().to_string();
     approved_since(&r, &flag, "loosened", &[]);
-    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &line, "--void", "recorded in error"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &line, "--void", "--who", "P", "--why", "recorded in error"]).code, 0);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.facts["refused"], "ambiguous-approval", "{}", g.out);
     assert!(steps(&r, "g1", "gates").iter().all(|s| s["owed"] != true));
@@ -535,7 +535,7 @@ fn verify_reports_a_voided_waiver_approval_even_with_a_payment_receipt() {
     assert_eq!((paid.code, &paid.facts["owed"]), (0, &json!(true)), "{}", paid.out);
     assert!(r.log_lines("g1.engine").iter().any(|j| j["command"] == "gates" && j["wrote"]["line"] == paid.facts["line"]));
     approved_since(&r, &flag, "loosened", &[]);
-    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &approval, "--void", "recorded in error"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &approval, "--void", "--who", "P", "--why", "recorded in error"]).code, 0);
     let v = r.gdd(&["verify", "g1"]);
     assert_eq!(v.code, 1, "{}", v.out);
     assert!(v.has("the historical approval of slow cannot be confirmed"), "{}", v.out);
@@ -660,7 +660,7 @@ fn what_it_owes_runs_only_from_a_blueprint_the_person_approved() {
     shipped_owing(&r, "g1");
     as_written_before(&r, "g1");
     let approval = r.log_lines("blueprint").iter().position(|l| l["event"] == "approval").unwrap() + 1;
-    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &approval.to_string(), "--void", "not theirs"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &approval.to_string(), "--void", "--who", "P", "--why", "not theirs"]).code, 0);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
     assert!(g.has("the blueprint has no approval of the person's that counts now"), "{}", g.out);
@@ -727,7 +727,7 @@ fn no_older_approval_stands_in_for_the_last() {
     refused("it names no blob");
     r.write("gdd/log/blueprint.jsonl", &text(&lines));
     let line = (newest + 1).to_string();
-    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &line, "--void", "superseded"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "blueprint", "--line", &line, "--void", "--who", "P", "--why", "superseded"]).code, 0);
     refused("it is voided");
     assert!(r.gdd(&["next"]).has("no approval of the blueprint"));
 }
@@ -823,10 +823,10 @@ fn a_waiver_the_gates_acted_on_is_never_voided() {
     built(&r, "g1");
     // Before any gates left its check, the person takes it back as any line.
     assert_eq!(waive(&r, "g1", "slow").code, 0);
-    assert_eq!(r.gdd(&["correct", "g1", "--line", "3", "--void", "they took it back"]).code, 0);
+    assert_eq!(r.gdd(&["correct", "g1", "--line", "3", "--void", "--who", "P", "--why", "they took it back"]).code, 0);
     assert_eq!(waive(&r, "g1", "slow").code, 0);
     assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
-    let void = r.gdd(&["correct", "g1", "--line", "5", "--void", "they took it back"]);
+    let void = r.gdd(&["correct", "g1", "--line", "5", "--void", "--who", "P", "--why", "they took it back"]);
     assert_eq!(void.facts["refused"], "never-voided", "{}", void.out);
     assert!(void.has("a waiver whose check the gates left since"), "{}", void.out);
 }
