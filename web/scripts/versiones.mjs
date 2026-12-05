@@ -18,4 +18,4 @@ const VALORES = { skills: SKILLS, contrato: CONTRATO };
 export const conVersiones = (texto) => texto.replace(/{{(\w+)}}/g, (marca, clave) => exigir(VALORES[clave], marca));
 
 // The method has its own editorial version, independent of the implementing plugin.
-export const VERSION_METODO = exigir(leer('manifesto', 'manifiesto.md').match(/^Marcela Gotta\. (\d+\.\d+)\b/m)?.[1], 'la versión editorial del manifiesto');
+export const VERSION_METODO = exigir(leer('manifesto', 'manifiesto.md').match(/^Marcela Gotta\. (\d+\.\d+(?:\.\d+)?)(?!\.?\d)/m)?.[1], 'la versión editorial del manifiesto');

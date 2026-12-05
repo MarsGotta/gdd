@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">The idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Hands on</a></li>
       <li><a href="Cap-las-piezas.dc.html">The pieces and the roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">The seven principles</a></li>
+      <li><a href="Cap-los-principios.dc.html">The six principles</a></li>
       <li><a href="Cap-los-momentos.dc.html">The five moments</a></li>
     </ol>
     <h2>Prepare</h2>
@@ -94,9 +94,9 @@ a{color:inherit}a:hover{color:inherit}
 
     <div class="d-prose">
       <h2 class="d-h2">Before you start</h2>
-      <ul><li>CI required to merge.</li><li><code>payments/</code> and CI itself marked as delicate in <code>CODEOWNERS</code>, and the main branch requires review by their owners.</li><li>The agent, with its own credentials and no access to production.</li></ul>
+      <ul><li>CI required to merge.</li><li><code>payments/</code> and CI itself are protected zones: they have an owner in <code>CODEOWNERS</code>, and the main branch requires review by their owners.</li><li>The agent, with its own credentials and no access to production.</li></ul>
       <h2 class="d-h2">The seven steps</h2>
-      <ol class="d-ol"><li value="1"><strong>You decide what has to pass.</strong> With the agent, you write the coupon rules and examples for €50 and €80 baskets. You want customers to be able to redeem the coupon at checkout. You agree to look in the payment records for completed orders where the coupon was redeemed for the expected amount.</li></ol>
+      <ol class="d-ol"><li value="1"><strong>You decide what it's for and what must be true.</strong> The goal is for customers to be able to redeem the coupon at checkout. To know whether it helped, you'll look in the payment records for completed orders where the coupon was redeemed for the expected amount. An agent drafts the coupon rules and the scenarios for €50 and €80 baskets, and because it touches payment, you confirm them before anyone builds.</li></ol>
       <pre class="d-code">Rule: SUMMER10 takes 10% off the cart
 
   @id:discounts-1
@@ -104,7 +104,7 @@ a{color:inherit}a:hover{color:inherit}
     Given a €50 cart
     When I apply the code SUMMER10
     Then I pay €45</pre>
-      <ol class="d-ol"><li value="2"><strong>An agent writes the cases.</strong> In another session it turns the scenarios into tests. You try them against a faulty calculation and against the correct totals of €45 and €72. You check which case they reject and keep the tests out of the builder’s reach.</li><li value="3"><strong>Another agent gets through the gate.</strong> Its brief: make the tests pass without touching them, stop if it thinks they're wrong and use two rounds of CI.</li><li value="4"><strong>The gate closes.</strong> CI fails on the €80 test: the solution was tailored to the first one. The error goes back to the agent. In the second round they pass.</li><li value="5"><strong>You look only where it matters.</strong> Because it touches <code>payments/</code>, the pull request asks for your approval. You check that it can be undone and approve.</li><li value="6"><strong>You look at whether it helped.</strong> Once customers can use the coupon, you check the payment records for the signal you agreed on. If nobody has placed an order using the code yet, you can say “not yet”.</li><li value="7"><strong>If something slips through, you harden.</strong> Someone stacks two codes and the total comes out negative. You add the rule "the total never drops below €0," with its scenario and its test.</li></ol>
+      <ol class="d-ol"><li value="2"><strong>An agent writes the checks.</strong> In another session it turns the scenarios into tests. You try them against a faulty calculation and against the correct totals of €45 and €72. You confirm which one they reject and keep the tests out of the builder's reach.</li><li value="3"><strong>Another agent goes through the gate.</strong> Its brief is to make the tests pass in two rounds of CI. Because this is a protected zone, it doesn't touch them: if it thinks one is looking in the wrong place, it proposes the correction with its evidence and doesn't apply it.</li><li value="4"><strong>The gate closes.</strong> CI fails on the €80 test: the solution was tailored to the first one. The error goes back to the agent. In the second round they pass.</li><li value="5"><strong>You look only where it matters.</strong> Because it touches <code>payments/</code>, the pull request asks for your approval. You check that it can be undone and approve.</li><li value="6"><strong>You look at whether it helped.</strong> Once customers can use the coupon, you check the payment records for the signal you agreed on. If nobody has placed an order using the code yet, you can say “not yet”.</li><li value="7"><strong>If something slips through, you harden.</strong> Someone stacks two codes and the total comes out negative. You add the rule "the total never drops below €0," with its scenario and its test.</li></ol>
       <h2 class="d-h2">In short</h2>
       <p class="g-p">You read rules and scenarios, give one approval, look at whether it helped and add one test. You don't review every step or install anything.</p>
     </div>
@@ -112,7 +112,7 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Before you cross: Does a change in <code>payments/</code> ask for your approval if you mark it as delicate in <code>CODEOWNERS</code>?</h2>
+        <h2 class="g-h3">Before you cross: Does a change in <code>payments/</code> ask for your approval if you name yourself as its owner in <code>CODEOWNERS</code>?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">Yes</button>
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">No</button>

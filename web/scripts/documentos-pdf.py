@@ -19,10 +19,10 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
 
 SOURCE = Path(__file__).resolve().parents[2] / "manifesto"
 FILES = [
-    ("manifiesto.md", "manifiesto-gdd-v1.0.pdf", "Manifiesto", "es", "/manifiesto/"),
-    ("manifesto.en.md", "manifesto-gdd-v1.0.pdf", "Manifesto", "en", "/en/manifesto/"),
-    ("metodo.md", "metodo-gdd-v1.0.pdf", "El método", "es", "/metodo/"),
-    ("method.en.md", "method-gdd-v1.0.pdf", "The method", "en", "/en/method/"),
+    ("manifiesto.md", "manifiesto-gdd-v1.0.1.pdf", "Manifiesto", "es", "/manifiesto/"),
+    ("manifesto.en.md", "manifesto-gdd-v1.0.1.pdf", "Manifesto", "en", "/en/manifesto/"),
+    ("metodo.md", "metodo-gdd-v1.0.1.pdf", "El método", "es", "/metodo/"),
+    ("method.en.md", "method-gdd-v1.0.1.pdf", "The method", "en", "/en/method/"),
 ]
 BASE = "https://gate-driven.dev"
 URLS = {name: BASE + route for name, _, _, _, route in FILES}
@@ -72,7 +72,7 @@ def rich(node):
 def table(node, width):
     rows = [[Paragraph(rich(cell), COLUMN if cell.tag == "th" else CELL) for cell in row]
             for row in node.findall("./thead/tr") + node.findall("./tbody/tr")]
-    fractions = {2: [.33, .67], 3: [.20, .42, .38]}[len(rows[0])]
+    fractions = {2: [.33, .67], 3: [.20, .42, .38], 4: [.17, .17, .40, .26]}[len(rows[0])]
     return Table(rows, colWidths=[width * f for f in fractions], repeatRows=1,
                  hAlign="LEFT", spaceAfter=10,
                  style=TableStyle([
@@ -99,7 +99,7 @@ def render(name, output, short_title, language, route):
     nodes = ET.fromstring(f"<article>{html}</article>")
     doc = Document(str(SOURCE / output), pagesize=A4, leftMargin=21*mm, rightMargin=21*mm,
                    topMargin=21*mm, bottomMargin=20*mm, title=nodes[0].text, author="Marcela Gotta",
-                   creator="Gate-Driven Development", invariant=1, lang=language, subject=f"{short_title} · 1.0")
+                   creator="Gate-Driven Development", invariant=1, lang=language, subject=f"{short_title} · 1.0.1")
 
     def page(canvas, document):
         left, right = document.leftMargin + 6, A4[0] - document.rightMargin - 6
@@ -107,7 +107,7 @@ def render(name, output, short_title, language, route):
         canvas.setFillColor(MUTED)
         canvas.setFont("Vera", 8)
         canvas.drawString(left, A4[1] - 13*mm, "Gate-Driven Development")
-        canvas.drawRightString(right, A4[1] - 13*mm, f"{short_title}  /  1.0")
+        canvas.drawRightString(right, A4[1] - 13*mm, f"{short_title}  /  1.0.1")
         canvas.setStrokeColor(LINE)
         canvas.line(left, A4[1] - 16*mm, right, A4[1] - 16*mm)
         canvas.drawString(left, 12*mm, "gate-driven.dev")

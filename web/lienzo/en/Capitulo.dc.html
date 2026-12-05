@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li class="is-here"><a href="Capitulo.dc.html" aria-current="page">The idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Hands on</a></li>
       <li><a href="Cap-las-piezas.dc.html">The pieces and the roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">The seven principles</a></li>
+      <li><a href="Cap-los-principios.dc.html">The six principles</a></li>
       <li><a href="Cap-los-momentos.dc.html">The five moments</a></li>
     </ol>
     <h2>Prepare</h2>
@@ -97,32 +97,33 @@ a{color:inherit}a:hover{color:inherit}
       <p class="g-p">I spent a long time like that, until I stopped trying to convince it and started putting gates on it.</p>
 
       <h2 class="d-h2">What a gate is</h2>
-      <p class="g-p">A gate is what the agent has to prove before moving on. You decide it before it starts: that a customer gets charged only once, that the total never drops below zero. Its word opens nothing.</p>
+      <p class="g-p">Before the agent starts, what must be true is written down: that a customer gets charged only once, that the total never drops below zero. A gate is what checks whether it holds, and it's almost always something you already use, like a test, a linter, another agent's review or your approval. The agent can't touch it, and its word opens nothing.</p>
       <dl class="d-def">
-        <div><dt>Check</dt><dd>What opens the gate. Something you already use and the agent can't touch: a test, a linter, another person's review. The gate opens when all applicable blocking checks pass. Advisory checks leave their findings for review.</dd></div>
+        <div><dt>Scenario</dt><dd>A specific situation and the outcome it requires, with concrete values: an expired coupon is rejected. That's how you write down what must be true.</dd></div>
+        <div><dt>Check</dt><dd>Each specific thing a gate looks at in a change, such as this coupon getting rejected or this total adding up to what it should. The gate opens when all the checks that apply to the change pass. If it's a gate that only reports, it leaves what it saw for the review.</dd></div>
         <div><dt>Context</dt><dd>What the agent needs to know to get through it. It helps it get through, but it proves nothing.</dd></div>
-        <div><dt>Risk</dt><dd>What can go wrong with the change. The part you touch determines which checks apply. What is at stake determines how much evidence they need and whether you have to approve.</dd></div>
+        <div><dt>Risk</dt><dd>What can go wrong with the change. Which gates it goes through depends on what you touch; what is at stake decides who looks at it besides them, and whether you need to look too.</dd></div>
         <div><dt>Adjust</dt><dd>Explore what the gates miss, harden a gate that let a defect through, or relax or retire one that no longer earns its place.</dd></div>
       </dl>
 
       <h2 class="d-h2">Think of it as an escape room</h2>
-      <p class="g-p">Each door has its puzzle, the clues are the context and the key only shows up once the puzzle is solved. The locks change with the difficulty: some are watched by a machine, others by a person.</p>
-      <p class="g-p"><strong>You don't play: you design the game.</strong> The locks are your checks, the clues are the context and the players are your agents. If someone cheats or a room turns out too easy, you reinforce that gate.</p>
+      <p class="g-p">Each door has its puzzle, the clues are the context and the key only shows up once the puzzle is solved. Some locks are mechanical and others are opened by a person, and in the hard rooms someone also watches through the camera.</p>
+      <p class="g-p"><strong>You don't play: you design the game.</strong> The puzzles are your scenarios, the clues are the context and the players are your agents. If someone cheats or a room turns out too easy, you harden that gate.</p>
 
       <h2 class="d-h2">Risk is the difficulty</h2>
       <table class="g-tbl">
         <thead><tr><th scope="col" class="g-lbl">Level</th><th scope="col" class="g-lbl">Example</th><th scope="col" class="g-lbl">Your part</th></tr></thead>
         <tbody>
-          <tr><th scope="row"><span class="g-st g-st--v">Green</span></th><td>Changing some text</td><td>None, if it gets through the gates.</td></tr>
-          <tr><th scope="row"><span class="g-st g-st--a">Yellow</span></th><td>A new filter in a list</td><td>Approve the rules before building.</td></tr>
-          <tr><th scope="row"><span class="g-st g-st--r">Red</span></th><td>Something that touches payment</td><td>Approve the rules and review at the end.</td></tr>
+          <tr><th scope="row"><span class="g-st g-st--v">Green</span></th><td>Some catalog text that has already earned trust</td><td>None, if it gets through the gates.</td></tr>
+          <tr><th scope="row"><span class="g-st g-st--a">Yellow</span></th><td>A new filter in a list</td><td>None. Besides the gates, a reviewer goes over it.</td></tr>
+          <tr><th scope="row"><span class="g-st g-st--r">Red</span></th><td>Something that touches payment</td><td>Confirm the scenarios before building and look at it at the end.</td></tr>
         </tbody>
       </table>
-      <p class="g-p">If the change is a typo, you barely notice. If it touches payment, you ask for a lot more, and it may call you. The table is what I would do, and what the template brings: what you approve in each color is up to you, or your team.</p>
+      <p class="g-p">The color doesn't come from how big the change is but from what it touches. Anything new starts out yellow, whatever can't be undone or judges everything else is red from day one, and green is earned with evidence. The gates a change goes through don't depend on the color, which only decides who else looks at it. The table is what I would do working alone: what each color asks for is up to you, or your team.</p>
 
       <h2 class="d-h2">What you design</h2>
       <p class="g-p">The idea for the product is still ours, even when we no longer build it by hand. We write down what must be true and design the gates our agents will go through.</p>
-      <p class="g-p">Specifications don't disappear: they become executable. They're written as rules and scenarios, which a person can read and a machine can check. An agent can draft them; you review them and correct them.</p>
+      <p class="g-p">Specifications don't disappear: they're still context. You say what you want the change for, which is its goal, and from that come scenarios a person can read and a gate can check. An agent can draft them; you review them and correct them. And whether the change helped is yours to say, once it's in use.</p>
       <pre class="d-code"><b>Rule:</b> SUMMER10 takes 10% off the cart
 @id:discounts-1
 <b>Scenario:</b> a 10% discount code
@@ -140,8 +141,8 @@ a{color:inherit}a:hover{color:inherit}
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Yes: the tests pass.</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No, not until something it can't touch checks it.</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">It ran them itself, so it's still its word. What opens the gate is a check it can't change, run out of its reach: CI, or you in a clean copy.</p>
-        <p class="g-p when-open" aria-live="polite">That's it. The gate is opened by a check out of its reach, not by what it tells you.</p>
+        <p class="g-p when-wrong" aria-live="polite">It ran them itself, so it's still its word. The gate has to run out of its reach, somewhere it can't change it: in CI, or you in a clean copy.</p>
+        <p class="g-p when-open" aria-live="polite">That's it. What opens it is what the gate checks out of its reach, not what it tells you.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-manos-a-la-obra.dc.html">Next: Hands on <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-manos-a-la-obra.dc.html">Go on without answering: Hands on <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

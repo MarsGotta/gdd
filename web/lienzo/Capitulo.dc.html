@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li class="is-here"><a href="Capitulo.dc.html" aria-current="page">La idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Manos a la obra</a></li>
       <li><a href="Cap-las-piezas.dc.html">Las piezas y los roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">Los siete principios</a></li>
+      <li><a href="Cap-los-principios.dc.html">Los seis principios</a></li>
       <li><a href="Cap-los-momentos.dc.html">Los cinco momentos</a></li>
     </ol>
     <h2>Preparar</h2>
@@ -97,32 +97,33 @@ a{color:inherit}a:hover{color:inherit}
       <p class="g-p">Yo pasé mucho tiempo así, hasta que dejé de intentar convencerlo y empecé a ponerle puertas.</p>
 
       <h2 class="d-h2">Qué es una puerta</h2>
-      <p class="g-p">Una puerta es lo que el agente tiene que demostrar antes de seguir. Lo decides tú antes de que empiece: que se cobre una sola vez, que el total nunca baje de cero. Su palabra no abre nada.</p>
+      <p class="g-p">Antes de que el agente empiece, queda escrito qué tiene que ser cierto: que se cobre una sola vez, que el total nunca baje de cero. Una puerta es lo que comprueba si se cumple, y casi siempre es algo que ya usas, como un test, un linter, la revisión de otro agente o tu aprobación. Él no puede tocarla, y su palabra no abre nada.</p>
       <dl class="d-def">
-        <div><dt>Comprobación</dt><dd>Lo que abre la puerta. Algo que ya usas y que el agente no puede tocar: un test, un linter, la revisión de otra persona. La puerta se abre al pasar todas las comprobaciones bloqueantes que correspondan. Las informativas dejan sus resultados para la revisión.</dd></div>
+        <div><dt>Escenario</dt><dd>Una situación concreta y lo que tiene que pasar en ella, con sus valores: un cupón caducado se rechaza. Así se escribe qué tiene que ser cierto.</dd></div>
+        <div><dt>Comprobación</dt><dd>Cada cosa concreta que una puerta mira en un cambio, como que este cupón se rechace o que este total sume lo que tiene que sumar. La puerta se abre cuando pasan todas las que le tocan al cambio. Si es de las que solo informan, deja lo que ha visto para la revisión.</dd></div>
         <div><dt>Contexto</dt><dd>Lo que el agente necesita saber para cruzarla. Ayuda a pasar, pero no demuestra nada.</dd></div>
-        <div><dt>Riesgo</dt><dd>Lo que puede salir mal con el cambio. La parte que tocas determina qué comprobaciones se aplican. Lo que está en juego determina cuánto se exige y si hace falta tu aprobación.</dd></div>
+        <div><dt>Riesgo</dt><dd>Lo que puede salir mal con el cambio. Qué puertas cruza depende de lo que tocas; cuánto está en juego decide quién mira además de ellas, y si hace falta que mires tú.</dd></div>
         <div><dt>Ajustar</dt><dd>Explorar qué queda sin comprobar, blindar una puerta que dejó escapar un fallo o rebajar o retirar una que ya no compensa.</dd></div>
       </dl>
 
       <h2 class="d-h2">Piénsalo como un escape room</h2>
-      <p class="g-p">Cada puerta tiene su acertijo, las pistas son el contexto y la llave solo aparece cuando el acertijo está resuelto. Las cerraduras cambian con la dificultad: unas las vigila una máquina, otras una persona.</p>
-      <p class="g-p"><strong>Tú no juegas: diseñas el juego.</strong> Las cerraduras son tus comprobaciones, las pistas son el contexto y los jugadores son tus agentes. Si alguien hace trampa o una sala resulta demasiado fácil, refuerzas esa puerta.</p>
+      <p class="g-p">Cada puerta tiene su acertijo, las pistas son el contexto y la llave solo aparece cuando el acertijo está resuelto. Unas cerraduras son mecánicas y otras las abre una persona, y en las salas difíciles alguien mira además por la cámara.</p>
+      <p class="g-p"><strong>Tú no juegas: diseñas el juego.</strong> Los acertijos son tus escenarios, las pistas son el contexto y los jugadores son tus agentes. Si alguien hace trampa o una sala resulta demasiado fácil, blindas esa puerta.</p>
 
       <h2 class="d-h2">El riesgo es la dificultad</h2>
       <table class="g-tbl">
         <thead><tr><th scope="col" class="g-lbl">Nivel</th><th scope="col" class="g-lbl">Ejemplo</th><th scope="col" class="g-lbl">Tu papel</th></tr></thead>
         <tbody>
-          <tr><th scope="row"><span class="g-st g-st--v">Verde</span></th><td>Cambiar un texto</td><td>Ninguno, si pasan las puertas.</td></tr>
-          <tr><th scope="row"><span class="g-st g-st--a">Amarillo</span></th><td>Un filtro nuevo en un listado</td><td>Aprobar las reglas antes de construir.</td></tr>
-          <tr><th scope="row"><span class="g-st g-st--r">Rojo</span></th><td>Algo que toca el cobro</td><td>Aprobar las reglas y revisar al final.</td></tr>
+          <tr><th scope="row"><span class="g-st g-st--v">Verde</span></th><td>Un texto del catálogo, que ya se ha ganado la confianza</td><td>Ninguno, si pasan las puertas.</td></tr>
+          <tr><th scope="row"><span class="g-st g-st--a">Amarillo</span></th><td>Un filtro nuevo en un listado</td><td>Ninguno. Además de las puertas, lo revisa un vigilante.</td></tr>
+          <tr><th scope="row"><span class="g-st g-st--r">Rojo</span></th><td>Algo que toca el cobro</td><td>Confirmar los escenarios antes de construir y mirarlo al final.</td></tr>
         </tbody>
       </table>
-      <p class="g-p">Si el cambio es una errata, casi ni te enteras. Si toca el cobro, le pides bastante más, y puede que te llame. La tabla es lo que yo haría, y lo que trae la plantilla: qué apruebas en cada color lo decides tú, o tu equipo.</p>
+      <p class="g-p">El color no sale del tamaño del cambio, sale de lo que toca. Lo que nace empieza en amarillo, lo que no se puede deshacer o juzga a lo demás es rojo desde el primer día, y el verde se gana con hechos. Las puertas que cruza un cambio no dependen del color, que solo decide quién mira además. La tabla es lo que yo haría trabajando sola: qué pide cada color lo decides tú, o tu equipo.</p>
 
       <h2 class="d-h2">Lo que diseñas</h2>
       <p class="g-p">La idea del producto sigue siendo nuestra, pero ya no lo construimos a mano. Escribimos qué tiene que ser cierto y diseñamos las puertas por las que pasarán nuestros agentes.</p>
-      <p class="g-p">Las especificaciones no desaparecen: se vuelven ejecutables. Se escriben como reglas y escenarios, que una persona puede leer y una máquina puede comprobar. Un agente puede redactarlos; tú los revisas y los corriges.</p>
+      <p class="g-p">Las especificaciones no desaparecen, siguen siendo contexto. Tú dices para qué quieres el cambio, que es su objetivo, y de ahí salen escenarios que una persona puede leer y una puerta puede comprobar. Un agente puede redactarlos; tú los revisas y los corriges. Y si el cambio sirvió lo dices tú, cuando ya está en uso.</p>
       <pre class="d-code"><b>Regla:</b> VERANO10 descuenta un 10 % del carrito
 @id:descuentos-1
 <b>Escenario:</b> un código de descuento del 10 %
@@ -140,8 +141,8 @@ a{color:inherit}a:hover{color:inherit}
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Sí: los tests pasan.</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No, hasta que lo compruebe algo que él no puede tocar.</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">Los ha ejecutado él, así que sigue siendo su palabra. Lo que abre la puerta es una comprobación que él no puede cambiar, ejecutada fuera de su alcance: CI o tú en una copia limpia.</p>
-        <p class="g-p when-open" aria-live="polite">Eso es. La puerta la abre una comprobación fuera de su alcance, no lo que él cuente.</p>
+        <p class="g-p when-wrong" aria-live="polite">Los ha ejecutado él, así que sigue siendo su palabra. La puerta tiene que correr fuera de su alcance y sin que él pueda cambiarla: en CI, o tú en una copia limpia.</p>
+        <p class="g-p when-open" aria-live="polite">Eso es. La abre lo que la puerta comprueba fuera de su alcance, no lo que él cuente.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-manos-a-la-obra.dc.html">Siguiente: Manos a la obra <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-manos-a-la-obra.dc.html">Seguir sin responder: Manos a la obra <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

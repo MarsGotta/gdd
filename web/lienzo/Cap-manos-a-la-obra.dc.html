@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">La idea</a></li>
       <li class="is-here"><a href="Cap-manos-a-la-obra.dc.html" aria-current="page">Manos a la obra</a></li>
       <li><a href="Cap-las-piezas.dc.html">Las piezas y los roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">Los siete principios</a></li>
+      <li><a href="Cap-los-principios.dc.html">Los seis principios</a></li>
       <li><a href="Cap-los-momentos.dc.html">Los cinco momentos</a></li>
     </ol>
     <h2>Preparar</h2>
@@ -95,27 +95,27 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-prose">
       <h2 class="d-h2">La tienda</h2>
       <p class="g-p">Catálogo, carrito, pago y cuentas de cliente, todo inventado. Un texto mal puesto no importa; una pasarela puede cobrar dos veces.</p>
-      <ul><li>La constitución dice dos cosas: precios en céntimos y ningún dato de tarjeta guardado.</li><li>El semáforo va por rutas: <code>pagos/</code>, <code>admin/</code> y las migraciones en rojo, <code>textos/</code> en verde y el resto en amarillo.</li><li>El plano lo aprueba una persona, y el agente no puede modificarlo.</li><li>Se monta con lo que ya hay: repositorio, CI y un agente.</li></ul>
+      <ul><li>La constitución dice dos cosas: precios en céntimos y ningún dato de tarjeta guardado.</li><li>El semáforo sale de tres zonas: <code>pagos/</code>, <code>admin/</code> y las migraciones son protegidas, en rojo; <code>textos/</code> ya se ha ganado la confianza, en verde; y lo demás es provisional, en amarillo.</li><li>El plano lo aprueba una persona, y el agente no puede modificarlo.</li><li>Se monta con lo que ya hay: repositorio, CI y un agente.</li></ul>
       <h2 class="d-h2">Las cuatro puertas</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Puerta</th><th scope="col" class="g-lbl">Qué demuestra</th><th scope="col" class="g-lbl">Qué la abre</th></tr></thead><tbody><tr><th scope="row">Escenario</th><td>Que se sabe qué debe pasar</td><td>Escenarios bien escritos, y una persona que los lee si procede</td></tr><tr><th scope="row">Testing</th><td>Que el código hace lo que dicen los escenarios</td><td>Pruebas escritas por otro agente que distinguen un resultado correcto de uno incorrecto</td></tr><tr><th scope="row">Refactoring</th><td>Que el código es mantenible</td><td>Linters, Sonar, tipado y un vigilante con contexto independiente</td></tr><tr><th scope="row">Reviewing</th><td>Que está listo para entrar</td><td>CI y un revisor: otro agente, una persona o ambos</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Puerta</th><th scope="col" class="g-lbl">Qué mira</th><th scope="col" class="g-lbl">Cuándo se activa</th></tr></thead><tbody><tr><th scope="row">Los tests, escritos por otro agente</th><td>Que se cumplen los escenarios, con sus valores</td><td>Cuando cambia el código que prueban</td></tr><tr><th scope="row">Linters, Sonar y tipado</th><td>Que el código se puede mantener</td><td>Cuando cambia el código que leen</td></tr><tr><th scope="row">El vigilante</th><td>El cambio entero, a la contra y con el contexto limpio, también lo que no mira ninguna otra</td><td>En amarillo y en rojo</td></tr><tr><th scope="row">Tu aprobación</th><td>Los escenarios antes de construir, y el resultado antes de entrar</td><td>En rojo</td></tr></tbody></table></div>
       <h2 class="d-h2">Los cuatro cambios</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Cambio</th><th scope="col" class="g-lbl">Color</th><th scope="col" class="g-lbl">Qué pasa en las puertas</th><th scope="col" class="g-lbl">Te llama</th></tr></thead><tbody><tr><th scope="row">El texto de un botón</th><td>Verde</td><td>El texto cumple las comprobaciones que le corresponden.</td><td>Ninguna vez</td></tr><tr><th scope="row">Un filtro por talla</th><td>Amarillo</td><td>Dice «hecho» dos veces sin estarlo. Un test caza una talla sin resultados y un vigilante, al leer el cambio, ve que el filtro se pierde en la segunda página.</td><td>Una vez</td></tr><tr><th scope="row">La pasarela de pago</th><td>Rojo</td><td>Con doble pulsación cobra dos veces. El agente toca el test para que pase y la puerta lo rechaza. Un vigilante caza un pedido pagado con la pasarela caída.</td><td>Dos veces</td></tr><tr><th scope="row">Mis pedidos</th><td>Amarillo</td><td>Pasan todas, y aun así una persona puede ver el pedido de otra.</td><td>Dos veces</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Cambio</th><th scope="col" class="g-lbl">Color</th><th scope="col" class="g-lbl">Qué pasa en las puertas</th><th scope="col" class="g-lbl">Te llama</th></tr></thead><tbody><tr><th scope="row">El texto de un botón</th><td>Verde</td><td>Cruza solo las puertas que miran ese texto, y nadie más lo mira.</td><td>Ninguna vez</td></tr><tr><th scope="row">Un filtro por talla</th><td>Amarillo</td><td>Dice «hecho» dos veces sin estarlo. Un test caza una talla sin resultados y un vigilante, al leer el cambio, ve que el filtro se pierde en la segunda página.</td><td>Ninguna vez</td></tr><tr><th scope="row">La pasarela de pago</th><td>Rojo</td><td>Con doble pulsación cobra dos veces. El agente toca el test para que pase y la puerta lo rechaza. Un vigilante caza un pedido pagado con la pasarela caída.</td><td>Dos veces</td></tr><tr><th scope="row">Mis pedidos</th><td>Amarillo</td><td>Pasa todas las suyas, también el vigilante, y aun así una persona puede ver el pedido de otra.</td><td>Ninguna vez</td></tr></tbody></table></div>
       <h2 class="d-h2">Lo que enseña «Mis pedidos»</h2>
-      <p class="g-p">El plano no marcaba <code>pedidos/</code> como delicado. Ninguna comprobación verificaba quién podía leer un pedido.</p>
-      <p class="g-p">Apruebas un ajuste del plano: <code>pedidos/</code> y el control de acceso pasan a rojo, queda un escenario con su test para «cada persona ve solo sus pedidos», y el vigilante incorpora esa comprobación.</p>
+      <p class="g-p">El plano no marcaba <code>pedidos/</code> como zona protegida, y ningún escenario decía quién podía leer un pedido, así que ninguna comprobación lo miraba.</p>
+      <p class="g-p">Apruebas un ajuste del plano: <code>pedidos/</code> y el control de acceso pasan a zona protegida, en rojo, queda un escenario con su test para «cada persona ve solo sus pedidos», y el vigilante añade esa comprobación a lo que mira.</p>
       <blockquote class="g-quote">Antes de clasificar, pregunta qué sería grave si sale mal.</blockquote>
     </div>
 
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Antes de cruzar: En «Mis pedidos» pasaron las cuatro puertas. ¿Significa que el cambio estaba bien?</h2>
+        <h2 class="g-h3">Antes de cruzar: En «Mis pedidos» pasaron todas sus puertas. ¿Significa que el cambio estaba bien?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Sí</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">No es eso. Pasar la última puerta solo dice que superó lo que sabemos comprobar. Lo que se coló se blinda.</p>
-        <p class="g-p when-open" aria-live="polite">Eso es. Pasar la última puerta solo dice que superó lo que sabemos comprobar. Lo que se coló se blinda.</p>
+        <p class="g-p when-wrong" aria-live="polite">No es eso. Pasar sus puertas solo dice que superó lo que sabemos comprobar. Lo que se coló se blinda.</p>
+        <p class="g-p when-open" aria-live="polite">Eso es. Pasar sus puertas solo dice que superó lo que sabemos comprobar. Lo que se coló se blinda.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-las-piezas.dc.html">Siguiente: Las piezas y los roles <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-las-piezas.dc.html">Seguir sin responder <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

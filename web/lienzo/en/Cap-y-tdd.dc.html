@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">The idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Hands on</a></li>
       <li><a href="Cap-las-piezas.dc.html">The pieces and the roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">The seven principles</a></li>
+      <li><a href="Cap-los-principios.dc.html">The six principles</a></li>
       <li><a href="Cap-los-momentos.dc.html">The five moments</a></li>
     </ol>
     <h2>Prepare</h2>
@@ -94,9 +94,9 @@ a{color:inherit}a:hover{color:inherit}
 
     <div class="d-prose">
       <h2 class="d-h2">What they share</h2>
-      <ul><li>Both start with the test, not the code.</li><li>Both know a solution can look right without being right.</li><li>Kent Beck's shortcuts show up in both: return a constant and generalize later, or triangulate with a second case. A person follows through to the end; an agent in a hurry can stop at the constant, and that's why the checks have more than one case.</li></ul>
+      <ul><li>Both start with the test, not the code.</li><li>Both know a solution can look right without being right.</li><li>Kent Beck's shortcuts show up in both: return a constant and generalize later, or triangulate with a second example. A person follows through to the end; an agent in a hurry can stop at the constant, and that's why the checks have more than one example.</li></ul>
       <h2 class="d-h2">What changes</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><td></td><th scope="col" class="g-lbl">TDD</th><th scope="col" class="g-lbl">GDD</th></tr></thead><tbody><tr><th scope="row">First step</th><td>A failing test</td><td>Everything the agent has to get past: tests, linters, reviews and approvals</td></tr><tr><th scope="row">Who writes what</th><td>Usually, the same person writes the test and the code</td><td>Whoever goes through the gate doesn't decide how it's validated</td></tr><tr><th scope="row">Against shortcuts</th><td>The discipline of whoever programs</td><td>That the agent can't touch what evaluates it</td></tr><tr><th scope="row">How much is demanded</th><td>The same across all the code</td><td>Whatever the risk of the change asks for</td></tr><tr><th scope="row">The colors</th><td>The state of the test: it fails or it passes</td><td>The risk of the change</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><td></td><th scope="col" class="g-lbl">TDD</th><th scope="col" class="g-lbl">GDD</th></tr></thead><tbody><tr><th scope="row">First step</th><td>A failing test</td><td>What must be true, and the gates that will check it: tests, linters, reviews or approvals</td></tr><tr><th scope="row">Who writes what</th><td>Usually, the same person writes the test and the code</td><td>Whoever builds doesn't set their own gate or touch it</td></tr><tr><th scope="row">Against shortcuts</th><td>The discipline of whoever programs</td><td>That the agent can't touch what evaluates it</td></tr><tr><th scope="row">How much is demanded</th><td>The same across all the code</td><td>What the change touches decides its gates, and its risk decides who else looks</td></tr><tr><th scope="row">The colors</th><td>The state of the test: it fails or it passes</td><td>The risk of the change</td></tr></tbody></table></div>
       <blockquote class="g-quote">A red change is delicate even if all its tests pass.</blockquote>
       <h2 class="d-h2">What GDD doesn't ask for</h2>
       <p class="g-p">GDD doesn't tell the agent how to work, only what it has to prove. It doesn't require it to do TDD either: in a small experiment, Birgitta Böckeler saw no clear value and measured three to more than eight times as many tokens.</p>

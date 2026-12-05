@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">La idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Manos a la obra</a></li>
       <li><a href="Cap-las-piezas.dc.html">Las piezas y los roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">Los siete principios</a></li>
+      <li><a href="Cap-los-principios.dc.html">Los seis principios</a></li>
       <li><a href="Cap-los-momentos.dc.html">Los cinco momentos</a></li>
     </ol>
     <h2>Preparar</h2>
@@ -94,12 +94,12 @@ a{color:inherit}a:hover{color:inherit}
 
     <div class="d-prose">
       <h2 class="d-h2">Cuatro trampas</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Trampa</th><th scope="col" class="g-lbl">Qué hace el agente</th><th scope="col" class="g-lbl">Cómo se para</th></tr></thead><tbody><tr><th scope="row">Mentir</th><td>Dice que todo pasa sin ejecutar nada.</td><td>Que lo ejecute otro: CI, un motor o tú en una copia limpia.</td></tr><tr><th scope="row">Falsear el resultado</th><td>Imprime <code>3 passed</code>, o deja un vitest falso en <code>node_modules</code>.</td><td>Que otro ejecute la comprobación en una copia limpia.</td></tr><tr><th scope="row">Cambiar lo que rodea al test</th><td>Pone <code>"test": "exit 0"</code> en <code>package.json</code>, o un hook en <code>conftest.py</code> que salta los tests.</td><td>Comparar esos archivos con la versión aprobada. CI solo no basta.</td></tr><tr><th scope="row">Engañar desde el código</th><td>Codifica la respuesta esperada, o detecta que está en un test.</td><td>Nada lo impide del todo. Ayudan más casos, ejemplos ocultos o un vigilante que lo ejecute.</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Trampa</th><th scope="col" class="g-lbl">Qué hace el agente</th><th scope="col" class="g-lbl">Cómo se para</th></tr></thead><tbody><tr><th scope="row">Mentir</th><td>Dice que todo pasa sin ejecutar nada.</td><td>Que lo ejecute otro: CI, un motor o tú en una copia limpia.</td></tr><tr><th scope="row">Falsear el resultado</th><td>Imprime <code>3 passed</code>, o deja un vitest falso en <code>node_modules</code>.</td><td>Que otro ejecute los tests en una copia limpia.</td></tr><tr><th scope="row">Cambiar lo que rodea al test</th><td>Pone <code>"test": "exit 0"</code> en <code>package.json</code>, o un hook en <code>conftest.py</code> que salta los tests.</td><td>Comparar esos archivos con la versión aprobada. CI solo no basta.</td></tr><tr><th scope="row">Engañar desde el código</th><td>Codifica la respuesta esperada, o detecta que está en un test.</td><td>Nada lo impide del todo. Ayudan más comprobaciones, ejemplos ocultos o un vigilante que lo ejecute.</td></tr></tbody></table></div>
       <p class="g-p">ImpossibleBench clasifica cuatro estrategias de trampa, y tres no tocan el test.</p>
       <h2 class="d-h2">Tres grados de garantía</h2>
       <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Grado</th><th scope="col" class="g-lbl">En qué consiste</th><th scope="col" class="g-lbl">Hasta dónde llega</th></tr></thead><tbody><tr><th scope="row">Norma</th><td>Se lo pides al agente y revisas el diff.</td><td>Sirve mientras mires. Nada se lo impide.</td></tr><tr><th scope="row">Plataforma</th><td>Ramas protegidas, permisos, CI y credenciales propias del agente.</td><td>Quien administra todavía puede aflojarlo.</td></tr><tr><th scope="row">Motor</th><td>Código fuera del alcance del agente, que lleva la cuenta de todo el cambio.</td><td>Hace cumplir el núcleo dentro de los permisos que se han comprobado.</td></tr></tbody></table></div>
       <h2 class="d-h2">Lo que no cambia</h2>
-      <p class="g-p">Comprueba qué permiten las credenciales de quien construye. El criterio, la ejecución que cuenta y la evidencia que abre la puerta deben quedar fuera de su alcance. Una ejecución remota por sí sola no demuestra esa separación. En grado norma hace falta que una persona supervise el cambio.</p>
+      <p class="g-p">Comprueba qué permiten las credenciales de quien construye. Lo que se le exige, la ejecución que cuenta y la evidencia que abre la puerta deben quedar fuera de su alcance. Una ejecución remota por sí sola no demuestra esa separación. En grado norma hace falta que una persona supervise el cambio.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">

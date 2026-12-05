@@ -19,6 +19,7 @@ export const archivoPdf = (nombre) => new URL(nombre, carpeta);
 // Keep the anchors of the previous manifesto for existing inbound links.
 const anclasAnteriores = {
   'Los siete principios': 'principios', 'The seven principles': 'principios',
+  'Los seis principios': 'principios', 'The six principles': 'principios',
   'Los cinco momentos': 'momentos', 'The five moments': 'momentos',
   'El riesgo': 'riesgo', Risk: 'riesgo',
   'Cómo saber si una puerta es válida': 'validez', 'How to tell whether a gate is valid': 'validez',

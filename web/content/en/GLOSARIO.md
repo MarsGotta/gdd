@@ -16,13 +16,21 @@ Translate from Spanish to American English. The reader is a developer or product
 
 | Spanish | English |
 |---|---|
-| puerta | gate (in the physical escape-room story or a floor plan drawing, "door" is fine where "gate" would sound wrong) |
-| comprobación (how a gate is validated; a gate has one or several, and it opens when all applicable blocking checks pass; advisory checks inform review) | check |
+| puerta (since 1.0.1: a system that checks whether the scenarios hold, such as the tests, the comparison with the design, a reviewer or your approval; it has many checks) | gate (in the physical escape-room story or a floor plan drawing, "door" is fine where "gate" would sound wrong) |
+| comprobación (since 1.0.1: each concrete thing a gate looks at in a change; what the old texts called "caso") | check |
+| objetivo (what a change is for; a person judges it at Close) | goal |
+| caso de uso (the scenarios of one thing somebody does with the product; "caso" alone is retired) | use case |
+| zona protegida, zona provisional, zona de confianza (red, yellow, green) | protected zone, provisional zone, trusted zone |
+| asistente (the agent that guides the person; optional) | assistant |
+| orquestador (coordinates a change; it does not build) | orchestrator |
+| las puertas son asíncronas | gates are asynchronous |
+| deuda (what the method needs and an existing project does not bring) | debt |
+| quien escribe las comprobaciones | whoever writes the checks |
 | contexto (what you give the agent so it can get through a gate; it helps, and it proves nothing) | context |
 | contexto transversal (what the agent always carries, at every gate) | cross-cutting context |
 | contexto limpio (only the cross-cutting context, its gate's and what the previous gate generated; no other agent's conversation) | clean context |
 | constitución (the short document with the project's rules, the main piece of the cross-cutting context) | constitution |
-| de máquina, de vigilante, de persona (the three types of check) | machine, reviewer, person ("machine checks", "a reviewer's check", "a person's check") |
+| de máquina, de vigilante, de persona (since 1.0.1: the three types of gate) | machine, reviewer, person ("machine gates", "a reviewer gate", "a person gate") |
 | pasar la puerta (what the agent does; there is no "key" in the method) | get through the gate |
 | reforzar (verb only; the noun "refuerzo" is retired, say comprobación) | reinforce (verb only; never the noun "reinforcement", say check) |
 | vigilante | reviewer (the "robot vigilante" of the escape room: robot reviewer) |
@@ -44,14 +52,14 @@ Translate from Spanish to American English. The reader is a developer or product
 | motor | engine |
 | caja | box |
 | plano (the project's rules; replaces "normas", "reglas del juego") | blueprint |
-| zona (a set of paths in the blueprint, with its level of risk) | zone (never "area") |
+| zona (a part of the project; since 1.0.1 one of three: protected, provisional or trusted) | zone (never "area") |
 | área (the field that ready-made rules are for) | area |
 | lo que debe pasar, qué debe pasar, qué tiene que pasar | what has to pass (never "what should happen" or "what has to happen") |
 | entorno del agente (replaces "harness", except in titles and quotes of sources) | the agent's environment |
 | reglas ya hechas (outside the T-minus part) | ready-made rules |
 | registro | log (never "record" as a noun) |
 | ejemplos ocultos (replaces "escenarios ocultos") | hidden examples |
-| comprobaciones de serie | standing checks (never "standard checks") |
+| comprobaciones de serie (old texts; since 1.0.1, las puertas del proyecto) | the project's gates; "standing checks" only where a page quotes what the tool at 0.23.1 prints |
 | aprobación, aprobar (replaces "firma", "tu OK") | approval, approve |
 | núcleo | core |
 | momento (the five moments of the method) | moment |
@@ -75,7 +83,7 @@ Translate from Spanish to American English. The reader is a developer or product
 | La idea | The idea |
 | Manos a la obra | Hands on |
 | Las piezas y los roles | The pieces and the roles |
-| Los siete principios | The seven principles |
+| Los seis principios (since 1.0.1; before, Los siete principios) | The six principles |
 | Los cinco momentos | The five moments |
 | Empieza | Get started |
 | Una puerta a mano | A gate by hand |

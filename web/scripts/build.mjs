@@ -269,6 +269,8 @@ fs.writeFileSync(path.join(dist, 'sitemap.xml'), `<?xml version="1.0" encoding="
 fs.writeFileSync(path.join(dist, '_headers'), `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.md\n  X-Robots-Tag: noindex\n\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n`);
 // Old addresses lead to what replaced them, with and without the final slash.
 const pdfs = ['0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '0.10', '0.11'].flatMap((v) => [`/manifiesto-gdd-v${v}.pdf /${pdfAnterior('es')} 301`, `/manifesto-gdd-v${v}.pdf /${pdfAnterior('en')} 301`]);
+// The 1.0 draft lived six days: its four addresses lead to the edition that replaced it.
+for (const idioma of IDIOMAS) for (const clave of Object.keys(DOCUMENTOS)) pdfs.push(`/${DOCUMENTOS[clave][idioma].replace(/(?:\.en)?\.md$/, '-gdd-v1.0.pdf')} /${pdfActual(clave, idioma)} 301`);
 fs.writeFileSync(path.join(dist, '_redirects'), `${[...REDIRECCIONES.flatMap(([de, a]) => [`${de}/ ${a} 301`, `${de} ${a} 301`]), ...pdfs].join('\n')}\n`);
 
 console.log('Listo:', Object.keys(PAGINAS).length, 'páginas en dist/');

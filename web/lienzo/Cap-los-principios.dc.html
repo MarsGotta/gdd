@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Los siete principios: documentación de GDD</title>
+<title>Los seis principios: documentación de GDD</title>
 <script src="./support.js"></script>
 <link rel="stylesheet" href="gdd-theme.css">
 <link rel="stylesheet" href="gdd-site.css">
@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">La idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Manos a la obra</a></li>
       <li><a href="Cap-las-piezas.dc.html">Las piezas y los roles</a></li>
-      <li class="is-here"><a href="Cap-los-principios.dc.html" aria-current="page">Los siete principios</a></li>
+      <li class="is-here"><a href="Cap-los-principios.dc.html" aria-current="page">Los seis principios</a></li>
       <li><a href="Cap-los-momentos.dc.html">Los cinco momentos</a></li>
     </ol>
     <h2>Preparar</h2>
@@ -87,37 +87,42 @@ a{color:inherit}a:hover{color:inherit}
 
   <main class="d-main">
     <div class="d-title">
-      <h1 class="g-h1">Los siete principios</h1>
-      <p class="g-lead">Lo que da sentido a las puertas.</p>
+      <h1 class="g-h1">Los seis principios</h1>
+      <p class="g-lead">Lo que da sentido a las puertas, y cómo saber si una es válida y si es buena.</p>
       <p class="d-meta"><span>Antes de empezar, parada 4 de 5</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">1. Cada puerta se decide antes de construir el cambio que la necesita</h2>
-      <p class="g-p">Decide qué tiene que demostrar el cambio mientras aún puedes elegir los criterios sin ver la solución. Puedes construir la puerta en paralelo. Si la entrega toca un riesgo nuevo, compruébalo de forma independiente antes de entregarla. Lo rojo y lo que exige una norma esperan a que su puerta esté probada.</p>
-      <h2 class="d-h2">2. Una puerta que nunca cierra no es una puerta</h2>
-      <p class="g-p">Prueba un cupón caducado y otro vigente. La comprobación debe rechazar el primero por haber caducado y aplicar el descuento al segundo. Si rechaza ambos, también impide una compra válida.</p>
-      <h2 class="d-h2">3. A cada puerta, su contexto</h2>
-      <p class="g-p">Dale a quien construye la especificación, el diseño y los datos que necesita. Para validar el resultado hacen falta la regla acordada y evidencia de que se cumple.</p>
-      <h2 class="d-h2">4. Las puertas se pasan con hechos, no con palabras</h2>
-      <p class="g-p">La puerta solo se abre al comprobar lo acordado. Si se agotan los intentos o el tiempo, el agente se para y pregunta. La puerta de urgencias se define en el plano, la abre una persona y deja registrado qué queda pendiente.</p>
-      <h2 class="d-h2">5. Quien cruza la puerta no decide cómo se valida</h2>
-      <p class="g-p">Quien construye no puede cambiar las pruebas que juzgan su trabajo ni aprobar su resultado. Si una comprobación es incorrecta, la corrige quien la escribió o una persona.</p>
-      <h2 class="d-h2">6. Las puertas se adaptan a la naturaleza y a la sensibilidad de cada cambio</h2>
-      <p class="g-p">Un texto necesita una lectura y un cálculo necesita ejemplos con resultados conocidos. La naturaleza del cambio decide qué comprobar. El daño posible determina cuánto exigir y dónde interviene una persona.</p>
-      <h2 class="d-h2">7. A las puertas también se les piden hechos</h2>
-      <p class="g-p">Mira qué atrapó una puerta, qué se le escapó y cuánto costó aplicarla. Antes de rebajarla o retirarla, comprueba qué seguiría detectando el fallo que te importa.</p>
+      <h2 class="d-h2">1. Quien decide no construye</h2>
+      <p class="g-p">Tú dices para qué es el cambio y qué tiene que ser cierto, y lo construye otro. Si quien decide tiene además las manos, su primera idea llega al producto sin que nadie la haya puesto a prueba.</p>
+      <h2 class="d-h2">2. Primero se escribe qué tiene que ser cierto. Después se construye</h2>
+      <p class="g-p">Que un cupón caducado se rechace y que dos cupones no dejen el total por debajo de cero se decide antes de ver la solución. Si lo decides con el resultado delante, acabas dando por bueno lo que el agente hizo. No tienes que escribirlo tú: un agente puede redactar los escenarios a partir de lo que pides, y en lo delicado los confirmas antes de que nadie construya.</p>
+      <h2 class="d-h2">3. Quien construye no pone su puerta ni la toca</h2>
+      <p class="g-p">Un alumno no corrige su propio examen. Quien construye no puede cambiar lo que se le exige, que vive en los escenarios, ni aprobar su resultado. Si una comprobación mira al sitio equivocado puede corregirla, pero la corrección no cuenta hasta que otro la acepta, y en zona protegida solo la propone.</p>
+      <h2 class="d-h2">4. Si es cierto lo decide la puerta, no quien lo construyó</h2>
+      <p class="g-p">Decir "hecho" no abre nada. Sin hechos el agente no pasa, y si se atasca, pregunta con su prueba en la mano. Nadie se salta una puerta, tampoco tú. Las urgencias tienen la suya, decidida de antemano en el plano: la abre una persona, queda registrado y el cambio pasa después por las que el plano permite aplazar. Antes de entregar siguen contando lo que exige una norma y la comprobación de cualquier riesgo nuevo.</p>
+      <h2 class="d-h2">5. Lo que ninguna puerta ha mirado, lo mira alguien</h2>
+      <p class="g-p">Por eso puedes empezar con pocas puertas. Lo que todavía no tiene la suya lo revisa otro agente, o tú si es delicado. Si cambias la configuración del CI, ninguna de las del producto lo mira, y como es el CI el que las corre, lo miras tú. Cuando una puerta lleva tiempo cazando lo que tenía que cazar, ese alguien deja de hacer falta ahí.</p>
+      <h2 class="d-h2">6. Pasar las puertas no es acabar: si sirvió lo dice una persona</h2>
+      <p class="g-p">Las puertas comprueban que se cumple lo escrito, y si lo escrito era lo que hacía falta solo se ve con el cambio en uso. Los dos escenarios del cupón pueden cumplirse y la gente seguir escribiendo a soporte porque el botón del cupón no se ve. Vuelves al objetivo y contestas sí, todavía no o no.</p>
+      <p class="g-p">Los cuatro primeros se resumen en uno: quien construye solo construye. No decide qué se hace, no pone la puerta y no declara que está hecho. El quinto es el que te deja empezar con pocas puertas, y el sexto evita medir muy bien si se cumple lo escrito y nunca si sirvió.</p>
+      <h2 class="d-h2">Cómo saber si una puerta es válida</h2>
+      <p class="g-p">Una puerta que nunca cierra no es una puerta. Es un dibujo en la pared. Prueba un cupón caducado y otro vigente: la puerta tiene que rechazar el primero por haber caducado y dejar pasar el segundo. Si rechaza los dos, también impide una compra válida. Y si alguna de estas cuatro respuestas es no, todavía no lo es.</p>
+      <ul><li>¿Quedó escrito qué tenía que ser cierto antes de empezar a construir?</li><li>¿Se comprueba sin fiarse de lo que diga el agente?</li><li>¿Están fuera del alcance de quien construye lo que se le exige, la ejecución que cuenta y la evidencia que abre la puerta?</li><li>¿La has visto rechazar una entrega incorrecta por la razón prevista y dejar pasar una correcta?</li></ul>
+      <h2 class="d-h2">Cómo saber si una puerta es buena</h2>
+      <p class="g-p">Que sea una puerta no la hace buena. Para eso hay otras cuatro preguntas.</p>
+      <ul><li><strong>¿Lleva solo el contexto que necesita?</strong> Dale a quien construye la especificación, el diseño y los datos que necesita, que le ayudan a cruzarla pero no demuestran nada. Sin contexto, la puerta es una pared, y con demasiado también se pierde.</li><li><strong>¿Se adapta a lo que toca el cambio y a su riesgo?</strong> Un texto necesita una lectura y un cálculo, ejemplos con resultados conocidos. No manda el tamaño del cambio, manda lo que puede salir mal.</li><li><strong>¿Sabes qué caza, qué cuesta y qué se le escapa?</strong> A las puertas también se les piden hechos. Si una lleva tiempo sin parar nada, prueba si todavía detecta el fallo que te importa y mira cuánto cuesta, y con eso decides si sigue, si la rebajas o si la retiras.</li><li><strong>¿Preguntarle cuesta menos que suponer?</strong> Si consultarla tarda más que hacer el cambio, el agente deja de preguntar y empieza a suponer. Una puerta que nadie puede permitirse consultar acaba esquivada.</li></ul>
     </div>
 
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Antes de cruzar: Una comprobación rechaza todos los cupones, incluido uno vigente. ¿Te sirve para decidir qué descuentos aplicar?</h2>
+        <h2 class="g-h3">Antes de cruzar: Una puerta rechaza todos los cupones, incluido uno vigente. ¿Te sirve para decidir qué descuentos aplicar?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Sí</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">Fíjate en el cupón vigente. La comprobación debería dejar que el cliente lo use.</p>
+        <p class="g-p when-wrong" aria-live="polite">Fíjate en el cupón vigente. La puerta debería dejar que el cliente lo use.</p>
         <p class="g-p when-open" aria-live="polite">Eso es. Necesitas ver que acepta el cupón vigente y rechaza el caducado.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-los-momentos.dc.html">Siguiente: Los cinco momentos <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

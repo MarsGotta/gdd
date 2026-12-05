@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">The idea</a></li>
       <li class="is-here"><a href="Cap-manos-a-la-obra.dc.html" aria-current="page">Hands on</a></li>
       <li><a href="Cap-las-piezas.dc.html">The pieces and the roles</a></li>
-      <li><a href="Cap-los-principios.dc.html">The seven principles</a></li>
+      <li><a href="Cap-los-principios.dc.html">The six principles</a></li>
       <li><a href="Cap-los-momentos.dc.html">The five moments</a></li>
     </ol>
     <h2>Prepare</h2>
@@ -95,27 +95,27 @@ a{color:inherit}a:hover{color:inherit}
     <div class="d-prose">
       <h2 class="d-h2">The shop</h2>
       <p class="g-p">A catalog, a cart, a payment and customer accounts, all made up. A text that goes wrong doesn't matter; a payment gateway can charge twice.</p>
-      <ul><li>The constitution says two things: prices in cents and no card details stored.</li><li>The traffic light goes by paths: <code>payments/</code>, <code>admin/</code> and the migrations in red, <code>text/</code> in green and everything else in yellow.</li><li>A person approves the blueprint, and the agent can't modify it.</li><li>It's set up with what's already there: a repository, CI and an agent.</li></ul>
+      <ul><li>The constitution says two things: prices in cents and no card details stored.</li><li>The traffic light comes from three zones: <code>payments/</code>, <code>admin/</code> and the migrations are protected, in red; <code>text/</code> has already earned trust, in green; and everything else is provisional, in yellow.</li><li>A person approves the blueprint, and the agent can't modify it.</li><li>It's set up with what's already there: a repository, CI and an agent.</li></ul>
       <h2 class="d-h2">The four gates</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Gate</th><th scope="col" class="g-lbl">What it proves</th><th scope="col" class="g-lbl">What opens it</th></tr></thead><tbody><tr><th scope="row">Scenario</th><td>That we know what has to pass</td><td>Well-written scenarios, and a person who reads them if needed</td></tr><tr><th scope="row">Testing</th><td>That the code does what the scenarios say</td><td>Tests written by a separate agent that distinguish a correct result from a faulty one</td></tr><tr><th scope="row">Refactoring</th><td>That the code can be maintained</td><td>Linters, Sonar, typing and a reviewer with a fresh context</td></tr><tr><th scope="row">Reviewing</th><td>That it's ready to go in</td><td>CI and a code reviewer: a separate agent, a person or both</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Gate</th><th scope="col" class="g-lbl">What it looks at</th><th scope="col" class="g-lbl">When it's triggered</th></tr></thead><tbody><tr><th scope="row">The tests, written by another agent</th><td>That the scenarios hold, with their values</td><td>When the code they test changes</td></tr><tr><th scope="row">Linters, Sonar and typing</th><td>That the code can be maintained</td><td>When the code they read changes</td></tr><tr><th scope="row">The reviewer</th><td>The whole change, adversarially and with clean context, including what no other gate looks at</td><td>In yellow and in red</td></tr><tr><th scope="row">Your approval</th><td>The scenarios before building, and the result before it goes in</td><td>In red</td></tr></tbody></table></div>
       <h2 class="d-h2">The four changes</h2>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Change</th><th scope="col" class="g-lbl">Color</th><th scope="col" class="g-lbl">What happens at the gates</th><th scope="col" class="g-lbl">It calls you</th></tr></thead><tbody><tr><th scope="row">The text of a button</th><td>Green</td><td>The text passes the checks that apply to it.</td><td>Never</td></tr><tr><th scope="row">A size filter</th><td>Yellow</td><td>It says "done" twice without being done. A test catches a size with no results, and a reviewer, reading the change, sees that the filter gets lost on the second page.</td><td>Once</td></tr><tr><th scope="row">The payment gateway</th><td>Red</td><td>A double click charges twice. The agent touches the test so it passes, and the gate rejects it. A reviewer catches an order marked as paid with the gateway down.</td><td>Twice</td></tr><tr><th scope="row">My orders</th><td>Yellow</td><td>They all pass, and even so one person can see another's order.</td><td>Twice</td></tr></tbody></table></div>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Change</th><th scope="col" class="g-lbl">Color</th><th scope="col" class="g-lbl">What happens at the gates</th><th scope="col" class="g-lbl">It calls you</th></tr></thead><tbody><tr><th scope="row">The text of a button</th><td>Green</td><td>It goes only through the gates that look at that text, and nobody else looks at it.</td><td>Never</td></tr><tr><th scope="row">A size filter</th><td>Yellow</td><td>It says "done" twice without being done. A test catches a size with no results, and a reviewer, reading the change, sees that the filter gets lost on the second page.</td><td>Never</td></tr><tr><th scope="row">The payment gateway</th><td>Red</td><td>A double click charges twice. The agent touches the test so it passes, and the gate rejects it. A reviewer catches an order marked as paid with the gateway down.</td><td>Twice</td></tr><tr><th scope="row">My orders</th><td>Yellow</td><td>It gets through all of its own, the reviewer included, and even so one person can see another's order.</td><td>Never</td></tr></tbody></table></div>
       <h2 class="d-h2">What "My orders" teaches</h2>
-      <p class="g-p">The blueprint didn't mark <code>orders/</code> as delicate. None of the checks verified who could read an order.</p>
-      <p class="g-p">You approve a change to the blueprint: <code>orders/</code> and access control move to red, a scenario with its test stays for "each person sees only their own orders," and the reviewer takes that check on board.</p>
+      <p class="g-p">The blueprint didn't mark <code>orders/</code> as a protected zone, and no scenario said who could read an order, so no check looked at it.</p>
+      <p class="g-p">You approve a change to the blueprint: <code>orders/</code> and access control become a protected zone, in red, a scenario with its test stays for "each person sees only their own orders," and the reviewer adds that check to what it looks at.</p>
       <blockquote class="g-quote">Before you classify, ask what would be serious if it goes wrong.</blockquote>
     </div>
 
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Before you cross: In "My orders" all four gates passed. Does that mean the change was right?</h2>
+        <h2 class="g-h3">Before you cross: In "My orders" all of its gates passed. Does that mean the change was right?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Yes</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">That's not it. Getting through the last gate only says it got past what we know how to check. What slipped through gets hardened.</p>
-        <p class="g-p when-open" aria-live="polite">That's it. Getting through the last gate only says it got past what we know how to check. What slipped through gets hardened.</p>
+        <p class="g-p when-wrong" aria-live="polite">That's not it. Getting through its gates only says it got past what we know how to check. What slipped through gets hardened.</p>
+        <p class="g-p when-open" aria-live="polite">That's it. Getting through its gates only says it got past what we know how to check. What slipped through gets hardened.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-las-piezas.dc.html">Next: The pieces and the roles <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-las-piezas.dc.html">Go on without answering <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

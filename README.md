@@ -213,11 +213,11 @@ How far that holds depends on where your gates run. With the skills alone, the a
 | Go through every step of the skills, and what happens inside | [The guide to the skills](skills/README.md) |
 | Look up the files the skills leave, and their templates | [CONTRACT.md](skills/CONTRACT.md) |
 | Know why the skills are the way they are | [DESIGN.md](skills/DESIGN.md) |
-| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0 draft for review |
+| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0.1 draft for review |
 
 ## What's in this repository
 
-- [`manifesto/`](manifesto/): the 1.0 draft of the Manifesto and The method, in English and Spanish, and the archived 0.12 manifesto. The Manifesto takes precedence when another document contradicts it.
+- [`manifesto/`](manifesto/): the 1.0.1 draft of the Manifesto and The method, in English and Spanish, and the earlier editions. The skills and the layer are still the ones written for the 1.0 draft: [what they have yet to catch up on](manifesto/seguimiento-implementacion.md) is listed there. The Manifesto takes precedence when another document contradicts it.
 - [`web/`](web/): the source of [gate-driven.dev](https://gate-driven.dev), where the whole method is explained in both languages.
 - [`skills/`](skills/): skills for your coding agent, so you can apply GDD in your own project without an engine. They install as a plugin on Claude Code, Codex and Antigravity.
 - [`engine/`](engine/): the layer, `gdd`, which the skills need from version 0.12: it keeps the order, the accounting and the evidence of every change, and the agents keep the judgment. It isn't an engine in the method's sense: while an agent runs it, it's within the agent's reach, and what keeps it honest is your CI.

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>The seven principles: GDD documentation</title>
+<title>The six principles: GDD documentation</title>
 <script src="./support.js"></script>
 <link rel="stylesheet" href="gdd-theme.css">
 <link rel="stylesheet" href="gdd-site.css">
@@ -40,7 +40,7 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Capitulo.dc.html">The idea</a></li>
       <li><a href="Cap-manos-a-la-obra.dc.html">Hands on</a></li>
       <li><a href="Cap-las-piezas.dc.html">The pieces and the roles</a></li>
-      <li class="is-here"><a href="Cap-los-principios.dc.html" aria-current="page">The seven principles</a></li>
+      <li class="is-here"><a href="Cap-los-principios.dc.html" aria-current="page">The six principles</a></li>
       <li><a href="Cap-los-momentos.dc.html">The five moments</a></li>
     </ol>
     <h2>Prepare</h2>
@@ -87,37 +87,42 @@ a{color:inherit}a:hover{color:inherit}
 
   <main class="d-main">
     <div class="d-title">
-      <h1 class="g-h1">The seven principles</h1>
-      <p class="g-lead">What gives the gates their meaning.</p>
+      <h1 class="g-h1">The six principles</h1>
+      <p class="g-lead">What gives the gates their meaning, and how to tell whether one is valid and whether it's good.</p>
       <p class="d-meta"><span>Before you start, stop 4 of 5</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">1. Decide what a gate requires before work starts on the change that needs it</h2>
-      <p class="g-p">Agree what the change must demonstrate while you can still choose the criteria without seeing the solution. You can build the gate alongside the change. An independent check must cover a new risk before delivery. For high-risk or regulated work, the gate itself must be proven first.</p>
-      <h2 class="d-h2">2. A gate has to close</h2>
-      <p class="g-p">Try an expired coupon and a valid one. The check should reject the first because it has expired and apply the discount to the second. If it rejects both, it also prevents a valid purchase.</p>
-      <h2 class="d-h2">3. Give each gate the context it needs</h2>
-      <p class="g-p">Give the builder the specification, design and data needed for the work. Validating the result takes an agreed rule and evidence that the change meets it.</p>
-      <h2 class="d-h2">4. Getting through a gate takes evidence</h2>
-      <p class="g-p">The gate opens once the agreed checks pass. If attempts or time run out, the agent stops and asks. The blueprint defines the emergency gate. A person opens it, and the record shows which checks are still due.</p>
-      <h2 class="d-h2">5. Whoever goes through the gate doesn't decide how it's validated</h2>
-      <p class="g-p">The builder cannot change the tests that judge its work or approve its own result. If a check is wrong, its author or a person corrects it.</p>
-      <h2 class="d-h2">6. Gates reflect the nature and sensitivity of each change</h2>
-      <p class="g-p">A piece of writing needs a reader. A calculation needs examples with known results. The nature of the change determines what to check. The potential harm determines how much to ask for and where a person takes part.</p>
-      <h2 class="d-h2">7. Gates have to earn their place, too</h2>
-      <p class="g-p">Look at what a gate caught, what slipped through and what it cost to run. Before relaxing or retiring it, check what would still catch the fault that matters.</p>
+      <h2 class="d-h2">1. Whoever decides doesn't build</h2>
+      <p class="g-p">You state what the change is for and what must be true, and someone else builds it. If whoever decides also has their hands on the work, their first idea reaches the product without anyone putting it to the test.</p>
+      <h2 class="d-h2">2. First you write down what must be true. Then you build</h2>
+      <p class="g-p">That an expired coupon gets rejected and that two coupons don't take the total below zero is decided before you see the solution. If you decide it with the result in front of you, you end up accepting whatever the agent did. You don't have to write it yourself: an agent can draft the scenarios from what you ask for, and for delicate work you confirm them before anyone builds.</p>
+      <h2 class="d-h2">3. Whoever builds doesn't set their own gate or touch it</h2>
+      <p class="g-p">A student doesn't grade their own exam. The builder can't change what's required of it, which lives in the scenarios, or approve its own result. If a check is looking in the wrong place, the builder can correct it, but the correction doesn't count until someone else accepts it, and in a protected zone it can only propose it.</p>
+      <h2 class="d-h2">4. The gate decides whether it's true, not whoever built it</h2>
+      <p class="g-p">Saying "done" opens nothing. The agent needs evidence to get through, and if it gets stuck, it asks, with its evidence in hand. Nobody gets to skip a gate, including you. Emergencies have a gate of their own, agreed in advance in the blueprint: a person opens it, it goes in the log, and afterward the change goes through the gates the blueprint lets it put off. Before the change ships, what a regulation requires still counts, and so does checking any new risk.</p>
+      <h2 class="d-h2">5. If no gate has looked at it, someone does</h2>
+      <p class="g-p">That's why you can start with few gates. Whatever doesn't have its gate yet is reviewed by another agent, or by you if it's delicate. If you change the CI configuration, none of the product's gates look at it, and since CI is what runs them, you look at it yourself. Once a gate has been catching what it was meant to catch for a while, that someone is no longer needed there.</p>
+      <h2 class="d-h2">6. Passing the gates isn't the end: a person says whether it helped</h2>
+      <p class="g-p">The gates check that what was written holds, and whether what was written was what you needed only shows once the change is in use. Both coupon scenarios can hold and people can still be writing to support because they can't see the coupon button. You go back to the goal and answer yes, not yet or no.</p>
+      <p class="g-p">The first four come down to one: the builder only builds. It doesn't decide what gets done, doesn't set the gate and doesn't declare the work done. The fifth is the one that lets you start with few gates, and the sixth keeps you from measuring very carefully whether what was written holds and never whether it helped.</p>
+      <h2 class="d-h2">How to tell whether a gate is valid</h2>
+      <p class="g-p">A gate that never closes isn't a gate. It's a drawing on the wall. Try an expired coupon and a valid one: the gate has to reject the first because it has expired and let the second through. If it rejects both, it also blocks a valid purchase. And if the answer to any of these four questions is no, it isn't a valid gate yet.</p>
+      <ul><li>Was what had to be true written down before building started?</li><li>Can it judge the change independently of what the agent says?</li><li>Are what's required of the builder, the run that counts and the evidence that opens the gate all beyond the builder's reach?</li><li>Have you seen it reject a bad submission for the expected reason and let a valid one through?</li></ul>
+      <h2 class="d-h2">How to tell whether a gate is good</h2>
+      <p class="g-p">Being a gate doesn't make it a good one. For that, there are four more questions.</p>
+      <ul><li><strong>Does it carry only the context it needs?</strong> Give the builder the specification, the design and the data it needs, which help it get through the gate but prove nothing. Without context, the gate is a wall, and with too much, the agent loses its way too.</li><li><strong>Does it fit what the change touches and its risk?</strong> A piece of writing needs a reader, and a calculation needs examples with known results. What matters isn't the size of the change but what could go wrong.</li><li><strong>Do you know what it catches, what it costs and what slips through?</strong> Gates have to earn their place, too. If one hasn't stopped anything in a while, test whether it still detects the defect you care about and look at what it costs, and with that you decide whether to keep it, relax it or retire it.</li><li><strong>Is asking it cheaper than assuming?</strong> If consulting it takes longer than making the change, the agent stops asking and starts assuming. A gate nobody can afford to consult ends up being worked around.</li></ul>
     </div>
 
     <div class="d-gate {{gateCls}}">
       <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
       <div class="d-gate__in">
-        <h2 class="g-h3">Before you cross: A check rejects every coupon, including a valid one. Can you trust it to decide which discounts to apply?</h2>
+        <h2 class="g-h3">Before you cross: A gate rejects every coupon, including a valid one. Can you trust it to decide which discounts to apply?</h2>
         <div class="d-opts">
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Yes</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">Look at the valid coupon: the check should let the customer use it.</p>
+        <p class="g-p when-wrong" aria-live="polite">Look at the valid coupon: the gate should let the customer use it.</p>
         <p class="g-p when-open" aria-live="polite">Exactly. You need to see the valid coupon accepted as well as the expired one rejected.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-los-momentos.dc.html">Next: The five moments <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
