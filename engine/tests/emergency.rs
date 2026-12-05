@@ -136,13 +136,13 @@ fn the_gates_leave_a_listed_check_and_the_change_ships_owing_it() {
     built(&r, "g1");
     let w = waive(&r, "g1", "slow");
     assert_eq!(w.code, 0, "{}", w.out);
-    assert!(w.has("Person opened the emergency gate for slow"), "{}", w.out);
+    assert!(w.has("Person left the gate slow for afterwards"), "{}", w.out);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!((g.code, &g.facts["passed"], &g.facts["left"]), (0, &json!(true), &json!(["slow"])), "{}", g.out);
     assert!(g.has("skipped: Person left it for afterwards (waiver, line 3)"), "{}", g.out);
     let step = steps(&r, "g1", "gates").pop().unwrap();
     assert_eq!(step["left"], json!(["slow"]));
-    assert!(step["gates"].as_array().unwrap().iter().all(|g| g["check"] != "slow"), "{step}");
+    assert!(step["gates"].as_array().unwrap().iter().all(|g| g["gate"] != "slow"), "{step}");
     assert_eq!(r.report("g1", "review", &r.review_pass("g1", "green", ""), &[]).code, 0);
     let d = r.gdd(&["ship", "g1", "--describe"]);
     assert!(d.has("- slow: left for afterwards by Person, in their words: \"the shop is down\""), "{}", d.out);
@@ -178,7 +178,7 @@ fn a_shipped_change_runs_what_it_owes_before_it_takes_a_yes() {
     assert_eq!((g.code, &g.facts["owed"], &g.facts["passed"]), (0, &json!(true), &json!(true)), "{}", g.out);
     let step = steps(&r, "g1", "gates").pop().unwrap();
     assert_eq!(step["owed"], true);
-    let ran: Vec<&Value> = step["gates"].as_array().unwrap().iter().map(|g| &g["check"]).collect();
+    let ran: Vec<&Value> = step["gates"].as_array().unwrap().iter().map(|g| &g["gate"]).collect();
     assert_eq!(ran, vec!["slow"]);
     // The item its waiver named is the orchestrator's to set, and a limit is raised for no
     // shipped change.
@@ -269,9 +269,9 @@ fn what_it_owed_and_failed_is_recorded_and_fixed_by_another_change() {
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
     let row = rows.iter().find(|row| row["table"] == "changes").unwrap();
-    assert_eq!((&row["left"], &row["owes"], &row["sent_back_checks_used"]), (&json!(["slow"]), &json!([]), &json!(0.0)));
+    assert_eq!((&row["left"], &row["owes"], &row["sent_back_gates_used"]), (&json!(["slow"]), &json!([]), &json!(0.0)));
     let summary = r.gdd(&["metrics", "--all", "--summary"]);
-    assert!(summary.has("changes whose gates left a check for afterwards: g1; still owing it: none"), "{}", summary.out);
+    assert!(summary.has("changes whose gates left a gate for afterwards: g1; still owing it: none"), "{}", summary.out);
     // The verdict is the person's, a yes too, and it ends what the overview says.
     assert_eq!(verdict(&r, "g1", "yes").code, 0);
     assert!(!r.gdd(&["next"]).has("slow failed"));
@@ -361,7 +361,7 @@ fn verify_reads_the_list_as_it_was_when_the_gates_ran() {
     let mut lines = r.log_lines("g1");
     let waiver = lines.iter().position(|l| l["event"] == "waiver").unwrap();
     lines.insert(waiver + 1, lines[waiver].clone());
-    lines[waiver + 1]["check"] = json!("tests");
+    lines[waiver + 1]["gate"] = json!("tests");
     let gates = lines.iter().position(|l| l["step"] == "gates").unwrap();
     lines[gates]["left"] = json!(["slow", "tests"]);
     let write = |lines: &[Value]| {
@@ -392,8 +392,8 @@ fn the_blueprint_says_what_an_emergency_never_leaves() {
         b.problems(),
         vec![
             "emergency.may_leave has \"seal\", and the seal is never left",
-            "emergency.may_leave has \"review\", which is no machine check: the review and a person's approval are never left",
-            "emergency.may_leave has \"nope\", which checks doesn't list",
+            "emergency.may_leave has \"review\", which is no machine gate: the review and a person's approval are never left",
+            "emergency.may_leave has \"nope\", which the blueprint does not list as a gate",
         ]
     );
     // The template's placeholder and its empty list are no problem, and open no gate.
@@ -402,7 +402,7 @@ fn the_blueprint_says_what_an_emergency_never_leaves() {
     // A list that holds anything but ids is read as a whole: it leaves nothing, and says so.
     for wrong in ["slow", "[slow, 5]"] {
         let b = bp(&format!("  may_leave: {wrong}"));
-        assert!(b.problems()[0].contains("emergency.may_leave is not a list of check ids"), "{wrong}");
+        assert!(b.problems()[0].contains("emergency.may_leave is not a list of gate ids"), "{wrong}");
         assert!(b.may_leave().is_empty(), "{wrong}");
     }
 }
@@ -828,7 +828,7 @@ fn a_waiver_the_gates_acted_on_is_never_voided() {
     assert_eq!(r.gdd(&["gates", "g1"]).facts["left"], json!(["slow"]));
     let void = r.gdd(&["correct", "g1", "--line", "5", "--void", "--who", "P", "--why", "they took it back"]);
     assert_eq!(void.facts["refused"], "never-voided", "{}", void.out);
-    assert!(void.has("a waiver whose check the gates left since"), "{}", void.out);
+    assert!(void.has("a waiver of a gate the change still owes"), "{}", void.out);
 }
 
 #[test]
@@ -992,7 +992,7 @@ fn verify_warns_when_the_approved_payment_blob_is_unavailable() {
     assert!(!git_ok(&r.root, &["cat-file", "-e", &missing]));
     let v = r.gdd(&["--no-journal", "verify", "g1"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
-    assert!(v.has("the approved blueprint for the owed check slow is unavailable"), "{}", v.out);
+    assert!(v.has("the approved blueprint for the owed gate slow is unavailable"), "{}", v.out);
 }
 
 #[test]
@@ -1096,7 +1096,7 @@ fn waivers_record_the_decision_when_the_board_cannot_take_a_row() {
         let events = r.log_lines("g1");
         let last = &events[events.len() - 2..];
         assert_eq!(last[0]["limit"], "rounds_per_change");
-        assert_eq!(last[1]["check"], "slow");
+        assert_eq!(last[1]["gate"], "slow");
         assert!(last.iter().all(|event| event["event"] == "waiver" && event["opened_backlog"] == false));
         assert_eq!(std::fs::read(&board).unwrap(), bytes);
     }

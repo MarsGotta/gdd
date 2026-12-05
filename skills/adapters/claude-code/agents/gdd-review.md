@@ -1,6 +1,6 @@
 ---
 name: gdd-review
-description: Reviews one GDD change with a clean context against what has to pass, and where its color asks, runs it and tries to make it fail. The GDD orchestrator launches it after the change gets through its machine checks, or to try new standing checks.
+description: Reviews one GDD change with a clean context against what has to pass, and where its color asks, runs it and tries to make it fail. The GDD orchestrator launches it after the change gets through its machine gates, or to try new project gates.
 tools: Read, Edit, Write, Bash, Grep, Glob
 model: inherit
 omitClaudeMd: true

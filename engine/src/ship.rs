@@ -39,7 +39,7 @@ pub fn describe(
                 };
                 if crate::state::log_kind(id) == crate::state::LogKind::Setup {
                     format!(
-                        "It sets up checks of the project ({id}), tried before they ship: {paths}."
+                        "It sets up the project's gates ({id}), tried before they ship: {paths}."
                     )
                 } else if let Some(r) = &p.request {
                     format!("{r}\n\nA change with no brief, to {paths}.")
@@ -102,7 +102,7 @@ pub fn describe(
             for e in g["gates"].as_array().cloned().unwrap_or_default() {
                 out.push(format!(
                     "- {}: {}, {} (`{}`, exit {})",
-                    str_of(&e, "check"),
+                    str_of(&e, "gate"),
                     str_of(&e, "result"),
                     secs(&e["seconds"]),
                     str_of(&e, "command"),

@@ -19,13 +19,13 @@ When the person wants the design followed, propose a gate for what a person sees
 
 1. **The screens, captured.** A command in the constitution, next to `Use it`, takes a screenshot of each screen and state the change touches, at the widths the design draws, into a folder of the copy it runs in. The rule names it.
 2. **The reviewer compares them one by one,** on any color: it runs that command on the change, opens the image of each screen and state in `gdd/context/`, and lists every difference, with where it is and what the design asks. It leaves the screenshots in `.gdd/evidence/<id>/`, where the person can open them.
-3. **How close is the person's call.** Exactly as drawn, or the same structure and components with room in the details: the gate's feature says which, in their words, and the person decides which colors carry the gate. A difference they accept goes in that feature, so the next review doesn't report it again.
+3. **How close is the person's call.** Exactly as drawn, or the same structure and components with room in the details: the gate's feature says which, in their words, and the person decides which colors carry the gate. Record any difference they accept in the feature, so the next review doesn't report it again.
 
 ## What to add when something slips through
 
-- Screenshots of the screens already approved, kept as references, and a check that compares each new one with its reference, when a screen that was right changed without anyone meaning it to.
-- A check that the code takes its colors, sizes and fonts from the design's tokens, when values by hand got in.
-- A check that the product uses the design system's components where they exist, when a copy of one got in.
+- Screenshots of the screens already approved, kept as references, and a gate that compares each new one with its reference, when a screen that was right changed without anyone meaning it to.
+- A gate that the code takes its colors, sizes and fonts from the design's tokens, when values by hand got in.
+- A gate that the product uses the design system's components where they exist, when a copy of one got in.
 
 ## The traps of setting it up
 

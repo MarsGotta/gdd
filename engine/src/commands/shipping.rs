@@ -146,7 +146,7 @@ pub(super) fn no_way_back(l: &Loaded, id: &str) -> Option<String> {
 /// they ask for it themselves. Where the brief itself says there is none, which the person
 /// approved, the ship waits for their decision, and theirs alone.
 pub(super) fn way_back_or_decision(l: &Loaded, id: &str) -> String {
-    let waiver = format!("gdd waiver {id} --who <person> --check {UNDOING} --why \"<their words>\" --backlog <item>");
+    let waiver = format!("gdd waiver {id} --who <person> --gate {UNDOING} --why \"<their words>\" --backlog <item>");
     if l.state.progress.undoing.is_some() {
         return format!("it waits for the person's decision that it ships knowing that, for this brief and no other: once they say so, {waiver}");
     }
@@ -877,7 +877,7 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                 // What wrote the layer's own logs nobody keeps: the way out is undoing it.
                 "unjudged" => match &n.at {
                     Some(at) => format!(
-                        "it is in {main} either way, and what to do is the person's: ask them (gdd ask {id} --of waiver \"<what went in that nobody judged>\"). To undo it they revert it in {main}, and the change ships again; to keep it, their waiver records it for that commit: gdd waiver {id} --who <person> --check {} --at {at} --why \"<their words>\" --backlog <item>, then gdd ship {id} --done {place}",
+                        "it is in {main} either way, and what to do is the person's: ask them (gdd ask {id} --of waiver \"<what went in that nobody judged>\"). To undo it they revert it in {main}, and the change ships again; to keep it, their waiver records it for that commit: gdd waiver {id} --who <person> --gate {} --at {at} --why \"<their words>\" --backlog <item>, then gdd ship {id} --done {place}",
                         crate::ship::UNJUDGED
                     ),
                     None => format!(

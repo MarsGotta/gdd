@@ -4,7 +4,7 @@ description: Closes a change of a Gate-Driven Development (GDD) project once it 
 license: MIT
 metadata:
   version: "0.23.1"
-  contract: gdd/1
+  contract: gdd/2
 ---
 
 # Closing a change
@@ -25,7 +25,7 @@ Run `gdd close <id>`. It writes nothing. It prints the three lines the person ap
 
 Go to the place the brief named and read the signal there.
 
-- **From where the builder couldn't write it.** Never the builder's report, the reviewer's, the change's own tests or gates, or anything the change itself writes about how it is doing. Those say it was built as written, not that it helped.
+- **From where the builder couldn't write it.** Never the builder's report, the reviewer's, its checks or gate runs, or anything the change itself writes about how it is doing. Those say it was built as written, not that it helped.
 - **Each fact with its source and its date.** A number with no source and no date is a claim.
 - **What you can't see, said.** If you can't reach that place, or the signal isn't there yet, say so and ask the person to look. Never put another source, an estimate or what should have happened in its place.
 - **Read only.** Change nothing where you look.

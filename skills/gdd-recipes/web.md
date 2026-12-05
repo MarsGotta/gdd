@@ -18,7 +18,7 @@ Candidates for the rules of the product in the constitution, for the person to c
 The minimum of `../gdd-prepare/references/gates.md`, and:
 
 1. tests of those rules, written from the scenarios of each change, each round, each at the level `software.md`, next to this recipe, gives it, never through the browser;
-2. one test that drives a browser through what the change touches, once before the review and only when the change touches what a person sees: the checks before the review take under ten minutes in all;
+2. one test that drives a browser through what the change touches, once before the review and only when the change touches what a person sees: the gates before the review take under ten minutes in all;
 3. nothing else until something slips through.
 
 ## First times that usually need a gate
@@ -27,7 +27,7 @@ On the web, besides software's: the first form that sends something, the first p
 
 ## What to add when something slips through
 
-- A check of accessibility on the pages a change touches, when a page shipped that someone couldn't use.
+- An accessibility gate on the pages a change touches, when a page shipped that someone couldn't use.
 - Mutation testing on the unit tests of the files a change touches, when a test passed without its behavior.
 - The browser tests on more engines, when something worked in one and not in another.
 - A scan of the dependencies, when one with a known hole got in.

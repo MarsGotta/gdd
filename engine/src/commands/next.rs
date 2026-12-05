@@ -44,7 +44,7 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
         l.state.next = back;
         return Ok(l);
     }
-    // While the standing checks are set up, one change of the product goes alongside them.
+    // While the project's gates are set up, one change of the product goes alongside them.
     if l.state.next.step == "brief"
         && log_kind(id) == LogKind::Change
         && brief::standing_pending(ctx)?
@@ -53,9 +53,9 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
     {
         l.state.next = state::Next {
             step: "wait".into(),
-            blocked: Some("standing-checks".into()),
+            blocked: Some("project-gates".into()),
             say: format!(
-                "while the standing checks are set up, one change of the product goes alongside them, and {} is that one: {id} starts once they hold",
+                "while the project's gates are set up, one change of the product goes alongside them, and {} is that one: {id} starts once they hold",
                 other.id
             ),
             command: "gdd next standing-checks".into(),
@@ -288,13 +288,13 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     let items = read.items;
     let standing = backlog::standing_checks(&items);
     out.say(match standing {
-        Some("done") => "the standing checks are set up".to_string(),
+        Some("done") => "the project's gates are set up".to_string(),
         Some(s) => format!(
-            "the standing checks are {s}: they hold before any change gets through its gates, and one change of the product can be briefed and built alongside them"
+            "the project's gates are {s}: they hold before any change gets through its gates, and one change of the product can be briefed and built alongside them"
         ),
         None => "the backlog has no standing-checks item".into(),
     });
-    out.fact("standing_checks", json!(standing));
+    out.fact("project_gates", json!(standing));
     let provisional = brief::provisional_colors(ctx, &bp);
     if !provisional.is_empty() {
         out.say(format!(
@@ -319,12 +319,12 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
             }
         }
         Some(i) if alongside => {
-            out.say(format!("next in the backlog, alongside the standing checks: {}", item(i)));
+            out.say(format!("next in the backlog, alongside the project's gates: {}", item(i)));
             out.fact("backlog_next", json!(i.id));
         }
         Some(i) => {
             out.say(format!(
-                "next in the backlog, once the standing checks hold: {}",
+                "next in the backlog, once the project's gates hold: {}",
                 i.id
             ));
             out.fact("backlog_next", json!(i.id));

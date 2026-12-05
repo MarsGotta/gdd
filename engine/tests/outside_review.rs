@@ -30,14 +30,14 @@ fn a_tag_in_a_command_is_the_commands_own_and_no_placeholder() {
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.code, 0, "{}", g.out);
     let slow = &r.log_lines("g1").pop().unwrap()["gates"][2];
-    assert_eq!((slow["check"].as_str(), slow["result"].as_str()), (Some("slow"), Some("pass")));
+    assert_eq!((slow["gate"].as_str(), slow["result"].as_str()), (Some("slow"), Some("pass")));
     assert_eq!(slow["command"], tags, "the command runs as the blueprint wrote it");
     // A phrase of the template nobody filled is still refused, before anything runs.
     let r = Repo::with(&slow_runs("grep -Fq '<the text the page must hold>' src/ui/index.html"));
     green_built(&r, "g1", &[("src/ui/index.html", page)]);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.facts["refused"], "unfilled", "{}", g.out);
-    assert!(g.has("the check slow holds <the text the page must hold>"), "{}", g.out);
+    assert!(g.has("the gate slow holds <the text the page must hold>"), "{}", g.out);
 }
 
 /// The same change through its gates, its review and a merge, with its ship recorded.
@@ -213,7 +213,7 @@ fn a_check_that_waits_for_ever_is_stopped_at_its_timeout() {
     assert_eq!(g.code, 1, "{}", g.out);
     // Written as a failed check, whose output says what stopped it and names the key.
     let slow = &r.log_lines("g1").pop().unwrap()["gates"][2];
-    assert_eq!((slow["check"].as_str(), slow["result"].as_str()), (Some("slow"), Some("fail")));
+    assert_eq!((slow["gate"].as_str(), slow["result"].as_str()), (Some("slow"), Some("fail")));
     assert!(slow["exit"].is_null(), "{slow}");
     let tail = slow["tail"].as_str().unwrap();
     assert!(tail.contains("stopped after 2 seconds") && tail.contains("timeout"), "{tail}");
@@ -230,7 +230,7 @@ fn a_timeout_that_is_no_number_of_seconds_is_a_problem_of_the_blueprint() {
         let r = Repo::with(&slow_runs(&format!("sh -c 'echo the slow check ran'\n    timeout: {wrong}")));
         let n = r.gdd(&["next"]);
         assert!(
-            n.has("the blueprint: check slow has timeout") && n.has("it is stopped after 3600"),
+            n.has("the blueprint: gate slow has timeout") && n.has("it is stopped after 3600"),
             "{wrong}: {}",
             n.out
         );

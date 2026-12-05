@@ -365,8 +365,8 @@ def layer_cases(binary):
         except (ValueError, KeyError) as error:
             failures.append(f"the layer's metrics aren't JSON: {error}: {shown.stdout[:200]}")
             return
-        took = {c: sorted((r["check"], r["seconds"]) for r in tables["checks"] if r["change"] == c) for c in ("a", "b")}
-        expect("what each check took is read with and without spaces, and only where it was measured",
+        took = {c: sorted((r["gate"], r["seconds"]) for r in tables["gates"] if r["change"] == c) for c in ("a", "b")}
+        expect("what each gate took is read with and without spaces, and only where it was measured",
                took["a"] == took["b"] == [("ci", None), ("fast", 0.4), ("lint", 12), ("tests", 4)], str(took))
         asks = {c: sum(1 for r in tables["asks"] if r["change"] == c) for c in ("a", "b")}
         expect("the count of asks doesn't depend on spaces", asks == {"a": 1, "b": 1}, str(asks))

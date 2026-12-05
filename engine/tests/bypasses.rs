@@ -362,8 +362,8 @@ fn gates_use_a_fresh_clone_when_git_cannot_add_a_worktree() {
     assert_eq!(step["start"], seal);
     assert_eq!(step["head"], head);
     assert_eq!(step["install"]["exit"], 0);
-    assert_eq!(step["gates"][0]["check"], "seal");
-    assert_eq!(step["gates"][1]["check"], "tests");
+    assert_eq!(step["gates"][0]["gate"], "seal");
+    assert_eq!(step["gates"][1]["gate"], "tests");
     assert!(!r.path("ready").exists());
 }
 
@@ -995,7 +995,7 @@ fn a_round_nobody_launched_is_not_written_past_a_spent_cap() {
             "y8",
             "--who",
             "Person",
-            "--check",
+            "--gate",
             "minutes_per_change",
             "--why",
             "one more try",
@@ -1208,12 +1208,12 @@ fn a_zone_whose_gates_file_is_missing_is_never_left_out_without_a_word() {
     let g = r.gdd(&["gates", "y1"]);
     assert!(g.facts["refused"].is_null(), "{}", g.out);
     assert_eq!(g.code, 1, "the zone's own check ran and failed: {}", g.out);
-    let failed: Vec<&str> = g.facts["checks"]
+    let failed: Vec<&str> = g.facts["gates"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|c| c["result"] == "fail")
-        .map(|c| c["check"].as_str().unwrap())
+        .map(|c| c["gate"].as_str().unwrap())
         .collect();
     assert!(failed.contains(&"zone-only"), "{}", g.out);
 }
@@ -1401,7 +1401,7 @@ fn an_edit_of_the_blueprint_nobody_committed_judges_nothing() {
     assert!(g.has("tests      FAIL"), "{}", g.out);
     assert!(g.has("the gates read the blueprint as <start> holds it, and the copy's differs"), "{}", g.out);
     let ran = r.log_lines("y1").pop().unwrap()["gates"][1].clone();
-    assert_eq!((ran["check"].as_str(), ran["command"].as_str()), (Some("tests"), Some("sh tests/run.sh")));
+    assert_eq!((ran["gate"].as_str(), ran["command"].as_str()), (Some("tests"), Some("sh tests/run.sh")));
     // The legitimate path: the person's change to the blueprint lands on the main branch, the
     // change takes it in through its seal, and its next gates read it.
     let approved = BLUEPRINT.replace("    command: sh tests/run.sh\n", "    command: sh tests/run.sh || sh tests/y1.sh\n");

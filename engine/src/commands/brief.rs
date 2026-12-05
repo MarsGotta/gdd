@@ -364,7 +364,7 @@ fn without_its_gate(id: &str, red: bool) -> String {
     )
 }
 
-/// What a change briefed alongside the standing checks waits for before its gates: the checks, and
+/// What a change briefed alongside the project's gates waits for before its gates: the checks, and
 /// once they hold, taking them in before its first gates run, so that nothing gets through without
 /// them (decision 140). A change briefed once they held waits for nothing here.
 pub(super) fn standing_hold(ctx: &Ctx, l: &Loaded, id: &str) -> R<Option<state::Next>> {
@@ -404,9 +404,9 @@ pub(super) fn standing_hold(ctx: &Ctx, l: &Loaded, id: &str) -> R<Option<state::
     if standing_pending(ctx)? {
         return Ok(Some(state::Next {
             step: "wait".into(),
-            blocked: Some("standing-checks".into()),
+            blocked: Some("project-gates".into()),
             say: format!(
-                "{id} waits for the standing checks before its gates: once they hold, it takes them in and its gates judge it with them"
+                "{id} waits for the project's gates before its gates: once they hold, it takes them in and its gates judge it with them"
             ),
             command: "gdd next standing-checks".into(),
         }));
@@ -416,8 +416,8 @@ pub(super) fn standing_hold(ctx: &Ctx, l: &Loaded, id: &str) -> R<Option<state::
     {
         return Ok(Some(state::Next {
             step: "gates".into(),
-            blocked: Some("standing-checks".into()),
-            say: format!("the standing checks hold: {id} takes them in before its first gates, since {why}"),
+            blocked: Some("project-gates".into()),
+            say: format!("the project's gates hold: {id} takes them in before its first gates, since {why}"),
             command: way,
         }));
     }
@@ -438,7 +438,7 @@ pub(super) fn setup_ahead(
     let text = read_backlog(ctx).map(|(_, text)| text).unwrap_or_default();
     let items = backlog::items(&text);
     let mut ahead = vec![];
-    // Also while the standing checks are set up: a change goes alongside them (decision 140).
+    // Also while the project's gates are set up: a change goes alongside them (decision 140).
     let waiting = items.iter().filter(|i| !matches!(i.state.as_str(), "done" | "dropped"));
     for item in waiting {
         let (id, state) = (&item.id, &item.state);
@@ -450,7 +450,7 @@ pub(super) fn setup_ahead(
             (bp.color_asks(&change.color, check) && bp.checks().iter().any(|k| k.id == check && runs(k)))
                 .then(|| {
                     format!(
-                        "the check {check}, which {} asks for, isn't set up yet ({id}, {state}): it comes before a change that needs it, unless it still waits for something to judge",
+                        "the gate {check}, which {} asks for, isn't set up yet ({id}, {state}): it comes before a change that needs it, unless it still waits for something to judge",
                         change.color
                     )
                 })
@@ -856,7 +856,7 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
         guidance.push("Name the ticket and criterion each 'from' came from, and whose words they were.".into());
     }
     if by_what.is_some() {
-        guidance.push("Say which checks judge this change by what it touches, and which don't apply to it, as the 'checks' line says, in their words.".into());
+        guidance.push("Say which gates judge this change by what it touches, and which don't apply to it, as the 'gates' line says, in their words.".into());
     }
     // What a reader who saw only the brief took the change to do goes first, and only of the
     // version they are asked to approve: an earlier reading says nothing of what came after it.
@@ -899,7 +899,7 @@ fn read_seal(l: &Loaded) -> Option<&str> {
 /// some paths and that its color, or the gates of its zones, ask for. Nothing where it has none, or
 /// where its brief step, as one written before, keeps no checks.
 fn checks_by_what(l: &Loaded, brief: &Value) -> Option<String> {
-    let applying: Vec<&str> = brief["checks"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let applying: Vec<&str> = brief["gates"].as_array()?.iter().filter_map(Value::as_str).collect();
     let looks_at_some = |id: &str| l.bp.check(id).is_some_and(|c| c.kind == "machine" && !c.when.is_empty());
     let asked = l.bp.color_checks(str_of(&brief["color"], "color"));
     let looks: Vec<&str> = applying.iter().copied().filter(|id| looks_at_some(id)).collect();
@@ -912,7 +912,7 @@ fn checks_by_what(l: &Loaded, brief: &Value) -> Option<String> {
     if !not.is_empty() {
         parts.push(said(&not, "doesn't apply", "don't apply"));
     }
-    (!parts.is_empty()).then(|| format!("checks: {}", parts.join("; ")))
+    (!parts.is_empty()).then(|| format!("gates: {}", parts.join("; ")))
 }
 
 /// How a red brief's "What it won't do yet" reaches the person.
@@ -927,7 +927,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             return Err(Fail::refuse(
                 "out-of-order",
                 format!(
-                    "{id} sets up checks and has no brief: its seal is made by the checks role, on gdd-seal/{id}"
+                    "{id} sets up gates and has no brief: its seal is made by the checks role, on gdd-seal/{id}"
                 ),
                 format!("gdd next {id}"),
             ));
@@ -951,7 +951,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             let over = |i: &backlog::Item| matches!(i.state.as_str(), "done" | "dropped");
             if log_kind(item) != LogKind::Setup || found.as_ref().is_none_or(over) {
                 return Err(Fail::usage(format!(
-                    "--waits-for names a setup item of the backlog not done yet, a gates-<zone> or a standing-checks-<check>, and {item} is none: add it first with gdd backlog add --setup"
+                    "--waits-for names a setup item of the backlog not done yet, a gates-<zone> or a standing-checks-<gate>, and {item} is none: add it first with gdd backlog add --setup"
                 )));
             }
         }
@@ -983,7 +983,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             let (said, way) = super::items::dropped_said(&item, &why);
             return Err(Fail::refuse("out-of-order", format!("the brief of {id} names {item} as its item of the backlog, and {said}"), way));
         }
-        // While the standing checks are set up, one change of the product goes alongside them, and
+        // While the project's gates are set up, one change of the product goes alongside them, and
         // its first gates wait for them (decision 140). That comes before `parallel`, whose room
         // a person would raise for nothing.
         let alongside = log_kind(id) == LogKind::Change && standing_pending(ctx)?;
@@ -992,9 +992,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             && let Some(other) = super::alongside::open_changes(ctx, Some(id)).first()
         {
             return Err(Fail::refuse(
-                "standing-checks",
+                "project-gates",
                 format!(
-                    "while the standing checks are set up, one change of the product goes alongside them, and {} is that one",
+                    "while the project's gates are set up, one change of the product goes alongside them, and {} is that one",
                     other.id
                 ),
                 "gdd next standing-checks".to_string(),
@@ -1304,7 +1304,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 "standard".into()
             }
         });
-        // The machine checks it will go through, by its color and by what its paths touch: said
+        // The machine gates it will go through, by its color and by what its paths touch: said
         // here, as gdd color says them, and kept beside its color.
         let mut planned: Vec<String> = color::planned_paths(&ctx.root, a.paths)
             .map(|stands| stands.into_iter().flat_map(|(_, files)| files).collect())
@@ -1360,7 +1360,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                     ),
                 ),
                 ("color", colorobj),
-                ("checks", json!(applying)),
+                ("gates", json!(applying)),
                 ("files", Value::Object(kept_files)),
                 ("seal", seal_field),
             ]),
@@ -1438,7 +1438,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             git::short(&base)
         ));
         if alongside {
-            out.say(format!("the standing checks aren't set up yet: {id} goes alongside them, and its first gates wait for them"));
+            out.say(format!("the project's gates aren't set up yet: {id} goes alongside them, and its first gates wait for them"));
         }
         for (z, ps) in &c.zones {
             out.say(format!("  zone {z}: {}", ps.join(", ")));

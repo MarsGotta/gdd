@@ -9,16 +9,16 @@
 #   gdd-limits {"color":"<color>","stop":[<each cap with no room left>],"slow":[<each tier past its seconds>],"judge":"<gates, review, ship or empty>"}
 # The color is the result of the last brief step, or the lower one a person lowered it to since.
 # After such a lowering, a build whose gates failed, and not on the seal, waits for its gates again,
-# and so it does when a person leaves for afterwards a check those gates failed on. What a change
+# and so it does when a person defers a gate that failed. What a change
 # owed and ran once it shipped, a gates step with "owed", counts as nothing.
 # A round is each launch of gdd-build after the
-# first, except a build that only brings in corrected sealed tests. Where the checks are built, in a
-# log of standing checks (standing-checks, standing-checks-<check>, gates-<zone>), it is each launch
-# of gdd-checks after the first. Rounds, minutes, tokens and the runs of the checks that run
-# before the review have no room left when what was used reaches the cap; the checks and the review,
+# first, except a build that only brings in corrected sealed tests. During gate setup, in a
+# setup log (standing-checks, standing-checks-<gate>, gates-<zone>), it is each launch
+# of gdd-checks after the first. Rounds, minutes, tokens and the runs of the gates that run
+# before the review have no room left when what was used reaches the cap; the gates and the review,
 # when the times they sent the change back pass fix_rounds_per_gate. Minutes leave out every wait
-# for a person, from an ask to the event after it, and stop at the ship. A tier of checks past its seconds in a run of the
-# gates stops nothing: it counts as it came out, and goes to the backlog for adjusting. The
+# for a person, from an ask to the event after it, and stop at the ship. A tier of gates past its
+# seconds stops nothing. It counts as it came out and goes to the backlog for adjusting. The
 # layer counts the builder's lines from git. Size is a notice for review and never enters stop.
 #
 # A cap with no room left stops the next round, never the judging of a build already finished. When
@@ -87,19 +87,21 @@ function tier(name, used, key,   c, past) {
   printf "%s %d of %d%s%s\n", name, used, c, (key in raised) ? ", raised by a waiver" : "", past ? ", past it: to the backlog for adjusting" : ""
   if (past) slow = slow (slow == "" ? "" : ",") "\"" name "\""
 }
+BEGIN { gate_section = "checks" }
 FNR == NR {
   if ($0 ~ /^---[ \t]*$/) { fence++; next }
   if (fence != 1) next
   line = $0
   sub(/[ \t]+#.*$/, "", line)
   if (line ~ /^[ \t]*(#|$)/) next
+  if (line ~ /^contract:/ && line ~ /gdd\/2/) gate_section = "gates"
   if (line ~ /^[a-z_]+:/) { section = line; sub(/:.*/, "", section); next }
   if (section == "limits" && line ~ /^  [a-z_]+: *[0-9]+ *$/) all[key_of(line)] = number_of(line)
   if (section == "colors" && line ~ /^  [a-z]+: *$/) { hue = key_of(line); inside = 0 }
   if (section == "colors" && line ~ /^    [a-z_]+:/) inside = (line ~ /^    limits: *$/)
   if (section == "colors" && inside && line ~ /^      [a-z_]+: *[0-9]+ *$/) own[hue, key_of(line)] = number_of(line)
-  if (section == "checks" && line ~ /^  - id: */) { id = line; sub(/^  - id: */, "", id); gsub(/[ "\047]/, "", id) }
-  if (section == "checks" && line ~ /^    runs: *before review *$/) late[id] = 1
+  if (section ~ /^(gates|checks)$/ && line ~ /^  - id: */) { id = line; sub(/^  - id: */, "", id); gsub(/[ "\047]/, "", id) }
+  if (section ~ /^(gates|checks)$/ && line ~ /^    runs: *before review *$/) late[section, id] = 1
   next
 }
 {
@@ -124,8 +126,8 @@ FNR == NR {
     if (rank(lowered) < rank(color)) color = lowered
     if (again) { next_up = "gates"; forget() }
   }
-  if ($0 ~ /"event" *: *"waiver"/ && $0 !~ /"limit" *:/ && match($0, /"check" *: *"[^"]*"/)) {
-    left = substr($0, RSTART, RLENGTH); sub(/^"check" *: *"/, "", left); sub(/"$/, "", left)
+  if ($0 ~ /"event" *: *"waiver"/ && $0 !~ /"limit" *:/ && match($0, /"(gate|check)" *: *"[^"]*"/)) {
+    left = substr($0, RSTART, RLENGTH); sub(/^"(gate|check)" *: *"/, "", left); sub(/"$/, "", left)
     if (left in failed) { next_up = "gates"; forget() }
   }
   if ($0 ~ /"step" *: *"(brief|checks|build|review|ship)"/) forget()
@@ -144,13 +146,13 @@ FNR == NR {
     if ($0 ~ /"result" *: *"fail"/) gates++
     each = 0; before = 0; late_ran = 0
     ran = $0; sub(/"skipped" *:.*/, "", ran)
-    n = split(ran, part, /"check" *: *"/)
+    n = split(ran, part, /"(gate|check)" *: *"/)
     for (i = 2; i <= n; i++) {
       c = part[i]; sub(/".*/, "", c)
       if (part[i] ~ /"result" *: *"fail"/) failed[c] = 1
       s = 0
       if (match(part[i], /"seconds" *: *[0-9.]+/)) { s = substr(part[i], RSTART, RLENGTH); sub(/^[^:]*: */, "", s) }
-      if (c in late) { late_ran = 1; before += s } else each += s
+      if ((gate_section, c) in late) { late_ran = 1; before += s } else each += s
     }
     if ("seal" in failed) forget()
     if (late_ran) late_runs++
@@ -171,13 +173,13 @@ END {
   judged = (next_up != "")
   launches = (setup + 0) ? checks : builds
   report("rounds", launches > 1 ? launches - 1 : 0, "rounds_per_change", 0, judged || fixing_checks)
-  report("sent back by the checks", gates + 0, "fix_rounds_per_gate", 1, judged)
+  report("sent back by the gates", gates + 0, "fix_rounds_per_gate", 1, judged)
   report("sent back by the review", review + 0, "fix_rounds_per_gate", 1, judged)
   report("minutes", minutes, "minutes_per_change", 0, judged)
   if (cap_of("runs_before_review") != "") report("runs before the review", late_runs + 0, "runs_before_review", 0, judged && next_up != "gates")
   if (cap_of("tokens_per_change") != "") report("tokens", tokens + 0, "tokens_per_change", 0, judged)
-  tier("seconds of the checks of a round", most_each + 0, "seconds_each_round")
-  tier("seconds of the checks before the review", most_before + 0, "seconds_before_review")
+  tier("seconds of the gates of a round", most_each + 0, "seconds_each_round")
+  tier("seconds of the gates before the review", most_before + 0, "seconds_before_review")
   if (stop != "") next_up = ""
   after = spent ? "; a cap above has no room left, so no new round starts after it" : ""
   if (next_up == "gates") printf "the last build is waiting for its gates: run them%s\n", after

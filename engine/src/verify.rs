@@ -258,7 +258,7 @@ fn order_and_caps(
                     line,
                     "error",
                     "left",
-                    format!("its gates left {check}, and no waiver of it comes before: only a person opens the emergency gate"),
+                    format!("its gates left {check}, and no waiver of it comes before: only a person can leave a gate for afterwards"),
                 );
             }
             let start = str_of(v, "start");
@@ -290,7 +290,7 @@ fn order_and_caps(
             }
             "waiver" => {
                 let limit = v.get("limit").and_then(Value::as_str);
-                let check = str_of(v, "check");
+                let check = str_of(v, "gate");
                 let is_check = bp.is_some_and(|b| b.check(check).is_some());
                 let words = format!("{} {}", check, str_of(v, "why")).to_lowercase();
                 let about_a_limit = crate::blueprint::CAP_KEYS.iter().any(|k| words.contains(k))
@@ -603,7 +603,7 @@ impl GitCheck<'_> {
             j["brief"] == self.id && j["command"] == "gates" && crate::journal::wrote(j, line, v)
         });
         for ran in v["gates"].as_array().into_iter().flatten() {
-            let check = str_of(ran, "check");
+            let check = str_of(ran, "gate");
             let Some(w) = p.left_by(check) else { continue };
             let paid_from = payment.and_then(|j| j["owed_from_main"][check].as_str());
             let approval = project.waiver_approval(w, p, self.entries, &journal);
@@ -641,19 +641,19 @@ impl GitCheck<'_> {
                 }
             };
             let Some(bp) = bp else {
-                self.found.push(line, "warning", "owed", format!("the approved blueprint for the owed check {check} is unavailable"));
+                self.found.push(line, "warning", "owed", format!("the approved blueprint for the owed gate {check} is unavailable"));
                 continue;
             };
             let owed = bp.check(check).and_then(|c| c.command).and_then(|c| crate::gates::fill(&c, &fill).ok());
             let Some(owed) = owed else {
-                self.found.push(line, level, "owed", format!("the approved blueprint gives no command for the owed check {check}"));
+                self.found.push(line, level, "owed", format!("the approved blueprint gives no command for the owed gate {check}"));
                 continue;
             };
             if owed != str_of(ran, "command") {
                 let what = if level == "warning" {
                     format!("the payment journal is missing its blueprint for {check}: the currently approved command differs, so this run cannot be confirmed")
                 } else {
-                    format!("it ran {check} as owed with {}, and its waiver was given for {owed}, the check as the blueprint it names has it", str_of(ran, "command"))
+                    format!("it ran {check} as owed with {}, and its waiver was given for {owed}, the gate as the blueprint it names has it", str_of(ran, "command"))
                 };
                 self.found.push(line, level, "owed", what);
             }

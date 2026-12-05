@@ -27,9 +27,9 @@ pub(crate) fn gates_price(id: &str, entries: &[Entry]) -> Option<String> {
     let Some(failed) = gates::first_failure(last) else {
         return Some(format!("The last full gates pass took {total} s and passed."));
     };
-    let check = failed["check"].as_str()?;
+    let check = failed["gate"].as_str()?;
     let seconds = gates::recorded_seconds(failed).or_else(|| {
-        runs.rev().flat_map(gates::checks_in).filter(|c| c["check"] == check)
+        runs.rev().flat_map(gates::checks_in).filter(|c| c["gate"] == check)
             .find_map(gates::recorded_seconds)
     });
     let timing = seconds.map_or_else(String::new, |s| format!("{s} s last time, "));
@@ -61,7 +61,7 @@ fn setup_checks(id: &str, p: &Progress, lim: &Limits, say: &str) -> Next {
             .is_some_and(|c| p.asks.iter().any(|a| a.line > c && a.answered));
         if !answered {
             let order = if id == "standing-checks" {
-                "The standing checks hold before any change gets through its gates."
+                "The project's gates hold before any change gets through its gates."
             } else {
                 "If they leave it for later, it stays in the backlog and the next request doesn't wait for it."
             };
@@ -110,7 +110,7 @@ fn color_rose(id: &str, p: &Progress, color: &str) -> Option<Next> {
     Some(n(
         "brief",
         format!(
-            "{held} higher than {color}: back to Brief, and gdd-checks adds its cases{dropped}"
+            "{held} higher than {color}: back to Brief, and gdd-checks adds its checks{dropped}"
         ),
         format!(
             "gdd brief {id} <files> --color {found} --why \"<what raised it>\" --paths <path>..."
@@ -155,7 +155,7 @@ fn seal_broken(id: &str, p: &Progress, lim: &Limits) -> Next {
         n(
             "build",
             format!(
-                "a fix round that puts back what judges the change exactly as it was sealed (the seal check's output names the files), then the gates; if the person dropped it: gdd brief {id} --stop \"<their words>\""
+                "a fix round that puts back what judges the change exactly as it was sealed (the seal gate's output names the files), then the gates; if the person dropped it: gdd brief {id} --stop \"<their words>\""
             ),
             format!("gdd launch {id} build"),
         ),
@@ -191,11 +191,11 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
             "fix_rounds_per_gate" => used.to_string(),
             _ => "<agreed amount>".into(),
         };
-        waivers.push(format!("gdd waiver {id} --who <person> --check {key} --why \"<their words>\" --backlog <item> --limit {key} --to {to}"));
+        waivers.push(format!("gdd waiver {id} --who <person> --gate {key} --why \"<their words>\" --backlog <item> --limit {key} --to {to}"));
     }
     let (advice, proposal) = if id == "standing-checks" {
         (
-            "Every change waits for the standing checks before its gates. Ask for the extra attempt now.",
+            "Every change waits for the project's gates before its gates. Ask for the extra attempt now.",
             "<what will wait>. Shall I make one more attempt?",
         )
     } else {
@@ -285,7 +285,7 @@ pub fn ask_again_with(lines: &[String]) -> String {
 /// The person's reply records either the extra attempt offered or the choice to wait.
 pub(crate) fn limit_reply(id: &str) -> String {
     let grant = format!(
-        "gdd waiver {id} --who <person> --check <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>"
+        "gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>"
     );
     let defer = format!("gdd answer {id} \"<their words>\", then keep the item in the backlog");
     if id == "standing-checks" {
@@ -312,7 +312,7 @@ pub fn follow_up(id: &str, of: &str, version: i64, asked: usize) -> String {
         "close" => crate::closing::verdict_command(id),
         "parts" => format!("gdd answer {id} \"<their words>\"; only for a clear yes, add --part <id> for each agreed part"),
         "waiver" => format!(
-            "gdd waiver {id} --who <person> --check <check or limit> --why \"<reason>\" --backlog <item> [--limit <cap> --to <n>], only if they chose what the question would loosen. To keep the limit or check: gdd answer {id} \"<their words>\""
+            "gdd waiver {id} --who <person> --gate <gate or limit> --why \"<reason>\" --backlog <item> [--limit <cap> --to <n>], only if they chose what the question would loosen. To keep the limit or gate: gdd answer {id} \"<their words>\""
         ),
         _ => format!("gdd answer {id} \"<their words>\""),
     }
@@ -419,7 +419,7 @@ pub(crate) fn next_step(
     next
 }
 
-/// Setting up the standing checks: the checks, their trial, the person's review where the color
+/// Setting up the project's gates: the checks, their trial, the person's review where the color
 /// asks for one, and shipping them.
 fn next_in_setup(
     id: &str,
@@ -434,20 +434,20 @@ fn next_in_setup(
             id,
             p,
             lim,
-            "launch gdd-checks to set the checks up and seal them",
+            "launch gdd-checks to set the gates up and seal them",
         );
     }
     match &p.last_review {
         None => n(
             "review",
-            "launch gdd-review to try each check",
+            "launch gdd-review to try each gate",
             format!("gdd launch {id} review"),
         ),
         // Its seal took the main branch in after its trial: what would ship is no longer what
         // was tried, so the trial is the next step again.
         Some(r) if r.verdict == "pass" && p.seal_line.is_some_and(|moved| moved > r.line) => n(
             "review",
-            "its seal took the main branch in after its trial: launch gdd-review to try each check again on what the seal holds now",
+            "its seal took the main branch in after its trial: launch gdd-review to try each gate again on what the seal holds now",
             format!("gdd launch {id} review"),
         ),
         Some(r) if r.verdict == "pass" => {
@@ -456,7 +456,7 @@ fn next_in_setup(
                     id,
                     p,
                     "change",
-                    "the person reviews the checks before they ship",
+                    "the person reviews the gates before they ship",
                     "",
                     now,
                 );
@@ -468,7 +468,7 @@ fn next_in_setup(
         Some(r) if r.verdict == "stop" && !p.stop_told => blocked(
             "stopped",
             "review-stop",
-            "the trial said stop: the checks don't ship. Tell the person why; a stop is never waived, it gets a fix round and a new trial",
+            "the trial said stop: the gates don't ship. Tell the person why; a stop is never waived, it gets a fix round and a new trial",
             format!("gdd ask {id} --of stop \"<why it stopped>\""),
         ),
         Some(r) if r.verdict == "stop" => setup_checks(
@@ -481,7 +481,7 @@ fn next_in_setup(
             id,
             p,
             lim,
-            "the trial sent the checks back: launch gdd-checks again",
+            "the trial sent the gates back: launch gdd-checks again",
         ),
     }
 }

@@ -262,7 +262,7 @@ fn a_change_is_told_what_its_zone_still_has_to_set_up() {
         "{}",
         c.out
     );
-    assert!(c.has("the check slow, which green asks for"), "{}", c.out);
+    assert!(c.has("the gate slow, which green asks for"), "{}", c.out);
     // Red asks for no slow check, and its zone has no gate of its own to set up.
     let c = ahead("src/pay/pay.txt");
     assert_eq!(c.facts["setup_ahead"], serde_json::json!([]), "{}", c.out);
@@ -287,7 +287,7 @@ fn a_change_is_told_what_its_zone_still_has_to_set_up() {
     r.write("gdd/backlog.md", &format!("{BACKLOG}{done}"));
     let c = ahead("src/core/app.txt");
     assert_eq!(c.facts["setup_ahead"], serde_json::json!([]), "{}", c.out);
-    // Before the standing checks hold, a try with no change, as when Prepare tries the zones, has
+    // Before the project's gates hold, a try with no change, as when Prepare tries the zones, has
     // nothing to go ahead of; a change going alongside them hears it (decision 140).
     let before = BACKLOG.replace("| red | 0 | | done |", "| red | 0 | | todo |");
     assert_ne!(before, BACKLOG);
@@ -353,14 +353,14 @@ fn blueprint_preview_finds_a_server_zone_its_checks_never_reach() {
     let preview = r.gdd(&["color", "--paths", "server/new.rs"]);
     assert_eq!(preview.code, 0, "{}", preview.out);
     assert_eq!(preview.facts["color"], "red");
-    assert_eq!(preview.facts["checks"], serde_json::json!(["seal"]));
+    assert_eq!(preview.facts["gates"], serde_json::json!(["seal"]));
     assert_eq!(
-        preview.facts["other_checks"],
+        preview.facts["other_gates"],
         serde_json::json!(["review", "brief-approval", "person-review"])
     );
     let skipped = &preview.facts["skipped"];
-    assert_eq!(skipped[0]["check"], "tests");
-    assert_eq!(skipped[1]["check"], "slow");
+    assert_eq!(skipped[0]["gate"], "tests");
+    assert_eq!(skipped[1]["gate"], "slow");
     assert!(preview.out.lines().any(|l| l.contains("tests")
         && l.contains("skipped")
         && l.contains("src/ui/**")
@@ -375,11 +375,11 @@ fn blueprint_preview_finds_a_server_zone_its_checks_never_reach() {
         "src/ui/page.txt",
     ]);
     assert_eq!(
-        mixed.facts["checks"],
+        mixed.facts["gates"],
         serde_json::json!(["seal", "tests", "slow"])
     );
     assert_eq!(mixed.facts["skipped"], serde_json::json!([]));
-    let gap = serde_json::json!({"zone": "pay", "color": "red", "check": "tests", "when": [":(glob)src/ui/**"]});
+    let gap = serde_json::json!({"zone": "pay", "color": "red", "gate": "tests", "when": [":(glob)src/ui/**"]});
     assert_eq!(mixed.facts["gaps"], serde_json::json!([gap]));
     assert!(mixed.out.lines().any(|l| l.contains("pay")
         && l.contains("tests")
@@ -407,7 +407,7 @@ fn blueprint_preview_finds_a_server_zone_its_checks_never_reach() {
             .any(|g| g["zone"] == "pay")
     );
     let excluded = r.gdd(&["color", "--paths", "server/private/keys.rs"]);
-    assert_eq!(excluded.facts["checks"], serde_json::json!(["seal"]));
+    assert_eq!(excluded.facts["gates"], serde_json::json!(["seal"]));
 }
 
 #[cfg(unix)]
@@ -577,8 +577,8 @@ fn gates_judge_the_commit_and_not_stray_files() {
         assert!(e["command"].is_string());
         assert_eq!(e["exit"], 0);
     }
-    assert_eq!(gates["gates"][0]["check"], "seal");
-    assert_eq!(gates["gates"][2]["check"], "slow");
+    assert_eq!(gates["gates"][0]["gate"], "seal");
+    assert_eq!(gates["gates"][2]["gate"], "slow");
     assert_eq!(gates["gates"][2]["tail"], "the slow check ran");
     // No worktree is left behind.
     assert_eq!(r.git(&["worktree", "list"]).lines().count(), 1);
@@ -611,11 +611,11 @@ fn a_failing_check_runs_before_review_checks_never() {
     );
     let g = r.gdd(&["gates", "g3"]);
     assert_eq!(g.code, 1);
-    let ran: Vec<&str> = g.facts["checks"]
+    let ran: Vec<&str> = g.facts["gates"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| c["check"].as_str().unwrap())
+        .map(|c| c["gate"].as_str().unwrap())
         .collect();
     assert_eq!(
         ran,
@@ -624,7 +624,7 @@ fn a_failing_check_runs_before_review_checks_never() {
     );
     assert_eq!(
         g.facts["skipped"],
-        serde_json::json!([{"check":"slow","why":"tests failed first"}])
+        serde_json::json!([{"gate":"slow","why":"tests failed first"}])
     );
 }
 
@@ -645,7 +645,7 @@ fn a_touched_seal_stops_everything() {
     r.report("g4", "build", &report_block("gdd-build", "done"), &[]);
     let g = r.gdd(&["gates", "g4"]);
     assert_eq!(g.code, 1);
-    assert_eq!(g.facts["checks"].as_array().unwrap().len(), 1, "{}", g.out);
+    assert_eq!(g.facts["gates"].as_array().unwrap().len(), 1, "{}", g.out);
     let n = r.gdd(&["next", "g4"]);
     assert_eq!(n.facts["state"]["next"]["blocked"], "seal-broken");
 }

@@ -72,6 +72,63 @@ pub struct Ctx {
     pub head: Option<String>,
 }
 
+pub fn upgrade_blueprint(ctx: &Ctx) -> Out {
+    run("upgrade-blueprint", |out| {
+        const FILE: &str = "gdd/blueprint.md";
+        let path = ctx.root.join(FILE);
+        let repair = |why: String| Fail::refuse(
+            "bad-blueprint",
+            format!("{FILE}: {why}"),
+            format!("fix {FILE}, then run gdd upgrade-blueprint again"),
+        );
+        let metadata = std::fs::symlink_metadata(&path).map_err(|e| crate::out::io(&path, e))?;
+        let parent = path.parent().unwrap().canonicalize().map_err(|e| crate::out::io(&path, e))?;
+        let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
+        if !metadata.is_file() || !parent.starts_with(root) {
+            return Err(repair("use a regular file inside the project".into()));
+        }
+        let old = std::fs::read_to_string(&path).map_err(|e| crate::out::io(&path, e))?;
+        let Some(new) = crate::blueprint::upgrade(&old).map_err(repair)? else {
+            out.say(format!("{FILE} already uses gdd/2"));
+            out.fact("upgraded", false);
+            return Ok(());
+        };
+        let temp = tempfile::tempdir().map_err(|e| crate::out::io(&path, e))?;
+        for (dir, text) in [("before", &old), ("after", &new)] {
+            let copy = temp.path().join(dir).join(FILE);
+            std::fs::create_dir_all(copy.parent().unwrap()).and_then(|_| std::fs::write(&copy, text))
+                .map_err(|e| crate::out::io(&copy, e))?;
+        }
+        let diff = git::run(temp.path(), &[
+            "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix",
+            "--", "before/gdd/blueprint.md", "after/gdd/blueprint.md",
+        ]).map_err(Fail::usage)?;
+        if diff.status.code() != Some(1) {
+            return Err(Fail::refuse(
+                "cannot",
+                "could not produce the blueprint diff",
+                "check that git diff --no-index works, then run gdd upgrade-blueprint again",
+            ));
+        }
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut file = tempfile::NamedTempFile::new_in(&parent)?;
+            file.write_all(new.as_bytes())?;
+            file.as_file().set_permissions(metadata.permissions())?;
+            if std::fs::read_to_string(&path)? != old {
+                return Err(std::io::Error::other("the blueprint changed while it was being upgraded"));
+            }
+            file.persist(&path)?;
+            Ok(())
+        };
+        write().map_err(|e| crate::out::io(&path, e))?;
+        let diff = String::from_utf8_lossy(&diff.stdout);
+        out.say(diff.strip_suffix('\n').unwrap_or(&diff));
+        out.fact("upgraded", true);
+        Ok(())
+    })
+}
+
 fn check_id(id: &str) -> R<()> {
     if crate::valid_id(id) {
         Ok(())

@@ -42,7 +42,7 @@ fn a_draft_gives_the_front_matter_and_the_gates_table_and_writes_nothing() {
     );
     assert_eq!(
         d.facts["draft"]["gates"],
-        "| Gate | Checks | Context |\n|---|---|---|\n| its own scenarios | seal, tests | gdd/context/pay.md |\n| pay/Nobody pays twice | review, tests | gdd/context/pay.md, gdd/context/twice.md |\n| pay/Prices are in cents \\| exact | none | gdd/context/pay.md |\n",
+        "| Scope | Gates | Context |\n|---|---|---|\n| its own scenarios | seal, tests | gdd/context/pay.md |\n| pay/Nobody pays twice | review, tests | gdd/context/pay.md, gdd/context/twice.md |\n| pay/Prices are in cents \\| exact | none | gdd/context/pay.md |\n",
         "{}",
         d.out
     );

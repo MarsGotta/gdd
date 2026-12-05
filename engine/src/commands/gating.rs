@@ -216,7 +216,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
             ));
         }
         if let Some(hold) = super::brief::standing_hold(ctx, &l, id)? {
-            let code = if hold.blocked.as_deref() == Some("waits-for") { "waits-for" } else { "standing-checks" };
+            let code = if hold.blocked.as_deref() == Some("waits-for") { "waits-for" } else { "project-gates" };
             return Err(Fail::refuse(code, hold.say, hold.command));
         }
         let head = gate_head(&l, id)?.to_owned();
@@ -286,7 +286,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
             ("head", json!(head)),
             ("gates", json!(gates)),
         ]);
-        // A failure of a check that judges the change's own tests goes back to whoever wrote them
+        // A failure of a gate that judges the change's own tests goes back to whoever wrote them
         // (decision 142).
         let to_checks = failed
             .iter()
@@ -296,7 +296,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
             let role = if to_checks == failed.len() { "checks" } else { "checks-then-build" };
             m.insert("fix_role".into(), json!(role));
             out.act(format!(
-                "a check that judges the change's own tests failed: it goes back to whoever wrote them ({role})"
+                "a gate that judges the change's own tests failed: it goes back to whoever wrote them ({role})"
             ));
         }
         out.fact("skipped", json!(&skipped));
@@ -346,7 +346,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
         out.fact("start", json!(start));
         out.fact("passed", passed);
         out.fact("line", line);
-        out.fact("checks", check_facts(&ran));
+        out.fact("gates", check_facts(&ran));
         if !passed {
             out.code = 1;
         }
@@ -375,7 +375,7 @@ fn gate_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
 
 fn check_facts(ran: &[gates::Ran]) -> Value {
     json!(ran.iter().map(|r| json!({
-        "check": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit,
+        "gate": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit,
     })).collect::<Vec<_>>())
 }
 
@@ -404,15 +404,15 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
                 .filter(|c| c.id != "seal" && c.kind == "machine" && c.command.is_some())
                 .map(|c| c.id));
             Fail::refuse(
-                "unknown-check",
-                format!("{check:?} does not name a machine check in the blueprint"),
-                format!("use gdd gates {id} --only <check> with one of {}", ids.join(", ")),
+                "unknown-gate",
+                format!("{check:?} does not name a machine gate in the blueprint"),
+                format!("use gdd gates {id} --only <gate> with one of {}", ids.join(", ")),
             )
         })?;
         if c.command.is_none() {
             return Err(Fail::refuse(
                 "bad-blueprint",
-                format!("the machine check {check} has no command"),
+                format!("the machine gate {check} has no command"),
                 "give it a command in gdd/blueprint.md and have the person approve the blueprint",
             ));
         }
@@ -492,8 +492,8 @@ fn judge(
     }
     if let Some(j) = &mut out.journal {
         let checks = check_facts(&ran);
-        j["checks"] = checks.clone();
-        out.fact("checks", checks);
+        j["gates"] = checks.clone();
+        out.fact("gates", checks);
     }
     let installed = installed?;
     let blocking: Vec<_> = ran.iter().filter(|r| r.blocks()).cloned().collect();
@@ -509,7 +509,7 @@ fn judge(
         return Err(Fail::refuse(
             "environment",
             format!(
-                "the check {} ended with exit 127, command not found: the fresh copy lacks what it needs, such as the project's dependencies. It judged nothing, and nothing was written",
+                "the gate {} ended with exit 127, command not found: the fresh copy lacks what it needs, such as the project's dependencies. It judged nothing, and nothing was written",
                 r.check
             ),
             format!(
@@ -559,7 +559,7 @@ pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool
     };
     Err(Fail::refuse(
         "needs-approval",
-        format!("{wrong}: the emergency gate reads the blueprint of their last approval, and no other"),
+        format!("{wrong}: a waiver to leave a gate for afterwards uses the last approved blueprint"),
         way,
     ))
 }
@@ -630,7 +630,7 @@ fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(Blueprint, Opti
         Some(WaiverApproval::Unresolved(why)) => return Err(Fail::refuse(
             "ambiguous-approval",
             format!("{id} owes {check}: {why}"),
-            format!("tell the person that {check} is still owed. Recover its approval history and judged commit where available; no replacement check ran"),
+            format!("tell the person that {check} is still owed. Recover its approval history and judged commit where available; no replacement gate ran"),
         )),
         _ => (approved_blueprint(ctx, &l.project, false)?.1, true),
     };
@@ -690,7 +690,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
             return Err(Fail::refuse(
                 "bad-blueprint",
                 format!(
-                    "{id} owes {check}, and the blueprint the person last approved doesn't define it as a machine check with a command: what was left is run, never dropped"
+                    "{id} owes {check}, and the blueprint the person last approved doesn't define it as a machine gate with a command: what was left is run, never dropped"
                 ),
                 format!(
                     "tell the person: until a blueprint they approve defines {check} again it takes no yes, and their no still closes it: {}",
@@ -774,7 +774,7 @@ fn still_maps(l: &Loaded, check: &str) -> Option<usize> {
     l.bp.check(check).filter(|c| c.reports())?;
     let line = last_ran(l, check)?;
     let (_, v) = log::events(&l.entries).into_iter().find(|(n, _)| *n == line)?;
-    let ran = v["gates"].as_array()?.iter().find(|g| str_of(g, "check") == check)?;
+    let ran = v["gates"].as_array()?.iter().find(|g| str_of(g, "gate") == check)?;
     (v["head"].as_str() == fix.head.as_deref() && str_of(ran, "result") == "pass").then_some(line)
 }
 
@@ -787,7 +787,7 @@ pub(super) fn last_ran(l: &Loaded, check: &str) -> Option<usize> {
             step(v) == "gates"
                 && v["gates"]
                     .as_array()
-                    .is_some_and(|g| g.iter().any(|g| str_of(g, "check") == check))
+                    .is_some_and(|g| g.iter().any(|g| str_of(g, "gate") == check))
         })
         .map(|(line, _)| line)
 }
@@ -839,7 +839,7 @@ fn plan_for(
             return Err(Fail::refuse(
                 "bad-blueprint",
                 format!(
-                    "the change touches zone {}, whose gates file {file} isn't in its start {}: the zone's own checks would never run",
+                    "the change touches zone {}, whose rules file {file} isn't in its start {}: the zone's own gates would never run",
                     z.id,
                     git::short(start)
                 ),
@@ -864,7 +864,7 @@ fn plan_for(
         return Err(Fail::refuse(
             "bad-blueprint",
             format!(
-                "the check {} runs {:?} in the blueprint, which is neither `each round` nor `before review`: as written it would never run",
+                "the gate {} runs {:?} in the blueprint, which is neither `each round` nor `before review`: as written it would never run",
                 p.check, p.tier
             ),
             format!(
@@ -914,11 +914,11 @@ fn fill_commands(
             Fail::refuse(
                 "unfilled",
                 format!(
-                    "the command of the check {} holds {held}, which the layer doesn't fill (it fills <start>, <base> and <sealed paths>): run as written, it would judge nothing",
+                    "the command of the gate {} holds {held}, which the layer doesn't fill (it fills <start>, <base> and <sealed paths>): run as written, it would judge nothing",
                     p.check
                 ),
                 format!(
-                    "write the check's real command in gdd/blueprint.md, from the constitution, and have the person approve the blueprint; then gdd gates {id}"
+                    "write the gate's real command in gdd/blueprint.md, from the constitution, and have the person approve the blueprint; then gdd gates {id}"
                 ),
             )
         })?;
@@ -1002,7 +1002,7 @@ fn install_in(
         return Err(Fail::refuse(
             "environment",
             format!(
-                "the fresh copy couldn't be prepared: the blueprint's install, `{cmd}`, ended with exit {}: {}. The checks that need the install did not run and no gates step was written. Its output is in {}",
+                "the fresh copy couldn't be prepared: the blueprint's install, `{cmd}`, ended with exit {}: {}. The gates that need the install did not run and no gates step was written. Its output is in {}",
                 r.exit
                     .map(|e| e.to_string())
                     .unwrap_or_else(|| "none".into()),
@@ -1108,7 +1108,7 @@ pub(super) fn show_skipped(
         }
         if let Some(why) = p.skipped.as_ref().or(blocked.as_ref()) {
             out.say(format!("{:<10} skipped: {why}", p.check));
-            skipped.push(json!({"check": p.check, "why": why}));
+            skipped.push(json!({"gate": p.check, "why": why}));
         }
     }
     skipped
@@ -1127,7 +1127,7 @@ mod tests {
         assert_eq!(fail.reason, "environment");
         let said = fail.lines.join("\n");
         assert!(
-            said.contains("ended with exit none: stopped after 2 seconds, with everything it started: the blueprint's install gets the time of a check with no timeout"),
+            said.contains("ended with exit none: stopped after 2 seconds, with everything it started: the blueprint's install gets the time of a gate with no timeout"),
             "{said}"
         );
     }

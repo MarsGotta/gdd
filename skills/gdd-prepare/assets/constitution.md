@@ -28,7 +28,7 @@ Gates run these same commands, locally and in CI. Each row holds its whole comma
 | Lint | `<command>` |
 | Scan for secrets | `<command>` |
 
-With the project's runner, a command reads `sh gdd/check.sh <check id> -- <command>`.
+With the project's runner, a command reads `sh gdd/check.sh <gate id> -- <command>`.
 
 **Use it:** `<command that puts the product in use from a fresh copy>`
 

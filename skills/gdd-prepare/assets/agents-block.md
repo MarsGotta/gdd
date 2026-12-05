@@ -1,7 +1,7 @@
 <!-- gdd:begin -->
 ## GDD
 
-Gate-Driven Development (contract gdd/1): a change is done when its gates pass, not on an agent's word.
+Gate-Driven Development (contract gdd/2): a change is done when its gates pass, not on an agent's word.
 
 - No role? Load the `gdd` skill first.
 - Edit only your role's files. Never a sealed check; `gdd/`, `features/` and agents' own files (`AGENTS.md`, skills, settings) only if your role writes them.

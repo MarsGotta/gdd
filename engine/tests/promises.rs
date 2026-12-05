@@ -249,14 +249,14 @@ fn a_red_change_with_no_way_back_ships_only_with_the_persons_decision() {
     let next = &n.facts["state"]["next"];
     assert_eq!((&next["step"], &next["blocked"]), (&json!("ask"), &json!("needs-person")), "{}", n.out);
     assert!(n.has("it ships only with the person's decision for this brief"), "{}", n.out);
-    assert!(n.has("gdd waiver r1 --who <person> --check undoing-it --why \"<their words>\" --backlog <item>"), "{}", n.out);
+    assert!(n.has("gdd waiver r1 --who <person> --gate undoing-it --why \"<their words>\" --backlog <item>"), "{}", n.out);
     for how in [&["--merge"][..], &["--bookkeeping"], &["--done", "main"]] {
         let s = r.gdd(&[&["ship", "r1"], how].concat());
         assert_eq!(s.facts["refused"], "needs-person", "{how:?}: {}", s.out);
     }
     assert!(r.log_lines("r1").iter().all(|e| e["step"] != "ship"));
     // Their decision, in their words, and it ships.
-    let theirs = ["waiver", "r1", "--who", "Person", "--check", "undoing-it", "--why", "a charge can't be taken back, and it ships", "--backlog", "r1-undoing"];
+    let theirs = ["waiver", "r1", "--who", "Person", "--gate", "undoing-it", "--why", "a charge can't be taken back, and it ships", "--backlog", "r1-undoing"];
     let w = r.gdd(&theirs);
     assert_eq!(w.code, 0, "{}", w.out);
     assert!(w.has("Person decided r1 ships with no way to undo it written"), "{}", w.out);
@@ -332,7 +332,7 @@ fn the_persons_review_of_a_change_answers_for_the_zones_it_touched() {
 fn the_decision_to_ship_with_no_way_back_holds_for_the_brief_it_was_given_for() {
     let r = Repo::new();
     red_through_gates(&r, "r1", NO_WAY_BACK);
-    let theirs = ["waiver", "r1", "--who", "Person", "--check", "undoing-it", "--why", "a charge can't be taken back", "--backlog", "r1-undoing"];
+    let theirs = ["waiver", "r1", "--who", "Person", "--gate", "undoing-it", "--why", "a charge can't be taken back", "--backlog", "r1-undoing"];
     assert_eq!(r.gdd(&theirs).code, 0);
     let waits = |r: &Repo| r.gdd(&["next", "r1"]).has("its brief says there is no way back");
     assert!(!waits(&r));
@@ -358,7 +358,7 @@ fn the_decision_to_ship_with_no_way_back_holds_for_the_brief_it_was_given_for() 
 fn the_decision_to_ship_with_no_way_back_is_only_for_a_red_change() {
     let r = Repo::new();
     yellow_brief(&r, "y1", "src/core/app.txt");
-    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "undoing-it", "--why", "it ships as it is", "--backlog", "y1-undoing"]);
+    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "undoing-it", "--why", "it ships as it is", "--backlog", "y1-undoing"]);
     assert_eq!(w.facts["refused"], "out-of-order", "{}", w.out);
     assert!(w.has("y1 is yellow: only a red change waits for its way to undo it, or for a person's decision to ship with none"), "{}", w.out);
     assert!(r.log_lines("y1").iter().all(|e| e["event"] != "waiver"));

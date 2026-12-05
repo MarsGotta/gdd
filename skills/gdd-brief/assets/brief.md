@@ -1,5 +1,5 @@
 ---
-contract: gdd/1
+contract: gdd/2
 id: <id>
 version: 1
 color: <expected color>
@@ -46,9 +46,9 @@ Undo: <in one line, how it's undone if it goes wrong, and what its gates can't s
 
 ## Gates
 
-| Gate | Checks | Context |
+| Scope | Gates | Context |
 |---|---|---|
-| <zone>/<Rule>, or its own scenarios | <check ids: those of its color whose `when` it touches, as `gdd brief` lists them> | <files from gdd/context/, or none> |
+| <zone>/<Rule>, or its own scenarios | <gate ids: those of its color whose `when` it touches, as `gdd brief` lists them> | <files from gdd/context/, or none> |
 
 ## Decisions
 

@@ -197,7 +197,7 @@ fn what_counts_against_a_change_counts_from_its_ship_on() {
     let (r, start) = (from_a_release(), gdd::time::now());
     green_shipped(&r, "g1");
     // Something got through it before any release held it: the record names it all the same.
-    let named = later(&r, start, 1, &["step", "blueprint", "adjust", "--change", "g1", "--crack", "the page lost its title", "--expected-check", "none", "--caught-by", "person", "--proposal", "nothing"]);
+    let named = later(&r, start, 1, &["step", "blueprint", "adjust", "--change", "g1", "--crack", "the page lost its title", "--expected-gate", "none", "--caught-by", "person", "--proposal", "nothing"]);
     assert_eq!(named.code, 0, "{}", named.out);
     assert_eq!(later(&r, start, 2, &["release"]).code, 0);
     let n = later(&r, start, 20, &["next", "g1"]);

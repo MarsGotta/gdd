@@ -56,7 +56,7 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, se
         }
         if setup {
             if log_kind(id) != LogKind::Setup {
-                return Err(Fail::usage("--setup needs standing-checks, standing-checks-<check> or gates-<zone>"));
+                return Err(Fail::usage("--setup needs standing-checks, standing-checks-<gate> or gates-<zone>"));
             }
         } else {
             check_product_id(id)?;
@@ -82,7 +82,7 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, se
                 return Err(Fail::refuse(
                     "out-of-order",
                     format!(
-                        "{id} is the trial of a check that waits for what it watches, and the backlog holds no item of the product yet: it would come next, with nothing to try the check on"
+                        "{id} is the trial of a gate that waits for what it watches, and the backlog holds no item of the product yet: it would come next, with nothing to try the gate on"
                     ),
                     "add first the item that brings it something to judge, then this one: gdd backlog add <that item> --what \"<what the person gets>\" --color <color>",
                 ));
@@ -220,7 +220,7 @@ pub fn backlog_drop(ctx: &Ctx, id: &str, who: &str, why: &str, what: Option<&str
 
 /// The description a waiver gives the follow-up it opens. Older waivers kept only these words.
 pub(super) fn waiver_what(id: &str, waiver: &Value) -> String {
-    let check = str_of(waiver, "check");
+    let check = str_of(waiver, "gate");
     if check == super::shipping::UNDOING && waiver["limit"].is_null() {
         format!("{id} ships with no way to undo it written, as {} decided", str_of(waiver, "who"))
     } else if check == crate::ship::UNJUDGED && waiver["limit"].is_null() {
@@ -239,7 +239,7 @@ fn administrative_item(project: &Project, item: &backlog::Item) -> R<bool> {
         let p = state::Progress::of(&id, &entries);
         for (_, w) in log::events(&entries).into_iter().filter(|(_, v)| log::kind(v) == "waiver" && v["backlog"] == item.id) {
             owns_item |= w["opened_backlog"].as_bool().unwrap_or_else(|| item.what == waiver_what(&id, w));
-            let check = str_of(w, "check");
+            let check = str_of(w, "gate");
             // Only a check the gates left is paid by a run: a person's decision is acknowledged.
             if w["limit"].is_null() && check != super::shipping::UNDOING && check != crate::ship::UNJUDGED
                 && !p.owed_runs.iter().any(|r| r.check == check && r.passed)

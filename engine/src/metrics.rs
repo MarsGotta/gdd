@@ -10,11 +10,11 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-pub const SCHEMA: &str = "gdd-metrics/2";
+pub const SCHEMA: &str = "gdd-metrics/3";
 pub const TABLES: [&str; 8] = [
     "changes",
     "steps",
-    "checks",
+    "gates",
     "asks",
     "findings",
     "engine",
@@ -64,7 +64,7 @@ impl Tables {
         match name {
             "changes" => &self.changes,
             "steps" => &self.steps,
-            "checks" => &self.checks,
+            "gates" => &self.checks,
             "claims" => &self.claims,
             "adjustments" => &self.adjustments,
             "asks" => &self.asks,
@@ -96,9 +96,9 @@ fn cap_keys() -> [(&'static str, &'static str, &'static str); 6] {
     [
         ("rounds", "rounds_per_change", "rounds"),
         (
-            "sent_back_checks",
+            "sent_back_gates",
             "fix_rounds_per_gate",
-            "sent back by the checks",
+            "sent back by the gates",
         ),
         (
             "sent_back_review",
@@ -303,14 +303,14 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
             .flatten()
             .map(|g| (g, true));
         for (g, skipped) in ran.chain(skipped) {
-            let c = str_of(g, "check").to_string();
+            let c = str_of(g, "gate").to_string();
             rows.push(row(vec![
                 ("change", json!(id)),
                 ("run", json!(n.gates_runs)),
                 ("line", json!(line)),
                 ("head", v["head"].clone()),
                 ("start", v["start"].clone()),
-                ("check", json!(c)),
+                ("gate", json!(c)),
                 (
                     "tier",
                     json!(if late.contains(&c) {
@@ -349,7 +349,7 @@ fn attribute_failures(
     let runs = rows.chunk_by_mut(|a, b| a["run"] == b["run"]);
     for run in runs.rev() {
         for failure in run.iter_mut().filter(|r| r["result"] == "fail") {
-            let check = failure["check"].as_str().unwrap_or_default();
+            let check = failure["gate"].as_str().unwrap_or_default();
             let cause = match next_pass.get(check) {
                 None => Some("open"),
                 Some(&pass) => (|| {
@@ -375,7 +375,7 @@ fn attribute_failures(
             failure.insert("failure_cause".into(), json!(cause));
         }
         for pass in run.iter().filter(|r| r["result"] == "pass") {
-            if let Some(check) = pass["check"].as_str() {
+            if let Some(check) = pass["gate"].as_str() {
                 next_pass.insert(check, pass);
             }
         }
@@ -406,7 +406,7 @@ fn gate_changes(
             || named.contains(path)
             || (path == "gdd/blueprint.md" && {
                 let project = crate::project::Project::open(root);
-                let check = failure["check"].as_str().unwrap_or_default();
+                let check = failure["gate"].as_str().unwrap_or_default();
                 let definition = |head| project.blueprint_at(head).and_then(|bp| bp.check(check));
                 definition(before) != definition(after)
             })
@@ -420,7 +420,7 @@ fn claim_rows(rows: &mut Vec<Row>, id: &str, events: &Events) {
                 ("change", json!(id)),
                 ("line", json!(line)),
                 ("round", v["report"]["round"].clone()),
-                ("check", claim["check"].clone()),
+                ("gate", claim["gate"].clone()),
                 ("failures", json!(claim["failures"].as_u64())),
                 ("command", claim["command"].clone()),
                 ("exit", claim["exit"].clone()),
@@ -448,7 +448,7 @@ fn adjustment_rows(rows: &mut Vec<Row>, events: &Events) {
         for field in [
             "change",
             "crack",
-            "expected_check",
+            "expected_gate",
             "caught_by",
             "action",
             "proposal",
@@ -708,10 +708,10 @@ fn change_row(
         );
     }
     for (col, name) in [
-        ("seconds_each_round", "seconds of the checks of a round"),
+        ("seconds_each_round", "seconds of the gates of a round"),
         (
             "seconds_before_review",
-            "seconds of the checks before the review",
+            "seconds of the gates before the review",
         ),
     ] {
         let line = lim.lines.iter().find(|l| l.name == name);
@@ -891,7 +891,7 @@ fn pct(a: usize, b: usize) -> String {
     }
 }
 
-/// What a person reads: where the time went, per color, at the first try, the slowest checks,
+/// What a person reads: where the time went, per color, at the first try, the slowest gates,
 /// the questions and their waits, and what the layer refused.
 pub fn summary(t: &Tables) -> Vec<String> {
     let mut out = vec![];
@@ -1037,7 +1037,7 @@ fn gates_lines(out: &mut Vec<String>, t: &Tables, changes: &[&Row]) {
     for c in &t.checks {
         if let Some(s) = c["seconds"].as_f64() {
             checks
-                .entry(c["check"].as_str().unwrap_or("").to_string())
+                .entry(c["gate"].as_str().unwrap_or("").to_string())
                 .or_default()
                 .push(s);
         }
@@ -1051,7 +1051,7 @@ fn gates_lines(out: &mut Vec<String>, t: &Tables, changes: &[&Row]) {
             })
             .collect();
         v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        out.push("slowest checks (most, median seconds, runs):".into());
+        out.push("slowest gates (most, median seconds, runs):".into());
         for (k, most, med, n) in v.into_iter().take(5) {
             out.push(format!("  {k:<14} {most:.1}, {med:.1}, {n}"));
         }
@@ -1062,7 +1062,7 @@ fn gates_lines(out: &mut Vec<String>, t: &Tables, changes: &[&Row]) {
         .filter(|c| c["result"] != "skipped" && c["seconds"].is_null())
         .count();
     if untimed > 0 {
-        out.push(format!("{untimed} check runs without seconds"));
+        out.push(format!("{untimed} gate runs without seconds"));
     }
 }
 
@@ -1083,7 +1083,7 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
     let mut checks: BTreeMap<&str, Evidence> = BTreeMap::new();
     for c in &t.checks {
         let e = checks
-            .entry(c["check"].as_str().unwrap_or("unknown"))
+            .entry(c["gate"].as_str().unwrap_or("unknown"))
             .or_default();
         if c["result"] == "skipped" {
             *e.skipped
@@ -1104,7 +1104,7 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
     }
     for c in &t.claims {
         let e = checks
-            .entry(c["check"].as_str().unwrap_or("unknown"))
+            .entry(c["gate"].as_str().unwrap_or("unknown"))
             .or_default();
         if let Some(n) = c["failures"].as_u64() {
             *e.builder_failures.get_or_insert(0) += u128::from(n);
@@ -1113,7 +1113,7 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
         }
     }
     if !checks.is_empty() {
-        out.push("check | gate failures/runs | builder-reported failures | claims missing counts | skipped | measured gate seconds | untimed runs | product | gate | environment | open | unknown | median seconds".into());
+        out.push("gate | gate failures/runs | builder-reported failures | claims missing counts | skipped | measured gate seconds | untimed runs | product | gate | environment | open | unknown | median seconds".into());
     }
     for (check, e) in checks {
         let (seconds, middle) = if e.seconds.is_empty() {
@@ -1162,7 +1162,7 @@ fn check_evidence(out: &mut Vec<String>, t: &Tables) {
 fn adjustment_lines(out: &mut Vec<String>, t: &Tables) {
     let mut by_check = BTreeMap::new();
     for a in &t.adjustments {
-        let expected = a["expected_check"].as_str().unwrap_or("unknown");
+        let expected = a["expected_gate"].as_str().unwrap_or("unknown");
         let found = a["caught_by"].as_str().unwrap_or("unknown");
         by_check
             .entry((expected, found))
@@ -1170,7 +1170,7 @@ fn adjustment_lines(out: &mut Vec<String>, t: &Tables) {
             .push(a);
     }
     if !by_check.is_empty() {
-        out.push("expected check | found by | Adjust records".into());
+        out.push("expected gate | found by | Adjust records".into());
     }
     for ((expected, found), records) in by_check {
         out.push(format!("  {expected} | {found} | {}", records.len()));
@@ -1366,7 +1366,7 @@ fn left_lines(out: &mut Vec<String>, changes: &[&Row]) {
     let (left, owing) = (named("left"), named("owes"));
     if !left.is_empty() {
         out.push(format!(
-            "changes whose gates left a check for afterwards: {}; still owing it: {}",
+            "changes whose gates left a gate for afterwards: {}; still owing it: {}",
             left.join(", "),
             if owing.is_empty() { "none".into() } else { owing.join(", ") }
         ));

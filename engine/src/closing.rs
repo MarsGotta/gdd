@@ -516,7 +516,7 @@ pub fn next(
                 "{shipped}: it fixed what {fixed} shipped, and it closes once an adjustment record names {fixed}, with what should have caught it, even none. Propose that record to the person once, with gdd-adjust: what to record is theirs"
             ),
             command: format!(
-                "gdd step blueprint adjust --change {fixed} --crack \"<what got through>\" --expected-check <the check that should have caught it, or none> --caught-by <who or what found it> --proposal \"<what you propose, or nothing>\" --result <proposed or approved>"
+                "gdd step blueprint adjust --change {fixed} --crack \"<what got through>\" --expected-gate <the gate that should have caught it, or none> --caught-by <who or what found it> --proposal \"<what you propose, or nothing>\" --result <proposed or approved>"
             ),
             blocked: None,
         },

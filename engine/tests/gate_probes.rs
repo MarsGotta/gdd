@@ -30,9 +30,9 @@ fn probing_a_before_review_check_leaves_the_pass_available() {
     assert_eq!(probe.code, 0, "{}", probe.out);
     assert!(probe.has("probe of slow") && probe.has("To judge the change, run gdd gates probe"), "{}", probe.out);
     assert_eq!(probe.facts["head"], head);
-    assert_eq!(probe.facts["checks"][0]["check"], "seal");
-    assert_eq!(probe.facts["checks"][1]["check"], "slow");
-    assert_eq!(probe.facts["checks"].as_array().unwrap().len(), 2);
+    assert_eq!(probe.facts["gates"][0]["gate"], "seal");
+    assert_eq!(probe.facts["gates"][1]["gate"], "slow");
+    assert_eq!(probe.facts["gates"].as_array().unwrap().len(), 2);
     assert_eq!(r.read(LOG), before);
     assert_eq!(passes_used(&r), used);
     assert!(!probe.has("wrote the gates step"), "{}", probe.out);
@@ -40,9 +40,9 @@ fn probing_a_before_review_check_leaves_the_pass_available() {
     let journal = r.read("gdd/log/probe.engine.jsonl");
     let entry = journal.lines().map(|line| serde_json::from_str::<Value>(line).unwrap())
         .find(|entry| entry["probe"] == "slow").unwrap();
-    assert_eq!(entry["checks"], probe.facts["checks"]);
-    assert_eq!(entry["checks"][1]["result"], "pass");
-    assert!(entry["checks"][1]["seconds"].is_number());
+    assert_eq!(entry["gates"], probe.facts["gates"]);
+    assert_eq!(entry["gates"][1]["result"], "pass");
+    assert!(entry["gates"][1]["seconds"].is_number());
     assert!(entry.get("wrote").is_none());
 
     let gates = r.gdd(&["gates", ID]);
@@ -63,12 +63,12 @@ fn a_probe_reports_failure_even_if_the_check_would_be_skipped() {
     let probe = r.gdd(&["gates", ID, "--only", "slow"]);
     assert_eq!(probe.code, 1, "{}", probe.out);
     assert!(probe.has("would skip slow") && probe.has("it failed"), "{}", probe.out);
-    assert_eq!(probe.facts["checks"][1]["result"], "fail");
-    assert_eq!(probe.facts["checks"][1]["exit"], 7);
+    assert_eq!(probe.facts["gates"][1]["result"], "fail");
+    assert_eq!(probe.facts["gates"][1]["exit"], 7);
     assert_eq!(r.read(LOG), before);
     let journal = r.read("gdd/log/probe.engine.jsonl");
     let entry: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
-    assert_eq!(entry["checks"][1]["result"], "fail");
+    assert_eq!(entry["gates"][1]["result"], "fail");
 }
 
 #[test]
@@ -80,10 +80,10 @@ fn a_broken_seal_stops_the_probe_before_install_or_the_requested_check() {
     let probe = r.gdd(&["gates", ID, "--only", "slow"]);
     assert_eq!(probe.code, 1, "{}", probe.out);
     assert!(probe.has("the seal failed"), "{}", probe.out);
-    assert_eq!(probe.facts["checks"].as_array().unwrap().len(), 1);
-    assert_eq!(probe.facts["checks"][0]["check"], "seal");
-    assert_eq!(probe.facts["checks"][0]["result"], "fail");
-    assert_eq!(probe.facts["skipped"], json!([{"check": "slow", "why": "seal failed first"}]));
+    assert_eq!(probe.facts["gates"].as_array().unwrap().len(), 1);
+    assert_eq!(probe.facts["gates"][0]["gate"], "seal");
+    assert_eq!(probe.facts["gates"][0]["result"], "fail");
+    assert_eq!(probe.facts["skipped"], json!([{"gate": "slow", "why": "seal failed first"}]));
     assert!(!probe.err.contains("install    started"), "{}", probe.err);
     assert!(!probe.err.contains("slow       started"), "{}", probe.err);
     assert_eq!(r.read(LOG), before);

@@ -78,7 +78,7 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
     let adjusted: Vec<(i64, String)> = log::events(&project.read_log("blueprint"))
         .into_iter()
         .filter(|(_, v)| log::is_step(v, "adjust"))
-        .filter_map(|(_, v)| Some((log::ts(v)?, str_of(v, "expected_check").to_string())))
+        .filter_map(|(_, v)| Some((log::ts(v)?, str_of(v, "expected_gate").to_string())))
         .collect();
     let since = adjusted.iter().map(|(t, _)| *t).max().unwrap_or(i64::MIN);
     let mut out = vec![];
@@ -93,7 +93,7 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
             if back >= n {
                 out.push(Crossed {
                     id: format!("adjust-tests-{color}"),
-                    what: format!("{} of {color} came back to whoever wrote their checks, against a figure of {n}: read what sent them back and propose stronger tests or a check of planted faults", changes_said(back)),
+                    what: format!("{} of {color} came back to whoever wrote their checks, against a figure of {n}: read what sent them back and propose stronger tests or a gate that plants faults", changes_said(back)),
                 });
             }
         }
@@ -159,7 +159,7 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
                     .iter()
                     .filter(|v| step(v) == "gates")
                     .flat_map(|v| v["gates"].as_array().into_iter().flatten())
-                    .filter(|g| str_of(g, "check") == check.id)
+                    .filter(|g| str_of(g, "gate") == check.id)
                     .map(|g| str_of(g, "result") == "pass")
                     .collect();
                 results.iter().position(|p| !p).is_some_and(|i| results[i..].contains(&true))
@@ -182,7 +182,7 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
                 // A run that only reported, as one in quarantine does, is no run of a check that
                 // blocks: it is left out while the quarantine lasts.
                 for g in v["gates"].as_array().into_iter().flatten().filter(|g| g["reports"] != true) {
-                    runs.push((t, str_of(g, "check").to_string(), str_of(g, "result") != "pass"));
+                    runs.push((t, str_of(g, "gate").to_string(), str_of(g, "result") != "pass"));
                 }
             }
         }
@@ -203,7 +203,7 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
             if silent >= n {
                 out.push(Crossed {
                     id: format!("adjust-silent-{}", check.id),
-                    what: format!("{} ran {silent} times in a row and rejected nothing, against a figure of {n}: plant its bad case to see it still rejects it, then propose keeping it{}", check.id, or_reduce(bp, &check.id, "relaxing or retiring it")),
+                    what: format!("{} ran {silent} times in a row and rejected nothing, against a figure of {n}: plant its bad example to see it still rejects it, then propose keeping it{}", check.id, or_reduce(bp, &check.id, "relaxing or retiring it")),
                 });
             }
         }

@@ -40,13 +40,16 @@ pub fn parse(text: &str) -> Vec<Entry> {
                 };
             }
             match serde_json::from_str::<Value>(raw) {
-                Ok(v) if v.is_object() => Entry {
-                    line,
-                    raw: raw.into(),
-                    value: Some(v),
-                    error: None,
-                    blank: false,
-                },
+                Ok(mut v) if v.is_object() => {
+                    normalize_names(&mut v);
+                    Entry {
+                        line,
+                        raw: raw.into(),
+                        value: Some(v),
+                        error: None,
+                        blank: false,
+                    }
+                }
                 Ok(_) => Entry {
                     line,
                     raw: raw.into(),
@@ -64,6 +67,52 @@ pub fn parse(text: &str) -> Vec<Entry> {
             }
         })
         .collect()
+}
+
+pub(crate) fn rename_key(v: &mut Value, old: &str, new: &str) {
+    if let Some(obj) = v.as_object_mut()
+        && let Some(value) = obj.shift_remove(old)
+    {
+        obj.entry(new).or_insert(value);
+    }
+}
+
+/// Proofs used `check` for the gate and `case` for its rejecting or passing check.
+pub(crate) fn normalize_proof(proof: &mut Value) {
+    if proof.get("case").is_some() && proof.get("gate").is_none() {
+        rename_key(proof, "check", "gate");
+    }
+    rename_key(proof, "case", "check");
+}
+
+/// Keep the original line for evidence. Readers of its structured data use the current names.
+fn normalize_names(v: &mut Value) {
+    if kind(v) == "waiver" {
+        rename_key(v, "check", "gate");
+    }
+    match step_name(str_of(v, "step")) {
+        "brief" => rename_key(v, "checks", "gates"),
+        "adjust" => rename_key(v, "expected_check", "expected_gate"),
+        "gates" => {
+            for key in ["gates", "skipped"] {
+                for gate in v.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+                    rename_key(gate, "check", "gate");
+                }
+            }
+        }
+        "checks" => {
+            for proof in v.pointer_mut("/seal/proofs").and_then(Value::as_array_mut).into_iter().flatten() {
+                normalize_proof(proof);
+            }
+        }
+        "build" | "review" => {
+            let key = if step(v) == "build" { "claims" } else { "ran" };
+            for claim in v.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+                rename_key(claim, "check", "gate");
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The lines a `correction` with `"void": true` takes out of the change's state.
@@ -101,7 +150,7 @@ pub fn never_voided(v: &Value) -> Option<&'static str> {
             _ => {}
         }
     }
-    let seal_failed = |g: &Value| str_of(g, "check") == "seal" && str_of(g, "result") == "fail";
+    let seal_failed = |g: &Value| str_of(g, "gate") == "seal" && str_of(g, "result") == "fail";
     if is_step(v, "gates")
         && v.get("gates")
             .and_then(Value::as_array)
@@ -129,11 +178,11 @@ pub fn never_voided(v: &Value) -> Option<&'static str> {
 /// owe it to no one.
 pub fn never_voided_in(entries: &[Entry], line: usize, v: &Value) -> Option<&'static str> {
     let left_since = |(at, gates): &(usize, &Value)| {
-        *at > line && gates["left"].as_array().is_some_and(|left| left.contains(&v["check"]))
+        *at > line && gates["left"].as_array().is_some_and(|left| left.contains(&v["gate"]))
     };
     let acted_on = kind(v) == "waiver" && events(entries).iter().any(left_since);
     never_voided(v).or(acted_on.then_some(
-        "a waiver whose check the gates left since: the change owes that check, and to whoever opened the gate",
+        "a waiver of a gate the change still owes to whoever approved leaving it for afterwards",
     ))
 }
 
@@ -361,7 +410,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
         ],
         ("waiver", _) => vec![
             ("who", Str, Must),
-            ("check", Str, Must),
+            ("gate", Str, Must),
             ("why", Str, Must),
             ("backlog", Str, Writes),
             ("ask", Int, May),
@@ -424,8 +473,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("fixes", StrOrNull, May),
             ("waits_for", StrOrNull, May),
             ("parts", Obj, May),
-            // The machine checks its color and the paths it planned ask for.
-            ("checks", Arr, May),
+            // The machine gates its color and the paths it planned ask for.
+            ("gates", Arr, May),
             // Of a change set aside with a message to the person: how many words it had.
             ("words", Int, May),
         ],
@@ -469,7 +518,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
         ("step", "adjust") => vec![
             ("change", StrOrNull, Writes),
             ("crack", Str, Writes),
-            ("expected_check", Str, Writes),
+            ("expected_gate", Str, Writes),
             ("caught_by", Str, Writes),
             ("action", OneOf(&["strengthen", "relax", "retire"]), May),
             ("scenario", StrOrNull, Writes),
@@ -571,10 +620,10 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         }
     }
     if let Some(c) = obj.get("contract").and_then(Value::as_str)
-        && c != crate::CONTRACT
+        && !matches!(c, crate::CONTRACT | crate::OLD_CONTRACT)
     {
         a.errors
-            .push(format!("its contract is {c}, not {}", crate::CONTRACT));
+            .push(format!("its contract is {c}. The layer reads gdd/1 and gdd/2"));
     }
     if let Some(t) = obj.get("ts").and_then(Value::as_str) {
         if crate::time::parse(t).is_none() {
@@ -609,21 +658,32 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         } else {
             need
         };
-        a.check(key, t, need, obj.get(key), "");
+        let value = obj.get(key).or_else(|| {
+            if writing {
+                return None;
+            }
+            match (event, step, key) {
+                ("waiver", _, "gate") => obj.get("check"),
+                ("step", "brief", "gates") => obj.get("checks"),
+                ("step", "adjust", "expected_gate") => obj.get("expected_check"),
+                _ => None,
+            }
+        });
+        a.check(key, t, need, value, "");
     }
     if is_step(v, "adjust") {
         let reduction = matches!(v["action"].as_str(), Some("relax" | "retire"));
         if writing
             && reduction
             && matches!(
-                v["expected_check"].as_str().map(str::trim),
+                v["expected_gate"].as_str().map(str::trim),
                 None | Some("none" | "unknown")
             )
         {
             a.errors
-                .push("--expected-check names the check to relax or retire".into());
+                .push("--expected-gate names the gate to relax or retire".into());
         }
-        for field in ["expected_check", "caught_by", "catches", "cost"] {
+        for field in ["expected_gate", "caught_by", "catches", "cost"] {
             let needs_value = reduction && matches!(field, "catches" | "cost");
             let present = v[field]
                 .as_str()
@@ -694,7 +754,8 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
                 a.errors.push(format!("gates[{i}] is not an object"));
                 continue;
             }
-            a.check("check", T::Str, Need::Must, g.get("check"), &at);
+            let gate = g.get("gate").or_else(|| if writing { None } else { g.get("check") });
+            a.check("gate", T::Str, Need::Must, gate, &at);
             a.check(
                 "result",
                 T::OneOf(&["pass", "fail", "reported"]),

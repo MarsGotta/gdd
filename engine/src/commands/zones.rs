@@ -40,7 +40,7 @@ fn show_gaps(
                     z.id, z.color, check.id
                 ));
                 gaps.push(
-                    json!({"zone": z.id, "color": z.color, "check": check.id, "when": check.when}),
+                    json!({"zone": z.id, "color": z.color, "gate": check.id, "when": check.when}),
                 );
             }
         }
@@ -49,7 +49,7 @@ fn show_gaps(
     Ok(())
 }
 
-/// The machine checks a change would run, from the files its paths name: what its color asks, the
+/// The machine gates a change would run, from the files its paths name: what its color asks, the
 /// checks of the standing gates of the zones it touches, and each `when` against those files. Also
 /// the reviewer and person checks its color asks.
 pub(super) fn plan_for(
@@ -67,7 +67,7 @@ pub(super) fn plan_for(
         };
         match gate_feature(&root, &file)? {
             Some(text) => extra.extend(gates::zone_gate_checks(&text)),
-            None => out.say(format!("  zone {}: {file} is unavailable in the project, so its own checks could not be previewed", z.id)),
+            None => out.say(format!("  zone {}: {file} is unavailable in the project, so its own gates could not be previewed", z.id)),
         }
     }
     let matching = |when: &[String]| git::match_paths(&root, files, when);
@@ -114,7 +114,7 @@ fn preview(
     if !other.is_empty() {
         out.say(format!("  reviewer or person: {}", other.join(", ")));
     }
-    out.fact("other_checks", json!(other));
+    out.fact("other_gates", json!(other));
     Ok((plan, other))
 }
 
@@ -143,8 +143,9 @@ fn draft_of(
         backlog::items(&text).into_iter().find(|i| i.id == id).map(|i| i.id)
     });
     let touches: String = c.paths.iter().map(|p| format!("  - '{}'\n", p.replace('\'', "''"))).collect();
+    let contract = bp.contract().unwrap_or_else(|| crate::OLD_CONTRACT.into());
     let front = format!(
-        "---\ncontract: gdd/1\nid: {id}\nversion: {version}\ncolor: {}\nzones: [{}]\ntouches:\n{touches}scenarios: [{scenarios}]\nbacklog: {}\n---\n",
+        "---\ncontract: {contract}\nid: {id}\nversion: {version}\ncolor: {}\nzones: [{}]\ntouches:\n{touches}scenarios: [{scenarios}]\nbacklog: {}\n---\n",
         c.color,
         c.zones.keys().cloned().collect::<Vec<_>>().join(", "),
         item.as_deref().unwrap_or("<item id>"),
@@ -162,7 +163,7 @@ fn draft_of(
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
     };
     let mut table = format!(
-        "| Gate | Checks | Context |\n|---|---|---|\n| its own scenarios | {} | {} |\n",
+        "| Scope | Gates | Context |\n|---|---|---|\n| its own scenarios | {} | {} |\n",
         listed(applying.clone()),
         context(&|t| c.zones.contains_key(t))
     );
@@ -187,7 +188,7 @@ fn draft_of(
 }
 
 /// The kinds of file, by extension, and the checks that look only at some paths which look at
-/// each; and those that only the checks that look at everything do. What a check's command really
+/// each; and those that only the gates that look at everything do. What a gate's command really
 /// checks the layer can't tell: it is said, and stops nothing.
 fn show_kinds(out: &mut Out, root: &Path, bp: &Blueprint) -> R<()> {
     let watching: Vec<_> = bp.checks().into_iter().filter(|c| c.kind == "machine" && !c.when.is_empty()).collect();
@@ -226,8 +227,8 @@ fn show_kinds(out: &mut Out, root: &Path, bp: &Blueprint) -> R<()> {
             }
         }
         if !seen.is_empty() {
-            out.say(format!("looked at only by the checks that look at everything: {}", seen.join(", ")));
-            out.say("  a warning that stops nothing, since the layer can't tell what a check's command really checks: a question for Prepare, not a gap it found");
+            out.say(format!("looked at only by the gates that look at everything: {}", seen.join(", ")));
+            out.say("  a warning that stops nothing, since the layer can't tell what a gate's command really checks: a question for Prepare, not a gap it found");
         }
     }
     out.fact("unwatched_kinds", json!(unwatched));
@@ -242,14 +243,14 @@ pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
         .map(|p| p.check.as_str())
         .collect();
     if checks.is_empty() {
-        out.say("  no machine checks apply");
+        out.say("  no machine gates apply");
     } else {
         out.say(format!(
-            "  machine checks that apply: {}",
+            "  machine gates that apply: {}",
             checks.join(", ")
         ));
     }
-    out.fact("checks", json!(checks));
+    out.fact("gates", json!(checks));
     out.fact("skipped", json!(skipped));
 }
 
@@ -384,7 +385,7 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             if id.is_none_or(|i| log_kind(i) == LogKind::Change) {
                 super::alongside::say_may_fix(ctx, id, out);
             }
-            // Before the standing checks hold, a try with no change, as Prepare's, has nothing to
+            // Before the project's gates hold, a try with no change, as Prepare's, has nothing to
             // go ahead of; a change going alongside them does (decision 140).
             let trying = id.is_none() && super::brief::standing_pending(ctx).unwrap_or(false);
             if id.is_none_or(|i| log_kind(i) == LogKind::Change) && !trying {

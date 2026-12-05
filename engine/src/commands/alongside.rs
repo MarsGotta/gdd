@@ -131,14 +131,14 @@ pub(super) fn say(ctx: &Ctx, bp: &Blueprint, id: Option<&str>, paths: &[String],
         return;
     }
     let open = open_changes(ctx, id);
-    // While the standing checks are set up, one change goes alongside them, whatever `parallel`
+    // While the project's gates are set up, one change goes alongside them, whatever `parallel`
     // allows (decision 140).
     if let Some(first) = open.first()
         && super::brief::standing_pending(ctx).unwrap_or(false)
     {
         out.fact("parallel", json!({"allows": most, "open": open.len(), "room": 0}));
         out.say(format!(
-            "no room for another change while the standing checks are set up: one goes alongside them, and {} is that one",
+            "no room for another change while the project's gates are set up: one goes alongside them, and {} is that one",
             first.id
         ));
         return;

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum LogKind {
     /// A change, with a brief step first.
     Change,
-    /// Setting up checks or a zone's gate: `standing-checks`, `standing-checks-<check>`, `gates-<zone>`.
+    /// Setting up checks or a zone's gate: `standing-checks`, `standing-checks-<gate>`, `gates-<zone>`.
     Setup,
     /// `blueprint`: preparing, adjusting, the exam and the approvals of the blueprint.
     Blueprint,
@@ -266,7 +266,7 @@ pub struct Progress {
     pub checks_runs: i64,
     pub readings_n: i64,
     pub briefs: i64,
-    /// Briefed while the standing checks were still being set up: its first gates wait for them
+    /// Briefed while the project's gates were still being set up: its first gates wait for them
     /// and take them in (decision 140).
     pub alongside_standing: bool,
     /// The shipped change it fixes, when its brief says so (decision 143).
@@ -688,7 +688,7 @@ impl Progress {
             // again, and leave it where the blueprint lets an urgent change leave it; a seal
             // that broke still goes to the person.
             "waiver" => {
-                let check = str_of(v, "check");
+                let check = str_of(v, "gate");
                 self.left.push(Left {
                     line,
                     check: check.into(),
@@ -953,7 +953,7 @@ impl Progress {
                 for g in v["gates"].as_array().into_iter().flatten().filter(|_| counts) {
                     self.owed_runs.push(OwedRun {
                         line,
-                        check: str_of(g, "check").into(),
+                        check: str_of(g, "gate").into(),
                         passed: str_of(g, "result") == "pass",
                     });
                 }
@@ -968,7 +968,7 @@ impl Progress {
                 let mut ran = vec![];
                 if let Some(Value::Array(items)) = v.get("gates") {
                     for g in items {
-                        let c = str_of(g, "check").to_string();
+                        let c = str_of(g, "gate").to_string();
                         // A check that only reports stops nothing (decision 145).
                         if str_of(g, "result") == "fail" && g["reports"] != true {
                             failed.push(c.clone());
@@ -1081,7 +1081,7 @@ impl Progress {
         if self.kind != Some(LogKind::Change) {
             return Err((
                 "out-of-order",
-                "a color lowered in a log that is no change: what sets up checks takes the color of what it seals".into(),
+                "a color lowered in a log that is no change: what sets up gates takes the color of what it seals".into(),
             ));
         }
         let (Some(_), Some(now)) = (self.brief_line, self.color_now()) else {
@@ -1149,7 +1149,7 @@ impl Progress {
                 head.map_or("no commit", crate::git::short)
             ));
         }
-        let mut ran = v["gates"].as_array().into_iter().flatten().map(|g| str_of(g, "check"));
+        let mut ran = v["gates"].as_array().into_iter().flatten().map(|g| str_of(g, "gate"));
         ran.find(|check| !owes.iter().any(|o| o == check)).map(|check| {
             format!("gates that say they ran {check} as owed, and the change doesn't owe it")
         })
@@ -1269,7 +1269,7 @@ impl Progress {
                 if kind == LogKind::Setup && !self.checks_done {
                     return Err((
                         "out-of-order",
-                        "a trial before the checks were set up and sealed".into(),
+                        "a trial before the gates were set up and sealed".into(),
                     ));
                 }
                 if kind == LogKind::Change {

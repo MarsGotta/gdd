@@ -226,24 +226,24 @@ fn metrics_tables_on_a_logged_project() {
     );
     assert_eq!(m.code, 0, "{}", m.out);
     let all: Value = serde_json::from_str(&m.out).unwrap();
-    assert_eq!(all["schema"], "gdd-metrics/2");
+    assert_eq!(all["schema"], "gdd-metrics/3");
     let changes = all["tables"]["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 13, "twelve changes and the standing checks");
+    assert_eq!(changes.len(), 13, "twelve changes and the project's gates");
     let c4 = changes.iter().find(|c| c["change"] == "change-04").unwrap();
     assert_eq!(c4["gates_first_try"], false);
     assert_eq!(c4["gates_runs"], 2);
-    assert_eq!(c4["sent_back_checks_used"], 1.0);
+    assert_eq!(c4["sent_back_gates_used"], 1.0);
     assert_eq!(c4["ended"], "shipped");
     assert_eq!(c4["color"], "green");
     let c1 = changes.iter().find(|c| c["change"] == "change-01").unwrap();
     assert_eq!(c1["gates_first_try"], true);
     assert_eq!(c1["review_first_try"], true);
     assert_eq!(c1["verify_errors"], 0);
-    let checks = all["tables"]["checks"].as_array().unwrap();
+    let checks = all["tables"]["gates"].as_array().unwrap();
     assert_eq!(
         checks.len(),
         14 * 3,
-        "three checks in each of fourteen runs"
+        "three gates in each of fourteen runs"
     );
     assert!(checks.iter().all(|c| c["tier"] == "each round"));
     let steps = all["tables"]["steps"].as_array().unwrap();
@@ -269,21 +269,21 @@ fn metrics_tables_on_a_logged_project() {
         &[("GDD_NO_JOURNAL", "1")],
     );
     assert_eq!(c.code, 0, "{}", c.out);
-    for t in ["changes", "steps", "checks", "asks", "findings", "engine"] {
+    for t in ["changes", "steps", "gates", "asks", "findings", "engine"] {
         assert!(out.join(format!("{t}.csv")).exists(), "{t}.csv");
     }
     let csv = std::fs::read_to_string(out.join("changes.csv")).unwrap();
     assert!(csv.starts_with("change,kind,color_planned,"));
     assert_eq!(csv.lines().count(), 14);
     assert!(c.has("first try: gates 83% (10 of 12)"), "{}", c.out);
-    assert!(c.has("slowest checks"), "{}", c.out);
+    assert!(c.has("slowest gates"), "{}", c.out);
     let j = run_gdd(
         &dir,
         &["metrics", "change-04", "--format", "jsonl"],
         &[("GDD_NO_JOURNAL", "1")],
     );
     let first: Value = serde_json::from_str(j.out.lines().next().unwrap()).unwrap();
-    assert_eq!(first["schema"], "gdd-metrics/2");
+    assert_eq!(first["schema"], "gdd-metrics/3");
     assert_eq!(first["table"], "changes");
 }
 
@@ -566,7 +566,7 @@ fn next_for_the_project() {
     r.gdd(&["ask", "p1", "--of", "decision", "Which?"]);
     let n = r.gdd(&["next"]);
     assert_eq!(n.code, 0, "{}", n.out);
-    assert_eq!(n.facts["standing_checks"], "done");
+    assert_eq!(n.facts["project_gates"], "done");
     assert_eq!(n.facts["waiting"][0]["id"], "p1");
     assert_eq!(n.facts["backlog_next"], "g1");
     assert!(n.has("no approval of the blueprint"));
@@ -711,8 +711,8 @@ fn metrics_give_their_tables_alone_on_standard_output() {
     let json = r.gdd(&["metrics", "--all", "--format", "json"]);
     assert_eq!(json.code, 0, "{}", json.out);
     let all: Value = serde_json::from_str(&json.out).expect(&json.out);
-    assert_eq!(all["schema"], "gdd-metrics/2");
-    assert_eq!(json.facts["schema"], "gdd-metrics/2", "the last line, on standard error");
+    assert_eq!(all["schema"], "gdd-metrics/3");
+    assert_eq!(json.facts["schema"], "gdd-metrics/3", "the last line, on standard error");
     let jsonl = r.gdd(&["metrics", "--all", "--format", "jsonl"]);
     assert!(jsonl.out.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()), "{}", jsonl.out);
     let csv = r.gdd(&["metrics", "--all", "--format", "csv"]);

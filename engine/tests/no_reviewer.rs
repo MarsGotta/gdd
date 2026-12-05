@@ -1,4 +1,4 @@
-//! A change with nothing for a reviewer to judge ships on its machine checks. Where its color
+//! A change with nothing for a reviewer to judge ships on its machine gates. Where its color
 //! says `reviewer: when-needed`, the layer writes the review step itself, and anything a
 //! reviewer would have to read still sends the change to one.
 
@@ -7,7 +7,7 @@ use common::*;
 
 const PAGE: &str = "src/ui/page.txt";
 
-/// The test blueprint with a green that asks for machine checks alone, and for a reviewer only
+/// The test blueprint with a green that asks for machine gates alone, and for a reviewer only
 /// when something is left for one to judge.
 fn when_needed() -> String {
     BLUEPRINT.replace(
@@ -58,7 +58,7 @@ fn a_change_with_nothing_to_judge_ships_with_no_reviewer() {
     assert!(n.has("launches nobody"), "{}", n.out);
     let l = r.gdd(&["launch", "g1", "review"]);
     assert_eq!(l.code, 0, "{}", l.out);
-    assert!(l.has("no reviewer was launched: its gates ran every check that applied"), "{}", l.out);
+    assert!(l.has("no reviewer was launched: every gate that applied ran"), "{}", l.out);
     assert!(l.has("it touched the paths its brief planned and no other") && l.has("its builder declared no product decision"), "{}", l.out);
     assert!(l.facts["prompt"].is_null(), "nobody to prompt: {}", l.out);
     assert_eq!(l.facts["by"], "layer");
@@ -72,14 +72,14 @@ fn a_change_with_nothing_to_judge_ships_with_no_reviewer() {
     assert_eq!(review["color"]["on"], "touched");
     assert_eq!(review["color"]["color"], "green");
     assert_eq!(review["color"]["zones"], serde_json::json!(["ui"]));
-    assert!(review["why"].as_str().unwrap().starts_with("its gates ran every check"));
+    assert!(review["why"].as_str().unwrap().starts_with("every gate that applied ran"));
     // It ships as after a reviewer's pass, and its log reads clean.
     let n = r.gdd(&["next", "g1"]);
     assert_eq!(n.facts["state"]["next"]["step"], "ship", "{}", n.out);
     // Whoever reads its description is told that no reviewer looked at it.
     let d = r.gdd(&["ship", "g1", "--describe"]);
     assert!(d.has("the layer found green on what was touched"), "{}", d.out);
-    assert!(d.has("### Review\nNo reviewer was needed: its gates ran every check that applied"), "{}", d.out);
+    assert!(d.has("### Review\nNo reviewer was needed: every gate that applied ran"), "{}", d.out);
     assert!(d.has("The layer wrote the review step itself.") && !d.has("the reviewer found"), "{}", d.out);
     r.git(&["merge", "-q", "--no-ff", "-m", "Merge it", "work/g1"]);
     let s = r.gdd(&["ship", "g1", "--done", "main"]);
@@ -277,7 +277,7 @@ fn a_check_that_reported_gets_the_reviewer() {
         );
     let r = Repo::with(&bp);
     let l = launched(&r, "g1", &[(PAGE, "a better page\n")]);
-    a_reviewer_for(&r, "g1", &l, "the check map only reports");
+    a_reviewer_for(&r, "g1", &l, "the gate map only reports");
 }
 
 #[test]
@@ -288,11 +288,11 @@ fn a_check_left_for_afterwards_gets_the_reviewer() {
     let yes = ["approve", "blueprint", "--of", "blueprint", "--version", "1", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"];
     assert_eq!(r.gdd(&yes).code, 0);
     built(&r, "g1", &[(PAGE, "a better page\n")]);
-    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "slow", "--why", "the shop is down", "--backlog", "g1-slow"]);
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--gate", "slow", "--why", "the shop is down", "--backlog", "g1-slow"]);
     assert_eq!(w.code, 0, "{}", w.out);
     assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
     let l = r.gdd(&["launch", "g1", "review"]);
-    a_reviewer_for(&r, "g1", &l, "the check slow was left for afterwards");
+    a_reviewer_for(&r, "g1", &l, "the gate slow was left for afterwards");
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn when_needed_beside_a_check_that_is_no_machine_check_changes_nothing_and_is_wa
     let r = Repo::with(&bp);
     let v = r.gdd(&["verify"]);
     assert!(
-        v.has("green has reviewer when-needed and asks for review, which is no machine check: its changes always get a reviewer"),
+        v.has("green has reviewer when-needed and asks for review, which is no machine gate: its changes always get a reviewer"),
         "{}",
         v.out
     );

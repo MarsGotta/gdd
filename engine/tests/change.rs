@@ -61,11 +61,11 @@ fn a_green_change_from_brief_to_ship() {
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.code, 0, "{}", g.out);
     same_as_next(&r, "g1", &g);
-    let ran: Vec<&str> = g.facts["checks"]
+    let ran: Vec<&str> = g.facts["gates"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| c["check"].as_str().unwrap())
+        .map(|c| c["gate"].as_str().unwrap())
         .collect();
     assert_eq!(
         ran,
@@ -372,7 +372,7 @@ fn a_yellow_change_waits_for_a_yes_and_goes_through_a_fix_round() {
     assert_eq!(g.code, 1, "{}", g.out);
     assert_eq!(g.facts["next"], "build");
     // The each-round test failed. The slow tier still says its when ruled it out.
-    let skipped = serde_json::json!([{"check": "slow", "why": "the change touched none of :(glob)src/ui/**"}]);
+    let skipped = serde_json::json!([{"gate": "slow", "why": "the change touched none of :(glob)src/ui/**"}]);
     assert_eq!(g.facts["skipped"], skipped);
     assert_eq!(r.log_lines("y1").last().unwrap()["skipped"], skipped);
     assert_eq!(
@@ -410,11 +410,11 @@ fn a_yellow_change_waits_for_a_yes_and_goes_through_a_fix_round() {
     assert_eq!(b2.facts["round"], 2);
     let g2 = r.gdd(&["gates", "y1"]);
     assert_eq!(g2.code, 0, "{}", g2.out);
-    let ran: Vec<&str> = g2.facts["checks"]
+    let ran: Vec<&str> = g2.facts["gates"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| c["check"].as_str().unwrap())
+        .map(|c| c["gate"].as_str().unwrap())
         .collect();
     assert_eq!(
         ran,
@@ -470,7 +470,7 @@ fn a_yellow_change_waits_for_a_yes_and_goes_through_a_fix_round() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
     let lim = r.gdd(&["limits", "y1"]);
     assert!(lim.has("rounds 2 of 3"), "{}", lim.out);
-    assert!(lim.has("sent back by the checks 1 of 2"), "{}", lim.out);
+    assert!(lim.has("sent back by the gates 1 of 2"), "{}", lim.out);
     assert!(lim.has("sent back by the review 1 of 2"), "{}", lim.out);
 }
 
@@ -623,7 +623,7 @@ fn a_finished_build_with_its_rounds_spent_is_still_judged() {
         "y2",
         "--who",
         "Person",
-        "--check",
+        "--gate",
         "rounds_per_change",
         "--why",
         "one more try",
@@ -902,7 +902,7 @@ fn a_later_checks_round_is_pointed_at_the_proofs_it_may_keep() {
     let first = r.gdd(&["launch", "kp", "checks"]);
     let prompt = first.facts["prompt"].as_str().unwrap();
     assert!(
-        prompt.contains("Each of these checks needs at least one, and only entries under them count: tests."),
+        prompt.contains("Each of these gates needs at least one, and only entries under them count: tests."),
         "{prompt}"
     );
     assert!(!prompt.contains("accepted last"), "{prompt}");
@@ -1347,7 +1347,7 @@ fn a_finding_about_a_check_goes_to_the_checks_role_and_the_builder_is_told_of_th
     assert!(prompt.contains("The reviewer said fix"), "{prompt}");
     // It is told which checks owe a rejecting proof, and where the proofs it may keep are.
     assert!(
-        prompt.contains("Each of these checks needs at least one, and only entries under them count: tests."),
+        prompt.contains("Each of these gates needs at least one, and only entries under them count: tests."),
         "{prompt}"
     );
     let log = std::fs::read_to_string(r.path("gdd/log/y7.jsonl")).unwrap();
@@ -1398,7 +1398,7 @@ fn a_finding_about_a_check_goes_to_the_checks_role_and_the_builder_is_told_of_th
     )));
     assert!(prompt.contains("`sh check-test` exit 1"), "{prompt}");
     assert!(
-        prompt.contains("Run the required checks on the fix"),
+        prompt.contains("Run the required gates on the fix"),
         "{prompt}"
     );
     assert!(
@@ -2280,7 +2280,7 @@ fn a_product_edit_at_the_round_limit_needs_a_waiver() {
             "delta",
             "--who",
             "Person",
-            "--check",
+            "--gate",
             "rounds_per_change",
             "--why",
             "One more try",
@@ -2816,7 +2816,7 @@ fn a_large_change_gets_its_review_and_a_size_note_without_a_waiver() {
         id,
         "--who",
         "Owner",
-        "--check",
+        "--gate",
         "lines_per_change",
         "--why",
         "more lines",
@@ -3576,7 +3576,7 @@ fn a_reporting_check_stops_nothing_and_a_flaky_one_goes_into_quarantine() {
     std::fs::write(&counter, "4\n").unwrap();
     let g2 = r.gdd(&["gates", "g2"]);
     assert_eq!(g2.facts["passed"], true, "{}", g2.out);
-    let slow = r.log_lines("g2").last().unwrap()["gates"].as_array().unwrap().iter().find(|g| g["check"] == "slow").cloned().unwrap();
+    let slow = r.log_lines("g2").last().unwrap()["gates"].as_array().unwrap().iter().find(|g| g["gate"] == "slow").cloned().unwrap();
     assert_eq!((slow["result"].clone(), slow["reports"].clone()), (serde_json::json!("reported"), serde_json::json!(true)));
     // Nobody counts it as a failure: the gates passed at the first try and no round was spent.
     let limits = r.gdd(&["limits", "g2"]);
@@ -3622,14 +3622,14 @@ fn a_check_the_blueprint_has_report_fails_without_stopping_the_change() {
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.facts["passed"], true, "{}", g.out);
     assert_eq!(g.facts["next"], "review", "{}", g.out);
-    let slow = r.log_lines("g1").last().unwrap()["gates"].as_array().unwrap().iter().find(|g| g["check"] == "slow").cloned().unwrap();
+    let slow = r.log_lines("g1").last().unwrap()["gates"].as_array().unwrap().iter().find(|g| g["gate"] == "slow").cloned().unwrap();
     assert_eq!(slow["reports"], true);
     assert_eq!(slow["result"], "reported");
     assert_eq!(r.gdd(&["limits", "g1"]).code, 0, "a reported failure spends no round");
     // The reviewer gets what it found as a map, never as findings.
     let review = r.gdd(&["launch", "g1", "review"]);
     let prompt = review.facts["prompt"].as_str().unwrap();
-    assert!(prompt.contains("Checks that only report said this at the gates"), "{prompt}");
+    assert!(prompt.contains("These gates only report"), "{prompt}");
     assert!(prompt.contains("it found something"), "{prompt}");
 }
 
@@ -3764,7 +3764,7 @@ fn a_reporting_check_that_fails_lets_the_later_tiers_run() {
     assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.facts["passed"], true, "{}", g.out);
-    let ran: Vec<String> = r.log_lines("g1").last().unwrap()["gates"].as_array().unwrap().iter().map(|g| g["check"].as_str().unwrap().to_string()).collect();
+    let ran: Vec<String> = r.log_lines("g1").last().unwrap()["gates"].as_array().unwrap().iter().map(|g| g["gate"].as_str().unwrap().to_string()).collect();
     assert!(ran.contains(&"slow".to_string()), "the tier after it ran: {ran:?}");
     let sealed = gdd::blueprint::Blueprint::parse(&BLUEPRINT.replace("    runs: each round
   - id: tests", "    runs: each round

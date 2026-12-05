@@ -64,14 +64,14 @@ fn the_standing_checks_of_the_prepared_shop_from_start_to_ship() {
     let id = "standing-checks";
     // Nothing is set up yet, and no change starts first.
     let p = gdd(&["next"]);
-    assert!(p.has("the standing checks are todo"), "{}", p.out);
+    assert!(p.has("the project's gates are todo"), "{}", p.out);
     let n = gdd(&["next", id]);
     assert_eq!(n.facts["state"]["next"]["step"], "checks", "{}", n.out);
     let l = gdd(&["launch", id, "checks"]);
     assert_eq!(l.code, 0, "{}", l.out);
     let prompt = l.facts["prompt"].as_str().unwrap();
     assert!(
-        prompt.contains("Set up the standing checks the blueprint's `checks` name"),
+        prompt.contains("Set up the project's gates listed in the blueprint"),
         "{prompt}"
     );
     assert!(
@@ -129,7 +129,7 @@ fn the_standing_checks_of_the_prepared_shop_from_start_to_ship() {
         l.facts["prompt"]
             .as_str()
             .unwrap()
-            .contains("Try the new standing checks on gdd-seal/standing-checks")
+            .contains("Try the project's new gates on gdd-seal/standing-checks")
     );
     let text = report_text(
         "gdd-review",
@@ -159,7 +159,7 @@ fn the_standing_checks_of_the_prepared_shop_from_start_to_ship() {
     );
     // It ships the way the shop's constitution says: a local merge.
     let d = gdd(&["ship", id, "--describe"]);
-    assert!(d.has("It sets up checks of the project"), "{}", d.out);
+    assert!(d.has("It sets up the project's gates"), "{}", d.out);
     // The main branch moved since its trial. A change would wait for it (`behind-main`); a setup
     // log still ships, because a trial doesn't carry over a merge of the main branch yet.
     std::fs::write(dir.join("src/texts/footer.txt"), "moved\n").unwrap();
@@ -176,7 +176,7 @@ fn the_standing_checks_of_the_prepared_shop_from_start_to_ship() {
     assert!(git(&dir, &["show", "main:.github/workflows/checks.yml"]).contains("checks"));
     assert_eq!(gdd(&["next", id]).facts["state"]["next"]["step"], "done");
     let p = gdd(&["next"]);
-    assert_eq!(p.facts["standing_checks"], "done", "{}", p.out);
+    assert_eq!(p.facts["project_gates"], "done", "{}", p.out);
     assert_eq!(p.facts["backlog_next"], "discount-code", "{}", p.out);
     let v = gdd(&["verify", "--all"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
@@ -424,7 +424,7 @@ fn an_extra_passing_run_does_not_hold_a_single_check_setup() {
     let result = r.report(id, "checks", &text, &[]);
     assert_eq!(result.code, 0, "{}", result.out);
     assert_eq!(
-        r.log_lines(id).pop().unwrap()["seal"]["proofs"][2]["check"],
+        r.log_lines(id).pop().unwrap()["seal"]["proofs"][2]["gate"],
         "slow"
     );
 }

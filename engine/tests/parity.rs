@@ -71,13 +71,25 @@ fn counter(project: &Path, id: &str, path: &str) -> Count {
     let text = String::from_utf8_lossy(&o.stdout).to_string();
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let last = lines.pop().unwrap_or_default();
-    let json = last
+    let mut json: Value = last
         .strip_prefix("gdd-limits ")
         .map(|j| serde_json::from_str(j).unwrap())
         .unwrap_or(Value::Null);
+    // The older shell counter calls machine gates checks. Compare the counts using today's labels.
+    let current = |line: &str| {
+        line.replace("sent back by the checks", "sent back by the gates")
+            .replace("seconds of the checks", "seconds of the gates")
+    };
+    for key in ["stop", "slow"] {
+        for label in json.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(line) = label.as_str() {
+                *label = Value::String(current(line));
+            }
+        }
+    }
     Count {
         code: o.status.code().unwrap_or(-1),
-        lines,
+        lines: lines.iter().map(|line| current(line)).collect(),
         last: json,
     }
 }
@@ -517,7 +529,7 @@ fn synthetic_logs_count_the_same() {
             };
             // The run of what it owed used nothing: no time sent back, no run before the review.
             let used = |c: &Count, line: &str| c.lines.iter().any(|l| l == line);
-            for line in ["sent back by the checks 0 of 2", "runs before the review 0 of 2"] {
+            for line in ["sent back by the gates 0 of 2", "runs before the review 0 of 2"] {
                 if name.starts_with("owed") && !(used(&a, line) && used(&b, line)) {
                     failures.push(format!("{name} as {id}: no line {line:?} in {:?} and {:?}", a.lines, b.lines));
                 }

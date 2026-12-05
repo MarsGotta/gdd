@@ -37,12 +37,12 @@ pub struct StepArgs {
     /// adjust: where it got through, or what no longer adds anything.
     #[arg(long)]
     pub crack: Option<String>,
-    /// adjust: strengthen, relax or retire a check.
+    /// adjust: strengthen, relax or retire a gate.
     #[arg(long, value_parser = ["strengthen", "relax", "retire"])]
     pub action: Option<String>,
-    /// adjust: the check that should catch the defect, or the check under consideration.
-    #[arg(long)]
-    pub expected_check: Option<String>,
+    /// adjust: the gate that should catch the defect, or the gate under consideration.
+    #[arg(long, alias = "expected-check")]
+    pub expected_gate: Option<String>,
     /// adjust: who or what found the defect (none if there was no defect).
     #[arg(long)]
     pub caught_by: Option<String>,
@@ -212,7 +212,7 @@ fn adjust_fields(a: &StepArgs, ev: &mut Value) -> R<()> {
     ev["crack"] = json!(crack);
     ev["proposal"] = json!(proposal);
     ev["scenario"] = json!(a.scenario.as_deref().filter(|s| *s != "none"));
-    ev["expected_check"] = json!(a.expected_check.as_deref().unwrap_or("unknown"));
+    ev["expected_gate"] = json!(a.expected_gate.as_deref().unwrap_or("unknown"));
     ev["caught_by"] = json!(a.caught_by.as_deref().unwrap_or("unknown"));
     for (key, value) in [
         ("action", &a.action),

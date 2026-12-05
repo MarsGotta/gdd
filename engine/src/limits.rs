@@ -140,7 +140,7 @@ fn gates_cost(v: &Value, late: &[String]) -> (f64, f64, bool) {
     let (mut each, mut before, mut late_ran) = (0f64, 0f64, false);
     if let Some(Value::Array(items)) = v.get("gates") {
         for g in items {
-            let Some(c) = g.get("check").and_then(Value::as_str) else {
+            let Some(c) = g.get("gate").and_then(Value::as_str) else {
                 continue;
             };
             let s = g
@@ -248,7 +248,7 @@ impl Tally {
         // A person left for afterwards a check those gates failed on: the same build is judged again.
         if kind(v) == "waiver"
             && v.get("limit").is_none()
-            && self.again.iter().any(|c| c == str_of(v, "check"))
+            && self.again.iter().any(|c| c == str_of(v, "gate"))
         {
             self.next_up = "gates".into();
             self.again.clear();
@@ -257,7 +257,7 @@ impl Tally {
             "gates" => {
                 let ran = v["gates"].as_array().into_iter().flatten();
                 let failed = ran.filter(|g| str_of(g, "result") == "fail");
-                self.again = failed.map(|g| str_of(g, "check").to_string()).collect();
+                self.again = failed.map(|g| str_of(g, "gate").to_string()).collect();
                 if self.again.iter().any(|c| c == "seal") {
                     self.again.clear();
                 }
@@ -458,7 +458,7 @@ pub fn count_with(
             });
         };
     // A round is a launch of whoever builds, after the first: gdd-build in a change, and
-    // gdd-checks in a log of standing checks, where the checks are what is built. The checks
+    // gdd-checks in a log of project's gates, where the checks are what is built. The checks
     // sealed again for a build go with it.
     let setup = crate::state::log_kind(id) == crate::state::LogKind::Setup;
     let launches = if setup {
@@ -475,7 +475,7 @@ pub fn count_with(
         judged || t.fixing_checks,
     );
     report(
-        "sent back by the checks",
+        "sent back by the gates",
         gates as f64,
         "fix_rounds_per_gate",
         true,
@@ -510,12 +510,12 @@ pub fn count_with(
     let mut slow = vec![];
     for (name, used, key) in [
         (
-            "seconds of the checks of a round",
+            "seconds of the gates of a round",
             most_each,
             "seconds_each_round",
         ),
         (
-            "seconds of the checks before the review",
+            "seconds of the gates before the review",
             most_before,
             "seconds_before_review",
         ),
@@ -573,13 +573,12 @@ mod tests {
     }
 
     fn ev(minute: i64, rest: &str) -> Value {
-        serde_json::from_str(&format!(
+        crate::log::parse(&format!(
             "{{\"contract\":\"gdd/1\",\"ts\":\"2026-11-10T{:02}:{:02}:00Z\",\"brief\":\"x\",{}}}",
             10 + minute / 60,
             minute % 60,
             rest
-        ))
-        .unwrap()
+        )).pop().and_then(|e| e.value).unwrap()
     }
 
     const BRIEF: &str = r#""event":"step","step":"brief","report":{"skill":"gdd-brief","result":"yellow","tokens":10}"#;
@@ -633,7 +632,7 @@ mod tests {
         e.push(ev(10, ASK));
         let l = run(&e, 10);
         assert!(l.stop.contains(&"rounds".to_string()));
-        assert!(l.stop.contains(&"sent back by the checks".to_string()));
+        assert!(l.stop.contains(&"sent back by the gates".to_string()));
         assert_eq!(l.judge, "");
     }
 

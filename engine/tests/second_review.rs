@@ -18,12 +18,12 @@ fn green_built(r: &Repo, id: &str) {
 /// The entry of a check in the last gates step of a log.
 fn logged(r: &Repo, id: &str, check: &str) -> serde_json::Value {
     let last = r.log_lines(id).pop().unwrap();
-    last["gates"].as_array().unwrap().iter().find(|g| g["check"] == check).cloned().unwrap()
+    last["gates"].as_array().unwrap().iter().find(|g| g["gate"] == check).cloned().unwrap()
 }
 
 /// The entry of a check in the facts `gdd gates` printed.
 fn said(g: &Run, check: &str) -> serde_json::Value {
-    g.facts["checks"].as_array().unwrap().iter().find(|c| c["check"] == check).cloned().unwrap()
+    g.facts["gates"].as_array().unwrap().iter().find(|c| c["gate"] == check).cloned().unwrap()
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_check_whose_output_holds_what_the_blueprint_says_is_no_pass_fails_whatever_
     green_built(&r, "g1");
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!((g.code, g.facts["passed"].clone()), (1, json!(false)), "{}", g.out);
-    assert_eq!(said(&g, "tests"), json!({"check": "tests", "result": "fail", "seconds": said(&g, "tests")["seconds"], "exit": 0}));
+    assert_eq!(said(&g, "tests"), json!({"gate": "tests", "result": "fail", "seconds": said(&g, "tests")["seconds"], "exit": 0}));
     let named = "its output holds \"Ran 0 tests\", which the blueprint's fails_on says is no pass";
     assert!(g.has("FAIL exit 0 in") && g.has(named), "{}", g.out);
     // The log keeps why a run that exited 0 failed, where its builder reads it.
@@ -82,7 +82,7 @@ fn a_fails_on_that_is_no_list_of_strings_is_a_problem_and_fails_nothing() {
         let r = Repo::with(&tests_run("sh -c 'echo Ran 0 tests'", &format!("    fails_on: {wrong}\n")));
         let n = r.gdd(&["next"]);
         assert!(
-            n.has("the blueprint: check tests has a fails_on that is no list of strings with something in each: nothing in its output fails it"),
+            n.has("the blueprint: gate tests has a fails_on that is no list of strings with something in each: nothing in its output fails it"),
             "{wrong}: {}",
             n.out
         );
@@ -237,7 +237,7 @@ fn a_timeout_longer_than_a_week_is_a_problem_and_counts_as_an_hour() {
         let r = Repo::with(&tests_run("sh tests/run.sh", &format!("    timeout: {wrong}\n")));
         let n = r.gdd(&["next"]);
         assert!(
-            n.has(&format!("the blueprint: check tests has timeout {wrong}, which is not a whole number of seconds from 1 to 604800, a week: it is stopped after 3600")),
+            n.has(&format!("the blueprint: gate tests has timeout {wrong}, which is not a whole number of seconds from 1 to 604800, a week: it is stopped after 3600")),
             "{}",
             n.out
         );

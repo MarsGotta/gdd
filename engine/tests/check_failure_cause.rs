@@ -66,10 +66,10 @@ fn metrics_classifies_a_failure_by_the_next_pass_of_that_check() {
     let data = repo.gdd(&["metrics", "fonts", "--format", "json"]);
     assert_eq!(data.code, 0, "{}", data.err);
     let tables: Value = serde_json::from_str(&data.out).unwrap();
-    let rows = tables["tables"]["checks"].as_array().unwrap();
+    let rows = tables["tables"]["gates"].as_array().unwrap();
     let causes: Vec<_> = rows
         .iter()
-        .filter(|row| row["check"] == "fonts")
+        .filter(|row| row["gate"] == "fonts")
         .map(|row| row["failure_cause"].as_str())
         .collect();
     assert_eq!(

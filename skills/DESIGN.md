@@ -995,6 +995,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 232. **A void carries the person's name and words.** On Sapphik (2026-12-05), the orchestrator took three stops out of the change's state on its own authority. `gdd correct --void` now asks for `--who` and `--why` and keeps both in the correction. The person decides, or an agent sitting in their seat who took no part in the change. A correction that only records what was wrong still takes the line number and the note.
 
+233. **The layer uses the same names as the method.** The Manifesto calls the tests a gate. The layer called the same system a check and used gate for a stop that grouped several systems. An agent reading both could take those stops for a required sequence. A gate is now the system that judges whether the scenarios hold, whether it is a machine, a reviewer or a person. A check is one concrete thing that gate looks at in a change. In a `gdd/2` blueprint each gate has its own trigger. The layer still reads `gdd/1` blueprints with their original meanings and accepts old field names in existing logs and journals. Run `gdd upgrade-blueprint` to update the blueprint and see the diff. The historical records and feature files stay in place.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

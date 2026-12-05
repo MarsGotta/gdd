@@ -75,11 +75,11 @@ fn failed_last_then_median_time_then_blueprint_order_within_each_tier() {
     assert_eq!(pass.facts["order"], order, "{}", pass.out);
     assert!(pass.out.lines().any(|line| line == format!("order: {order}")), "{}", pass.out);
     assert!(!pass.err.lines().any(|line| line.starts_with("order:")), "{}", pass.err);
-    let ran: Vec<_> = pass.facts["checks"].as_array().unwrap().iter().map(|c| &c["check"]).collect();
+    let ran: Vec<_> = pass.facts["gates"].as_array().unwrap().iter().map(|c| &c["gate"]).collect();
     assert_eq!(ran, ["seal", "tests", "lint", "unmeasured-z", "unmeasured-a", "diseno"]);
     assert_eq!(pass.facts["skipped"], json!([
-        {"check": "design-lite", "why": "diseno failed first"},
-        {"check": "navegador", "why": "diseno failed first"},
+        {"gate": "design-lite", "why": "diseno failed first"},
+        {"gate": "navegador", "why": "diseno failed first"},
     ]));
 }
 
@@ -91,8 +91,8 @@ fn a_full_pass_reports_all_each_round_failures_and_waits_to_run_before_review() 
     report_build(&r, &[(PAGE, "first try\n")], Some("main"));
     let pass = r.gdd(&["gates", ID]);
     assert_eq!(pass.code, 1, "{}", pass.out);
-    let failures: Vec<_> = pass.facts["checks"].as_array().unwrap().iter()
-        .filter(|c| c["result"] == "fail").map(|c| &c["check"]).collect();
+    let failures: Vec<_> = pass.facts["gates"].as_array().unwrap().iter()
+        .filter(|c| c["result"] == "fail").map(|c| &c["gate"]).collect();
     assert_eq!(failures, ["lint", "unmeasured-z", "unmeasured-a"]);
     assert_eq!(pass.facts["skipped"].as_array().unwrap().len(), 3);
 }

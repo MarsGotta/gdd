@@ -228,7 +228,7 @@ pub(super) fn write_report(
             return Err(Fail::refuse(
                 "vague-stop",
                 format!(
-                    "a stop of the checks role names what stops it, a scenario by its @id, a file it needs or a check in the blueprint. This one says \"{reason}\". Many scenarios are no reason to stop"
+                    "a stop of the checks role names what stops it, a scenario by its @id, a file it needs or a gate in the blueprint. This one says \"{reason}\". Many scenarios are no reason to stop"
                 ),
                 format!(
                     "launch it again, to write and seal them one after another: gdd launch {id} checks"
@@ -510,7 +510,9 @@ fn report_checks(
 fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
     // Its proofs: --proofs overrides the json block of its last message.
     if let Some(path) = &a.proofs {
-        return json_file(path);
+        let mut proofs = json_file(path)?;
+        proofs.iter_mut().for_each(log::normalize_proof);
+        return Ok(proofs);
     }
     if let Some(err) = &r.proofs_error {
         return Err(Fail::refuse(
@@ -558,7 +560,7 @@ pub(super) fn required_proofs(l: &Loaded, id: &str) -> R<BTreeSet<String>> {
         .into_iter()
         .flat_map(|(_, files)| files)
         .collect();
-    for c in machine.filter(|c| c.cases_each_change && l.bp.color_asks(color, &c.id)) {
+    for c in machine.filter(|c| c.checks_each_change && l.bp.color_asks(color, &c.id)) {
         if !c.when.is_empty()
             && git::match_paths(&l.project.root, &paths, &c.when)
                 .map_err(Fail::usage)?
@@ -615,8 +617,8 @@ fn proof_runs<'a>(
         .collect();
     for proof in proofs {
         let field = |key: &str| proof[key].as_str().map(str::trim).unwrap_or("");
-        let check = field("check");
-        let case = field("case");
+        let check = field("gate");
+        let case = field("check");
         let Some(exit) = proof["exit"].as_i64() else {
             return Err(bad(format!(
                 "the {case} proof for {check} needs the command's exit code"
@@ -624,7 +626,7 @@ fn proof_runs<'a>(
         };
         if check.is_empty() || field("command").is_empty() || !proof["tail"].is_string() {
             return Err(bad(format!(
-                "a {case} proof needs its check, command, exit and tail"
+                "a {case} proof needs its gate, command, exit and tail"
             )));
         }
         let runs = runs.entry(check).or_default();
@@ -675,9 +677,9 @@ fn characterized(proofs: &[Value], reject: &Value, base: Option<&str>) -> bool {
         && failed_assertion(reject)
         && base.is_some_and(|base| {
             proofs.iter().any(|pass| {
-                pass["case"] == "passes"
+                pass["check"] == "passes"
                     && pass["on"] == base
-                    && ["scenario", "test", "check", "command"]
+                    && ["scenario", "test", "gate", "command"]
                         .iter()
                         .all(|key| pass[key] == reject[key])
             })
@@ -700,7 +702,7 @@ fn check_proofs(
     if zone_trial && runs.is_empty() {
         return Err(missing_proof(
             id,
-            "setting up a check needs both a rejects proof and a passes proof",
+            "setting up a gate needs both a rejects proof and a passes proof",
         ));
     }
     let mut scenario_tests = 0;
@@ -772,8 +774,8 @@ fn check_proofs(
             let preserve = spec.tags.iter().any(|tag| tag == "@preserve");
             let covered = proofs.iter().any(|proof| {
                 proof["scenario"] == scenario
-                    && proof["case"] == "rejects"
-                    && required.contains(proof["check"].as_str().unwrap_or(""))
+                    && proof["check"] == "rejects"
+                    && required.contains(proof["gate"].as_str().unwrap_or(""))
                     && (!preserve || characterized(proofs, proof, p.base.as_deref()))
                     && on_seal(&proof["example"]).is_some_and(|example| {
                         !property
@@ -929,6 +931,7 @@ fn report_build(
         commands_ran(r)
     };
     for claim in &mut claims {
+        log::rename_key(claim, "check", "gate");
         if let Some(count) = claim.get_mut("failures")
             && !count.is_u64()
         {
@@ -954,6 +957,10 @@ fn commands_ran(r: &RoleReport) -> Vec<Value> {
             a.iter()
                 .filter(|x| x.get("command").is_some_and(|c| c.is_string()))
                 .cloned()
+                .map(|mut run| {
+                    log::rename_key(&mut run, "check", "gate");
+                    run
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -969,7 +976,7 @@ pub(super) fn backed(reason: &str) -> &'static str {
     }
 }
 
-const BACKED_FIX: &str = "Each numbered finding of a fix ends with its citation: | @id:<scenario>, | check <id>, | zone <name>: <rule>, | constitution: <rule> or | request: <the person's words>. On red, after it, | ran: <the command of your json block that shows it fail>.";
+const BACKED_FIX: &str = "Each numbered finding of a fix ends with its citation: | @id:<scenario>, | gate <id>, | zone <name>: <rule>, | constitution: <rule> or | request: <the person's words>. On red, after it, | ran: <the command of your json block that shows it fail>.";
 
 const BACKED_PASS: &str = "On red, a pass gives, right above the gdd-report block, the json block of each command it ran, with its exit code and last lines.";
 

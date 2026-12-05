@@ -9,14 +9,14 @@ Their yes covers what is costly to get wrong: the red zones, with what must neve
     Please read:
     - `gdd/blueprint.md`: <what it is for, in a sentence, with what an urgent change may leave for afterwards and who says whether a change helped>
     - `gdd/constitution.md`: <the rules of their product, one of them quoted>. Put them in your own words.
-    - `gdd/gates/`: what the checks must prove. Please correct any <red zone> rule that doesn't fit.
+    - `gdd/gates/`: what the gates judge. Please correct any <red zone> rule that doesn't fit.
     - <each other file you wrote, the ones that go together in one line, never `gdd/check.sh` or `gdd/limits.sh` copied as they are: only what you changed in one>
 
     <One line per file, never a list under it: what the file holds in detail stays in the file.>
 
     Before you say yes:
     - <How many recent changes or planned ones touched each part of the product, each part by its name, and where past fixes fell. Count by part, never by level of care.>
-    - <What the checks would miss. Count the changes that touch an area no zone covers and name it. Say what the revised plan covers or that the sample revealed no gaps.>
+    - <What the gates would miss. Count the changes that touch an area no zone covers and name it. Say what the revised plan covers or that the sample revealed no gaps.>
     - <What protects nothing yet, anything within an agent's reach and anything you couldn't confirm.>
     - <What isn't set up or tried yet, which the first piece of their product can't go in without, though it starts alongside: roughly how long it takes, said as a guess, and how many more yeses you'll ask for, including what a change of lower risk goes through, asked when the first one comes. With no code yet, use the line from `references/new-project.md`.>
 
@@ -28,7 +28,7 @@ Everything this skill tells you to say to the person before the approval goes un
 
 Filled in for a birdwatching diary:
 
-    Your plan is ready, and nothing gets built until you say yes. In short: whatever touches who can see a sighting gets the most care, with its own tests and a second assistant trying to break it, and the labels, being words, get their own check.
+    Your plan is ready, and nothing gets built until you say yes. In short: whatever touches who can see a sighting gets the most care, with its own tests and a second assistant trying to break it, and the labels get their own test for how the words appear.
 
     Please read:
     - `gdd/blueprint.md`: how carefully a change to sharing is checked, with the review you asked for. An urgent fix may leave the slow tests for afterwards, never the sharing ones, and you judge whether each change helped.
@@ -46,7 +46,7 @@ Filled in for a birdwatching diary:
 
 What stays out, because it is in the files: the full list of zones and their colors, the models, the tools, the limits and how you got here. So does what a change of lower risk goes through, but for its half sentence in line 4: you ask it later. If they ask about any of it, answer then. That holds when the person left the rest to you.
 
-For a person who isn't technical, say what a file is for and give its name only where they have to open it, and use no word of a tool, a model, git or the place you run in: "the checks every change passes" for a linter or mutation testing, "the check that no password gets in" for a secret scan, "who has to approve a change" for the file of owners, "ready" for committed, "one past change" for one commit, "on this computer" for a sandbox. Their four lines, for the same diary:
+For a person who isn't technical, say what a file is for and give its name only where they have to open it, and use no word of a tool, a model, git or the place you run in: "the rules we test on every change" for a linter or mutation testing, "the scan that keeps passwords out" for a secret scan, "who has to approve a change" for the file of owners, "ready" for committed, "one past change" for one commit, "on this computer" for a sandbox. Their four lines, for the same diary:
 
     - Your diary has only one past change, too few to test the plan on, so I went by what each part does: sharing gets the most care and labels the least.
     - Every part of the diary is covered by the plan.
@@ -57,7 +57,7 @@ Before you send it, check it with commands, since a count by eye always comes ou
 
 1. Write it whole to `.gdd/approval.txt`, which is never committed: everything you will send, the question included.
 2. Ask with it: `gdd ask blueprint --of blueprint "<the question, in a line>" --message .gdd/approval.txt`. The layer counts it and refuses one over 250 words. Then cut what is in the files, never the words that join the ideas, and ask again. A message of 400 words is not read: the person approves it without reading, which is what the method is there to avoid.
-3. For a person who isn't technical: search the file for the words of the tools, files and places they never used, with `grep -inwE '<those words, joined by |>' .gdd/approval.txt`, the names of the tools this project's checks use among them. It prints nothing. Each line it prints says that thing in the person's words, from the paragraph above, and you count again.
+3. For a person who isn't technical: search the file for the words of the tools, files and places they never used, with `grep -inwE '<those words, joined by |>' .gdd/approval.txt`, the names of the tools the project's gates use among them. It prints nothing. Each line it prints says that thing in the person's words, from the paragraph above, and you count again.
 4. Read it as someone who never saw the method: a sentence that would puzzle them is said another way, within the 250 words.
 
 Then send it as the file has it, with nothing before it or after it: what you'd add goes into the file, and is counted.

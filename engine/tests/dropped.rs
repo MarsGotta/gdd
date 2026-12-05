@@ -63,11 +63,11 @@ fn what_was_never_in_the_backlog_is_added_as_dropped_with_what_it_was() {
 #[test]
 fn what_is_built_or_being_built_is_never_dropped() {
     let r = Repo::new();
-    // Built: the standing checks of the fixture are done.
+    // Built: the project's gates of the fixture are done.
     let built = drop_item(&r, "standing-checks", &[]);
     assert_eq!(built.facts["refused"], "out-of-order", "{}", built.out);
     assert!(built.has("standing-checks is done"), "{}", built.out);
-    // Nor are the standing checks before they hold: every change's gates wait for them.
+    // Nor are the project's gates before they hold: every change's gates wait for them.
     let pending = Repo::new();
     pending.write("gdd/backlog.md", &BACKLOG.replace("| red | 0 | | done |", "| red | 0 | | todo |"));
     let held = drop_item(&pending, "standing-checks", &[]);

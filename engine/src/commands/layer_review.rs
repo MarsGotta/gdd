@@ -6,7 +6,7 @@
 use super::*;
 
 /// Why no reviewer was needed, as the step and the command say it.
-const NOTHING_LEFT: &str = "its gates ran every check that applied, with none failed, reported or left for afterwards; it touched the paths its brief planned and no other, in zones with no gates of their own and of the color of its brief; its builder declared no product decision; and it sealed nothing of its own";
+const NOTHING_LEFT: &str = "every gate that applied ran, with none failed, reported or left for afterwards; it touched the paths its brief planned and no other, in zones with no gates of their own and of the color of its brief; its builder declared no product decision; and it sealed nothing of its own";
 
 /// What the layer computed of a change it reviews itself: where from, on which commit, and the
 /// color of what the change touched.
@@ -27,7 +27,7 @@ pub(super) fn judged(ctx: &Ctx, l: &Loaded) -> Option<Result<Reviewed, String>> 
     let gates = p.last_gates.as_ref().filter(|g| g.passed)?;
     let (color, head) = (p.color.as_deref()?, gates.head.as_deref()?);
     let bp = l.project.blueprint_at(&gates.start)?;
-    // Beside a check that is no machine check the key changes nothing, as the blueprint's warning says.
+    // Beside a check that is no machine gate the key changes nothing, as the blueprint's warning says.
     if !bp.reviewer_when_needed(color) || bp.judged_by_someone(color).is_some() {
         return None;
     }
@@ -126,21 +126,21 @@ fn every_check_ran(l: &Loaded, bp: &Blueprint, color: &str, gates: &state::Gates
     let step = l.entries.get(gates.line - 1).and_then(Entry::event);
     let list = |key: &str| step.and_then(|v| v[key].as_array()).into_iter().flatten();
     if let Some(g) = list("gates").find(|g| g["reports"] == true) {
-        let check = str_of(g, "check");
-        return Err(format!("the check {check} only reports, and what it reported is a reviewer's to read"));
+        let check = str_of(g, "gate");
+        return Err(format!("the gate {check} only reports, and what it reported is a reviewer's to read"));
     }
     if let Some(check) = list("left").next().and_then(Value::as_str) {
-        return Err(format!("the check {check} was left for afterwards"));
+        return Err(format!("the gate {check} was left for afterwards"));
     }
-    let ran = |check: &str| list("gates").any(|g| str_of(g, "check") == check);
+    let ran = |check: &str| list("gates").any(|g| str_of(g, "gate") == check);
     let not_touched = |check: &str| {
-        let out = list("skipped").find(|s| str_of(s, "check") == check);
+        let out = list("skipped").find(|s| str_of(s, "gate") == check);
         out.is_some_and(|s| str_of(s, "why").starts_with(gates::NOT_TOUCHED))
     };
     let mut asked = bp.color_checks(color);
     asked.push("seal".into());
     match asked.iter().find(|check| !ran(check) && !(*check != "seal" && not_touched(check))) {
-        Some(check) => Err(format!("the check {check} applied and didn't run")),
+        Some(check) => Err(format!("the gate {check} applied and didn't run")),
         None => Ok(()),
     }
 }

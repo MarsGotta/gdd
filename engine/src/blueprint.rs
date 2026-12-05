@@ -1,6 +1,9 @@
 //! The blueprint, `gdd/blueprint.md`: its YAML front matter, read as the contract's template writes it.
+//! Internal names like `Check` and `color_checks` still refer to gates.
 
 use serde_json::Value;
+use serde_saphyr::granit_parser::{Event, Parser, Span, StructureStyle};
+use std::ops::Range;
 
 #[derive(Debug, Clone)]
 pub struct Blueprint {
@@ -17,7 +20,7 @@ pub struct Check {
     /// `each round` or `before review`; a check without `runs` runs each round.
     pub runs: String,
     pub when: Vec<String>,
-    pub cases_each_change: bool,
+    pub checks_each_change: bool,
     /// Who a failure goes back to: `build`, the builder, or `checks`, whoever wrote the change's
     /// checks, as with a check of planted faults whose survivor is a test too weak (decision 142).
     pub fails_to: String,
@@ -67,7 +70,7 @@ impl Check {
     /// Whether a quarantine can take it: never the seal, nor the tests of a change's own scenarios,
     /// which judge the change itself (decision 145).
     pub fn quarantinable(&self) -> bool {
-        self.id != "seal" && !self.cases_each_change
+        self.id != "seal" && !self.checks_each_change
     }
 }
 
@@ -205,6 +208,121 @@ pub fn read_yaml(text: &str) -> Result<Value, String> {
     serde_saphyr::from_str::<Value>(text).map_err(|e| e.to_string())
 }
 
+/// Change only the named YAML keys and the old stops. Keep the Markdown and the rest of the
+/// YAML as written, including comments and block scalars.
+pub(crate) fn upgrade(text: &str) -> Result<Option<String>, String> {
+    let bp = Blueprint::parse(text)?;
+    match bp.contract().as_deref() {
+        Some(crate::CONTRACT) => return Ok(None),
+        Some(crate::OLD_CONTRACT) => {}
+        _ => return Err("the blueprint must name contract gdd/1 or gdd/2".into()),
+    }
+    let (front, body) = split_front_matter(text).unwrap();
+    let mut parser = Parser::new_from_str(front);
+    let mut nodes = Vec::new();
+    while let Some(event) = parser.next_event() {
+        let (event, span) = event.map_err(|e| e.to_string())?;
+        if event.is_node() || matches!(event, Event::MappingEnd | Event::SequenceEnd) {
+            nodes.push((event, span));
+        }
+    }
+    let mut edits = Vec::new();
+    let unsupported = "could not locate the old keys in the YAML source";
+    upgrade_node(&mut nodes.iter().peekable(), &[], front, &mut edits).ok_or(unsupported)?;
+    edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut updated = front.to_string();
+    for (span, replacement) in edits {
+        updated.replace_range(span, replacement);
+    }
+    // Verify that editing the source preserved every other value, even with aliases or keys
+    // that overlap with the new names.
+    let mut expected = bp.front;
+    expected["contract"] = Value::String(crate::CONTRACT.into());
+    expected.as_object_mut().unwrap().shift_remove("gates");
+    crate::log::rename_key(&mut expected, "checks", "gates");
+    for gate in expected.get_mut("gates").and_then(Value::as_array_mut).into_iter().flatten() {
+        crate::log::rename_key(gate, "cases", "checks");
+    }
+    if let Some(colors) = expected.get_mut("colors").and_then(Value::as_object_mut) {
+        for color in colors.values_mut() {
+            crate::log::rename_key(color, "checks", "gates");
+        }
+    }
+    if read_yaml(&updated)? != expected {
+        return Err("the renamed YAML would change other values. Resolve overlapping keys or aliases and try again".into());
+    }
+    let offset = text.find('\n').unwrap() + 1;
+    let close = &text[offset + front.len()..text.len() - body.len()];
+    Ok(Some(format!("{}{updated}{close}{body}", &text[..offset])))
+}
+
+fn upgrade_node<'a>(
+    nodes: &mut std::iter::Peekable<impl Iterator<Item = &'a (Event<'a>, Span)>>,
+    path: &[&str],
+    front: &str,
+    edits: &mut Vec<(Range<usize>, &'static str)>,
+) -> Option<Range<usize>> {
+    let (event, span) = nodes.next()?;
+    let mut range = span.byte_range()?;
+    match event {
+        Event::MappingStart(style, ..) => {
+            let mut first = true;
+            while !matches!(nodes.peek()?.0, Event::MappingEnd) {
+                let (Event::Scalar(key, ..), span) = nodes.next()? else { return None };
+                let key_range = span.byte_range()?;
+                let child = [path, &[key.as_ref()]].concat();
+                let value = upgrade_node(nodes, &child, front, edits)?;
+                range.end = value.end;
+                let renamed = match (path, key.as_ref()) {
+                    ([], "checks") | (["colors", _], "checks") => Some("gates"),
+                    (["checks", ""], "cases") => Some("checks"),
+                    _ => None,
+                };
+                if let Some(name) = renamed {
+                    edits.push((key_range, name));
+                } else if path.is_empty() && key == "contract" {
+                    edits.push((value, crate::CONTRACT));
+                } else if path.is_empty() && key == "gates" {
+                    let start = key_range.start;
+                    let end = value.end.max(key_range.end);
+                    let remove = if *style == StructureStyle::Block {
+                        let start = front[..start].rfind('\n').map_or(0, |i| i + 1);
+                        let end = if front[..end].ends_with('\n') { end } else {
+                            front[end..].find('\n').map_or(front.len(), |i| end + i + 1)
+                        };
+                        start..end
+                    } else if first {
+                        let after = front[end..].trim_start();
+                        let end = if after.starts_with(',') { front.len() - after.len() + 1 } else { end };
+                        start..end
+                    } else {
+                        let comma = front[..start].trim_end().strip_suffix(',')?.len();
+                        comma..end
+                    };
+                    edits.push((remove, ""));
+                }
+                first = false;
+            }
+            if *style == StructureStyle::Flow {
+                range.end = nodes.peek()?.1.byte_range()?.end;
+            }
+            nodes.next();
+        }
+        Event::SequenceStart(style, ..) => {
+            let child = [path, &[""]].concat();
+            while !matches!(nodes.peek()?.0, Event::SequenceEnd) {
+                range.end = upgrade_node(nodes, &child, front, edits)?.end;
+            }
+            if *style == StructureStyle::Flow {
+                range.end = nodes.peek()?.1.byte_range()?.end;
+            }
+            nodes.next();
+        }
+        _ => {}
+    }
+    Some(range)
+}
+
 impl Blueprint {
     pub fn parse(text: &str) -> Result<Blueprint, String> {
         let (front, body) = split_front_matter(text)
@@ -223,6 +341,10 @@ impl Blueprint {
         s(&self.front["contract"])
     }
 
+    pub(crate) fn gate_key(&self) -> &'static str {
+        if self.front["contract"] == crate::CONTRACT { "gates" } else { "checks" }
+    }
+
     /// The command that gives a fresh copy of the repository what the checks need, such as the
     /// project's dependencies. The gates run it in their fresh copy before any check.
     pub fn install(&self) -> Option<String> {
@@ -237,7 +359,7 @@ impl Blueprint {
     }
 
     pub fn color_checks(&self, color: &str) -> Vec<String> {
-        list(&self.front["colors"][color]["checks"])
+        list(&self.front["colors"][color][self.gate_key()])
     }
 
     pub fn color_asks(&self, color: &str, check: &str) -> bool {
@@ -251,7 +373,7 @@ impl Blueprint {
         self.front["colors"][color]["reviewer"] == "when-needed"
     }
 
-    /// A check a color asks for that is no machine check, when it asks for one: there a reviewer
+    /// A check a color asks for that is no machine gate, when it asks for one: there a reviewer
     /// or a person always judges, whatever its `reviewer` says.
     pub fn judged_by_someone(&self, color: &str) -> Option<String> {
         let machine = |id: &String| self.check(id).is_some_and(|c| c.kind == "machine");
@@ -333,9 +455,10 @@ impl Blueprint {
     }
 
     pub fn checks(&self) -> Vec<Check> {
-        let Value::Array(items) = &self.front["checks"] else {
+        let Value::Array(items) = &self.front[self.gate_key()] else {
             return vec![];
         };
+        let check_key = if self.gate_key() == "gates" { "checks" } else { "cases" };
         items
             .iter()
             .filter_map(|c| {
@@ -347,7 +470,7 @@ impl Blueprint {
                         .map(|r| r.trim().to_string())
                         .unwrap_or_else(|| "each round".into()),
                     when: list(&c["when"]),
-                    cases_each_change: c["cases"] == "each change",
+                    checks_each_change: c[check_key] == "each change",
                     fails_to: s(&c["fails_to"])
                         .filter(|v| v == "checks")
                         .unwrap_or_else(|| "build".into()),
@@ -483,10 +606,10 @@ impl Blueprint {
     /// Why an emergency never leaves a check, when it doesn't.
     fn cannot_leave(&self, id: &str) -> Option<&'static str> {
         match self.check(id) {
-            None => Some("which checks doesn't list"),
+            None => Some("which the blueprint does not list as a gate"),
             Some(_) if id == "seal" => Some("and the seal is never left"),
             Some(c) if c.kind != "machine" => {
-                Some("which is no machine check: the review and a person's approval are never left")
+                Some("which is no machine gate: the review and a person's approval are never left")
             }
             Some(_) => None,
         }
@@ -503,7 +626,7 @@ impl Blueprint {
 
     /// What in the blueprint is worth a person's look and stops nothing, a line each: a higher
     /// color whose checks leave out one a lower color asks for, a color whose `reviewer:
-    /// when-needed` changes nothing because it asks for a check that is no machine check, and a
+    /// when-needed` changes nothing because it asks for a check that is no machine gate, and a
     /// color with no cap on its rounds, its minutes or its tokens, since a cap the blueprint
     /// leaves out is no cap.
     pub fn warnings(&self) -> Vec<String> {
@@ -524,7 +647,7 @@ impl Blueprint {
             }
             if !left.is_empty() {
                 w.push(format!(
-                    "{higher} leaves out {}, which a lower color asks for: more risk usually asks for at least the same checks",
+                    "{higher} leaves out {}, which a lower color asks for: more risk usually asks for at least the same gates",
                     said(&left)
                 ));
             }
@@ -532,7 +655,7 @@ impl Blueprint {
         for color in colors.iter().filter(|c| self.reviewer_when_needed(c)) {
             if let Some(check) = self.judged_by_someone(color) {
                 w.push(format!(
-                    "{color} has reviewer when-needed and asks for {check}, which is no machine check: its changes always get a reviewer"
+                    "{color} has reviewer when-needed and asks for {check}, which is no machine gate: its changes always get a reviewer"
                 ));
             }
         }
@@ -558,8 +681,8 @@ impl Blueprint {
     pub fn problems(&self) -> Vec<String> {
         let mut p = vec![];
         match self.contract().as_deref() {
-            Some(crate::CONTRACT) => {}
-            Some(other) => p.push(format!("its contract is {other}, not {}", crate::CONTRACT)),
+            Some(crate::CONTRACT | crate::OLD_CONTRACT) => {}
+            Some(other) => p.push(format!("its contract is {other}. The layer reads gdd/1 and gdd/2")),
             None => p.push("it names no contract".into()),
         }
         let provisional = &self.front["provisional"];
@@ -589,7 +712,7 @@ impl Blueprint {
             p.push(format!("{figures_key} is not a map of figures: nothing opens a proposal by itself"));
         }
         if !self.front["quarantine"].is_null() && self.quarantine().is_none() {
-            p.push("quarantine is not a whole number of changes from 1 on: a flaky check keeps blocking".into());
+            p.push("quarantine is not a whole number of changes from 1 on: a flaky gate keeps blocking".into());
         }
         let parallel = &self.front["parallel"];
         if !parallel.is_null() && self.parallel().is_none() {
@@ -614,7 +737,7 @@ impl Blueprint {
         if !emergency.is_null() && !emergency.is_object() {
             p.push("emergency is not a map of who and may_leave: there is no emergency gate".into());
         } else if !may_leave.is_null() && list_of_ids(may_leave).is_none() {
-            p.push("emergency.may_leave is not a list of check ids: an urgent change leaves nothing".into());
+            p.push("emergency.may_leave is not a list of gate ids: an urgent change leaves nothing".into());
         }
         for id in list_of_ids(may_leave).unwrap_or_default() {
             if let Some(why) = self.cannot_leave(&id) {
@@ -644,26 +767,26 @@ impl Blueprint {
                 ));
             }
         }
-        if let Value::Array(items) = &self.front["checks"] {
+        if let Value::Array(items) = &self.front[self.gate_key()] {
             for c in items {
                 let id = s(&c["id"]).unwrap_or_default();
                 if let Some(v) = s(&c["fails_to"]).filter(|v| v != "build" && v != "checks") {
-                    p.push(format!("check {id} has fails_to {v}, neither build nor checks: its failures go to the builder"));
+                    p.push(format!("gate {id} has fails_to {v}, neither build nor checks: its failures go to the builder"));
                 }
                 if let Some(v) = s(&c["state"]).filter(|v| v != "blocks" && v != "reports") {
-                    p.push(format!("check {id} has state {v}, neither blocks nor reports: it blocks"));
+                    p.push(format!("gate {id} has state {v}, neither blocks nor reports: it blocks"));
                 }
                 if id == "seal" && s(&c["state"]).as_deref() == Some("reports") {
-                    p.push("check seal has state reports: the seal always blocks".into());
+                    p.push("gate seal has state reports: the seal always blocks".into());
                 }
                 if !c["fails_on"].is_null() && fails_on_of(c).is_none() {
                     p.push(format!(
-                        "check {id} has a fails_on that is no list of strings with something in each: nothing in its output fails it"
+                        "gate {id} has a fails_on that is no list of strings with something in each: nothing in its output fails it"
                     ));
                 }
                 if !c["timeout"].is_null() && timeout_of(c).is_none() {
                     p.push(format!(
-                        "check {id} has timeout {}, which is not a whole number of seconds from 1 to {LONGEST_TIMEOUT}, a week: it is stopped after {CHECK_TIMEOUT}",
+                        "gate {id} has timeout {}, which is not a whole number of seconds from 1 to {LONGEST_TIMEOUT}, a week: it is stopped after {CHECK_TIMEOUT}",
                         c["timeout"]
                     ));
                 }
@@ -674,18 +797,18 @@ impl Blueprint {
             for c in self.color_checks(color) {
                 if !ids.contains(&c) {
                     p.push(format!(
-                        "color {color} asks for {c:?}, which checks doesn't list"
+                        "color {color} asks for {c:?}, which the blueprint does not list as a gate"
                     ));
                 }
             }
         }
         for check in self.checks() {
             if check.kind == "machine" && check.command.is_none() {
-                p.push(format!("the machine check {} has no command", check.id));
+                p.push(format!("the machine gate {} has no command", check.id));
             }
             if check.runs != "each round" && check.runs != "before review" {
                 p.push(format!(
-                    "the check {} runs {:?}: it is `each round` or `before review`",
+                    "the gate {} runs {:?}: it is `each round` or `before review`",
                     check.id, check.runs
                 ));
             }
@@ -723,7 +846,7 @@ mod tests {
     #[test]
     fn reads_the_contract_template() {
         let b = Blueprint::parse(&template()).unwrap();
-        assert_eq!(b.contract().as_deref(), Some("gdd/1"));
+        assert_eq!(b.contract().as_deref(), Some("gdd/2"));
         assert_eq!(b.cap_all("lines_per_change"), Some(400));
         assert_eq!(
             b.cap_all("tokens_per_change"),
@@ -806,7 +929,7 @@ mod tests {
         for wrong in ["0", "-5", "1.5", "soon", "[30]"] {
             let w = b(&format!("    timeout: {wrong}\n"));
             assert_eq!(w.check("e2e").unwrap().timeout, 3600, "{wrong}");
-            assert!(w.problems()[0].starts_with("check e2e has timeout "), "{:?}", w.problems());
+            assert!(w.problems()[0].starts_with("gate e2e has timeout "), "{:?}", w.problems());
         }
     }
 

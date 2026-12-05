@@ -66,6 +66,26 @@ pub fn sanitize(args: &[String], free: &[&str]) -> Vec<String> {
     out
 }
 
+fn current_flags(command: &str, args: &mut [Value]) {
+    let (old, new) = match command {
+        "waiver" => ("--check", "--gate"),
+        "step" => ("--expected-check", "--expected-gate"),
+        _ => return,
+    };
+    for arg in args {
+        if arg == "--" {
+            break;
+        }
+        if arg == old {
+            *arg = json!(new);
+        } else if let Some(value) = arg.as_str().and_then(|a| a.strip_prefix(old))
+            && value.starts_with('=')
+        {
+            *arg = json!(format!("{new}{value}"));
+        }
+    }
+}
+
 pub fn disabled() -> bool {
     std::env::var("GDD_NO_JOURNAL").is_ok_and(|v| !v.is_empty() && v != "0")
 }
@@ -86,7 +106,9 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
     m.insert("ts".into(), json!(crate::time::now_string()));
     m.insert("brief".into(), json!(id));
     m.insert("command".into(), json!(command));
-    m.insert("args".into(), json!(args));
+    let mut args = args.iter().map(|arg| json!(arg)).collect::<Vec<_>>();
+    current_flags(command, &mut args);
+    m.insert("args".into(), Value::Array(args));
     m.insert("exit".into(), json!(out.code));
     m.insert("ms".into(), json!(ms as u64));
     m.insert("refused".into(), json!(out.refused));
@@ -154,6 +176,7 @@ fn attempts(journal: &str) -> impl Iterator<Item = Value> + '_ {
                         Some(
                             "resume-required"
                                 | "standing-checks"
+                                | "project-gates"
                                 | "no-brief"
                                 | "one-question"
                                 | "parallel-full"
@@ -249,6 +272,21 @@ pub fn read(path: &Path) -> Vec<Value> {
             t.lines()
                 .filter_map(|l| serde_json::from_str::<Value>(l).ok())
                 .filter(|v| v.is_object())
+                .map(|mut v| {
+                    if v["command"] == "gates" && v["probe"].is_string() {
+                        crate::log::rename_key(&mut v, "checks", "gates");
+                        if let Some(gates) = v.get_mut("gates").and_then(Value::as_array_mut) {
+                            for gate in gates {
+                                crate::log::rename_key(gate, "check", "gate");
+                            }
+                        }
+                    }
+                    let command = crate::log::str_of(&v, "command").to_string();
+                    if let Some(args) = v.get_mut("args").and_then(Value::as_array_mut) {
+                        current_flags(&command, args);
+                    }
+                    v
+                })
                 .collect()
         })
         .unwrap_or_default()

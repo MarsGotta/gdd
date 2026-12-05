@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 /// The result of one command: the lines it prints, the facts of its last line and its exit code.
 ///
-/// Exit codes: 0 fine, 1 refused or a check failed or a cap spent, 2 called wrong or a file missing.
+/// Exit codes: 0 fine, 1 refused or a gate failed or a cap spent, 2 called wrong or a file missing.
 #[derive(Debug, Clone, Default)]
 pub struct Out {
     pub lines: Vec<String>,

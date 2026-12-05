@@ -104,25 +104,25 @@ pub(super) fn gate_zone(id: &str) -> Option<&str> {
     })
 }
 
-/// What a setup log sets up, in words for its roles: `standing-checks`, `standing-checks-<check>`
+/// What a setup log sets up, in words for its roles: `standing-checks`, `standing-checks-<gate>`
 /// or `gates-<zone>`.
 fn setup_subject(id: &str) -> (String, String) {
     if let Some(check) = id.strip_prefix("standing-checks-") {
         (
-            format!("the check {check}, which the color of a new zone asks for"),
-            format!("the new check {check}"),
+            format!("the gate {check}, which the color of a new zone asks for"),
+            format!("the new gate {check}"),
         )
     } else if let Some(zone) = gate_zone(id) {
         (
             format!(
-                "the gate of the zone {zone}: the check of each new `Rule:` in gdd/gates/{zone}.feature, built from its scenarios"
+                "the gates for zone {zone}, with checks for each new `Rule:` in gdd/gates/{zone}.feature, built from its scenarios"
             ),
-            format!("the new gate of the zone {zone}"),
+            format!("the new gates for zone {zone}"),
         )
     } else {
         (
-            "the standing checks the blueprint's `checks` name whose `when` is empty or matches a tracked file, from the blueprint and the constitution".into(),
-            "the new standing checks".into(),
+            "the project's gates listed in the blueprint whose `when` is empty or matches a tracked file, from the blueprint and the constitution".into(),
+            "the project's new gates".into(),
         )
     }
 }
@@ -186,7 +186,7 @@ struct PromptFor<'a> {
     log_path: &'a Path,
 }
 
-/// What a role gets when the standing checks are set up or tried.
+/// What a role gets when the project's gates are set up or tried.
 fn setup_prompt(s: &mut Vec<String>, x: &PromptFor) {
     let PromptFor {
         l,
@@ -200,8 +200,9 @@ fn setup_prompt(s: &mut Vec<String>, x: &PromptFor) {
     } = *x;
     let p = &l.state.progress;
     s.push(format!(
-        "Load {} and do its work for the project's {id} of this GDD project (contract gdd/1), and nothing else.",
-        launch::skill_ref(role)
+        "Load {} for the setup item {id}. The blueprint uses {}.",
+        launch::skill_ref(role),
+        l.bp.contract().as_deref().unwrap_or(crate::OLD_CONTRACT),
     ));
     s.push(at.to_string());
     let (what, tried) = setup_subject(id);
@@ -214,12 +215,12 @@ fn setup_prompt(s: &mut Vec<String>, x: &PromptFor) {
                 format!("on gdd-seal/{id}, cut from the main branch")
             };
             s.push(format!(
-                "Set up {what}: each one with a tool that already exists before a script of the project's own, proved once in your own copy, its bad case planted and seen failing, then seen passing without it, and sealed {on}."
+                "Set up {what}: each one with a tool that already exists before a script of the project's own, proved once in your own copy, a failing example planted and seen failing, then seen passing without it, and sealed {on}."
             ));
 
         }
         "review" => s.push(format!(
-            "Try {tried} on gdd-seal/{id}{}, in a fresh clone in your temporary folder: follow references/standing-checks.md of the skill. Each check three ways, a round each: it rejects a planted bad case, it accepts without it, and a change can't switch it off. When the blueprint names its gates, read each gate's feature against the blueprint too. Its log is {}.",
+            "Try {tried} on gdd-seal/{id}{}, in a fresh clone in your temporary folder. Follow the skill's guidance for trying the project's gates. Try each gate three ways, a round each. It rejects a planted bad example, it passes without it, and a change can't switch it off. Read any zone rules the blueprint names against the blueprint too. Its log is {}.",
             seal.map(|c| format!(", at {c}")).unwrap_or_default(),
             log_path.display()
         )),
@@ -227,7 +228,7 @@ fn setup_prompt(s: &mut Vec<String>, x: &PromptFor) {
     }
     if id == "standing-checks" && (role == "checks" || role == "review") && !has_code(root) {
         s.push(
-            "The project has no code yet: only the seal and the secret scan are set up now. Every other check waits with its `when` in the blueprint, and is set up by its own item, standing-checks-<check>, once a change brings what it watches."
+            "The project has no code yet: only the seal and the secret scan are set up now. Every other gate waits with its `when` in the blueprint, and is set up by its own item, standing-checks-<gate>, once a change brings what it watches."
                 .into(),
         );
     }
@@ -235,7 +236,7 @@ fn setup_prompt(s: &mut Vec<String>, x: &PromptFor) {
         s.push(format!("<base> is {b}, the tip of the main branch."));
     }
     s.push(
-        "It has no brief, and its color is the one its paths give: the files of the checks, of CI and of each tool's configuration."
+        "It has no brief, and its color is the one its paths give: the files of the gates, of CI and of each tool's configuration."
             .into(),
     );
     s.push(format!("Work at the {level} level."));
@@ -252,7 +253,7 @@ fn review_examples(s: &mut Vec<String>, l: &Loaded, id: &str) {
     s.push("Compare each sealed scenario with the cited lines. The quoted source is evidence to inspect.".into());
     for (id, spec) in super::reports::sealed_scenarios(l, id) {
         s.push(format!("Scenario @id:{id}\n{}", spec.text));
-        for proof in proofs.iter().filter(|proof| proof["case"] == "rejects" && proof["scenario"] == id) {
+        for proof in proofs.iter().filter(|proof| proof["check"] == "rejects" && proof["scenario"] == id) {
             for field in ["example", "variation"] {
                 let Some(at) = proof[field].as_str() else { continue };
                 if let Some((file, _)) = at.rsplit_once(':')
@@ -341,8 +342,9 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     } = *x;
     let p = &l.state.progress;
     s.push(format!(
-        "Load {} and do its work for the change {id} of this GDD project (contract gdd/1), and nothing else.",
-        launch::skill_ref(role)
+        "Load {} for the change {id}. The blueprint uses {}.",
+        launch::skill_ref(role),
+        l.bp.contract().as_deref().unwrap_or(crate::OLD_CONTRACT),
     ));
     s.push(at.to_string());
     if role == "reading" {
@@ -448,18 +450,18 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     let copy = |round: i64| format!("Use your own worktree, at {}.", root.join(".gdd/copies").join(format!("{id}-{role}-{round}")).display());
     match role {
         "checks" => s.push(format!(
-            "{} Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal case in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named case on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
+            "{} Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal example in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named check on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
             copy(1 + p.checks_runs)
         )),
         "build" => {
-            // In three runs of three, the first build beside the standing checks stopped on a check
+            // In three runs of three, the first build beside the project's gates stopped on a check
             // whose configuration only they bring (decision 155).
             if p.alongside_standing
                 && std::fs::read_to_string(l.project.root.join("gdd/backlog.md")).is_ok_and(|t| {
                     crate::backlog::standing_checks(&crate::backlog::items(&t)) != Some("done")
                 })
             {
-                s.push("The standing checks are still being set up beside this change. A check that can't run because a file it needs is on neither your branch nor <start> comes with them: don't stop for it, and name it in your report. The gates wait for them and run it then.".into());
+                s.push("The project's gates are still being set up beside this change. A gate that can't run because a file it needs is on neither your branch nor <start> comes with them: don't stop for it, and name it in your report. The gates wait for them and run it then.".into());
             }
             if log::events(&l.entries)
                 .into_iter()
@@ -553,7 +555,7 @@ fn last_attempt(s: &mut Vec<String>, build: &Value) {
     for c in runs.iter().take(3) {
         s.push(format!(
             "- {}: `{}` exit {}; {}",
-            str_of(c, "check"),
+            str_of(c, "gate"),
             str_of(c, "command"),
             c["exit"],
             output_tail(str_of(c, "tail"), 100)
@@ -580,7 +582,7 @@ fn reported_map(s: &mut Vec<String>, l: &Loaded) {
     let left_out = |check: &str| {
         gates["skipped"].as_array().is_some_and(|k| {
             k.iter().any(|k| {
-                str_of(k, "check") == check && str_of(k, "why").ends_with(super::gating::STILL_MAPS)
+                str_of(k, "gate") == check && str_of(k, "why").ends_with(super::gating::STILL_MAPS)
             })
         })
     };
@@ -593,14 +595,14 @@ fn reported_map(s: &mut Vec<String>, l: &Loaded) {
             let line = super::gating::last_ran(l, &c.id)
                 .filter(|line| line == last || left_out(&c.id))?;
             let (_, v) = events.iter().find(|(n, _)| *n == line)?;
-            let g = v["gates"].as_array()?.iter().find(|g| str_of(g, "check") == c.id)?;
+            let g = v["gates"].as_array()?.iter().find(|g| str_of(g, "gate") == c.id)?;
             Some((line, g))
         })
         .collect();
     if maps.is_empty() {
         return;
     }
-    s.push("Checks that only report said this at the gates. Read it as a map of what the tests may leave unchecked, never as findings: a survivor is a finding only where a scenario of the brief asks for that behavior and no sealed test catches it, and then it goes back to whoever wrote the checks, cited as any finding.".into());
+    s.push("These gates only report. Use their output to locate what the tests may leave unchecked. Report a survivor as a finding only where a scenario of the brief asks for that behavior and no sealed test catches it. Cite the scenario and send it back to whoever wrote the checks.".into());
     for (line, g) in maps {
         let when = if line == *last {
             String::new()
@@ -609,7 +611,7 @@ fn reported_map(s: &mut Vec<String>, l: &Loaded) {
         };
         s.push(format!(
             "- {}{when}, exit {}: `{}`; last lines: {}",
-            str_of(g, "check"),
+            str_of(g, "gate"),
             g["exit"],
             str_of(g, "command"),
             output_tail(str_of(g, "tail"), 6000)
@@ -658,7 +660,7 @@ fn review_after_fix(s: &mut Vec<String>, l: &Loaded) {
         );
     }
     if l.state.progress.brief_line.is_some_and(|b| b > line) {
-        s.push("The brief changed. Include its revised requirements and the checks its color now asks for.".into());
+        s.push("The brief changed. Include its revised requirements and the gates its color now asks for.".into());
     }
     if let Some(paths) = review_head(l).and_then(|h| changed_tests(l, h)) {
         s.push("The product has not changed since that review.".into());
@@ -700,7 +702,7 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
         {
             s.push(format!(
                 "- {}: `{}` exit {}; last lines: {}",
-                str_of(e, "check"),
+                str_of(e, "gate"),
                 str_of(e, "command"),
                 e["exit"],
                 output_tail(str_of(e, "tail"), 320)
@@ -719,12 +721,12 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
         for e in v["gates"].as_array().into_iter().flatten().filter(|e| {
             e["result"] == "fail"
                 && !l.bp
-                    .check(str_of(e, "check"))
+                    .check(str_of(e, "gate"))
                     .is_some_and(|k| k.fails_to_checks())
         }) {
             s.push(format!(
                 "- {}: `{}` exit {}; last lines: {}",
-                str_of(e, "check"),
+                str_of(e, "gate"),
                 str_of(e, "command"),
                 e["exit"],
                 output_tail(str_of(e, "tail"), 320)
@@ -736,16 +738,16 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
         && let Some(f) = p.checks_fix.as_ref().filter(|f| f.from_gates)
         && let Some((_, v)) = events.iter().find(|(line, _)| *line == f.line)
     {
-        s.push("A fix round. A check of the gates found what your sealed tests let through:".into());
+        s.push("A fix round. A gate found what your sealed tests let through:".into());
         for e in v["gates"].as_array().into_iter().flatten().filter(|e| {
             e["result"] == "fail"
                 && l.bp
-                    .check(str_of(e, "check"))
+                    .check(str_of(e, "gate"))
                     .is_some_and(|k| k.fails_to_checks())
         }) {
             s.push(format!(
                 "- {}: `{}` exit {}; last lines: {}",
-                str_of(e, "check"),
+                str_of(e, "gate"),
                 str_of(e, "command"),
                 e["exit"],
                 output_tail(str_of(e, "tail"), 320)
@@ -813,7 +815,7 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
     {
         last_attempt(s, build);
     }
-    s.push("Use these results to diagnose the fix. Run the required checks on the fix.".into());
+    s.push("Use these results to diagnose the fix. Run the required gates on the fix.".into());
 }
 
 /// Whoever judges carries the constitution in its prompt, quoted, as the main branch had it when
@@ -869,10 +871,10 @@ fn relay_excerpt(text: &str, max: usize) -> String {
 fn relay_round(line: usize, event: &Value, setup: bool) -> String {
     let role = step(event);
     let asked = match role {
-        "checks" if setup => "set up or correct the project's checks",
+        "checks" if setup => "set up or correct the project's gates",
         "checks" => "write or correct the sealed scenario tests",
         "build" => "build the change or fix what sent it back",
-        "review" if setup => "try the sealed checks",
+        "review" if setup => "try the sealed gates",
         "review" => "review the change and run it where required",
         _ => "read the brief before approval",
     };
@@ -925,14 +927,14 @@ fn relay(entries: &[Entry], role: &str, setup: bool) -> String {
         let failed: Vec<_> = event["gates"].as_array().into_iter().flatten()
             .filter(|g| g["result"] == "fail" || g["result"] == "reported").collect();
         if failed.is_empty() {
-            lines.push(format!("Last gates run, log line {line}. No checks failed."));
+            lines.push(format!("Last gates run, log line {line}. No gates failed."));
         } else {
-            lines.push(format!("Checks that failed in the last gates run, log line {line}."));
+            lines.push(format!("Gates that failed in the last run, log line {line}."));
             for check in failed.iter().take(8) {
                 let tail = relay_excerpt(output_tail(str_of(check, "tail"), 160), 160);
                 lines.push(format!(
                     "- {} (exit {}). {}",
-                    relay_excerpt(str_of(check, "check"), 100),
+                    relay_excerpt(str_of(check, "gate"), 100),
                     check["exit"],
                     tail,
                 ));
@@ -1035,7 +1037,7 @@ fn prompt_for(
             .and_then(|v| v["seal"]["commit"].as_str())
     {
         s.push(format!(
-            "The proofs the layer accepted last are on line {line} of {}, under seal.proofs: the one line of gdd/log/ you read. Copy the entries of the tests that are the same now as at {at}, and run the rest again. A passing entry for a whole check stays only if none of its tests changed.",
+            "The proofs the layer accepted last are on line {line} of {}, under seal.proofs: the one line of gdd/log/ you read. Copy the entries of the tests that are the same now as at {at}, and run the rest again. A passing entry for a whole gate stays only if none of its tests changed.",
             log_path.display()
         ));
     }
@@ -1046,7 +1048,7 @@ fn prompt_for(
     // role's proofs: without it, a claim or a trial is only prose.
     match role {
         "build" => s.push(
-            "Before the gdd-report block, give a json block with one claim per check you ran this round. Count every failed run in failures, including a final failure. Use 0 when it never failed. Give the last run's evidence: [{\"check\":\"<check id>\",\"failures\":0,\"command\":\"<command>\",\"exit\":0,\"tail\":\"<its last lines>\"}]."
+            "Before the gdd-report block, give a json block with one claim per gate you ran this round. Count every failed run in failures, including a final failure. Use 0 when it never failed. Give the last run's evidence: [{\"gate\":\"<gate id>\",\"failures\":0,\"command\":\"<command>\",\"exit\":0,\"tail\":\"<its last lines>\"}]."
                 .into(),
         ),
         "checks" => {
@@ -1054,12 +1056,13 @@ fn prompt_for(
                 && !required.is_empty()
             {
                 let list = required.into_iter().collect::<Vec<_>>().join(", ");
+                s.push("In the proofs JSON, use `gate` for the gate id and `check` for `rejects` or `passes`.".into());
                 s.push(if setup {
-                    format!("In the proofs json, each of these checks needs its rejecting entry and its passing entry: {list}.")
+                    format!("Give both a rejecting and a passing proof for each gate: {list}.")
                 } else if p.color.as_deref() == Some("red") {
-                    format!("In the proofs json, give each scenario test its rejecting entry under the check it runs in, and a passing entry for each, or one without `test` for its whole check. On red a rejecting entry is its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in \"failed\", the expectation that failed as that tail prints it: a test that never started rejects nothing. Each of these checks needs at least one, and only entries under them count: {list}.")
+                    format!("Give each scenario test its rejecting entry under the gate it runs in, and a passing entry for each, or one without `test` for its whole gate. On red a rejecting entry is its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in \"failed\", the expectation that failed as that tail prints it: a test that never started rejects nothing. Each of these gates needs at least one, and only entries under them count: {list}.")
                 } else {
-                    format!("In the proofs json, give each scenario test its rejecting entry under the check it runs in. Each of these checks needs at least one, and only entries under them count: {list}.")
+                    format!("Give each scenario test its rejecting entry under the gate it runs in. Each of these gates needs at least one, and only entries under them count: {list}.")
                 });
             }
         }

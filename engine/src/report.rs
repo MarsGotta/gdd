@@ -34,7 +34,7 @@ pub(crate) fn blocker_file(word: &str) -> Option<&str> {
 pub(crate) fn blocker_checks(text: &str) -> impl Iterator<Item = &str> {
     let mut words = blocker_words(text).peekable();
     std::iter::from_fn(move || {
-        words.find(|word| word.eq_ignore_ascii_case("check"))?;
+        words.find(|word| word.eq_ignore_ascii_case("gate") || word.eq_ignore_ascii_case("check"))?;
         Some(words.peek().copied().unwrap_or(""))
     })
     .filter(|id| crate::valid_id(id))
@@ -158,9 +158,8 @@ fn has_citation(what: &str, blueprint: Option<&Blueprint>) -> bool {
     let what = ran_of(what).map_or(what, |(rest, _)| rest);
     // Any segment after the first `|`, so that another one after the citation keeps it.
     if what.split('|').skip(1).any(|source| {
-        source
-            .trim()
-            .strip_prefix("check ")
+        let source = source.trim();
+        source.strip_prefix("gate ").or_else(|| source.strip_prefix("check "))
             .and_then(|rest| rest.split_whitespace().next())
             .map(|word| word.trim_matches(['`', '"', '(', ')', '[', ']', ',', '.', ':']))
             .is_some_and(|id| {
@@ -279,19 +278,17 @@ fn json_block(text: &str) -> Option<Result<serde_json::Value, String>> {
     )
 }
 
-/// That block as the checks role's proofs: a list, each with `check` and `case`.
+/// That block as the checks role's proofs: a list, each with `gate` and `check`.
 fn proofs_of(v: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let ok = v.as_array().is_some_and(|a| {
-        a.iter().all(|p| {
-            p.get("check").is_some_and(|c| c.is_string())
-                && p.get("case").is_some_and(|c| c.is_string())
-        })
-    });
-    if ok {
-        Ok(v.clone())
-    } else {
-        Err("its json block isn't a list of proofs, each with check and case".into())
+    let invalid = "its json block isn't a list of proofs, each with gate and check";
+    let mut proofs = v.as_array().ok_or(invalid)?.clone();
+    for proof in &mut proofs {
+        log::normalize_proof(proof);
+        if !proof["gate"].is_string() || !proof["check"].is_string() {
+            return Err(invalid.into());
+        }
     }
+    Ok(Value::Array(proofs))
 }
 
 fn block(text: &str) -> Option<Vec<(String, String)>> {

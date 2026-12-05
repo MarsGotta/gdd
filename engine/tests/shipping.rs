@@ -96,7 +96,7 @@ fn the_checks_proofs_come_from_their_json_block() {
         .into_iter()
         .find(|e| e["step"] == "checks")
         .unwrap();
-    assert_eq!(checks["seal"]["proofs"][0]["case"], "rejects");
+    assert_eq!(checks["seal"]["proofs"][0]["check"], "rejects");
     assert_eq!(checks["seal"]["proofs"][0]["exit"], 1);
     assert_eq!(checks["seal"]["proofs"][0]["test"], "says_ok");
     assert_eq!(checks["seal"]["proofs"][0]["wrong"], "prints nothing");
@@ -1393,7 +1393,7 @@ fn a_setup_log_says_what_is_set_up() {
     let l = r.gdd(&["launch", "standing-checks", "checks"]);
     let prompt = l.facts["prompt"].as_str().unwrap();
     assert!(
-        prompt.contains("Set up the standing checks the blueprint's `checks` name"),
+        prompt.contains("Set up the project's gates listed in the blueprint"),
         "{prompt}"
     );
     assert!(
@@ -1412,7 +1412,7 @@ fn a_setup_log_says_what_is_set_up() {
         l.facts["prompt"]
             .as_str()
             .unwrap()
-            .contains("the check secrets")
+            .contains("the gate secrets")
     );
 }
 
@@ -1465,7 +1465,7 @@ fn an_adjustment_without_attribution_records_unknown() {
     ]);
     assert_eq!(wrote.code, 0, "{}", wrote.out);
     let record = &r.log_lines("blueprint")[0];
-    assert_eq!(record["expected_check"], "unknown");
+    assert_eq!(record["expected_gate"], "unknown");
     assert_eq!(record["caught_by"], "unknown");
     assert!(
         r.gdd(&["metrics", "--all", "--summary"])
@@ -1495,11 +1495,11 @@ fn a_reduction_names_the_check_it_changes() {
         for check in [None, Some("unknown"), Some("none")] {
             let mut args = base.to_vec();
             if let Some(check) = check {
-                args.extend(["--expected-check", check]);
+                args.extend(["--expected-gate", check]);
             }
             let result = r.gdd(&args);
             assert_eq!(result.code, 2, "{}", result.out);
-            assert!(result.has("--expected-check"));
+            assert!(result.has("--expected-gate"));
         }
     }
     assert!(r.log_lines("blueprint").is_empty());
@@ -1519,7 +1519,7 @@ fn an_adjustment_keeps_the_catches_and_cost_of_a_reduction() {
             "lint duplicates the compiler",
             "--proposal",
             "run lint less often",
-            "--expected-check",
+            "--expected-gate",
             "lint",
             "--caught-by",
             "none",
@@ -1539,7 +1539,7 @@ fn an_adjustment_keeps_the_catches_and_cost_of_a_reduction() {
     let lines = r.log_lines("blueprint");
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["action"], "relax");
-    assert_eq!(lines[1]["expected_check"], "lint");
+    assert_eq!(lines[1]["expected_gate"], "lint");
     assert_eq!(lines[1]["caught_by"], "none");
     let summary = r.gdd(&["metrics", "--all", "--summary"]);
     assert!(summary.has("lint | none | 2"), "{}", summary.out);
@@ -1574,7 +1574,7 @@ fn the_orchestrators_own_steps() {
         "a test asserted less than its scenario",
         "--action",
         "strengthen",
-        "--expected-check",
+        "--expected-gate",
         "tests",
         "--caught-by",
         "review",
@@ -1617,7 +1617,7 @@ fn the_orchestrators_own_steps() {
     assert_eq!(lines[1]["probe"][0]["exit"], 1);
     assert_eq!(lines[2]["change"], "y1");
     assert_eq!(lines[2]["scenario"], Value::Null);
-    assert_eq!(lines[2]["expected_check"], "tests");
+    assert_eq!(lines[2]["expected_gate"], "tests");
     assert_eq!(lines[2]["caught_by"], "review");
     assert!(
         r.gdd(&["metrics", "--all", "--summary"])
@@ -1966,7 +1966,7 @@ fn checks_reports_require_the_proofs_of_their_color() {
             assert_eq!(partial.facts["refused"], "missing-proofs");
             assert!(partial.has("cancelled sale"));
             let mut unrelated = pass.clone();
-            unrelated["check"] = json!("lint");
+            unrelated["gate"] = json!("lint");
             assert_ne!(with_proofs(json!([reject, cancelled, unrelated])).code, 0);
             json!([reject, cancelled, pass])
         } else {
@@ -2245,18 +2245,18 @@ fn discount_gates_reject_the_table_even_when_it_fits_the_other_examples() {
     let dir = discount_shop("failing-discount");
     let result = run_gdd(dir.path(), &["--no-journal", "gates", "discount-code"], &[]);
     assert_ne!(result.code, 0, "{}", result.out);
-    let checks = result.facts["checks"].as_array().expect(&result.out);
+    let checks = result.facts["gates"].as_array().expect(&result.out);
     assert!(
         checks
             .iter()
-            .any(|c| c["check"] == "tests" && c["result"] == "fail"),
+            .any(|c| c["gate"] == "tests" && c["result"] == "fail"),
         "{}",
         result.out
     );
     assert!(
         checks
             .iter()
-            .any(|c| c["check"] == "seal" && c["result"] == "pass"),
+            .any(|c| c["gate"] == "seal" && c["result"] == "pass"),
         "{}",
         result.out
     );
@@ -2682,7 +2682,7 @@ fn what_the_platform_took_unjudged_is_named_once_fetched() {
     let squash = squashed_on_origin(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
     assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
+    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
     assert_eq!(w.code, 0, "{}", w.out);
     assert_eq!(r.gdd(&["ship", "y1", "--done", "main"]).code, 0);
 }
@@ -2696,7 +2696,7 @@ fn what_nobody_judged_ships_only_on_the_persons_waiver() {
     let squash = platform_squash(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
     assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(s.has(&format!("gdd waiver y1 --who <person> --check unjudged --at {squash}")), "{}", s.out);
+    assert!(s.has(&format!("gdd waiver y1 --who <person> --gate unjudged --at {squash}")), "{}", s.out);
     // A ship line that says so by hand, with no waiver of theirs, is an error.
     let log = r.path("gdd/log/y1.jsonl");
     let kept = std::fs::read_to_string(&log).unwrap();
@@ -2707,8 +2707,8 @@ fn what_nobody_judged_ships_only_on_the_persons_waiver() {
     let ask = r.gdd(&["ask", "y1", "--of", "waiver", "main took src/pay/pay.txt with y1, and nobody judged it: keep it?"]);
     assert_eq!(ask.code, 0, "{}", ask.out);
     // Kept, it is kept for the commit the refusal named: given for another, it keeps nothing.
-    let keep = |at: &str| r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", at, "--why", "Keep it, the pay file is mine", "--backlog", "y1-pay"]);
-    let no_at = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--why", "Keep it", "--backlog", "y1-pay"]);
+    let keep = |at: &str| r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--at", at, "--why", "Keep it, the pay file is mine", "--backlog", "y1-pay"]);
+    let no_at = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--why", "Keep it", "--backlog", "y1-pay"]);
     assert_eq!(no_at.facts["reason"], "usage", "{}", no_at.out);
     let other = r.git(&["rev-parse", "work/y1"]);
     let w = keep(&other);
@@ -2754,7 +2754,7 @@ fn a_squash_that_writes_the_layers_logs_is_never_kept() {
     assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
     assert!(!s.has("gdd waiver") && s.has("git revert"), "{}", s.out);
     // Nor does a waiver take it: it can only be reverted.
-    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
+    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
     assert_eq!(w.facts["refused"], "unjudged", "{}", w.out);
     assert!(w.facts["instead"].as_str().unwrap().contains(&format!("git revert {squash}")), "{}", w.out);
     assert!(r.log_lines("y1").iter().all(|e| e["event"] != "waiver"), "{}", w.out);

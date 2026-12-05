@@ -13,7 +13,7 @@ pub(super) fn flaky_now(entries: &[Entry], head: &str, ran: &[crate::gates::Ran]
     for (_, v) in log::events(entries) {
         if step(v) == "gates" && v["head"].as_str() == Some(head) {
             for g in v["gates"].as_array().into_iter().flatten() {
-                before.insert(str_of(g, "check").into(), str_of(g, "result") == "pass");
+                before.insert(str_of(g, "gate").into(), str_of(g, "result") == "pass");
             }
         }
     }
@@ -54,7 +54,7 @@ pub(super) fn quarantined(project: &Project, bp: &Blueprint, id: &str) -> Vec<St
     let looked: Vec<(String, i64)> = log::events(&project.read_log("blueprint"))
         .into_iter()
         .filter(|(_, v)| log::is_step(v, "adjust"))
-        .filter_map(|(_, v)| Some((str_of(v, "expected_check").to_string(), log::ts(v)?)))
+        .filter_map(|(_, v)| Some((str_of(v, "expected_gate").to_string(), log::ts(v)?)))
         .collect();
     found
         .into_iter()

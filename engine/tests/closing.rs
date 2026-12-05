@@ -1084,7 +1084,7 @@ fn a_fix_says_what_it_fixes_and_closes_once_adjust_looked_at_it() {
     assert!(n.facts["state"]["next"]["command"].as_str().unwrap().contains("gdd step blueprint adjust --change g1"), "{}", n.out);
     let m = r.gdd(&["metrics", "--all", "--summary"]);
     assert!(m.has("fixes of what shipped, by the color of what they fixed: green 1; 1 still without an adjustment record"), "{}", m.out);
-    let h = r.gdd(&["step", "blueprint", "adjust", "--change", "g1", "--crack", "no check read the page", "--expected-check", "none", "--caught-by", "person", "--proposal", "nothing: a one-off"]);
+    let h = r.gdd(&["step", "blueprint", "adjust", "--change", "g1", "--crack", "no check read the page", "--expected-gate", "none", "--caught-by", "person", "--proposal", "nothing: a one-off"]);
     assert_eq!(h.code, 0, "{}", h.out);
     let closed = r.gdd_env(&["next", "g2"], &[("GDD_NOW", &later)]);
     assert_eq!(closed.facts["state"]["close"], "closed", "{}", closed.out);
@@ -1122,11 +1122,11 @@ fn a_figure_never_proposes_relaxing_on_red_a_check_red_asks_for() {
     let backlog = r.read("gdd/backlog.md");
     // Red asks for tests, and not for slow.
     assert!(
-        backlog.contains("| adjust-silent-tests | tests ran 2 times in a row and rejected nothing, against a figure of 2: plant its bad case to see it still rejects it, then propose keeping it, or relaxing or retiring it on the colors below red, never on red | "),
+        backlog.contains("| adjust-silent-tests | tests ran 2 times in a row and rejected nothing, against a figure of 2: plant its bad example to see it still rejects it, then propose keeping it, or relaxing or retiring it on the colors below red, never on red | "),
         "{backlog}"
     );
     assert!(
-        backlog.contains("| adjust-silent-slow | slow ran 2 times in a row and rejected nothing, against a figure of 2: plant its bad case to see it still rejects it, then propose keeping it, or relaxing or retiring it | "),
+        backlog.contains("| adjust-silent-slow | slow ran 2 times in a row and rejected nothing, against a figure of 2: plant its bad example to see it still rejects it, then propose keeping it, or relaxing or retiring it | "),
         "{backlog}"
     );
 }

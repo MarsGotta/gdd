@@ -9,7 +9,7 @@ use std::time::Duration;
 #[command(
     name = "gdd",
     version,
-    about = "The deterministic layer of Gate-Driven Development (contract gdd/1): it keeps the order, the accounting and the evidence of each change; the agents keep the judgment."
+    about = "The deterministic layer of Gate-Driven Development. It keeps the order, accounting and evidence of each change and reads gdd/1 and gdd/2 blueprints."
 )]
 struct Cli {
     /// The project's root (default: the current directory).
@@ -35,6 +35,8 @@ struct Cli {
 enum Cmd {
     /// The single next step of a change, with the command that runs it; without an id, the project's.
     Next { id: Option<String> },
+    /// Upgrade gdd/blueprint.md from gdd/1 to gdd/2 and print the diff.
+    UpgradeBlueprint,
     /// Writes nothing: it refuses an event an agent composed and names the command that writes it.
     Log { id: String, event: String },
     /// Start waiting for the person: written at the moment the question goes out.
@@ -74,13 +76,12 @@ enum Cmd {
         ask: Option<usize>,
         files: Vec<String>,
     },
-    /// A limit the person raised, with --limit and --to, or a check they left for afterwards,
-    /// which opens the emergency gate for it; with who and why.
+    /// A limit the person raised or a gate they left for afterwards, with who and why.
     Waiver {
         id: String,
         #[arg(long)]
         who: String,
-        #[arg(long)]
+        #[arg(long = "gate", alias = "check", value_name = "GATE")]
         check: String,
         #[arg(long)]
         why: String,
@@ -93,7 +94,7 @@ enum Cmd {
         /// Where the person gave it, as an approval says: a pull request, a commit or conversation.
         #[arg(long = "where")]
         place: Option<String>,
-        /// With --check unjudged: the commit of the main branch whose unjudged content it keeps.
+        /// With --gate unjudged: the commit of the main branch whose unjudged content it keeps.
         #[arg(long)]
         at: Option<String>,
     },
@@ -248,7 +249,7 @@ enum Cmd {
         #[arg(long)]
         no_git: bool,
     },
-    /// Preview the color and checks for planned paths, or show the color of what a change touched.
+    /// Preview the color and gates for planned paths, or show the color of what a change touched.
     Color {
         id: Option<String>,
         #[arg(long, num_args = 1..)]
@@ -258,7 +259,7 @@ enum Cmd {
         #[arg(long)]
         draft: bool,
     },
-    /// Find empty zones, uncovered tracked files and checks whose path filters miss a zone.
+    /// Find empty zones, uncovered tracked files and gates whose path filters miss a zone.
     Zones,
     /// Commit files of the working copy on gdd-seal/<id>, without touching the checkout or its index.
     Seal {
@@ -268,15 +269,15 @@ enum Cmd {
         #[arg(long)]
         merge_main: bool,
     },
-    /// Run the checks the color asks for on the head of the change's branch, and write the gates
+    /// Run the gates the color asks for on the head of the change's branch, and write the gates
     /// step; once it shipped, run what an emergency left.
     Gates {
         id: String,
         /// A directory already at that commit with a clean tree, such as a CI checkout.
         #[arg(long)]
         at: Option<PathBuf>,
-        /// Probe one machine check after the seal, without writing a gates step.
-        #[arg(long)]
+        /// Probe one machine gate after the seal, without writing a gates step.
+        #[arg(long, value_name = "GATE")]
         only: Option<String>,
     },
     /// The exact command and prompt of a role; with --run, launch it and write its step.
@@ -363,7 +364,7 @@ enum BacklogCmd {
     List,
     Add {
         id: String,
-        /// Add an item for setting up checks, with a reserved setup id.
+        /// Add an item for setting up gates, with a reserved setup id.
         #[arg(long)]
         setup: bool,
         #[arg(long)]
@@ -456,6 +457,7 @@ fn main() {
     }
     let (name, id, out) = match &cli.command {
         Cmd::Next { id } => ("next", id.clone(), c::next(&ctx, id.as_deref())),
+        Cmd::UpgradeBlueprint => ("upgrade-blueprint", None, c::upgrade_blueprint(&ctx)),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),
         Cmd::Ask { id, of, what, message } => ("ask", Some(id.clone()), c::ask(&ctx, id, of, what, message.as_deref())),
         Cmd::Answer { id, words, parts } => ("answer", Some(id.clone()), c::answer(&ctx, id, words, parts)),
@@ -818,6 +820,7 @@ fn main() {
             "--catches",
             "--cost",
             "--caught-by",
+            "--expected-gate",
             "--expected-check",
             "--scenario",
             "--proposal",
@@ -826,14 +829,16 @@ fn main() {
             "--from",
         ],
     );
-    gdd::journal::record(
-        &ctx.root,
-        id.as_deref(),
-        name,
-        &args,
-        started.elapsed().as_millis(),
-        &out,
-    );
+    if !matches!(cli.command, Cmd::UpgradeBlueprint) {
+        gdd::journal::record(
+            &ctx.root,
+            id.as_deref(),
+            name,
+            &args,
+            started.elapsed().as_millis(),
+            &out,
+        );
+    }
     // What waits for the journal, such as the commit of a ship's bookkeeping, then the output.
     let mut out = out;
     gdd::commands::finish(&ctx, &mut out);

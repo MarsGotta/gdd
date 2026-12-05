@@ -16,7 +16,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
         ("waiver", _) => (
             "a waiver".into(),
             format!(
-                "gdd waiver {id} --who <person> --check <check or limit> --why \"<why>\" --backlog <item>"
+                "gdd waiver {id} --who <person> --gate <gate or limit> --why \"<why>\" --backlog <item>"
             ),
         ),
         ("lower", _) => (
@@ -342,7 +342,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
         "brief" if kind == LogKind::Setup => Err(Fail::refuse(
             "out-of-order",
             format!(
-                "{id} sets up checks and has no brief: the person reviews it with --of change, once its trial passes"
+                "{id} sets up gates and has no brief: the person reviews it with --of change, once its trial passes"
             ),
             format!("gdd next {id}"),
         )),
@@ -839,7 +839,7 @@ fn theirs(flag: &str, value: &str, decision: &str, again: &str) -> R<String> {
     Ok(line.unwrap_or_default())
 }
 
-/// A waiver of a check of the blueprint opens the emergency gate for it: in a change that was
+/// A waiver of a check of the blueprint uses the emergency provision for it: in a change that was
 /// briefed and hasn't shipped, and only for a check the blueprint's `emergency` lets an urgent
 /// change leave. What it may leave is set beforehand, never when the urgency comes. Returns the
 /// blob of that blueprint, the one the person last approved, which the waiver keeps: what is
@@ -847,9 +847,9 @@ fn theirs(flag: &str, value: &str, decision: &str, again: &str) -> R<String> {
 fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(usize, String)> {
     let p = &l.state.progress;
     let out_of_order = if p.kind != Some(LogKind::Change) {
-        Some("a log that sets up checks leaves none of them for afterwards")
+        Some("a log that sets up gates leaves none of them for afterwards")
     } else if p.brief_line.is_none() {
-        Some("a check is left for afterwards in a change that was briefed, and this one has no brief step")
+        Some("a gate is left for afterwards in a change that was briefed, and this one has no brief step")
     } else if p.shipped.is_some() {
         Some("the change already shipped: nothing more of it is left for afterwards")
     } else {
@@ -863,9 +863,9 @@ fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(usize, St
         return Err(Fail::refuse(
             "not-leavable",
             format!(
-                "the emergency gate doesn't leave {check}: the blueprint's emergency.may_leave doesn't list it, in this copy and in the main branch. An urgent change leaves only the machine checks listed there, never the seal, the review or a person's approval"
+                "the emergency provision cannot leave the gate {check} for afterwards: the blueprint's emergency.may_leave doesn't list it, in this copy and in the main branch. An urgent change leaves only the machine gates listed there, never the seal, the review or a person's approval"
             ),
-            "what an urgent change may leave is set beforehand, in Prepare, with the person's yes (load gdd-prepare): until the blueprint lists it, on the main branch, the check runs",
+            "what an urgent change may leave is set beforehand, in Prepare, with the person's yes (load gdd-prepare): until the blueprint lists it, on the main branch, the gate runs",
         ));
     }
     super::gating::approved_blueprint(ctx, &l.project, true)
@@ -898,7 +898,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         let keeps = w.limit.is_none() && w.check == crate::ship::UNJUDGED;
         if keeps != w.at.is_some() {
             return Err(Fail::usage(format!(
-                "--at goes with --check {0} alone, and a waiver of {0} names the commit its refusal named: --at <commit>",
+                "--at goes with --gate {0} alone, and a waiver of {0} names the commit its refusal named: --at <commit>",
                 crate::ship::UNJUDGED
             )));
         }
@@ -917,7 +917,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             _ => String::new(),
         };
         let again = format!(
-            "gdd waiver {id} --who <person> --check {} --why \"<their words>\" --backlog {}{limit}",
+            "gdd waiver {id} --who <person> --gate {} --why \"<their words>\" --backlog {}{limit}",
             w.check, w.backlog
         );
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
@@ -981,7 +981,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         }
         let mut m = obj(vec![
             ("who", json!(who)),
-            ("check", json!(w.check)),
+            ("gate", json!(w.check)),
             ("why", json!(why)),
             ("backlog", json!(w.backlog)),
         ]);
@@ -1055,7 +1055,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         if leaves {
             let opens = l.bp.emergency_who().unwrap_or_else(|| "the change's author".into());
             out.say(format!(
-                "{who} opened the emergency gate for {}: the gates of {id} leave it from here on, and once it ships it owes it, until gdd gates {id} runs it on what shipped. Opening it is {opens}'s to ask for, never yours to propose",
+                "{who} left the gate {} for afterwards. Once {id} ships, it owes that gate until gdd gates {id} runs it on what shipped. The request to leave a gate comes from {opens}",
                 w.check
             ));
         }

@@ -17,7 +17,7 @@ pub struct Planned {
     pub command: String,
     /// `each round` or `before review`.
     pub tier: String,
-    /// Why it doesn't run, when it doesn't: its `when` wasn't touched, or it isn't a machine check.
+    /// Why it doesn't run, when it doesn't: its `when` wasn't touched, or it isn't a machine gate.
     pub skipped: Option<String>,
     /// The seconds it may run, from its `timeout` in the blueprint.
     pub timeout: u64,
@@ -122,7 +122,7 @@ impl Ran {
 
     pub fn to_json(&self) -> serde_json::Value {
         let mut entry = serde_json::json!({
-            "check": self.check,
+            "gate": self.check,
             "seconds": self.seconds,
             "command": self.command,
             "exit": self.exit,
@@ -266,7 +266,7 @@ pub fn plan(
                 check: id.clone(),
                 command: String::new(),
                 tier: "each round".into(),
-                skipped: Some("the blueprint's checks don't list it".into()),
+                skipped: Some("the blueprint does not list this gate".into()),
                 timeout: crate::blueprint::CHECK_TIMEOUT,
                 fails_on: vec![],
                 fails_for: None,
@@ -294,7 +294,7 @@ pub(crate) fn checks_in(run: &Value) -> impl Iterator<Item = &Value> {
 }
 
 pub(crate) fn first_failure(run: &Value) -> Option<&Value> {
-    checks_in(run).find(|c| c["result"] == "fail" && c["reports"] != true && c["check"].is_string())
+    checks_in(run).find(|c| c["result"] == "fail" && c["reports"] != true && c["gate"].is_string())
 }
 
 pub(crate) fn recorded_seconds(record: &Value) -> Option<f64> {
@@ -306,10 +306,10 @@ pub(crate) fn order(plan: &mut [Planned], entries: &[Entry]) -> String {
     let mut runs = full_runs(entries);
     let last = runs.next_back();
     let failed = last.and_then(first_failure)
-        .and_then(|c| c["check"].as_str());
+        .and_then(|c| c["gate"].as_str());
     let mut samples: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     for check in runs.chain(last).flat_map(checks_in) {
-        if let (Some(id), Some(seconds)) = (check["check"].as_str(), recorded_seconds(check)) {
+        if let (Some(id), Some(seconds)) = (check["gate"].as_str(), recorded_seconds(check)) {
             samples.entry(id).or_default().push(seconds);
         }
     }
@@ -350,21 +350,21 @@ pub fn tail(text: &str, n: usize) -> String {
     lines[from..].join("\n")
 }
 
-/// The seconds the project's runner said a check took, from its last line
-/// `gdd-check {"check":"<id>","seconds":<n>,"exit":<n>}`.
+/// Seconds from the project's `gdd-gate` runner line or the older `gdd-check` line.
 pub fn runner_seconds(text: &str) -> Option<f64> {
     text.lines().rev().find_map(|l| {
-        let json = l.trim().strip_prefix("gdd-check ")?;
+        let l = l.trim();
+        let json = l.strip_prefix("gdd-gate ").or_else(|| l.strip_prefix("gdd-check "))?;
         let v: serde_json::Value = serde_json::from_str(json).ok()?;
         v.get("seconds")?.as_f64()
     })
 }
 
-/// The checks of the standing gates of a zone: each `@check:<id>` of its feature.
+/// The gates named in a zone's feature, including older `@check:<id>` tags.
 pub fn zone_gate_checks(feature: &str) -> Vec<String> {
     let mut out = vec![];
     for word in feature.split_whitespace() {
-        if let Some(id) = word.strip_prefix("@check:") {
+        if let Some(id) = word.strip_prefix("@gate:").or_else(|| word.strip_prefix("@check:")) {
             let id = id.trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
             if !id.is_empty() && !out.iter().any(|x| x == id) {
                 out.push(id.to_string());
@@ -374,8 +374,7 @@ pub fn zone_gate_checks(feature: &str) -> Vec<String> {
     out
 }
 
-/// The rules of a zone's gates feature, in its order, each with the `@check:<id>` of its scenarios:
-/// the rows of a brief's Gates table for that zone (decision 217).
+/// The rules of a zone's feature, each with the gates its scenarios name (decision 217).
 pub fn zone_gate_rules(feature: &str) -> Vec<(String, Vec<String>)> {
     let mut rules: Vec<(String, Vec<String>)> = vec![];
     for line in feature.lines().map(str::trim) {
@@ -403,10 +402,10 @@ pub const NOT_TOUCHED: &str = "the change touched none of";
 pub const MAP_LINES: usize = 60;
 
 /// How the output of a check stopped at its timeout ends, after the seconds: whose limit it was.
-pub const PAST_ITS_TIMEOUT: &str = "it ran past its timeout, the check's own key in the blueprint, in seconds (3600 where it gives none)";
+pub const PAST_ITS_TIMEOUT: &str = "it ran past its timeout, the gate's own key in the blueprint, in seconds (3600 where it gives none)";
 
 /// The same for the blueprint's install, which has no key of its own.
-pub const PAST_AN_INSTALL: &str = "the blueprint's install gets the time of a check with no timeout";
+pub const PAST_AN_INSTALL: &str = "the blueprint's install gets the time of a gate with no timeout";
 
 /// The signals that tell the layer itself to stop: a key pressed, the end a tool asks for when
 /// its time runs out, a terminal that went away. A check runs in a group of its own, which none of

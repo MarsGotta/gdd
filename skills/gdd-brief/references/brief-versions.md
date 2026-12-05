@@ -4,7 +4,7 @@ Once its hashes are in the log, a brief changes only as a new version: the same 
 
 ## When a change comes back
 
-- **An agent stopped.** Check its reason against the repository, then write a new version: add the missing path, change the scenario it contradicts (with the person's approval, when the color asks for it), or drop the change. Never loosen a check so that it fits.
+- **An agent stopped.** Check its reason against the repository, then write a new version: add the missing path, change the scenario it contradicts (with the person's approval, when the color asks for it), or drop the change. Never loosen a gate so that it fits.
 - **Or cut it there, when building taught something.** When the builder stopped because a scenario can't be true as written, from what it found in the product, and not for a path or a check, offer a cut too: what it built for the other scenarios ships as a part once its gates pass, and what it learned goes to the backlog as an item of its own. Offer it only if that part leaves the product working, can be undone on its own and gives the person something to use or see, in the same question as the new version, with the one you'd take (`--of decision`). With their yes:
   - a new version without the scenarios the stop is about, whose closing says what is expected of what ships now, and which goes back to the person when its color asks for it. Its color stays: cutting doesn't lower the risk;
   - `gdd backlog add <item>` with what the stop taught, in the person's words. Its brief, when it comes, carries one scenario that goes through both parts together;

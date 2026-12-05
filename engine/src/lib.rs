@@ -1,4 +1,4 @@
-//! The deterministic layer of Gate-Driven Development (GDD), contract `gdd/1`.
+//! The deterministic layer of Gate-Driven Development (GDD).
 //!
 //! The library reads the files the GDD skills leave in a project (the blueprint, the logs, the
 //! briefs, the backlog) and keeps the order, the accounting and the evidence of each change. The
@@ -33,8 +33,9 @@ pub mod verify;
 
 pub use out::{Fail, Out};
 
-/// The version of the contract this layer reads and writes.
-pub const CONTRACT: &str = "gdd/1";
+/// The contract this layer writes, and the previous version it still reads.
+pub const CONTRACT: &str = "gdd/2";
+pub const OLD_CONTRACT: &str = "gdd/1";
 
 /// The three colors of the method, from the lightest.
 pub const COLORS: [&str; 3] = ["green", "yellow", "red"];

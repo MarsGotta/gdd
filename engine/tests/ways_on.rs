@@ -98,7 +98,7 @@ fn a_setup_log_gets_a_fix_round_after_its_trials_stop() {
         id,
         "--who",
         "Person",
-        "--check",
+        "--gate",
         "review",
         "--why",
         "ship it anyway",
@@ -172,7 +172,7 @@ fn a_setup_log_gets_a_fix_round_after_its_trials_stop() {
     let d = r.gdd(&["ship", id, "--done", "main"]);
     assert_eq!(d.code, 0, "{}", d.out);
     assert_eq!(step_of(&next_of(&r, id)), "done");
-    assert_eq!(r.gdd(&["next"]).facts["standing_checks"], "done");
+    assert_eq!(r.gdd(&["next"]).facts["project_gates"], "done");
     let v = r.gdd(&["verify", "--all"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
@@ -194,7 +194,7 @@ fn a_spent_cap_on_the_standing_checks_asks_the_person_at_once() {
     let n = next_of(&r, id);
     assert_eq!(blocked_of(&n), "cap-spent", "{}", n.out);
     assert!(
-        n.has("Every change waits for the standing checks"),
+        n.has("Every change waits for the project's gates"),
         "{}",
         n.out
     );
@@ -211,7 +211,7 @@ fn a_spent_cap_on_the_standing_checks_asks_the_person_at_once() {
     );
     assert!(
         n.has(&format!(
-            "gdd waiver {id} --who <person> --check rounds_per_change --why \"<their words>\" --backlog <item> --limit rounds_per_change --to 2"
+            "gdd waiver {id} --who <person> --gate rounds_per_change --why \"<their words>\" --backlog <item> --limit rounds_per_change --to 2"
         )),
         "{}",
         n.out
@@ -238,7 +238,7 @@ fn a_spent_cap_on_the_standing_checks_asks_the_person_at_once() {
         id,
         "--who",
         "Person",
-        "--check",
+        "--gate",
         "rounds_per_change",
         "--why",
         "Yes",
@@ -343,7 +343,7 @@ fn a_spent_cap_on_a_change_says_more_room_is_the_persons_to_give() {
         id,
         "--who",
         "Person",
-        "--check",
+        "--gate",
         "rounds_per_change",
         "--why",
         "one more",
@@ -419,7 +419,7 @@ fn one_change_goes_alongside_unfinished_standing_checks_and_its_gates_wait_for_t
     // A second one waits for them, with no question to anybody.
     for _ in 0..2 {
         let second = r.gdd(&["brief", "g2", "--paths", "src/core/app.txt"]);
-        assert_eq!(second.facts["refused"], "standing-checks", "{}", second.out);
+        assert_eq!(second.facts["refused"], "project-gates", "{}", second.out);
         assert!(second.has("g1 is that one"), "{}", second.out);
     }
     assert!(r.log_lines("g2").is_empty());
@@ -428,28 +428,28 @@ fn one_change_goes_alongside_unfinished_standing_checks_and_its_gates_wait_for_t
     let n = next_of(&r, "g2");
     assert_eq!((step_of(&n), command_of(&n)), ("wait".into(), "gdd next standing-checks".into()));
     // Its builder hears that a check they bring is no reason to stop (decision 155).
-    let beside = "The standing checks are still being set up beside this change.";
+    let beside = "The project's gates are still being set up beside this change.";
     assert!(r.gdd(&["launch", "g1", "build"]).facts["prompt"].as_str().unwrap().contains(beside));
-    // g1 is built, and its gates wait for the standing checks, again with no question.
+    // g1 is built, and its gates wait for the project's gates, again with no question.
     r.commit_on("work/g1", Some("main"), &[("src/ui/page.txt", "updated\n")], "Build");
     let built = r.report("g1", "build", &report_block("gdd-build", "done"), &[]);
     assert_eq!(built.code, 0, "{}", built.out);
     let n = next_of(&r, "g1");
-    assert_eq!((step_of(&n), blocked_of(&n)), ("wait".into(), "standing-checks".into()), "{}", n.out);
+    assert_eq!((step_of(&n), blocked_of(&n)), ("wait".into(), "project-gates".into()), "{}", n.out);
     for _ in 0..2 {
         let g = r.gdd(&["gates", "g1"]);
-        assert_eq!(g.facts["refused"], "standing-checks", "{}", g.out);
+        assert_eq!(g.facts["refused"], "project-gates", "{}", g.out);
     }
     assert!(!next_of(&r, "g1").has("gdd ask g1"));
     // They ship: g1 takes them in before its first gates.
     r.write("tests/secrets.sh", "true\n");
-    r.commit("The standing checks");
+    r.commit("The project's gates");
     r.write("gdd/backlog.md", BACKLOG);
     let n = next_of(&r, "g1");
     assert_eq!(step_of(&n), "gates", "{}", n.out);
     assert!(n.has("takes them in before its first gates"), "{}", n.out);
     assert!(command_of(&n).contains("merge main into work/g1"), "{}", n.out);
-    assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "standing-checks");
+    assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "project-gates");
     r.merge_into("work/g1", &["main"]);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.code, 0, "{}", g.out);
@@ -470,9 +470,9 @@ fn only_the_standing_checks_come_before_every_change() {
     );
     r.commit("The backlog of a project with no code yet");
     let p = r.gdd(&["next"]);
-    assert_eq!(p.facts["standing_checks"], "done", "{}", p.out);
+    assert_eq!(p.facts["project_gates"], "done", "{}", p.out);
     assert_eq!(p.facts["backlog_next"], "catalog", "{}", p.out);
-    assert!(!p.has("once the standing checks hold"), "{}", p.out);
+    assert!(!p.has("once the project's gates hold"), "{}", p.out);
     // The first change starts, and its gates run every check whose `when` it touched, or that
     // has none, whether its own setup item is done or not.
     let n = next_of(&r, "catalog");
@@ -492,11 +492,11 @@ fn only_the_standing_checks_come_before_every_change() {
     r.report("catalog", "build", &report_block("gdd-build", "done"), &[]);
     let g = r.gdd(&["gates", "catalog"]);
     assert_eq!(g.code, 0, "{}", g.out);
-    let ran: Vec<&str> = g.facts["checks"]
+    let ran: Vec<&str> = g.facts["gates"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| c["check"].as_str().unwrap())
+        .map(|c| c["gate"].as_str().unwrap())
         .collect();
     assert_eq!(ran, vec!["seal", "tests", "slow"], "{}", g.out);
     // Once it is done, the setup items come in the backlog's order, like any other.
@@ -565,7 +565,7 @@ fn backlog_list_names_the_line_it_cannot_read() {
         .collect();
     assert_eq!(ids, vec!["standing-checks", "catalog-search"], "{}", l.out);
     let p = r.gdd(&["next"]);
-    assert_eq!(p.facts["standing_checks"], "todo", "{}", p.out);
+    assert_eq!(p.facts["project_gates"], "todo", "{}", p.out);
     assert!(p.has("line 14"), "{}", p.out);
     // The layer writes a renamed column where it is.
     assert_eq!(r.gdd(&["backlog", "briefed", "catalog-search", "--brief", "catalog-search"]).code, 0);
@@ -769,7 +769,7 @@ fn every_check_gets_its_start_inside_its_own_quotes() {
         .rev()
         .find(|e| e["step"] == "gates")
         .unwrap()["gates"][1];
-    assert_eq!(scan["check"], "scan");
+    assert_eq!(scan["gate"], "scan");
     let command = scan["command"].as_str().unwrap();
     assert!(
         command.contains(&format!("\"{base}^{{commit}}\""))
@@ -789,12 +789,12 @@ fn every_check_gets_its_start_inside_its_own_quotes() {
     );
     let g = r.gdd(&["gates", "s7", "--at", &shallow.to_string_lossy()]);
     assert_eq!(g.code, 1, "{}", g.out);
-    let failed: Vec<&str> = g.facts["checks"]
+    let failed: Vec<&str> = g.facts["gates"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|c| c["result"] == "fail")
-        .map(|c| c["check"].as_str().unwrap())
+        .map(|c| c["gate"].as_str().unwrap())
         .collect();
     assert_eq!(failed, vec!["scan"], "{}", g.out);
 }
@@ -828,7 +828,7 @@ fn a_command_with_a_placeholder_the_layer_does_not_fill_is_refused() {
         r.report("u7", "build", &report_block("gdd-build", "done"), &[]);
         let g = r.gdd(&["gates", "u7"]);
         assert_eq!(g.facts["refused"], "unfilled", "{command}: {}", g.out);
-        assert!(g.has("the check tests"), "{}", g.out);
+        assert!(g.has("the gate tests"), "{}", g.out);
         assert!(g.has(held), "{}", g.out);
         assert!(
             r.log_lines("u7").iter().all(|e| e["step"] != "gates"),
@@ -1240,8 +1240,8 @@ fn a_copy_git_wont_read_is_never_taken_for_no_repository() {
     assert_eq!(step_of(&r.gdd_env(&["next", "g1"], &told)), "build");
 }
 
-/// What the review of decision 140 found: a change alongside the standing checks still hears of a
-/// zone's gate it would go ahead of; `parallel` never offers room the standing checks don't give;
+/// What the review of decision 140 found: a change alongside the project's gates still hears of a
+/// zone's gate it would go ahead of; `parallel` never offers room the project's gates don't give;
 /// and a change briefed once they held is never held by a backlog that later lost their row.
 #[test]
 fn going_alongside_the_standing_checks_keeps_the_other_holds_in_sight() {
@@ -1253,11 +1253,11 @@ fn going_alongside_the_standing_checks_keeps_the_other_holds_in_sight() {
     let c = r.gdd(&["color", "r1", "--paths", "src/pay/pay.txt"]);
     assert_eq!(c.facts["setup_ahead"], serde_json::json!(["gates-pay"]), "{}", c.out);
     assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
-    // With one open alongside, the standing checks say why the next waits, not parallel.
+    // With one open alongside, the project's gates say why the next waits, not parallel.
     let second = r.gdd(&["brief", "g2", "--paths", "src/ui/two.txt"]);
-    assert_eq!(second.facts["refused"], "standing-checks", "{}", second.out);
+    assert_eq!(second.facts["refused"], "project-gates", "{}", second.out);
     let all = r.gdd(&["next"]);
-    assert!(all.has("no room for another change while the standing checks are set up"), "{}", all.out);
+    assert!(all.has("no room for another change while the project's gates are set up"), "{}", all.out);
     assert!(!all.has("raises parallel"), "{}", all.out);
 }
 
@@ -1270,7 +1270,7 @@ fn a_backlog_that_lost_the_standing_checks_row_holds_no_gates_of_a_change_briefe
     r.write("gdd/backlog.md", &BACKLOG.replace("| standing-checks | Set up the checks | red | 0 | | done |\n", ""));
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.code, 0, "{}", g.out);
-    assert!(!r.gdd(&["next"]).has("alongside the standing checks"));
+    assert!(!r.gdd(&["next"]).has("alongside the project's gates"));
 }
 
 /// A setup log whose seal took the main branch in after its trial was told to ship and refused
@@ -1365,7 +1365,7 @@ fn status_messages_allow_url_queries_and_still_refuse_questions() {
 fn the_last_line_carries_why_and_what_to_do_instead() {
     let r = Repo::new();
     assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
-    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "lines_per_change", "--why", "It is big", "--backlog", "g1-size"]);
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--gate", "lines_per_change", "--why", "It is big", "--backlog", "g1-size"]);
     assert_eq!((w.code, &w.facts["reason"]), (2, &json!("usage")), "{}", w.out);
     assert_eq!(w.facts["why"], "lines_per_change only tells the reviewer the size. Continue without a waiver.", "{}", w.out);
     let s = r.gdd(&["ship", "g1", "--describe"]);
@@ -1384,7 +1384,7 @@ fn a_waiver_says_where_the_person_gave_it() {
     let r = Repo::new();
     assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
     let waive = |extra: &[&str]| {
-        let mut args = vec!["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "3", "--why", "One more round", "--backlog", "g1-more"];
+        let mut args = vec!["waiver", "g1", "--who", "Person", "--gate", "rounds_per_change", "--limit", "rounds_per_change", "--to", "3", "--why", "One more round", "--backlog", "g1-more"];
         args.extend(extra);
         r.gdd(&args)
     };
