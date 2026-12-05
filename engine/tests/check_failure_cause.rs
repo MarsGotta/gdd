@@ -1,7 +1,27 @@
 mod common;
 
 use common::Repo;
+use gdd::metrics::{TABLES, Tables};
 use serde_json::{Value, json};
+
+#[test]
+fn metrics_table_lookup_keeps_the_old_name() {
+    let tables = Tables::default();
+    assert_eq!(TABLES, ["changes", "steps", "gates", "asks", "findings", "engine", "claims", "adjustments"]);
+    for (name, rows) in TABLES.into_iter().zip([
+        &tables.changes, &tables.steps, &tables.checks, &tables.asks,
+        &tables.findings, &tables.engine, &tables.claims, &tables.adjustments,
+    ]) {
+        assert!(std::ptr::eq(tables.get(name), rows), "{name}");
+    }
+    assert!(std::ptr::eq(tables.get("checks"), tables.get("gates")));
+}
+
+#[test]
+#[should_panic(expected = "unknown metrics table \"missing\"")]
+fn metrics_table_lookup_rejects_unknown_names() {
+    Tables::default().get("missing");
+}
 
 #[test]
 fn metrics_classifies_a_failure_by_the_next_pass_of_that_check() {

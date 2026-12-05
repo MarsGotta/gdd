@@ -273,7 +273,7 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             .and_then(shipping::judged_commit)
             .filter(|(start, _)| !start.is_empty());
         let bp = match (change.as_ref(), &judged) {
-            (Some(l), Some((start, _))) => &match l.project.blueprint_at(start) {
+            (Some(l), Some((start, _))) => &match l.project.checked_blueprint_at(start)? {
                 Some(bp) => bp,
                 None => {
                     out.say(format!("<start> {} holds no readable blueprint. Using the working copy as the gates do.", git::short(start)));

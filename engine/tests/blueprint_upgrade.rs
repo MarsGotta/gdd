@@ -3,10 +3,62 @@ use common::*;
 use serde_json::{Value, json};
 
 #[test]
+fn mixed_blueprint_keys_refuse_color_and_verify() {
+    for (contract, gates, flag, wrong_color_key, wrong_flag) in [
+        ("gdd/2", "gates", "checks", "checks", "cases"),
+        ("gdd/1", "checks", "cases", "gates", "checks"),
+    ] {
+        let valid = format!(
+            "---\ncontract: {contract}\n{gates}: [{{id: seal, {flag}: each change}}, {{id: tests}}]\ncolors: {{green: {{{gates}: [seal, tests]}}, red: {{{gates}: [seal]}}}}\n---\n"
+        );
+        let r = Repo::with(&valid);
+        for (contents, wrong_key) in [
+            (
+                valid.replace(
+                    &format!("green: {{{gates}:"),
+                    &format!("green: {{{wrong_color_key}:"),
+                ),
+                format!("colors.green.{wrong_color_key}"),
+            ),
+            (
+                valid.replace(&format!("id: seal, {flag}:"), &format!("id: seal, {wrong_flag}:")),
+                format!("gate seal has {wrong_flag}:"),
+            ),
+        ] {
+            let problems = gdd::blueprint::Blueprint::parse(&contents).unwrap().problems();
+            assert!(problems.iter().any(|why| why.contains(&wrong_key)), "{problems:?}");
+            r.write("gdd/blueprint.md", &contents);
+            for args in [&["color", "--paths", "src/a.rs"][..], &["verify"], &["next"]] {
+                let run = r.gdd(args);
+                assert_eq!(run.code, 1, "{contents}\n{}", run.out);
+                let why = run.facts["why"].as_str().unwrap_or_default();
+                assert!(why.contains(contract) && why.contains(&wrong_key), "{}", run.out);
+                assert!(run.facts["instead"].as_str().unwrap_or_default().contains("gdd upgrade-blueprint"), "{}", run.out);
+            }
+            let upgrade = r.gdd(&["upgrade-blueprint"]);
+            assert_eq!(upgrade.code, 1, "{}", upgrade.out);
+            assert_eq!(r.read("gdd/blueprint.md"), contents);
+        }
+    }
+}
+
+#[test]
+fn mixed_committed_blueprint_refuses_a_change_even_with_a_repaired_copy() {
+    let mixed = BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
+        .replacen("checks:\n", "gates:\n", 1);
+    let r = Repo::with(&mixed);
+    r.write("gdd/blueprint.md", BLUEPRINT);
+    let run = r.gdd(&["color", "page", "--paths", "src/ui/page.txt"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert!(run.facts["why"].as_str().unwrap_or_default().contains("gdd/2"), "{}", run.out);
+    assert!(run.has("gdd upgrade-blueprint"), "{}", run.out);
+}
+
+#[test]
 fn upgrades_only_the_blueprint_and_keeps_the_same_gate_plan() {
     let old = BLUEPRINT.replacen(
         "checks:\n",
-        "gates: # old stops\n  - id: each-round\n    spec: gdd/gates/each-round.feature\n    checks: [lint]\n# Keep this note.\nchecks:\n",
+        "# Before the old stops.\ngates: # old stops\n  # The fast stop.\n  - id: each-round\n    spec: gdd/gates/each-round.feature # Its original spec.\n    checks: [tests, lint]\n  - id: before-review\n    spec: gdd/gates/before-review.feature\n    checks: [slow] # Run it last.\n# Keep this note.\nchecks:\n",
         1,
     );
     let old = format!("{old}\nKeep this prose and its `checks:` example.\n");
@@ -14,17 +66,31 @@ fn upgrades_only_the_blueprint_and_keeps_the_same_gate_plan() {
     r.write("gdd/gates/each-round.feature", "Feature: Old stop\n");
     let before = r.gdd(&["color", "--paths", "src/ui/page.txt", "--no-journal"]);
     assert_eq!(before.code, 0, "{}", before.out);
+    std::fs::remove_dir(r.path("gdd/log")).unwrap();
 
     let run = r.gdd(&["upgrade-blueprint"]);
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(run.has("-contract: gdd/1") && run.has("+contract: gdd/2"), "{}", run.out);
+    let journal = gdd::journal::read(&r.path("gdd/log/blueprint.engine.jsonl"));
+    assert_eq!(journal.len(), 1);
+    assert_eq!(journal[0]["command"], "upgrade-blueprint");
     let new = r.read("gdd/blueprint.md");
     assert!(new.contains("# Keep this note.\ngates:\n"), "{new}");
+    for comment in [
+        "# Before the old stops.",
+        "# old stops",
+        "# The fast stop.",
+        "# Its original spec.",
+        "# Run it last.",
+        "# gdd/1 stop each-round: gdd/gates/each-round.feature (tests, lint), kept as documentation",
+        "# gdd/1 stop before-review: gdd/gates/before-review.feature (slow), kept as documentation",
+    ] {
+        assert!(new.contains(comment), "{new}");
+    }
     assert!(new.contains("    checks: each change\n"), "{new}");
     assert!(!new.contains("    spec:"));
     assert!(new.ends_with("Keep this prose and its `checks:` example.\n"));
     assert_eq!(r.read("gdd/gates/each-round.feature"), "Feature: Old stop\n");
-    assert!(!r.root.join("gdd/log/blueprint.engine.jsonl").exists());
     let after = r.gdd(&["color", "--paths", "src/ui/page.txt"]);
     assert_eq!(after.code, 0, "{}", after.out);
     assert_eq!(after.facts["gates"], before.facts["gates"]);
@@ -35,11 +101,39 @@ fn upgrades_only_the_blueprint_and_keeps_the_same_gate_plan() {
 
 #[test]
 fn upgrades_flow_yaml_without_changing_comments_or_unrelated_keys() {
-    let old = "---\r\n{contract: 'gdd/1', gates: [{id: old}], checks: [{id: tests, cases: each change}], colors: {green: {checks: [tests]}}, other: {checks: café}} # Keep\r\n---\r\nText.\r\n";
+    let old = "---\r\n{contract: 'gdd/1', gates: [ # Written in flow style.\r\n  {id: old}], checks: [{id: tests, cases: each change}], colors: {green: {checks: [tests]}}, other: {checks: café}} # Keep\r\n---\r\nText.\r\n";
     let r = Repo::with(old);
     let run = r.gdd(&["upgrade-blueprint"]);
     assert_eq!(run.code, 0, "{}", run.out);
-    assert_eq!(r.read("gdd/blueprint.md"), "---\r\n{contract: gdd/2, gates: [{id: tests, checks: each change}], colors: {green: {gates: [tests]}}, other: {checks: café}} # Keep\r\n---\r\nText.\r\n");
+    assert_eq!(r.read("gdd/blueprint.md"), "---\r\n# Written in flow style.\r\n# gdd/1 stop old, kept as documentation\r\n{contract: gdd/2, gates: [{id: tests, checks: each change}], colors: {green: {gates: [tests]}}, other: {checks: café}} # Keep\r\n---\r\nText.\r\n");
+}
+
+#[test]
+fn journals_the_upgrade_and_leaves_the_persons_approval_in_place() {
+    let r = Repo::new();
+    r.proposed();
+    let approved = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person", "--where", "conversation", "gdd/blueprint.md"]);
+    assert_eq!(approved.code, 0, "{}", approved.out);
+    let approval_log = r.read("gdd/log/blueprint.jsonl");
+    let path = r.path("gdd/log/blueprint.engine.jsonl");
+    let before = gdd::journal::read(&path);
+
+    let run = r.gdd(&["upgrade-blueprint"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let journal = gdd::journal::read(&path);
+    assert_eq!(journal.len(), before.len() + 1);
+    assert_eq!(&journal[..before.len()], &before);
+    let call = journal.last().unwrap();
+    assert_eq!(call["command"], "upgrade-blueprint");
+    assert_eq!(call["brief"], "blueprint");
+    assert_eq!(call["exit"], 0);
+    assert!(call["wrote"].is_null());
+    assert_eq!(r.read("gdd/log/blueprint.jsonl"), approval_log);
+    assert!(run.has("the person's approval") && run.has("gdd approve blueprint"), "{}", run.out);
+
+    let unjournaled = r.gdd(&["upgrade-blueprint", "--no-journal"]);
+    assert_eq!(unjournaled.code, 0, "{}", unjournaled.out);
+    assert_eq!(gdd::journal::read(&path), journal);
 }
 
 #[test]

@@ -170,19 +170,19 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
 /// seal's, or the main branch's where nothing is sealed. An edit of the copy that nobody committed
 /// changes nothing of what judges a change, and what the person approved reaches the change with
 /// the main branch. A start that holds no blueprint leaves the copy's, the only one there is.
-fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> Loaded {
-    let Some(bp) = l.project.blueprint_at(start) else {
+fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> R<Loaded> {
+    let Some(bp) = l.project.checked_blueprint_at(start)? else {
         out.say(format!(
             "<start> {} holds no blueprint the layer can read, so the gates read the copy's: commit it on the main branch, and nothing but what is committed judges a change",
             git::short(start)
         ));
-        return l;
+        return Ok(l);
     };
     let copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
     if copy != git::blob_at(&ctx.root, start, "gdd/blueprint.md") {
         out.say("the gates read the blueprint as <start> holds it, and the copy's differs: an edit nobody committed judges nothing, and what the main branch holds reaches the change when it takes the main branch in");
     }
-    Loaded { bp, ..l }
+    Ok(Loaded { bp, ..l })
 }
 
 pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> Out {
@@ -239,7 +239,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
         // What an emergency may leave is the list the person approved, in the copy and in the
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
-        let l = judged_from_start(ctx, l, &start, out);
+        let l = judged_from_start(ctx, l, &start, out)?;
         let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
         // A check that only reports runs and is written, and its failure stops nothing, except on
@@ -382,7 +382,7 @@ fn check_facts(ran: &[gates::Ran]) -> Value {
 fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &mut Out) -> R<()> {
     let head = gate_head(&l, id)?.to_owned();
     let start = gate_start(ctx, &l, &head, out)?;
-    let l = judged_from_start(ctx, l, &start, out);
+    let l = judged_from_start(ctx, l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
     let mut seal = l.bp.check("seal")
         .map(|c| gates::Planned::machine(c, &|_| true))

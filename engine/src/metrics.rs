@@ -60,16 +60,20 @@ pub struct Tables {
 }
 
 impl Tables {
+    /// Look up an exported table. Library callers can still use the former name `checks`.
+    ///
+    /// Panics if the name is unknown.
     pub fn get(&self, name: &str) -> &Vec<Row> {
         match name {
             "changes" => &self.changes,
             "steps" => &self.steps,
-            "gates" => &self.checks,
-            "claims" => &self.claims,
-            "adjustments" => &self.adjustments,
+            "gates" | "checks" => &self.checks,
             "asks" => &self.asks,
             "findings" => &self.findings,
-            _ => &self.engine,
+            "engine" => &self.engine,
+            "claims" => &self.claims,
+            "adjustments" => &self.adjustments,
+            _ => panic!("unknown metrics table {name:?}"),
         }
     }
 }

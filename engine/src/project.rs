@@ -52,7 +52,7 @@ impl Project {
                 "gdd/blueprint.md is missing: the next moment is Prepare",
             )
         })?;
-        Blueprint::parse(&text).map_err(|e| {
+        let bp = Blueprint::parse(&text).map_err(|e| {
             let why = format!("gdd/blueprint.md can't be read: {e}");
             Fail {
                 exit: 2,
@@ -62,18 +62,38 @@ impl Project {
                 why: why.into(),
                 instead: None,
             }
-        })
+        })?;
+        Self::checked_blueprint(bp, "gdd/blueprint.md")
     }
 
     /// The blueprint as a commit holds it, when it holds one that can be read.
     pub fn blueprint_at(&self, commit: &str) -> Option<Blueprint> {
-        crate::git::show(&self.root, commit, "gdd/blueprint.md")
-            .and_then(|text| Blueprint::parse(&text).ok())
+        self.checked_blueprint_at(commit).ok().flatten()
+    }
+
+    /// A mixed blueprint must stop a command that would use it to judge a change.
+    pub(crate) fn checked_blueprint_at(&self, commit: &str) -> R<Option<Blueprint>> {
+        let bp = crate::git::show(&self.root, commit, "gdd/blueprint.md")
+            .and_then(|text| Blueprint::parse(&text).ok());
+        bp.map(|bp| Self::checked_blueprint(bp, &format!("gdd/blueprint.md at {commit}"))).transpose()
     }
 
     /// A blueprint by its blob, as a waiver of the emergency gate names the one it was opened on.
     pub fn blueprint_blob(&self, blob: &str) -> Option<Blueprint> {
         crate::git::blob_text(&self.root, blob).and_then(|text| Blueprint::parse(&text).ok())
+            .and_then(|bp| Self::checked_blueprint(bp, "gdd/blueprint.md").ok())
+    }
+
+    fn checked_blueprint(bp: Blueprint, source: &str) -> R<Blueprint> {
+        let problems = bp.mixed_gate_keys();
+        if !problems.is_empty() {
+            return Err(Fail::refuse(
+                "bad-blueprint",
+                format!("{source} mixes contract keys. {}", problems.join(". ")),
+                "make the keys agree with the declared contract. To migrate a gdd/1 blueprint, restore its gdd/1 keys and run gdd upgrade-blueprint",
+            ));
+        }
+        Ok(bp)
     }
 
     pub fn log_rel(id: &str) -> String {

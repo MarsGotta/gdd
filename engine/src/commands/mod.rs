@@ -122,8 +122,12 @@ pub fn upgrade_blueprint(ctx: &Ctx) -> Out {
             Ok(())
         };
         write().map_err(|e| crate::out::io(&path, e))?;
+        if !crate::journal::disabled() {
+            let _ = std::fs::create_dir_all(ctx.root.join("gdd/log"));
+        }
         let diff = String::from_utf8_lossy(&diff.stdout);
         out.say(diff.strip_suffix('\n').unwrap_or(&diff));
+        out.act(format!("the upgraded blueprint needs the person's approval like any edit. {APPROVE_BLUEPRINT}"));
         out.fact("upgraded", true);
         Ok(())
     })
@@ -172,16 +176,16 @@ struct Loaded {
 /// its seal holds, or the main branch's. Once it shipped, Close reads the one the main branch
 /// holds. `None` for the blueprint's own log, and for a project whose blueprint was never
 /// committed, which has only the copy's: only then does a copy that doesn't parse stop a command.
-fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], gv: &GitView) -> Option<Blueprint> {
+fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], gv: &GitView) -> R<Option<Blueprint>> {
     let p = state::Progress::of(id, entries);
     // The blueprint's own log is where the copy's is prepared and approved: it reads the copy.
     if log_kind(id) == LogKind::Blueprint {
-        return None;
+        return Ok(None);
     }
     let main = git::branch_ref(&git::main_branch(&ctx.root));
     // Once it shipped, Close reads the project's own: the one the main branch holds.
     if p.shipped.is_some() {
-        return project.blueprint_at(&main);
+        return project.checked_blueprint_at(&main);
     }
     let brought_to = |head: &String| git::merge_base(&ctx.root, head, &main);
     // Before its brief it has no start of its own, sealed or not: the main branch's is the one.
@@ -196,7 +200,7 @@ fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], 
         false => gv.head.as_ref().and_then(brought_to).or(p.start.clone()),
     };
     let start = started.then(own).flatten();
-    project.blueprint_at(&start.unwrap_or(main))
+    project.checked_blueprint_at(&start.unwrap_or(main))
 }
 
 /// What to say where the copy's blueprint isn't the one a change obeys: it decides nothing.
@@ -240,7 +244,6 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     check_id(id)?;
     check_refs(ctx)?;
     let project = Project::open(&ctx.root);
-    let copy = project.blueprint();
     check_head(ctx)?;
     let entries = project.read_log(id);
     let gv = GitView::for_log(
@@ -262,9 +265,9 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let withdrawn = reverts.as_ref().and_then(|r| crate::closing::withdrawn(r, &entries));
     // The copy's is read only where nothing else is: half written, it stops no change that
     // doesn't read it.
-    let bp = match judging_blueprint(ctx, &project, id, &entries, &gv) {
+    let bp = match judging_blueprint(ctx, &project, id, &entries, &gv)? {
         Some(obeyed) => obeyed,
-        None => copy?,
+        None => project.blueprint()?,
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
     let state = state::derive(id, &bp, &entries, gv, &named, undone, released, time::now());

@@ -37,7 +37,7 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
         let entries = project.read_log(id);
         // The caps of a change in flight are those of the blueprint its gates read.
         let gv = GitView::for_log(&ctx.root, id, ctx.branch.as_deref(), ctx.head.as_deref(), &entries);
-        let bp = match judging_blueprint(ctx, &project, id, &entries, &gv) {
+        let bp = match judging_blueprint(ctx, &project, id, &entries, &gv)? {
             Some(obeyed) => obeyed,
             None => project.blueprint()?,
         };

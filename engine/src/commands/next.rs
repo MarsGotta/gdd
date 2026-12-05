@@ -255,9 +255,10 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     // A copy that doesn't parse stops no overview where the main branch holds one that does.
     let bp = match project.blueprint() {
         Ok(bp) => bp,
+        Err(fail) if fail.reason == "bad-blueprint" => return Err(fail),
         Err(fail) => {
             let main = git::branch_ref(&git::main_branch(&ctx.root));
-            let Some(held) = project.blueprint_at(&main) else {
+            let Some(held) = project.checked_blueprint_at(&main)? else {
                 return Err(fail);
             };
             out.say(format!(

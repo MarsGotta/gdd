@@ -829,16 +829,14 @@ fn main() {
             "--from",
         ],
     );
-    if !matches!(cli.command, Cmd::UpgradeBlueprint) {
-        gdd::journal::record(
-            &ctx.root,
-            id.as_deref(),
-            name,
-            &args,
-            started.elapsed().as_millis(),
-            &out,
-        );
-    }
+    gdd::journal::record(
+        &ctx.root,
+        id.as_deref(),
+        name,
+        &args,
+        started.elapsed().as_millis(),
+        &out,
+    );
     // What waits for the journal, such as the commit of a ship's bookkeeping, then the output.
     let mut out = out;
     gdd::commands::finish(&ctx, &mut out);

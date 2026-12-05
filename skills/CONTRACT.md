@@ -4,7 +4,9 @@ A gate is a system that judges whether scenarios hold. It may be a machine gate 
 
 The current contract is `gdd/2`. The blueprint and each brief name it in their front matter, and each new log event carries it. Log and journal readers accept the earlier keys as well as the current ones. Existing records stay as written.
 
-The layer still reads `gdd/1` blueprints. In that format, top-level and color `checks` name the project's gates, `cases: each change` marks gates with scenario checks, and top-level `gates` groups them. Run `gdd upgrade-blueprint` to rewrite only the blueprint in `gdd/2` and print the diff. It removes the group entries and keeps their feature files as documentation.
+The layer still reads `gdd/1` blueprints. In that format, top-level and color `checks` name the project's gates, `cases: each change` marks gates with scenario checks, and top-level `gates` groups them. The layer refuses color lists or gate flags that use the other contract's names.
+
+Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the diff. It keeps existing comments and records each old stop, its feature file and its gates in a YAML comment. The call goes in `gdd/log/blueprint.engine.jsonl`. Ask the person to approve the result as you would any edit to the blueprint.
 
 ## The files
 
@@ -891,6 +893,8 @@ Reports and metrics count each scenario id once, using the brief's list when pre
 On a third stop over the same file or `gate <id>` in a change, the report output includes a `repeats` string with the roles and rounds. File citations compare by path, and a voided stop still counts toward the warning.
 
 The `gates` table in `gdd metrics` gives a `failure_cause` for failed runs. The layer compares the failing head with the next pass of that gate in the same change. The cause is `product`, `gate`, `environment` or `open` when it still has no pass. A failure whose heads cannot be compared has a null cause.
+
+Rust callers can still use `checks` as an alias for `gates` in `Tables::get`. Metrics exports use `gates`.
 
 An `approval` says in `where` how the person approved, from the strongest to the weakest: a pull request approved on the platform, a commit of theirs, or `conversation`, when they said yes to the orchestrator. Without a platform, the last two are all there is, and they are a rule, not a guarantee. Its `files` are the versions the person saw: a file changed after their yes needs an approval of its own. An approval of a change also has `head`, the commit they saw: the one its `ask` showed them, which that `ask` records, or the one the last gates judged. It holds while that is the commit judged, the orchestrator's bookkeeping aside, and the person reviews again a change that moved on after it. It answers a question about the change that still waits, named by its line with `--ask`, as the command that `gdd ask` prints has it, and both are refused before the review passed on that commit. It carries over the orchestrator's bookkeeping and over nothing else: after the change takes the main branch in, the person is asked again. Where the zones the change touched name people, as its last review has them, the question waits for each. And when a change takes the main branch in with another `gdd/blueprint.md`, no review given before stands: its color is computed again under the new blueprint and it is reviewed again. An older approval has no `head` and counts as it did.
 

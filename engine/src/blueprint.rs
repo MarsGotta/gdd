@@ -212,6 +212,10 @@ pub fn read_yaml(text: &str) -> Result<Value, String> {
 /// YAML as written, including comments and block scalars.
 pub(crate) fn upgrade(text: &str) -> Result<Option<String>, String> {
     let bp = Blueprint::parse(text)?;
+    let mixed = bp.mixed_gate_keys();
+    if !mixed.is_empty() {
+        return Err(mixed.join(". "));
+    }
     match bp.contract().as_deref() {
         Some(crate::CONTRACT) => return Ok(None),
         Some(crate::OLD_CONTRACT) => {}
@@ -220,15 +224,53 @@ pub(crate) fn upgrade(text: &str) -> Result<Option<String>, String> {
     let (front, body) = split_front_matter(text).unwrap();
     let mut parser = Parser::new_from_str(front);
     let mut nodes = Vec::new();
+    let mut comments = Vec::new();
     while let Some(event) = parser.next_event() {
         let (event, span) = event.map_err(|e| e.to_string())?;
         if event.is_node() || matches!(event, Event::MappingEnd | Event::SequenceEnd) {
             nodes.push((event, span));
+        } else if matches!(event, Event::Comment(..)) && let Some(range) = span.byte_range() {
+            comments.push(range);
         }
     }
+    let mut documentation = String::new();
     let mut edits = Vec::new();
+    let mut stops = None;
     let unsupported = "could not locate the old keys in the YAML source";
-    upgrade_node(&mut nodes.iter().peekable(), &[], front, &mut edits).ok_or(unsupported)?;
+    upgrade_node(&mut nodes.iter().peekable(), &[], front, &mut edits, &mut stops).ok_or(unsupported)?;
+    if let Some((remove, insert)) = stops {
+        let newline = if text.starts_with("---\r\n") { "\r\n" } else { "\n" };
+        comments.sort_by_key(|span| span.start);
+        for comment in comments.into_iter().filter(|span| remove.contains(&span.start)) {
+            let line_start = front[..comment.start].rfind('\n').map_or(0, |i| i + 1);
+            let indent = &front[line_start..comment.start];
+            if indent.trim().is_empty() {
+                documentation.push_str(indent);
+            }
+            documentation.push_str(&front[comment]);
+            documentation.push_str(newline);
+        }
+        for stop in bp.front["gates"].as_array().into_iter().flatten() {
+            let id = s(&stop["id"]).unwrap_or_else(|| "(unnamed)".into());
+            let mut note = format!("# gdd/1 stop {id}");
+            if let Some(spec) = s(&stop["spec"]) {
+                note.push_str(&format!(": {spec}"));
+            }
+            let gates = list(&stop["checks"]);
+            if !gates.is_empty() {
+                note.push_str(&format!(" ({})", gates.join(", ")));
+            }
+            note.push_str(", kept as documentation");
+            documentation.push_str(&note.replace(['\n', '\r'], " "));
+            documentation.push_str(newline);
+        }
+        if insert == remove.start {
+            edits.push((remove, documentation.as_str()));
+        } else {
+            edits.push((remove, ""));
+            edits.push((insert..insert, documentation.as_str()));
+        }
+    }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut updated = front.to_string();
     for (span, replacement) in edits {
@@ -260,7 +302,8 @@ fn upgrade_node<'a>(
     nodes: &mut std::iter::Peekable<impl Iterator<Item = &'a (Event<'a>, Span)>>,
     path: &[&str],
     front: &str,
-    edits: &mut Vec<(Range<usize>, &'static str)>,
+    edits: &mut Vec<(Range<usize>, &str)>,
+    stops: &mut Option<(Range<usize>, usize)>,
 ) -> Option<Range<usize>> {
     let (event, span) = nodes.next()?;
     let mut range = span.byte_range()?;
@@ -271,7 +314,8 @@ fn upgrade_node<'a>(
                 let (Event::Scalar(key, ..), span) = nodes.next()? else { return None };
                 let key_range = span.byte_range()?;
                 let child = [path, &[key.as_ref()]].concat();
-                let value = upgrade_node(nodes, &child, front, edits)?;
+                let value = upgrade_node(nodes, &child, front, edits, stops)?;
+                let previous_end = range.end;
                 range.end = value.end;
                 let renamed = match (path, key.as_ref()) {
                     ([], "checks") | (["colors", _], "checks") => Some("gates"),
@@ -285,21 +329,23 @@ fn upgrade_node<'a>(
                 } else if path.is_empty() && key == "gates" {
                     let start = key_range.start;
                     let end = value.end.max(key_range.end);
-                    let remove = if *style == StructureStyle::Block {
+                    if *style == StructureStyle::Block {
                         let start = front[..start].rfind('\n').map_or(0, |i| i + 1);
                         let end = if front[..end].ends_with('\n') { end } else {
                             front[end..].find('\n').map_or(front.len(), |i| end + i + 1)
                         };
-                        start..end
-                    } else if first {
-                        let after = front[end..].trim_start();
-                        let end = if after.starts_with(',') { front.len() - after.len() + 1 } else { end };
-                        start..end
+                        *stops = Some((start..end, start));
                     } else {
-                        let comma = front[..start].trim_end().strip_suffix(',')?.len();
-                        comma..end
-                    };
-                    edits.push((remove, ""));
+                        // The separator is between the previous value and this key, or between
+                        // this value and the next key when the stops came first.
+                        let remove = if first {
+                            start..nodes.peek()?.1.byte_range()?.start
+                        } else {
+                            previous_end..end
+                        };
+                        let insert = front[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                        *stops = Some((remove, insert));
+                    }
                 }
                 first = false;
             }
@@ -311,7 +357,7 @@ fn upgrade_node<'a>(
         Event::SequenceStart(style, ..) => {
             let child = [path, &[""]].concat();
             while !matches!(nodes.peek()?.0, Event::SequenceEnd) {
-                range.end = upgrade_node(nodes, &child, front, edits)?.end;
+                range.end = upgrade_node(nodes, &child, front, edits, stops)?.end;
             }
             if *style == StructureStyle::Flow {
                 range.end = nodes.peek()?.1.byte_range()?.end;
@@ -677,9 +723,39 @@ impl Blueprint {
         w
     }
 
+    /// Keys from the other contract can hide gates or their checks, so readers refuse them.
+    pub(crate) fn mixed_gate_keys(&self) -> Vec<String> {
+        let (contract, wrong_color_key, wrong_flag, flag) = match self.front["contract"].as_str() {
+            Some(crate::CONTRACT) => (crate::CONTRACT, "checks", "cases", "checks"),
+            Some(crate::OLD_CONTRACT) => (crate::OLD_CONTRACT, "gates", "checks", "cases"),
+            _ => return vec![],
+        };
+        let gate_key = self.gate_key();
+        let mut problems = vec![];
+        for color in self.color_names() {
+            if self.front["colors"][&color].get(wrong_color_key).is_some() {
+                problems.push(format!(
+                    "colors.{color}.{wrong_color_key} uses the wrong key for {contract}. Use colors.{color}.{gate_key}"
+                ));
+            }
+        }
+        if let Some(gates) = self.front[gate_key].as_array() {
+            for gate in gates {
+                let wrong = gate.get(wrong_flag).is_some_and(|value| contract == crate::CONTRACT || value == "each change");
+                if wrong {
+                    let id = gate["id"].as_str().unwrap_or("(unnamed)");
+                    problems.push(format!(
+                        "gate {id} has {wrong_flag}: {contract} uses {flag}: each change"
+                    ));
+                }
+            }
+        }
+        problems
+    }
+
     /// What in the front matter the layer can't use as the contract says, a line each.
     pub fn problems(&self) -> Vec<String> {
-        let mut p = vec![];
+        let mut p = self.mixed_gate_keys();
         match self.contract().as_deref() {
             Some(crate::CONTRACT | crate::OLD_CONTRACT) => {}
             Some(other) => p.push(format!("its contract is {other}. The layer reads gdd/1 and gdd/2")),

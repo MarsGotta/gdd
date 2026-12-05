@@ -78,10 +78,14 @@ fn add_observations(path: &Path, project: &Project, tables: &mut metrics::Tables
 /// an edit nobody committed would rewrite history: the one every other command reads for it, and
 /// once it shipped, the one the main branch held where it went in, whatever it holds since. `None`
 /// where git holds none, as for a blueprint never committed.
-fn obeyed(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], p: &state::Progress) -> Option<Blueprint> {
+fn obeyed(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], p: &state::Progress) -> R<Option<Blueprint>> {
     if p.shipped.is_some() {
-        let landed = crate::closing::shipped_in(entries).and_then(|commit| project.blueprint_at(&commit));
-        return landed.or_else(|| main_blueprint(ctx));
+        if let Some(commit) = crate::closing::shipped_in(entries)
+            && let Some(bp) = project.checked_blueprint_at(&commit)?
+        {
+            return Ok(Some(bp));
+        }
+        return project.checked_blueprint_at(&git::branch_ref(&git::main_branch(&ctx.root)));
     }
     judging_blueprint(ctx, project, id, entries, &GitView::of(&ctx.root, id, None, None))
 }
@@ -113,7 +117,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             let journal = crate::journal::read(&project.journal_path(id));
             let p = state::Progress::of(id, &entries);
             let mut cg = metrics::ChangeGit::default();
-            let obeyed = use_git.then(|| obeyed(ctx, &project, id, &entries, &p)).flatten();
+            let obeyed = if use_git { obeyed(ctx, &project, id, &entries, &p)? } else { None };
             if use_git {
                 let head = p
                     .last_gates

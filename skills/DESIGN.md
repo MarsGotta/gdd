@@ -997,6 +997,12 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 233. **The layer uses the same names as the method.** The Manifesto calls the tests a gate. The layer called the same system a check and used gate for a stop that grouped several systems. An agent reading both could take those stops for a required sequence. A gate is now the system that judges whether the scenarios hold, whether it is a machine, a reviewer or a person. A check is one concrete thing that gate looks at in a change. In a `gdd/2` blueprint each gate has its own trigger. The layer still reads `gdd/1` blueprints with their original meanings and accepts old field names in existing logs and journals. Run `gdd upgrade-blueprint` to update the blueprint and see the diff. The historical records and feature files stay in place.
 
+     A half-renamed blueprint could silently drop the gates a color asks for or the checks a gate needs on each change. The layer refuses fields from the other contract and points to `gdd upgrade-blueprint`.
+
+     The upgrade dropped the references to the old stops' feature files. It now keeps the references and the old comments in the blueprint and records the call in the blueprint's journal. The person approves the result as they would any edit to the blueprint.
+
+     A metrics reader asking for the old `checks` table got the engine's invocation rows. Table lookup accepts `checks` as an alias of `gates` and rejects unknown names.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.
