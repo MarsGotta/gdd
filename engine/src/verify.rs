@@ -597,7 +597,8 @@ impl GitCheck<'_> {
         let project = crate::project::Project::open(self.root);
         let sealed: Vec<String> = p.sealed.keys().cloned().collect();
         // The recorded base suffices to expand a command the layer already ran.
-        let fill = crate::gates::Fill { start: str_of(v, "start"), base: p.base.as_deref(), sealed: &sealed };
+        let start = str_of(v, "start");
+        let fill = crate::gates::Fill { start, since: start, base: p.base.as_deref(), sealed: &sealed, touched: &[] };
         let journal = crate::journal::read(&project.journal_path(self.id));
         let payment = journal.iter().find(|j| {
             j["brief"] == self.id && j["command"] == "gates" && crate::journal::wrote(j, line, v)
@@ -644,7 +645,17 @@ impl GitCheck<'_> {
                 self.found.push(line, "warning", "owed", format!("the approved blueprint for the owed gate {check} is unavailable"));
                 continue;
             };
-            let owed = bp.check(check).and_then(|c| c.command).and_then(|c| crate::gates::fill(&c, &fill).ok());
+            let owed = bp.check(check).and_then(|gate| {
+                let command = gate.command?;
+                if !command.contains("<touched>") {
+                    return crate::gates::fill(&command, &fill).ok();
+                }
+                let head = str_of(v, "head");
+                let from = crate::git::merge_base(self.root, fill.start, head);
+                let files = crate::git::diff_names(self.root, from.as_deref().unwrap_or(fill.start), head).ok()?;
+                let touched = crate::gates::paths_for(self.root, &files, &gate.when).ok()?;
+                crate::gates::fill(&command, &crate::gates::Fill { touched: &touched, ..fill }).ok()
+            });
             let Some(owed) = owed else {
                 self.found.push(line, level, "owed", format!("the approved blueprint gives no command for the owed gate {check}"));
                 continue;

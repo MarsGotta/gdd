@@ -493,6 +493,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("where", Str, Writes),
             ("gates", Arr, Must),
             ("head", Str, May),
+            ("trigger", OneOf(&["whole", "schedule", "after-ship"]), May),
             ("install", Obj, May),
             // What an emergency left for afterwards, and the run of it once the change shipped.
             ("left", Arr, May),

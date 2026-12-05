@@ -980,7 +980,11 @@ fn read_seal(l: &Loaded) -> Option<&str> {
 fn checks_by_what(l: &Loaded, brief: &Value) -> Option<String> {
     let applying: Vec<&str> = brief["gates"].as_array()?.iter().filter_map(Value::as_str).collect();
     let looks_at_some = |id: &str| l.bp.check(id).is_some_and(|c| c.kind == "machine" && !c.when.is_empty());
-    let asked = l.bp.color_checks(str_of(&brief["color"], "color"));
+    let asked = if l.bp.gate_key() == "gates" {
+        l.bp.checks().into_iter().filter(|c| c.kind == "machine" && c.on == "touch").map(|c| c.id).collect()
+    } else {
+        l.bp.color_checks(str_of(&brief["color"], "color"))
+    };
     let looks: Vec<&str> = applying.iter().copied().filter(|id| looks_at_some(id)).collect();
     let not: Vec<&str> = asked.iter().map(String::as_str).filter(|id| looks_at_some(id) && !applying.contains(id)).collect();
     let said = |ids: &[&str], one: &str, many: &str| format!("{} {}", ids.join(", "), if ids.len() == 1 { one } else { many });

@@ -1003,6 +1003,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
      A metrics reader asking for the old `checks` table got the engine's invocation rows. Table lookup accepts `checks` as an alias of `gates` and rejects unknown names.
 
+234. **Give each gate the files it looks at.** A header change in Sapphik ran `integracion` three times, spending 3,544 seconds without a failure. A gate now declares `looks_at` and can pass `<since>` or the matching `<touched>` paths to its tool. The tool can follow dependencies from that starting point. Existing `when` filters still work.
+
+235. **The files choose the machine gates.** Changing the same button can need a reviewer or a person as the risk rises. The tests still have the same code to judge. In `gdd/2` the seal runs first and the paths decide which machine gates apply. Color still decides who looks. A `gdd/1` blueprint keeps its color lists and run order.
+
+236. **Run the whole suite on its own time.** A scheduled pass can find a failure that a change's affected tests missed. A gate can run on touch, on a schedule or after shipping. The project passes run on main and record what they found in the blueprint log. Each failed gate opens a backlog item with the commit and the end of its output.
+
+237. **Give CI the plan it would run.** CI needs the same filters and order as the layer. `gdd gates <id> --list` prints one JSON array with the applicable gate ids and filled commands. Matrix jobs can probe a gate by id. The final pass still judges the change and records the result.
+
 238. **A brief can start without paths.** In Sapphik, nine brief versions revised the path list or notes, and builders stopped six times for a file nobody had listed. Keep any paths supplied as an estimate and let Git show what the round touched. Concurrent changes may plan the same file within the parallel cap. The second takes in the first at merge and runs its gates again.
 
 239. **Several changes can serve one goal.** Sapphik asked for expected outcomes one change at a time, even where several changes served the same outcome. Record what a goal is for, how someone will know it helped, and where they will look. Link new changes to that record. The three older promise flags still work and name an implicit goal after the change.

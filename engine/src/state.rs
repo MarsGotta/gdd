@@ -650,7 +650,8 @@ impl Progress {
         // What a change owed, run once it shipped, answers no question: one about its verdict
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
-        let own_record = k == "goal"
+        let project_gates = self.kind == Some(LogKind::Blueprint) && log::is_step(v, "gates");
+        let own_record = project_gates || k == "goal"
             || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research");
         if k != "ask"
             && k != "correction"
@@ -1000,6 +1001,7 @@ impl Progress {
             }
             // What it owed, run once it shipped: the gates it shipped on stay as they were. A
             // step that isn't the run of what it owes pays nothing.
+            "gates" if self.kind == Some(LogKind::Blueprint) => {}
             "gates" if v["owed"] == true => {
                 let counts = self.owed_refused(v).is_none();
                 for g in v["gates"].as_array().into_iter().flatten().filter(|_| counts) {
@@ -1118,6 +1120,13 @@ impl Progress {
     /// Whether this event may come next, and if not, the code and the reason.
     pub fn allows(&self, bp: Option<&Blueprint>, v: &Value) -> Allowed {
         match log::kind(v) {
+            "step" if step(v) == "gates" && v["trigger"].is_string() => {
+                if self.kind == Some(LogKind::Blueprint) && v["owed"] != true {
+                    Ok(())
+                } else {
+                    Err(("out-of-order", "a project gate pass goes in the blueprint log".into()))
+                }
+            }
             "step" if step(v) == "gates" && v["owed"] == true => match self.owed_refused(v) {
                 Some(why) => Err(("out-of-order", why)),
                 None => Ok(()),

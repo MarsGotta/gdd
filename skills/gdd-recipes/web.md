@@ -1,6 +1,6 @@
 # Gates for the web
 
-Open this when the project builds for the web. It has four parts: what usually goes wrong, what to start with, what to add when something slips through, and the traps of setting it up. No tool is named here: look them up for the stack, from each tool's own page, as `../gdd-prepare/references/research.md` says.
+Use the runners the project already knows. Before setting up a gate, check what the installed version can select, as `../gdd-prepare/references/research.md` describes.
 
 A throwaway draft, before the blueprint, is a static page that opens in a browser, with made-up data and no server.
 
@@ -17,9 +17,14 @@ Candidates for the rules of the product in the constitution, for the person to c
 
 The minimum of `../gdd-prepare/references/gates.md`, and:
 
-1. tests of those rules, written from the scenarios of each change, each round, each at the level `software.md`, next to this recipe, gives it, never through the browser;
-2. one test that drives a browser through what the change touches, once before the review and only when the change touches what a person sees: the gates before the review take under ten minutes in all;
-3. nothing else until something slips through.
+1. Tests of the scenarios at the lowest level that can observe their result. See [Tests for software](software.md).
+2. One browser test through the parts a person sees when the change touches them.
+
+### Pick the affected tests
+
+For source changes, use `vitest run --changed <since>` or `vitest related --run <touched>` with a `looks_at` for the gate's source files. A Playwright gate can take touched specs from `<touched>` and pass their paths to `playwright test`. Escape them as regular expressions in the runner, since that's how Playwright reads its file arguments. When a shared component changes, let the runner map it to the specs that exercise it. Give the gate `run_whole: playwright test` for a full pass. [Vitest CLI](https://vitest.dev/guide/cli.html) and [Playwright CLI](https://playwright.dev/docs/test-cli)
+
+Use `eslint -- <touched>` for changed lintable files and skip paths that were deleted. A type checker can work on `<touched>` if it takes a file list with the project's configuration. Keep a project-wide check for shared types and config changes. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface)
 
 ## First times that usually need a gate
 

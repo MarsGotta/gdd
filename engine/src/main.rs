@@ -288,16 +288,29 @@ enum Cmd {
         #[arg(long)]
         merge_main: bool,
     },
-    /// Run the gates the color asks for on the head of the change's branch, and write the gates
-    /// step; once it shipped, run what an emergency left.
+    /// Judge a change with its touch gates, run what an emergency left, or run gates on main.
+    #[command(group(clap::ArgGroup::new("project_pass").args(["whole", "schedule", "after_ship"]).conflicts_with_all(["id", "only", "list"])))]
     Gates {
-        id: String,
+        #[arg(required_unless_present_any = ["whole", "schedule", "after_ship"])]
+        id: Option<String>,
         /// A directory already at that commit with a clean tree, such as a CI checkout.
         #[arg(long)]
         at: Option<PathBuf>,
         /// Probe one machine gate after the seal, without writing a gates step.
         #[arg(long, value_name = "GATE")]
         only: Option<String>,
+        /// Print the applicable gates and their commands as a JSON array.
+        #[arg(long, conflicts_with = "only")]
+        list: bool,
+        /// Run all machine gates whole on main and open work for failures.
+        #[arg(long)]
+        whole: bool,
+        /// Run the scheduled gates on main.
+        #[arg(long)]
+        schedule: bool,
+        /// Run the after-ship gates on main.
+        #[arg(long)]
+        after_ship: bool,
     },
     /// The exact command and prompt of a role; with --run, launch it and write its step.
     Launch {
@@ -719,11 +732,16 @@ fn main() {
             Some(id.clone()),
             c::seal_cmd(&ctx, id, files, *merge_main),
         ),
-        Cmd::Gates { id, at, only } => (
-            "gates",
-            Some(id.clone()),
-            c::gates_cmd(&ctx, id, at.as_deref(), only.as_deref()),
-        ),
+        Cmd::Gates { id, at, only, list, whole, schedule, after_ship: _ } => {
+            let (id, out) = match id {
+                Some(id) => (id.as_str(), c::gates_cmd(&ctx, id, at.as_deref(), only.as_deref(), *list)),
+                None => {
+                    let trigger = if *whole { "whole" } else if *schedule { "schedule" } else { "after-ship" };
+                    ("blueprint", c::project_gates_cmd(&ctx, trigger, at.as_deref()))
+                }
+            };
+            ("gates", Some(id.into()), out)
+        }
         Cmd::Launch {
             id,
             role,
@@ -859,14 +877,16 @@ fn main() {
             "--from",
         ],
     );
-    gdd::journal::record(
-        &ctx.root,
-        id.as_deref(),
-        name,
-        &args,
-        started.elapsed().as_millis(),
-        &out,
-    );
+    if !matches!(cli.command, Cmd::Gates { list: true, .. }) {
+        gdd::journal::record(
+            &ctx.root,
+            id.as_deref(),
+            name,
+            &args,
+            started.elapsed().as_millis(),
+            &out,
+        );
+    }
     // What waits for the journal, such as the commit of a ship's bookkeeping, then the output.
     let mut out = out;
     gdd::commands::finish(&ctx, &mut out);

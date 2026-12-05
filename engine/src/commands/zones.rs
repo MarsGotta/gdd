@@ -74,7 +74,8 @@ pub(super) fn plan_for(
     let mut other = Vec::new();
     let mut matched = Vec::new();
     for c in bp.checks() {
-        if !bp.color_asks(&sample.color, &c.id) && !extra.contains(&c.id) {
+        let path_selects = bp.gate_key() == "gates" && c.kind == "machine";
+        if !path_selects && !bp.color_asks(&sample.color, &c.id) && !extra.contains(&c.id) {
             continue;
         }
         match c.kind.as_str() {

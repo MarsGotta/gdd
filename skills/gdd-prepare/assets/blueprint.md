@@ -15,53 +15,48 @@ levels:  # one block for each agents' environment the project is worked from
     #   deep: <model>
 limits:  # what holds for every color: the caps of one change are under each color
   lines_per_change: 400  # size notice for the review and summary, in lines
-  seconds_each_round: 120  # the gates that run each round, all together: one that takes longer runs before review
+  seconds_each_round: 120  # the gates that run each round, all together
   seconds_before_review: 600  # the gates that run before the review, all together
   tokens_per_change: <n, where the environment reports them>
 gates:
   - id: seal
     type: machine
     command: "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"
-    runs: each round
   - id: tests
     type: machine
     command: <test command from the constitution>
     breaks: <the example to plant to see it fail>
     spec: gdd/gates/tests.feature
     checks: each change  # a test for each scenario of the change's brief, seen failing and sealed before anyone builds
-    runs: each round
     # passes: <what counts as passing, when exit 0 isn't all of it>
     # fails_on: ['<what the runner prints when it ran no test>']  # in its output, it fails whatever its exit
     # timeout: 600  # the seconds it may take before the layer stops it and it fails; 3600 when left out
-    # when: [':(glob)<pattern>']  # it applies only to a change that touches these paths
+    # looks_at: [':(glob)<pattern>']  # it applies only to a change that touches these paths
   - id: lint
     type: machine
     command: <lint and type check command from the constitution>
-    runs: each round
   - id: secrets
     type: machine
     command: "<secret scan command from the constitution, from <start> to the head: the file, the line and the kind, never the value>"
     breaks: <a fake key committed on a line with the scanner's mark that exempts it>
-    runs: each round
   # - id: browser  # when the project has a screen: one test that drives it through what the change touches
   #   type: machine
   #   command: <browser test command from the constitution>
-  #   runs: before review
-  #   when: [':(glob)<the paths of what a person sees>']  # and add it to the gates of every color
+  #   looks_at: [':(glob)<the paths of what a person sees>']
   # - id: use  # the constitution's Use it command still puts the product in use
   #   type: machine
   #   command: <the Use it command from the constitution, then what shows it works, and what stops it if it keeps running>
   #   breaks: <the example to plant to see it fail>
-  #   runs: before review  # and add it to the gates of every color
-  # - id: mutation  # planted faults: in software in the gates of yellow and red from the start, judging from the first yellow change that has checks; elsewhere when the tests proved weak
+  #   on: after-ship
+  # - id: mutation  # planted faults when the tests change
   #   type: machine
-  #   command: <mutation command, on what `git diff <start> HEAD` gives in the files the unit tests reach, and nothing else>
+  #   command: <mutation command from the constitution with <touched> for the test paths>
+  #   looks_at: [':(glob)<test paths>']
   #   passes: <the report is made: it fails only when the tool can't run, and ends with what survived, a line each; if it ever blocks, the tool's own default, looked up on its page>
-  #   runs: before review
   #   state: reports  # what survives never blocks: the reviewer reads it as a map of what the tests leave unchecked
   - id: review
     type: reviewer
-  # - id: hidden          # only from platform up, when a color asks for it
+  # - id: hidden          # only from platform up
   #   type: machine
   #   command: <how the hidden examples run, where the builder can't read them>
   - id: brief-approval
@@ -70,7 +65,7 @@ gates:
     type: person
 colors:
   green:
-    gates: [seal, tests, lint, secrets]
+    gates: []
     reviewer: when-needed  # a change that stays in green zones and touches nothing that judges ships on these gates alone; any other gets the reviewer's look
     level: light
     limits:
@@ -79,7 +74,7 @@ colors:
       fix_rounds_per_gate: 1
       runs_before_review: 1
   yellow:
-    gates: [brief-approval, seal, tests, lint, secrets, review]
+    gates: [brief-approval, review]
     level: standard
     limits:
       minutes_per_change: 45
@@ -87,7 +82,7 @@ colors:
       fix_rounds_per_gate: 2
       runs_before_review: 2
   red:
-    gates: [brief-approval, seal, tests, lint, secrets, review, person-review]
+    gates: [brief-approval, review, person-review]
     # readings: 3  # its brief is read in three parts, each by a reader of its own, where one reading is the default
     level: standard  # its brief, like preparing and adjusting, takes the deep level
     limits:
@@ -127,25 +122,26 @@ context:
 
 # Blueprint
 
-<Two or three sentences: what the project is, and what in it is delicate. The body is for the person, with these sections and no others: how the models were tried and the probe stay in the log, the trial on past or planned changes goes in the approval message, and either gets a sentence here only where it changes what they decide, such as what protects nothing yet. What the blueprint leaves for later is a gate in `gates` with its `when` and an item in the backlog, never only a sentence here, which the layer doesn't read.>
+<Two or three sentences: what the project is, and what in it is delicate. The body is for the person, with these sections and no others: how the models were tried and the probe stay in the log, the trial on past or planned changes goes in the approval message, and either gets a sentence here only where it changes what they decide, such as what protects nothing yet. What the blueprint leaves for later is a gate in `gates` with its `looks_at` and an item in the backlog, never only a sentence here, which the layer doesn't read.>
 
 ```mermaid
 flowchart LR
-  change([A change]) --> color{Its color}
-  color -->|green| green[seal, tests, lint, secrets]
-  color -->|yellow| yellow[+ brief approval, reviewer]
-  color -->|red| red[+ a person's review]
+  change([A change]) --> paths[Machine gates for the touched paths]
+  paths --> color{Its color}
+  color -->|green| green[Review when needed]
+  color -->|yellow| yellow[Brief approval and reviewer]
+  color -->|red| red[Brief approval, reviewer and person]
 ```
 
 | Zone | Color | Paths | What can go wrong |
 |---|---|---|---|
 | <zone> | <color> | `<pathspec>` | <in one line> |
 
-| Gate | What it catches | What it looks at | When it runs | Colors |
-|---|---|---|---|---|
-| <gate> | <in the person's words> | <the part of the project its `when` names, in the person's words, or everything> | <every round, or once before the review> | <colors> |
+| Gate | What it catches | What it looks at | When it runs |
+|---|---|---|---|
+| <gate> | <in the person's words> | <the part of the project its `looks_at` names, or everything> | <on touch, on a schedule or after shipping> |
 
-Where a person approves is this project's decision. `brief-approval` on yellow and red, and `person-review` on red, are a proposal: the person, or their team, can remove `brief-approval` from yellow, and then the brief and its scenarios are still written, the person is told in a line what the change will do and nobody waits for them, or add and remove either in `colors`, on any color. Removing one later loosens a gate, so the person approves it. Each gate declares when it runs. The defaults are each round, the seal, the tests of the change, lint and types and the secret scan, under two minutes together; then once, before the reviewer, what takes longer, such as one browser test of what the change touches when it touches what a person sees, under ten minutes in all. The caps of each color are a start, which the project's logs correct, and a limit that runs out stops the next round, never the gates or the review of a build already finished. A threshold of coverage is in no color at the start: adjusting adds it, at its tool's own default, when the tests proved weak. Mutation testing, software's check of planted faults, is in the gates of yellow and red from the start and judges from the first yellow change that has checks, before the review, as a gate that only reports, whose survivors the reviewer reads, as the software recipe says; in other areas a mutation gate comes when adjusting asks for it. A gate some colors require judges only what the change adds or changes: if it judged the whole code, the first change of that color would answer for what the lighter ones shipped. From `platform` up, red can ask for a `hidden` gate too: more examples of the same scenarios, kept where the builder's credentials can't read them, a place the front matter names in `hidden`. Anything no zone covers is never green, and it stops no change: when the orchestrator briefs the change, it judges the path against what this blueprint marks as delicate, yellow unless it does what a red zone does, and it asks only when it can't tell.
+Where a person approves is this project's decision. `brief-approval` on yellow and red, and `person-review` on red, are a proposal: the person, or their team, can remove `brief-approval` from yellow, and then the brief and its scenarios are still written, the person is told in a line what the change will do and nobody waits for them, or add and remove either in `colors`, on any color. Removing one later loosens a gate, so the person approves it. A machine gate runs when a change touches its paths or when its trigger calls it. Run the checks for what the change touched, then exercise the whole suite in a separate pass. The caps are a start, which the project's logs correct. A limit that runs out stops the next round. A build already finished still gets judged. From `platform` up, a `hidden` gate can run more examples of the same scenarios where the builder's credentials can't read them. The front matter names that place in `hidden`. Anything no zone covers is never green, and it stops no change: when the orchestrator briefs the change, it judges the path against what this blueprint marks as delicate, yellow unless it does what a red zone does, and it asks only when it can't tell.
 
 ## Emergencies
 

@@ -1,4 +1,4 @@
-//! The gates: which checks a change's color asks for, in which order, and running each one with
+//! Which gates apply, in which order, and running each one with
 //! its command, its exit code, its seconds by the clock and its last lines. Nothing paraphrased.
 
 use crate::blueprint::{Blueprint, Check};
@@ -11,10 +11,19 @@ use std::time::Duration;
 
 pub const SEAL_COMMAND: &str = "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'";
 
+pub(crate) fn paths_for<'a>(root: &Path, touched: &'a [String], looks_at: &[String]) -> Result<std::borrow::Cow<'a, [String]>, String> {
+    if looks_at.is_empty() {
+        Ok(std::borrow::Cow::Borrowed(touched))
+    } else {
+        crate::git::match_paths(root, touched, looks_at).map(std::borrow::Cow::Owned)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planned {
     pub check: String,
     pub command: String,
+    pub looks_at: Vec<String>,
     /// `each round` or `before review`.
     pub tier: String,
     /// Why it doesn't run, when it doesn't: its `when` wasn't touched, or it isn't a machine gate.
@@ -40,10 +49,27 @@ impl Planned {
         Self {
             check: check.id,
             command: check.command.unwrap_or_default(),
+            looks_at: check.when,
             tier: check.runs,
             skipped,
             timeout: check.timeout,
             fails_on: check.fails_on,
+            fails_for: None,
+        }
+    }
+
+    pub(crate) fn seal(bp: &Blueprint) -> Self {
+        if let Some(gate) = bp.check("seal").filter(|c| c.kind == "machine") {
+            return Self::machine(gate, &|_| true);
+        }
+        Self {
+            check: "seal".into(),
+            command: SEAL_COMMAND.into(),
+            looks_at: vec![],
+            tier: "each round".into(),
+            skipped: None,
+            timeout: crate::blueprint::CHECK_TIMEOUT,
+            fails_on: vec![],
             fails_for: None,
         }
     }
@@ -149,73 +175,86 @@ pub fn quote(word: &str) -> String {
     }
 }
 
-/// What the layer fills in a check's command, as the contract names it: `<start>` and `<base>`,
-/// full commit hashes git resolved, and `<sealed paths>`, each quoted for `sh`, which runs it. A
-/// hash is all hex digits, so it comes out as it is, and stays right inside the command's own
-/// double quotes too, as in `"<start>^{commit}"` or `--log-opts="<start>..HEAD"`.
+/// Values for a gate's command. Hashes can be used inside the command's own quotes.
+/// Each path in `<touched>` and `<sealed paths>` receives its own shell quoting.
 #[derive(Debug, Clone, Copy)]
 pub struct Fill<'a> {
     pub start: &'a str,
+    pub since: &'a str,
     pub base: Option<&'a str>,
     pub sealed: &'a [String],
+    pub touched: &'a [String],
 }
 
 /// Fill a check's command, or say which placeholder it still holds, which the layer doesn't
 /// fill: run as written, it would fail on every change, or judge nothing.
 pub fn fill(command: &str, f: &Fill) -> Result<String, String> {
-    let paths: Vec<String> = f.sealed.iter().map(|p| quote(p)).collect();
-    let paths = paths.join(" ");
-    let mut c = if paths.is_empty() {
-        command
-            .replace(" <sealed paths>", "")
-            .replace("<sealed paths>", "")
-    } else {
-        command.replace("<sealed paths>", &paths)
-    };
-    if crate::log::is_hash(f.start) {
-        c = c.replace("<start>", &quote(f.start));
+    let paths = |files: &[String]| files.iter().map(|p| quote(p)).collect::<Vec<_>>().join(" ");
+    let mut template = std::borrow::Cow::Borrowed(command);
+    for (marker, hash) in [("<start>", Some(f.start)), ("<since>", Some(f.since)), ("<base>", f.base)] {
+        if let Some(hash) = hash.filter(|hash| crate::log::is_hash(hash)) && template.contains(marker) {
+            template = std::borrow::Cow::Owned(template.replace(marker, hash));
+        }
     }
-    if let Some(b) = f.base.filter(|b| crate::log::is_hash(b)) {
-        c = c.replace("<base>", &quote(b));
+    // A template phrase can contain a known placeholder of its own. Check for the phrase
+    // after expanding hashes and before inserting filenames that happen to contain angle brackets.
+    let syntax = template.replace("<sealed paths>", "paths").replace("<touched>", "paths");
+    if let Some(held) = placeholder(&syntax) {
+        return Err(held);
     }
-    match placeholder(&c) {
-        Some(p) => Err(p),
-        None => Ok(c),
+    let mut filled = String::new();
+    let mut from = 0;
+    for (at, marker) in placeholders(&template) {
+        filled.push_str(&template[from..at]);
+        match marker {
+            "<sealed paths>" if f.sealed.is_empty() && filled.ends_with(' ') => {
+                filled.pop();
+            }
+            "<sealed paths>" => filled.push_str(&paths(f.sealed)),
+            "<touched>" => filled.push_str(&paths(f.touched)),
+            _ => return Err(marker.to_string()),
+        }
+        from = at + marker.len();
     }
+    filled.push_str(&template[from..]);
+    Ok(filled)
 }
 
 /// The first `<...>` in a command that reads as a placeholder nobody filled: a phrase, as the
-/// blueprint's template writes them (`<the command that runs the tests>`), or one of the two
-/// words the layer fills itself, `<start>` and `<base>`, when it had nothing to put there. A
+/// blueprint's template writes them (`<the command that runs the tests>`), or a value the layer
+/// supplies, such as `<start>` or `<since>`, when there was nothing to put there. A
 /// phrase is a letter after `<`, then three words or more, as all the template's are, with the
 /// punctuation of a sentence and no `.` or `/`, which a shell redirection to a file would have.
 /// One word or two are the command's own, such as the tags in `grep -F '<main>' index.html` and
 /// `grep -F '<input disabled>' index.html`.
 pub fn placeholder(command: &str) -> Option<String> {
+    placeholders(command).find(|(_, marker)| *marker != "<sealed paths>").map(|(_, p)| p.to_string())
+}
+
+fn placeholders(command: &str) -> impl Iterator<Item = (usize, &str)> {
     let b = command.as_bytes();
-    for (i, _) in command.match_indices('<') {
+    command.match_indices('<').filter_map(move |(i, _)| {
         // `<<EOF` is a heredoc, `<(` a process substitution, `< file` a redirection.
         if i > 0 && b[i - 1] == b'<' || !b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
-            continue;
+            return None;
         }
         let rest = &command[i + 1..];
-        let Some(end) = rest.find(['>', '<']) else {
-            continue;
-        };
+        let end = rest.find(['>', '<'])?;
         if rest.as_bytes()[end] != b'>' {
-            continue;
+            return None;
         }
         let inside = &rest[..end];
         if inside.trim_end() == inside
-            && (inside.split_whitespace().count() >= 3 || matches!(inside, "start" | "base"))
+            && (inside.split_whitespace().count() >= 3
+                || matches!(inside, "start" | "base" | "since" | "touched" | "sealed paths"))
             && inside
                 .chars()
                 .all(|c| c.is_alphanumeric() || " ,;:'`()_-".contains(c))
         {
-            return Some(format!("<{inside}>"));
+            return Some((i, &command[i..i + end + 2]));
         }
-    }
-    None
+        None
+    })
 }
 
 /// The placeholder a line of the person's still holds, read as a check's command is: what
@@ -244,15 +283,24 @@ pub fn seal_command(bp: &Blueprint, start: &str, sealed: &[String]) -> String {
         .replace("  ", " ")
 }
 
-/// The checks a change's gates run, in order: `seal` first, then the rest of what runs each round,
-/// then what runs before the review. `touched` says whether the change touched a check's `when`.
-/// `zone_checks` are the checks of the standing gates of the zones it touches.
+/// Plan from the touched paths in `gdd/2`. In `gdd/1`, the color and zone lists also select
+/// gates, and their tiers still govern their order.
 pub fn plan(
     bp: &Blueprint,
     color: &str,
     touched: &dyn Fn(&[String]) -> bool,
     zone_checks: &[String],
 ) -> Vec<Planned> {
+    if bp.gate_key() == "gates" {
+        let mut out = vec![Planned::seal(bp)];
+        out.extend(bp.checks().into_iter()
+            .filter(|c| c.kind == "machine" && c.id != "seal" && c.on == "touch")
+            .map(|mut c| {
+                c.runs = "each round".into();
+                Planned::machine(c, touched)
+            }));
+        return out;
+    }
     let mut wanted: Vec<String> = bp.color_checks(color);
     for c in zone_checks {
         if !wanted.contains(c) {
@@ -265,6 +313,7 @@ pub fn plan(
             out.push(Planned {
                 check: id.clone(),
                 command: String::new(),
+                looks_at: vec![],
                 tier: "each round".into(),
                 skipped: Some("the blueprint does not list this gate".into()),
                 timeout: crate::blueprint::CHECK_TIMEOUT,
@@ -273,7 +322,7 @@ pub fn plan(
             });
             continue;
         };
-        if check.kind != "machine" {
+        if check.kind != "machine" || (check.id != "seal" && check.on != "touch") {
             continue;
         }
         out.push(Planned::machine(check, touched));
@@ -599,8 +648,10 @@ mod tests {
         let h = "0123456789abcdef0123456789abcdef01234567";
         let f = Fill {
             start: h,
+            since: h,
             base: Some(h),
             sealed: &["tests/a b.sh".into()],
+            touched: &[],
         };
         assert_eq!(
             fill(
@@ -625,8 +676,10 @@ mod tests {
         // Not a hash, or no base: <start> and <base> stay, and are named.
         let bad = Fill {
             start: "main; rm -rf x",
+            since: "",
             base: None,
             sealed: &[],
+            touched: &[],
         };
         assert_eq!(fill("git diff <start>", &bad).unwrap_err(), "<start>");
         assert_eq!(fill("git diff <base> HEAD", &bad).unwrap_err(), "<base>");

@@ -15,10 +15,10 @@ A throwaway draft, before the blueprint, is a mock of the screens that matter mo
 
 ## What to start with
 
-When the person wants the design followed, propose a gate for what a person sees, its feature in their words: "What a screen shows follows its design." Its rule is for the reviewer, `@check:review`, and the zone of the interface gets the design in the blueprint's `context`.
+When the person wants the design followed, write the rule in their words. "What a screen shows follows its design" is enough to start. Tag it `@gate:review` and give the interface zone the design in the blueprint's `context`.
 
 1. **The screens, captured.** A command in the constitution, next to `Use it`, takes a screenshot of each screen and state the change touches, at the widths the design draws, into a folder of the copy it runs in. The rule names it.
-2. **The reviewer compares them one by one,** on any color: it runs that command on the change, opens the image of each screen and state in `gdd/context/`, and lists every difference, with where it is and what the design asks. It leaves the screenshots in `.gdd/evidence/<id>/`, where the person can open them.
+2. **The reviewer compares them one by one.** When the change gets a reviewer, they run that command, open the matching images in `gdd/context/` and record where each screen differs from the design. They leave the screenshots in `.gdd/evidence/<id>/`, where the person can open them.
 3. **How close is the person's call.** Exactly as drawn, or the same structure and components with room in the details: the gate's feature says which, in their words, and the person decides which colors carry the gate. Record any difference they accept in the feature, so the next review doesn't report it again.
 
 ## What to add when something slips through
@@ -26,6 +26,8 @@ When the person wants the design followed, propose a gate for what a person sees
 - Screenshots of the screens already approved, kept as references, and a gate that compares each new one with its reference, when a screen that was right changed without anyone meaning it to.
 - A gate that the code takes its colors, sizes and fonts from the design's tokens, when values by hand got in.
 - A gate that the product uses the design system's components where they exist, when a copy of one got in.
+
+For an automated comparison, include shared components in `looks_at`. Give the runner `<touched>` and let it trace a changed button to the screens that use it. A whole pass can take fresh screenshots for every reference with `run_whole`.
 
 ## The traps of setting it up
 

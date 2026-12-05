@@ -1,0 +1,216 @@
+mod common;
+use common::*;
+
+const ID: &str = "gate-triggers";
+const PAGE: &str = "src/ui/page.txt";
+
+fn gates_blueprint() -> String {
+    BLUEPRINT
+        .replace("contract: gdd/1", "contract: gdd/2")
+        .replace("checks:", "gates:")
+        .replace("    cases: each change\n", "")
+}
+
+fn build_page(r: &Repo) {
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on(
+        &format!("work/{ID}"),
+        Some("main"),
+        &[(PAGE, "new page\n")],
+        "Change the page",
+    );
+    let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+}
+
+#[test]
+fn a_gate_receives_its_start_and_only_the_touched_paths_it_looks_at() {
+    let bp = BLUEPRINT.replace(
+        "    command: sh -c 'echo the slow check ran'\n    runs: before review\n    when: [':(glob)src/ui/**']",
+        "    command: \"printf '%s\\\\n' <since> <touched>\"\n    runs: before review\n    when: [src/core]\n    looks_at: [':(glob)src/ui/**']",
+    );
+    let r = Repo::with(&bp);
+    let start = r.git(&["rev-parse", "main"]);
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let extra = "src/ui/it's <since> & safe.txt";
+    r.commit_on(
+        &format!("work/{ID}"),
+        Some("main"),
+        &[
+            (PAGE, "new page\n"),
+            (extra, "new file\n"),
+            ("other.txt", "outside the gate\n"),
+        ],
+        "Change the page",
+    );
+    let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let pass = r.gdd(&["gates", ID]);
+    assert_eq!(pass.code, 0, "{}", pass.out);
+    let entries = r.log_lines(ID);
+    let gates = entries.last().unwrap()["gates"].as_array().unwrap();
+    let slow = gates.iter().find(|gate| gate["gate"] == "slow").unwrap();
+    assert_eq!(slow["tail"], format!("{start}\n{extra}\n{PAGE}"));
+}
+
+#[test]
+fn the_same_paths_get_the_same_machine_gates_in_green_and_red() {
+    let bp = gates_blueprint()
+        .replace("gates: [seal, tests, slow, review]", "gates: []")
+        .replace(
+            "gates: [brief-approval, seal, tests, review, person-review]",
+            "gates: [review, person-review]",
+        );
+    for color in ["green", "red"] {
+        let r = Repo::with(&bp);
+        let files = sealed_brief(&r, ID);
+        let brief = r.gdd(&[
+            "brief",
+            ID,
+            &files[0],
+            &files[1],
+            "--paths",
+            PAGE,
+            "--color",
+            color,
+            "--why",
+            "fixture risk",
+        ]);
+        assert_eq!(brief.code, 0, "{}", brief.out);
+        assert_eq!(brief.facts["color"], color);
+        r.commit_on(
+            &format!("gdd-seal/{ID}"),
+            None,
+            &[("tests/new.sh", "true\n")],
+            "Seal a test",
+        );
+        let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+        assert_eq!(checks.code, 0, "{}", checks.out);
+        r.commit_on(
+            &format!("work/{ID}"),
+            Some(&format!("gdd-seal/{ID}")),
+            &[(PAGE, "new page\n")],
+            "Change the page",
+        );
+        let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(built.code, 0, "{}", built.out);
+        let run = r.gdd(&["gates", ID]);
+        assert_eq!(run.code, 0, "{}", run.out);
+        let ids: Vec<_> = run.facts["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|gate| &gate["gate"])
+            .collect();
+        assert_eq!(ids, ["seal", "tests", "slow"], "{}", run.out);
+    }
+}
+
+#[test]
+fn a_change_only_runs_touch_gates() {
+    let bp = gates_blueprint().replace("  - id: slow\n", "  - id: slow\n    on: schedule\n");
+    let r = Repo::with(&bp);
+    build_page(&r);
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let ids: Vec<_> = run.facts["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gate| &gate["gate"])
+        .collect();
+    assert_eq!(ids, ["seal", "tests"], "{}", run.out);
+}
+
+#[test]
+fn a_whole_pass_on_main_opens_one_item_per_failed_gate() {
+    let bp = gates_blueprint()
+        .replace("    command: sh tests/run.sh", "    command: 'exit 9'\n    run_whole: 'cat src/ui/page.txt; exit 1'")
+        .replace(
+            "    command: sh -c 'echo the slow check ran'",
+            "    on: schedule\n    command: |\n      set -- <touched>\n      test \"$#\" -eq 0 || exit 7\n      git diff --name-only <since> HEAD -- src/ui\n      echo scheduled failure\n      exit 2",
+        );
+    let r = Repo::with(&bp);
+    let head = r.git(&["rev-parse", "main"]);
+    r.write(PAGE, "dirty working copy\n");
+    let run = r.gdd(&["gates", "--whole"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    let entries = r.log_lines("blueprint");
+    assert_eq!(entries.len(), 1, "{}", run.out);
+    assert_eq!(entries[0]["head"], head);
+    assert_eq!(entries[0]["trigger"], "whole");
+    let gates = entries[0]["gates"].as_array().unwrap();
+    assert_eq!(gates[0]["gate"], "seal");
+    assert_eq!(gates[1]["exit"], 1);
+    assert_eq!(gates[1]["tail"], "a page");
+    assert_eq!(gates[2]["exit"], 2);
+    assert_eq!(gates[2]["tail"], format!("{PAGE}\nscheduled failure"));
+    let board = r.read("gdd/backlog.md");
+    assert_eq!(board.matches(&head).count(), 2, "{board}");
+    assert!(
+        board
+            .lines()
+            .any(|l| l.contains("tests") && l.contains("a page")),
+        "{board}"
+    );
+    assert!(
+        board
+            .lines()
+            .any(|l| l.contains("slow") && l.contains("scheduled failure")),
+        "{board}"
+    );
+    let verify = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(verify.code, 0, "{}", verify.out);
+}
+
+#[test]
+fn project_triggers_only_run_their_own_gates() {
+    let bp = gates_blueprint()
+        .replace("  - id: tests\n", "  - id: tests\n    on: after-ship\n")
+        .replace(
+            "    command: sh tests/run.sh",
+            "    command: 'echo after shipping; exit 3'\n    run_whole: 'true'",
+        )
+        .replace("  - id: slow\n", "  - id: slow\n    on: schedule\n");
+    let r = Repo::with(&bp);
+    for (flag, gate, code) in [("--schedule", "slow", 0), ("--after-ship", "tests", 1)] {
+        let run = r.gdd(&["gates", flag]);
+        assert_eq!(run.code, code, "{}", run.out);
+        let gates = run.facts["gates"].as_array().unwrap();
+        assert_eq!(gates.len(), 1, "{}", run.out);
+        assert_eq!(gates[0]["gate"], gate);
+    }
+    assert!(r.read("gdd/backlog.md").contains("after shipping"));
+}
+
+#[test]
+fn the_ci_list_and_the_judgment_use_the_same_plan_and_commands() {
+    let bp = gates_blueprint()
+        .replace("    command: sh -c 'echo the slow check ran'", "    command: 'test -f <touched>'")
+        .replace("  - id: review\n", "  - id: nightly\n    type: machine\n    on: schedule\n    command: 'exit 9'\n  - id: review\n");
+    let r = Repo::with(&bp);
+    build_page(&r);
+    let log = format!("gdd/log/{ID}.jsonl");
+    let journal = format!("gdd/log/{ID}.engine.jsonl");
+    let before = (r.read(&log), r.read(&journal));
+    let list = r.gdd(&["gates", ID, "--list"]);
+    assert_eq!(list.code, 0, "{}{}", list.out, list.err);
+    assert_eq!(list.out.lines().count(), 1, "{}", list.out);
+    let listed: serde_json::Value = serde_json::from_str(&list.out).unwrap();
+    assert_eq!(
+        listed[2],
+        serde_json::json!({"id": "slow", "command": format!("test -f {PAGE}")})
+    );
+    assert_eq!((r.read(&log), r.read(&journal)), before);
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let entries = r.log_lines(ID);
+    let gates = entries.last().unwrap()["gates"].as_array().unwrap();
+    let judged: Vec<_> = gates
+        .iter()
+        .map(|g| serde_json::json!({"id": g["gate"], "command": g["command"]}))
+        .collect();
+    assert_eq!(listed, serde_json::json!(judged));
+}

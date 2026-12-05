@@ -137,7 +137,11 @@ fn every_check_ran(l: &Loaded, bp: &Blueprint, color: &str, gates: &state::Gates
         let out = list("skipped").find(|s| str_of(s, "gate") == check);
         out.is_some_and(|s| str_of(s, "why").starts_with(gates::NOT_TOUCHED))
     };
-    let mut asked = bp.color_checks(color);
+    let mut asked = if bp.gate_key() == "gates" {
+        bp.checks().into_iter().filter(|c| c.kind == "machine" && c.on == "touch").map(|c| c.id).collect()
+    } else {
+        bp.color_checks(color)
+    };
     asked.push("seal".into());
     match asked.iter().find(|check| !ran(check) && !(*check != "seal" && not_touched(check))) {
         Some(check) => Err(format!("the gate {check} applied and didn't run")),

@@ -423,7 +423,8 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
     }
     let held = std::fs::OpenOptions::new().create(true).append(true).open(&path);
     let _lock = held.and_then(|log| log.lock().map(|()| log));
-    if l.project.read_log(id).len() != l.entries.len() {
+    let project_pass = id == "blueprint" && log::is_step(event, "gates") && event["trigger"].is_string();
+    if !project_pass && l.project.read_log(id).len() != l.entries.len() {
         return Err(Fail::refuse(
             "log-moved",
             format!("another command wrote to gdd/log/{id}.jsonl while this one ran: what this one checked is no longer what the log holds, and nothing was written"),

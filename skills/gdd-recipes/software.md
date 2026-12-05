@@ -1,6 +1,6 @@
 # Tests for software
 
-Open this when the product is software, before you write the tests of a change and before you propose its gates. It says at which level each test goes, so that the tests of a change stay fast, fail for one reason and say what broke. No tool is named here: the stack's own runner decides how.
+Put each test where it can run quickly. When it fails, its output should point you to the rule that broke.
 
 ## Three levels
 
@@ -10,7 +10,7 @@ Open this when the product is software, before you write the tests of a change a
 
 ## Where each scenario's test goes
 
-Each scenario's test goes in the blueprint's `tests`, which runs every round within its seconds, at the lowest level that can observe its outcome:
+Put each scenario's test in the blueprint's `tests` gate at the lowest level that can observe its outcome.
 
 1. When one place of the code decides the outcome, it is a unit test, even when the scenario is told from what a person sees: the rule is what it checks, and the screen only shows it.
 2. When the outcome only exists once two parts meet, it is an integration test. So is a scenario that creates, uses up or ends something, or changes a value in another zone: its test reads the result where the scenario says.
@@ -18,7 +18,7 @@ Each scenario's test goes in the blueprint's `tests`, which runs every round wit
 
 ## The end-to-end test of a change
 
-When the change touches what a person sees, the blueprint's `browser` gate, where it has one, drives the built product through what the change touches, once, before the review. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other checks for that rule stay in the tests below. A second one comes only when adjusting brings it, with what slipped through.
+When a change touches what a person sees, the blueprint's `browser` gate drives the built product through the parts it touched. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other checks for that rule stay in the tests below. A second one comes only when adjusting brings it, with what slipped through.
 
 ## The shape of the whole
 
@@ -30,15 +30,52 @@ The shape to avoid is the inverted one: many end-to-end tests and few below them
 
 A change that brings one of these when no gate of its zone covers it waits for that gate, as `../gdd-brief/references/new-risk.md` says: the first data it stores and the way back from a migration, the first money it moves, the first personal data it keeps, the first account, sign-in or permission, the first call to a service outside and what happens when it fails, the first job that runs by itself on a schedule.
 
-## Planted faults, from the first yellow change
+## Planted faults when tests change
 
-In software, mutation testing is the gate that plants faults: a tool makes small wrong versions of what the change adds, one at a time, and each one the tests don't catch is a hollow test. Propose it at Prepare, in the gates of yellow and red, so it judges from the first change that has checks, without waiting for a hollow test to slip through: tests written by agents too often check what the code already does, and a reviewer that finds one costs a whole round. It judges only what changed between `<start>` and the head, in the files the unit tests reach, runs once before the review and carries `state: reports` in the blueprint: what survives never blocks. Its command passes once the report is made and fails only when the tool can't run, since on red every gate blocks, and it ends its output with what survived, a line each with its file, its line and what changed: the reviewer gets its last 60 lines, and the tool's own report puts its table there. A mutant that no test runs says nothing about the tests, so a file only a browser test reaches stays out of it. What survives goes to the reviewer as a map of what the tests may leave unchecked, and the reviewer, with the brief in front, sends the change back to whoever wrote its checks only where a scenario's behavior is what survives. Every change has survivors, also those a reviewer passes at once, so blocking on survivors would send every change back. Its minutes run on every change of those colors, a few seconds each, so green goes without it. In a project with no code yet it waits in the blueprint like any other gate, with a `when` on what the unit tests reach, and its trial is an item of the backlog of its own.
+Mutation testing changes the code a little at a time and sees which faults the tests catch. If the change edits the tests, give the gate a `looks_at` for those files and let the runner work out which code they cover. A scheduled whole pass can check the rest. With `state: reports`, the reviewer gets the last 60 lines of output. End with the surviving mutations and give each one's file, line and what changed. The reviewer sends work back to whoever wrote the tests when a survivor breaks a scenario they were meant to prove.
 
 ## What the project already runs by what a change touches
 
-Many projects already pick their gates by the files a change touches: lint-staged, often run from Husky, the pre-commit framework, the path filters of a CI workflow (`paths:` in GitHub Actions, `rules: changes:` in GitLab CI), or what Nx, Turborepo or Bazel call affected. Reuse them rather than write the same thing twice: a gate in the blueprint can run that tool, with its `when` naming the same paths, so the person reads one list of what looks at what.
+If the project already uses an affected-target runner, give its gate the relevant pathspecs in `looks_at` and let the runner follow dependencies from `<since>`. For example, `vitest run --changed <since>` finds tests affected since the change's start. `vitest related --run <touched>` starts from the source files the gate looks at. Set `run_whole: vitest run` so a whole pass can run the suite. [Vitest CLI](https://vitest.dev/guide/cli.html)
 
-Run it where the builder can't skip it. A hook on the builder's machine is skipped with `git commit --no-verify`, so on its own it holds only while someone looks: the gates and CI run it again, out of the builder's reach. Where a tool picks its files from what is staged, give it the change's paths from `<start>` to the head instead, or it judges nothing during the gates step.
+A lint gate can run `eslint -- <touched>` with a `looks_at` for the file types it handles. Give it a wrapper that skips deleted paths if the linter expects files on disk. Use `<touched>` for type checks too if your tool can take a list of files and keep the project's configuration. Run the project-wide type check when the result depends on the whole project. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface)
+
+## Run the gates in CI
+
+Use the same change head, main and seal refs, change log and `gdd` binary in all three jobs. This GitHub Actions excerpt assumes `CHANGE_ID` and those checkout and setup steps are supplied by your workflow. The probes give separate results. The judge runs the gates again and writes the change's result. [GitHub Actions expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#example-returning-a-json-object)
+
+```yaml
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      gates: ${{ steps.plan.outputs.gates }}
+    steps:
+      # Checkout and setup
+      - id: plan
+        run: |
+          gates=$(gdd gates "$CHANGE_ID" --list)
+          printf 'gates=%s\n' "$gates" >> "$GITHUB_OUTPUT"
+  probe:
+    runs-on: ubuntu-latest
+    needs: list
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: ${{ fromJSON(needs.list.outputs.gates) }}
+    steps:
+      # Checkout and setup
+      - env:
+          GATE_ID: ${{ matrix.gate.id }}
+        run: gdd gates "$CHANGE_ID" --only "$GATE_ID"
+  judge:
+    runs-on: ubuntu-latest
+    needs: [list, probe]
+    if: ${{ !cancelled() && needs.list.result == 'success' }}
+    steps:
+      # Checkout and setup
+      - run: gdd gates "$CHANGE_ID"
+```
 
 ## Failures the change inherited
 

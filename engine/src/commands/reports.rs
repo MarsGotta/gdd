@@ -615,7 +615,8 @@ pub(super) fn required_proofs(l: &Loaded, id: &str) -> R<BTreeSet<String>> {
         .into_iter()
         .flat_map(|(_, files)| files)
         .collect();
-    for c in machine.filter(|c| c.checks_each_change && l.bp.color_asks(color, &c.id)) {
+    let legacy = l.bp.gate_key() == "checks";
+    for c in machine.filter(|c| c.checks_each_change && c.on == "touch" && (!legacy || l.bp.color_asks(color, &c.id))) {
         if !c.when.is_empty()
             && git::match_paths(&l.project.root, &paths, &c.when)
                 .map_err(Fail::usage)?

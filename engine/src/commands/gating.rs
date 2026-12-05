@@ -1,4 +1,4 @@
-//! The gates: the checks a change's color asks for, run on one commit.
+//! Run the gates that apply on one commit.
 
 use super::*;
 
@@ -8,6 +8,13 @@ enum Place {
     Clone,
     Checked,
     Ci,
+}
+
+#[derive(Clone, Copy)]
+enum Pass<'a> {
+    Change,
+    Probe(&'a str),
+    Project(&'a str),
 }
 
 impl Place {
@@ -185,16 +192,16 @@ fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> R<Load
     Ok(Loaded { bp, ..l })
 }
 
-pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> Out {
+pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, list: bool) -> Out {
     run_change(ctx, id, "gates", |out| {
         if let Some(check) = only {
             out.say(format!("probe of {check}, with no pass spent. To judge the change, run gdd gates {id}"));
             out.fact("probe", check);
             out.journal = Some(json!({"probe": check}));
         }
-        let l = if only.is_some() { load(ctx, id)? } else { load_attempt(ctx, id, "gates", out)? };
+        let l = if only.is_some() || list { load(ctx, id)? } else { load_attempt(ctx, id, "gates", out)? };
         need_repo(ctx, "the gates judge a commit")?;
-        if at.is_none() {
+        if at.is_none() && !list {
             git_writes(ctx)?;
         }
         if let Some(check) = only {
@@ -202,7 +209,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
         }
         // Once it shipped, its gates run only what an emergency left for afterwards.
         if !l.state.progress.owes().is_empty() {
-            return owed_gates(ctx, &l, id, at, out);
+            return owed_gates(ctx, &l, id, at, list, out);
         }
         // The commit it would judge goes into what the state is asked: gates that failed don't
         // run again on another commit before the round that moved the branch is reported.
@@ -240,15 +247,17 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
         let l = judged_from_start(ctx, l, &start, out)?;
+        check_triggers(&l.bp)?;
         let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
         // A check that only reports runs and is written, and its failure stops nothing, except on
         // red: the blueprint's `state: reports`, or a quarantine by the person's rule (decision 145).
-        let red = l.state.progress.color.as_deref() == Some("red");
+        let legacy = l.bp.gate_key() == "checks";
+        let red = legacy && l.state.progress.color.as_deref() == Some("red");
         // On the product the review judged, with only the sealed tests corrected, what a check that
         // only reports said then still maps it: in one run, five minutes of mutation each round
         // for a map the reviewer of that round doesn't read (decision 154).
-        if !red && changed_tests(&l, &head).is_some() {
+        if legacy && !red && changed_tests(&l, &head).is_some() {
             for p in plan.iter_mut().filter(|p| p.skipped.is_none()) {
                 if let Some(line) = still_maps(&l, &p.check) {
                     p.skipped = Some(format!("the product is the one reviewed, with only its sealed tests corrected: what it said at the gates of line {line} {STILL_MAPS}"));
@@ -269,10 +278,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
         // it blocks: its output is kept longer, whatever it exits with (decision 150).
         let maps: Vec<String> = l.bp.checks().into_iter().filter(|c| c.reports()).map(|c| c.id).collect();
         let order = gates::order(&mut plan, &l.entries);
+        if list {
+            list_gates(&plan, &commands, out);
+            return Ok(());
+        }
         out.say(format!("order: {order}"));
         out.fact("order", order);
         let Judged { installed, ran, skipped, place, outputs } =
-            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, None, out)?;
+            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change, out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
@@ -354,6 +367,120 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>) -> 
     })
 }
 
+fn list_gates(plan: &[gates::Planned], commands: &std::collections::BTreeMap<String, String>, out: &mut Out) {
+    let rows: Vec<_> = plan.iter().filter(|p| p.skipped.is_none()).map(|p| {
+        json!({"id": p.check, "command": commands[&p.check]})
+    }).collect();
+    out.data = Some(format!("{}\n", json!(rows)));
+}
+
+fn check_triggers(bp: &Blueprint) -> R<()> {
+    if let Some(gate) = bp.checks().into_iter().find(|c| {
+        c.kind == "machine" && !matches!(c.on.as_str(), "touch" | "schedule" | "after-ship")
+    }) {
+        return Err(Fail::refuse(
+            "bad-blueprint",
+            format!("gate {} has an unknown trigger {:?}", gate.id, gate.on),
+            "write touch, schedule or after-ship under on in gdd/blueprint.md and have the person approve it",
+        ));
+    }
+    Ok(())
+}
+
+pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
+    run("gates", |out| {
+        let id = "blueprint";
+        need_repo(ctx, "project gates run on the main branch")?;
+        if at.is_none() {
+            git_writes(ctx)?;
+        }
+        let main = git::main_branch(&ctx.root);
+        let command = format!("gdd gates --{trigger}");
+        let head = git::commit_of(&ctx.root, &git::branch_ref(&main)).ok_or_else(|| Fail::refuse(
+            "missing",
+            format!("there is no head of {main} here"),
+            format!("fetch {main} and run {command}"),
+        ))?;
+        let project = Project::open(&ctx.root);
+        let bp = project.blueprint_at(&head).ok_or_else(|| Fail::refuse(
+            "bad-blueprint",
+            format!("{main} at {} holds no readable gdd/blueprint.md", git::short(&head)),
+            format!("bring the approved blueprint to {main}, then run {command}"),
+        ))?;
+        check_triggers(&bp)?;
+        let entries = project.read_log(id);
+        let state = state::derive(id, &bp, &entries, GitView::default(), &Default::default(), None, Default::default(), time::now());
+        let l = Loaded { project, bp, entries, state, fresh_launch: None };
+        let mut plan = vec![];
+        for mut gate in l.bp.checks().into_iter().filter(|c| c.kind == "machine" && (trigger == "whole" || c.on == trigger)) {
+            if trigger == "whole" && gate.run_whole.is_some() {
+                gate.command = gate.run_whole.take();
+            }
+            if gate.command.is_none() && gate.id != "seal" {
+                return Err(Fail::refuse(
+                    "bad-blueprint",
+                    format!("gate {} has no command for the {trigger} pass", gate.id),
+                    format!("give the gate a command in the approved blueprint, then run {command}"),
+                ));
+            }
+            gate.runs = "each round".into();
+            plan.push(gates::Planned::machine(gate, &|_| true));
+        }
+        plan.sort_by_key(|gate| gate.check != "seal");
+        let commands = fill_commands(ctx, &l, &format!("--{trigger}"), &head, &[], &plan)?;
+        let Judged { installed, ran, place, outputs, .. } = judge(
+            ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Pass::Project(trigger), out,
+        )?;
+        let mut fields = obj(vec![
+            ("step", json!("gates")),
+            ("trigger", json!(trigger)),
+            ("start", json!(head)),
+            ("head", json!(head)),
+            ("where", json!(place)),
+            ("gates", json!(ran.iter().map(gates::Ran::to_json).collect::<Vec<_>>())),
+        ]);
+        if let Some(i) = installed {
+            fields.insert("install".into(), i);
+        }
+        let line = write(&l, id, &new_event(id, "step", &time::now_string(), fields))?;
+        out.say(format!("ran {trigger} gates on {main} at {}; wrote the blueprint log, line {line}; outputs in {}", git::short(&head), outputs.display()));
+        out.fact("line", line);
+        out.fact("head", head.as_str());
+        out.fact("trigger", trigger);
+        out.fact("gates", check_facts(&ran));
+        let failures: Vec<_> = ran.iter().filter(|r| !r.passed).collect();
+        out.fact("passed", failures.is_empty());
+        if failures.is_empty() {
+            return Ok(());
+        }
+        let mut opened = vec![];
+        change_backlog(&ctx.root, |text| {
+            let mut board = text.to_owned();
+            for (n, gate) in failures.iter().enumerate() {
+                let tail = crate::report::bounded_lines(gate.tail.lines()).join(" / ").replace('|', "&#124;");
+                let item = backlog::Item {
+                    id: format!("gate-failure-{line}-{}", n + 1),
+                    what: format!("Gate {} failed on {head} during the {trigger} pass. {tail}", gate.check),
+                    color: "yellow".into(),
+                    state: "todo".into(),
+                    ..backlog::Item::default()
+                };
+                board = backlog::add(&board, &item).map_err(Fail::usage)?;
+                opened.push(item.id);
+            }
+            Ok(Some(board))
+        }).map_err(|fail| Fail::refuse(
+            "backlog",
+            format!("the failures are recorded in the blueprint log at line {line}, but the backlog couldn't be updated. {}", fail.why),
+            "repair gdd/backlog.md, then use gdd backlog add to open the work from that log line",
+        ))?;
+        out.say(format!("opened {}. Run gdd backlog list to see the work", opened.join(", ")));
+        out.fact("opened", json!(opened));
+        out.code = 1;
+        Ok(())
+    })
+}
+
 fn gate_head<'a>(l: &'a Loaded, id: &str) -> R<&'a str> {
     l.state.git.head.as_deref().ok_or_else(|| Fail::missing(
         format!("the branch of {id}"),
@@ -384,17 +511,7 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
     let start = gate_start(ctx, &l, &head, out)?;
     let l = judged_from_start(ctx, l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
-    let mut seal = l.bp.check("seal")
-        .map(|c| gates::Planned::machine(c, &|_| true))
-        .unwrap_or_else(|| gates::Planned {
-            check: "seal".into(),
-            command: String::new(),
-            tier: "each round".into(),
-            skipped: None,
-            timeout: crate::blueprint::CHECK_TIMEOUT,
-            fails_on: vec![],
-            fails_for: None,
-        });
+    let mut seal = gates::Planned::seal(&l.bp);
     seal.fails_for = seal_case_twin(ctx, &l, &start, &touched);
     let mut plan = vec![seal];
     if check != "seal" {
@@ -420,17 +537,17 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
             git::match_paths(&ctx.root, &touched, specs).map(|m| !m.is_empty()).unwrap_or(true)
         });
         if let Some(why) = selected.skipped.take() {
-            out.say(format!("the when filter would skip {check} ({why}). The probe runs it anyway"));
+            out.say(format!("the path filter would skip {check} ({why}). The probe runs it anyway"));
         }
         selected.tier = "each round".into();
         plan.push(selected);
     }
-    let commands = fill_commands(ctx, &l, id, &start, &plan)?;
+    let commands = fill_commands(ctx, &l, id, &start, &touched, &plan)?;
     out.journal = Some(json!({"probe": check, "head": head, "start": start}));
     out.fact("head", head.as_str());
     out.fact("start", start.as_str());
     let Judged { ran, skipped, place, outputs, .. } =
-        judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Some(check), out)?;
+        judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Pass::Probe(check), out)?;
     let passed = ran.iter().all(|r| r.passed);
     out.say(format!("probed {} in {place}. Outputs in {}", git::short(&head), outputs.display()));
     out.fact("skipped", skipped);
@@ -461,7 +578,7 @@ fn judge(
     (plan, commands): (&[gates::Planned], &std::collections::BTreeMap<String, String>),
     reporting: &[String],
     maps: &[String],
-    only: Option<&str>,
+    pass: Pass<'_>,
     out: &mut Out,
 ) -> R<Judged> {
     let outputs = runs_dir(&ctx.root, id, "gates", out)?;
@@ -470,21 +587,24 @@ fn judge(
     // need. Only a linked worktree also needs removing from the project.
     let fresh = at.is_none();
     let install = install.filter(|_| fresh);
-    let command = match only {
-        Some(check) => format!("gdd gates {id} --only {}", gates::quote(check)),
-        None => format!("gdd gates {id}"),
+    let command = match pass {
+        Pass::Probe(check) => format!("gdd gates {id} --only {}", gates::quote(check)),
+        Pass::Project(trigger) => format!("gdd gates --{trigger}"),
+        Pass::Change => format!("gdd gates {id}"),
     };
+    let probe = matches!(pass, Pass::Probe(_));
+    let project = matches!(pass, Pass::Project(_));
     // A probe consults the seal before spending time preparing the selected check.
-    let (seal, checks) = plan.split_at(usize::from(only.is_some()));
-    let mut ran = run_checks(&dir, &outputs, seal, commands, reporting, maps, out);
+    let (seal, checks) = plan.split_at(usize::from(probe));
+    let mut ran = run_checks(&dir, &outputs, seal, commands, reporting, maps, false, out);
     let installed = (|| -> R<_> {
-        if only.is_some() && (checks.is_empty() || ran.iter().any(gates::Ran::blocks)) {
+        if (probe && ran.iter().any(gates::Ran::blocks)) || ((probe || project) && checks.is_empty()) {
             return Ok(None);
         }
         let installed = install.as_deref().map(|cmd| {
             install_in(&dir, &outputs, cmd, (&command, head), crate::blueprint::CHECK_TIMEOUT, out)
         }).transpose()?;
-        ran.extend(run_checks(&dir, &outputs, checks, commands, reporting, maps, out));
+        ran.extend(run_checks(&dir, &outputs, checks, commands, reporting, maps, project, out));
         Ok(installed)
     })();
     if matches!(place, Place::Worktree) {
@@ -500,7 +620,7 @@ fn judge(
     let skipped = show_skipped(plan, &ran, &blocking, out);
     // "Command not found" in a fresh copy nobody prepared is the copy lacking what the check
     // needs, not the change failing: nothing is written, and no round is counted.
-    if fresh
+    if !project && fresh
         && install.is_none()
         && let Some(r) = ran
             .iter()
@@ -651,7 +771,7 @@ fn owed_from(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(Blueprint, Opti
 /// the commit its gates judged and in the same kind of place. It is no round and uses no cap.
 /// Pass or fail, the change owes nothing after it: a check that fails counts against it, as a
 /// revert does, and is fixed by a change of its own.
-fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out) -> R<()> {
+fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, out: &mut Out) -> R<()> {
     let p = &l.state.progress;
     let owes = p.owes();
     let held = |commit: &String| git::commit_of(&ctx.root, commit).is_some();
@@ -683,10 +803,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
         if n == 0 {
             install = bp.install();
         }
-        let known = bp.check(check).filter(|c| c.kind == "machine");
-        let timeout = known.as_ref().map_or(crate::blueprint::CHECK_TIMEOUT, |c| c.timeout);
-        let fails_on = known.as_ref().map_or(vec![], |c| c.fails_on.clone());
-        let Some(command) = known.and_then(|c| c.command) else {
+        let Some(mut gate) = bp.check(check).filter(|c| c.kind == "machine" && c.command.is_some()) else {
             return Err(Fail::refuse(
                 "bad-blueprint",
                 format!(
@@ -698,23 +815,25 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, out: &mut Out)
                 ),
             ));
         };
-        plan.push(gates::Planned {
-            check: check.clone(),
-            command,
-            tier: "each round".into(),
-            skipped: None,
-            timeout,
-            fails_on,
-            fails_for: None,
-        });
+        gate.runs = "each round".into();
+        plan.push(gates::Planned::machine(gate, &|_| true));
     }
     let start = p.last_gates.as_ref().map_or(String::new(), |g| g.start.clone());
-    let commands = fill_commands(ctx, l, id, &start, &plan)?;
+    let paths = if plan.iter().any(|p| p.command.contains("<touched>")) {
+        touched(ctx, &start, &head)?
+    } else {
+        vec![]
+    };
+    let commands = fill_commands(ctx, l, id, &start, &paths, &plan)?;
+    if list {
+        list_gates(&plan, &commands, out);
+        return Ok(());
+    }
     // Nothing stops the rest here: every check it owes runs, whatever another one gives, since
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.
     let Judged { installed, ran, place, outputs, .. } =
-        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], None, out)?;
+        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], Pass::Change, out)?;
     let mut m = obj(vec![
         ("step", json!("gates")),
         ("start", json!(start)),
@@ -792,8 +911,7 @@ pub(super) fn last_ran(l: &Loaded, check: &str) -> Option<usize> {
         .map(|(line, _)| line)
 }
 
-/// The checks the change's color asks for on what it touched, in the order they run, and the
-/// command of each one filled with what the layer knows: `<start>`, `<base>` and the sealed paths.
+/// The gates that apply to what the change touched, with their commands filled.
 /// A placeholder left over, or a check whose tier is misspelled, is refused before anything runs.
 fn plan_for(
     ctx: &Ctx,
@@ -817,9 +935,41 @@ fn plan_for(
             .map(|m| !m.is_empty())
             .unwrap_or(true)
     };
-    // The standing gates of every zone it touches.
+    let zone_checks = if l.bp.gate_key() == "checks" {
+        legacy_zone_gates(ctx, l, id, start, &touched)?
+    } else {
+        vec![]
+    };
+    let mut plan = gates::plan(&l.bp, &color, &touched_by, &zone_checks);
+    // The seal's command names what it protects as it is spelled: a path that differs only by
+    // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
+    if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
+        seal.fails_for = seal_case_twin(ctx, l, start, &touched);
+    }
+    // A check whose `runs` is neither tier would be left out without a word, and the gates
+    // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
+    if let Some(p) = plan
+        .iter()
+        .find(|p| p.check != "seal" && p.tier != "each round" && p.tier != "before review")
+    {
+        return Err(Fail::refuse(
+            "bad-blueprint",
+            format!(
+                "the gate {} runs {:?} in the blueprint, which is neither `each round` nor `before review`: as written it would never run",
+                p.check, p.tier
+            ),
+            format!(
+                "write it right in gdd/blueprint.md, which the person approves; then gdd gates {id}"
+            ),
+        ));
+    }
+    let commands = fill_commands(ctx, l, id, start, &touched, &plan)?;
+    Ok((plan, commands))
+}
+
+fn legacy_zone_gates(ctx: &Ctx, l: &Loaded, id: &str, start: &str, touched: &[String]) -> R<Vec<String>> {
     let mut zone_checks = vec![];
-    let (hit, _) = color::sort_paths(&ctx.root, &l.bp, &touched)
+    let (hit, _) = color::sort_paths(&ctx.root, &l.bp, touched)
         .map_err(|e| Fail::missing("the zones of the paths it touched", e))?;
     for z in l.bp.zones() {
         let (true, Some(file)) = (hit.contains_key(&z.id), &z.gates) else {
@@ -849,31 +999,7 @@ fn plan_for(
         let text = String::from_utf8_lossy(&text);
         zone_checks.extend(gates::zone_gate_checks(&text));
     }
-    let mut plan = gates::plan(&l.bp, &color, &touched_by, &zone_checks);
-    // The seal's command names what it protects as it is spelled: a path that differs only by
-    // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
-    if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
-        seal.fails_for = seal_case_twin(ctx, l, start, &touched);
-    }
-    // A check whose `runs` is neither tier would be left out without a word, and the gates
-    // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
-    if let Some(p) = plan
-        .iter()
-        .find(|p| p.check != "seal" && p.tier != "each round" && p.tier != "before review")
-    {
-        return Err(Fail::refuse(
-            "bad-blueprint",
-            format!(
-                "the gate {} runs {:?} in the blueprint, which is neither `each round` nor `before review`: as written it would never run",
-                p.check, p.tier
-            ),
-            format!(
-                "write it right in gdd/blueprint.md, which the person approves; then gdd gates {id}"
-            ),
-        ));
-    }
-    let commands = fill_commands(ctx, l, id, start, &plan)?;
-    Ok((plan, commands))
+    Ok(zone_checks)
 }
 
 fn seal_case_twin(ctx: &Ctx, l: &Loaded, start: &str, touched: &[String]) -> Option<String> {
@@ -881,14 +1007,13 @@ fn seal_case_twin(ctx: &Ctx, l: &Loaded, start: &str, touched: &[String]) -> Opt
     super::sealing::case_twin(&ctx.root, start, &sealed, touched)
 }
 
-/// The command of each check of a plan that runs, with what the layer knows in it: `<start>` and
-/// `<base>`, hashes git resolved, and the sealed paths. A placeholder left over is refused before
-/// anything runs: as written, it would fail on every change, or judge nothing.
+/// Fill each applicable gate's command and reject missing arguments before any gate runs.
 fn fill_commands(
     ctx: &Ctx,
     l: &Loaded,
     id: &str,
     start: &str,
+    touched: &[String],
     plan: &[gates::Planned],
 ) -> R<std::collections::BTreeMap<String, String>> {
     let sealed: Vec<String> = l.state.progress.sealed.keys().cloned().collect();
@@ -898,23 +1023,37 @@ fn fill_commands(
         .base
         .clone()
         .filter(|b| log::is_hash(b) && git::commit_of(&ctx.root, b).is_some());
+    let project = l.state.id == "blueprint";
+    // A project pass has no change baseline. A git diff from the empty tree sees every path.
+    let since = if project && plan.iter().any(|p| p.command.contains("<since>")) {
+        git::out(&ctx.root, &["hash-object", "-t", "tree", "/dev/null"]).map_err(Fail::usage)?
+    } else {
+        start.to_owned()
+    };
     let fill = gates::Fill {
         start,
-        base: base.as_deref(),
+        since: &since,
+        base: base.as_deref().or(project.then_some(start)),
         sealed: &sealed,
+        touched,
     };
     let mut commands: std::collections::BTreeMap<String, String> = Default::default();
     for p in plan.iter().filter(|p| p.skipped.is_none()) {
-        let raw = if p.check == "seal" {
-            gates::seal_command(&l.bp, start, &sealed)
+        let raw = if p.check == "seal" && p.command.is_empty() { gates::SEAL_COMMAND } else { &p.command };
+        let paths = if raw.contains("<touched>") {
+            gates::paths_for(&ctx.root, touched, &p.looks_at).map_err(|why| Fail::refuse(
+                "bad-blueprint",
+                format!("git could not match the files gate {} looks at: {why}", p.check),
+                format!("check its looks_at pathspecs in gdd/blueprint.md, then run gdd gates {id} again"),
+            ))?
         } else {
-            p.command.clone()
+            std::borrow::Cow::Borrowed(touched)
         };
-        let filled = gates::fill(&raw, &fill).map_err(|held| {
+        let filled = gates::fill(raw, &gates::Fill { touched: &paths, ..fill }).map_err(|held| {
             Fail::refuse(
                 "unfilled",
                 format!(
-                    "the command of the gate {} holds {held}, which the layer doesn't fill (it fills <start>, <base> and <sealed paths>): run as written, it would judge nothing",
+                    "the command of the gate {} holds {held}. The layer fills <start>, <since>, <base>, <touched> and <sealed paths> when it has their values",
                     p.check
                 ),
                 format!(
@@ -1027,6 +1166,7 @@ fn started(check: &str, output: &Path) {
 /// Run the planned checks in their order: the seal, then each round's, then the ones before the
 /// review, which wait for the rest to pass. A seal that fails stops everything: what judges the
 /// change was touched.
+#[allow(clippy::too_many_arguments)]
 fn run_checks(
     dir: &Path,
     outputs: &Path,
@@ -1034,6 +1174,7 @@ fn run_checks(
     commands: &std::collections::BTreeMap<String, String>,
     reporting: &[String],
     maps: &[String],
+    project: bool,
     out: &mut Out,
 ) -> Vec<gates::Ran> {
     let mut ran: Vec<gates::Ran> = vec![];
@@ -1075,7 +1216,7 @@ fn run_checks(
             } else {
                 out.say(format!("{said}: {}", r.tail.lines().last().unwrap_or("")));
             }
-            let failed_seal = r.check == "seal" && !r.passed;
+            let failed_seal = r.check == "seal" && !r.passed && !project;
             ran.push(r);
             if failed_seal {
                 out.say(

@@ -17,8 +17,12 @@ pub struct Check {
     /// `machine`, `reviewer` or `person`.
     pub kind: String,
     pub command: Option<String>,
+    pub run_whole: Option<String>,
+    /// `touch`, `schedule` or `after-ship`.
+    pub on: String,
     /// `each round` or `before review`; a check without `runs` runs each round.
     pub runs: String,
+    /// What the gate looks at, read from `looks_at` or the older `when`.
     pub when: Vec<String>,
     pub checks_each_change: bool,
     /// Who a failure goes back to: `build`, the builder, or `checks`, whoever wrote the change's
@@ -504,7 +508,8 @@ impl Blueprint {
         let Value::Array(items) = &self.front[self.gate_key()] else {
             return vec![];
         };
-        let check_key = if self.gate_key() == "gates" { "checks" } else { "cases" };
+        let legacy = self.gate_key() == "checks";
+        let check_key = if legacy { "cases" } else { "checks" };
         items
             .iter()
             .filter_map(|c| {
@@ -512,10 +517,12 @@ impl Blueprint {
                     id: s(&c["id"])?,
                     kind: s(&c["type"]).unwrap_or_default(),
                     command: s(&c["command"]),
+                    run_whole: s(&c["run_whole"]),
+                    on: s(&c["on"]).unwrap_or_else(|| "touch".into()),
                     runs: s(&c["runs"])
                         .map(|r| r.trim().to_string())
                         .unwrap_or_else(|| "each round".into()),
-                    when: list(&c["when"]),
+                    when: list(c.get("looks_at").unwrap_or(&c["when"])),
                     checks_each_change: c[check_key] == "each change",
                     fails_to: s(&c["fails_to"])
                         .filter(|v| v == "checks")
@@ -935,18 +942,10 @@ mod tests {
         assert_eq!(b.cap("", "minutes_per_change"), None);
         let seal = b.check("seal").unwrap();
         assert!(seal.command.unwrap().contains("':(exclude)gdd/log'"));
-        assert_eq!(seal.runs, "each round");
+        assert_eq!(seal.on, "touch");
         assert_eq!(
             b.color_checks("red"),
-            vec![
-                "brief-approval",
-                "seal",
-                "tests",
-                "lint",
-                "secrets",
-                "review",
-                "person-review"
-            ]
+            vec!["brief-approval", "review", "person-review"]
         );
         assert_eq!(b.color_level("green").as_deref(), Some("light"));
         assert!(b.color_asks("yellow", "brief-approval"));
