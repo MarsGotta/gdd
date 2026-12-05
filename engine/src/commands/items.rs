@@ -237,7 +237,7 @@ fn administrative_item(project: &Project, item: &backlog::Item) -> R<bool> {
     for id in project.log_ids() {
         let entries = project.read_log(&id);
         let p = state::Progress::of(&id, &entries);
-        for (_, w) in log::events(&entries).into_iter().filter(|(_, v)| log::kind(v) == "waiver" && v["backlog"] == item.id) {
+        for (_, w) in log::events(&entries).into_iter().filter(|(_, v)| log::decision_kind(v) == "waiver" && v["backlog"] == item.id) {
             owns_item |= w["opened_backlog"].as_bool().unwrap_or_else(|| item.what == waiver_what(&id, w));
             let check = str_of(w, "gate");
             // Only a check the gates left is paid by a run: a person's decision is acknowledged.

@@ -330,6 +330,18 @@ pub fn hash_object(root: &Path, path: &str) -> Result<String, String> {
     out(root, &["hash-object", "--", path])
 }
 
+pub(crate) fn hash_raw_file(root: &Path, path: &str) -> Result<String, String> {
+    out(root, &["hash-object", "--no-filters", "--", path])
+}
+
+pub(crate) fn hash_bytes(root: &Path, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    let path = file.path().to_str().ok_or("the temporary path is not UTF-8")?;
+    hash_raw_file(root, path)
+}
+
 pub fn is_ancestor(root: &Path, a: &str, b: &str) -> bool {
     run(
         root,

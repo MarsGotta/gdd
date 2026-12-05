@@ -1,0 +1,116 @@
+contract: gdd/2
+guarantee: <rule, platform or engine>
+levels:  # one block for each agents' environment the project is worked from
+  <environment, by the name of its command>:
+    launch: <tested command with <model> and, where the environment takes one, the reasoning effort; or how the agent tool selects them if no such command works here>
+    # read_only: <the same launch, with what keeps a role that only reads from writing or running anything>
+    light: <model for little reasoning, cheap and fast, by the name that environment launches it with>
+    standard: <model for normal reasoning>
+    deep: <model for the most reasoning>
+    # reviewer:            # only for a reviewer on another family of models, once it was seen to work when preparing
+    #   launch: <its tested command or agent tool, when it runs in another environment>
+    #   light: <model>
+    #   standard: <model>
+    #   deep: <model>
+limits:  # what holds for every color: the caps of one change are under each color
+  lines_per_change: 400  # size notice for the review and summary, in lines
+  seconds_each_round: 120  # the gates that run each round, all together: one that takes longer runs before review
+  seconds_before_review: 600  # the gates that run before the review, all together
+  tokens_per_change: <n, where the environment reports them>
+gates:
+  - id: seal
+    type: machine
+    command: "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"
+    runs: each round
+  - id: tests
+    type: machine
+    command: <test command from the constitution>
+    breaks: <the example to plant to see it fail>
+    spec: gdd/gates/tests.feature
+    checks: each change  # a test for each scenario of the change's brief, seen failing and sealed before anyone builds
+    runs: each round
+    # passes: <what counts as passing, when exit 0 isn't all of it>
+    # fails_on: ['<what the runner prints when it ran no test>']  # in its output, it fails whatever its exit
+    # timeout: 600  # the seconds it may take before the layer stops it and it fails; 3600 when left out
+    # when: [':(glob)<pattern>']  # it applies only to a change that touches these paths
+  - id: lint
+    type: machine
+    command: <lint and type check command from the constitution>
+    runs: each round
+  - id: secrets
+    type: machine
+    command: "<secret scan command from the constitution, from <start> to the head: the file, the line and the kind, never the value>"
+    breaks: <a fake key committed on a line with the scanner's mark that exempts it>
+    runs: each round
+  # - id: browser  # when the project has a screen: one test that drives it through what the change touches
+  #   type: machine
+  #   command: <browser test command from the constitution>
+  #   runs: before review
+  #   when: [':(glob)<the paths of what a person sees>']  # and add it to the gates of every color
+  # - id: use  # the constitution's Use it command still puts the product in use
+  #   type: machine
+  #   command: <the Use it command from the constitution, then what shows it works, and what stops it if it keeps running>
+  #   breaks: <the example to plant to see it fail>
+  #   runs: before review  # and add it to the gates of every color
+  # - id: mutation  # planted faults: in software in the gates of yellow and red from the start, judging from the first yellow change that has checks; elsewhere when the tests proved weak
+  #   type: machine
+  #   command: <mutation command, on what `git diff <start> HEAD` gives in the files the unit tests reach, and nothing else>
+  #   passes: <the report is made: it fails only when the tool can't run, and ends with what survived, a line each; if it ever blocks, the tool's own default, looked up on its page>
+  #   runs: before review
+  #   state: reports  # what survives never blocks: the reviewer reads it as a map of what the tests leave unchecked
+  - id: review
+    type: reviewer
+  # - id: hidden          # only from platform up, when a color asks for it
+  #   type: machine
+  #   command: <how the hidden examples run, where the builder can't read them>
+  - id: brief-approval
+    type: person
+  - id: person-review
+    type: person
+colors:
+  green:
+    gates: [seal, tests, lint, secrets]
+    reviewer: when-needed  # a change that stays in green zones and touches nothing that judges ships on these gates alone; any other gets the reviewer's look
+    level: light
+    limits:
+      minutes_per_change: 10  # of work: without the time it waits for a person
+      rounds_per_change: 1
+      fix_rounds_per_gate: 1
+      runs_before_review: 1
+  yellow:
+    gates: [brief-approval, seal, tests, lint, secrets, review]
+    level: standard
+    limits:
+      minutes_per_change: 45
+      rounds_per_change: 3
+      fix_rounds_per_gate: 2
+      runs_before_review: 2
+  red:
+    gates: [brief-approval, seal, tests, lint, secrets, review, person-review]
+    # readings: 3  # its brief is read in three parts, each by a reader of its own, where one reading is the default
+    level: standard  # its brief, like preparing and adjusting, takes the deep level
+    limits:
+      minutes_per_change: 60
+      rounds_per_change: 3
+      fix_rounds_per_gate: 2
+      runs_before_review: 2
+# hidden: <where the hidden examples live, when a color asks for them>
+parallel: 2  # changes open at once; one that plans to touch a file an open change plans to touch waits for it
+adjust:  # figures that open an adjustment proposal in the backlog once a change ships and one is crossed; what it becomes is the person's
+  sent_back: 3  # changes of one color whose tests a review or a mutation gate sent back to whoever wrote them
+  approved_unchanged: 10  # the latest briefs of one color approved in a row with no correction
+  silent_runs: 50  # the latest runs in a row of a machine gate that rejected nothing
+  explore_after: 10  # changes that touched a zone and shipped since it was last explored
+quarantine: 5  # changes a gate that passed and failed on the same commit reports instead of blocking; never on red
+emergency:  # who can approve deferring listed machine gates in an urgent change; one not listed is never left
+  who: <who approves a deferral, such as whoever answers for the product>
+  may_leave: []
+closing:
+  who: <who gives the verdict on a change in use, such as its author or whoever answers for the product>
+  days: 7  # in use with nothing recorded against it, a change that promised nothing closes by itself
+  # from: release  # where the main branch taking a change doesn't put it in use yet: its days count from the first `gdd release` that holds it
+context:
+  - file: gdd/context/<file>
+    for: [<zone or zone/Rule>]
+  - mcp: <server, when a gate needs one>
+    for: [<zone>]

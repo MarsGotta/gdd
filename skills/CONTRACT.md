@@ -2,7 +2,7 @@
 
 A gate is a system that judges whether scenarios hold. It may be a machine gate such as the tests, a reviewer gate or a person's approval. A check is one concrete thing a gate looks at in a change. The blueprint lists the project's gates. Each declares when it runs and what it looks at. The paths a change touches select the machine gates. Its color determines who else looks. The scenarios and checks for a brief are written before anyone builds. Prepare proposes gates for every red zone. Other zones get their own gates on request, when a change brings an uncovered risk, or through Adjust. What the method leaves in a repository is the contract between the skills and any engine, T-minus included: an engine reads and writes these same files (decision 13 in [DESIGN.md](DESIGN.md)). This file is its only source. Each skill carries a copy of the templates it writes in its `assets/` folder, and `scripts/check_skills.py`, in this repository, fails if a copy differs from its template here. That check is ours: no project installs it.
 
-The current contract is `gdd/2`. The blueprint and each brief name it in their front matter, and each new log event carries it. Log and journal readers accept the earlier keys as well as the current ones. Existing records stay as written.
+The current contract is `gdd/2`. The blueprint names it in `gdd/gates.yaml` or in its Markdown front matter. Each brief names it in its front matter, and each new log event carries it. Log and journal readers accept both sets of fields. Existing records stay as written.
 
 The layer still reads `gdd/1` blueprints. In that format, top-level and color `checks` name the project's gates, `cases: each change` marks gates with scenario checks, and top-level `gates` groups them. The layer refuses color lists or gate flags that use the other contract's names.
 
@@ -14,7 +14,10 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 |---|---|---|---|
 | `AGENTS.md`, GDD block | The cross-cutting core, under 100 words, and the map. It imports the constitution | `gdd-prepare` | With the person's approval |
 | `gdd/constitution.md` | The stack, the commands, and three to seven rules of the product that hold everywhere | `gdd-prepare` | With the person's approval |
-| `gdd/blueprint.md` | Levels, limits, gates, colors, zones and the context of each gate, in YAML front matter, plus a Mermaid diagram | `gdd-prepare`, `gdd-adjust` | Protected by CODEOWNERS; the person approves |
+| `gdd/gates.yaml` | The gates and their configuration in plain YAML | `gdd-prepare`, `gdd-adjust` | The person approves |
+| `gdd/protected` | Protected paths and their owners. Use `.github/CODEOWNERS` if this file is absent | `gdd-prepare`, `gdd-adjust` | The person approves |
+| `gdd/trust.feature` | Dated Gherkin rules for paths that earned green | `gdd-prepare`, `gdd-adjust` | The person approves |
+| `gdd/blueprint.md` | A blueprint in the earlier Markdown format, with configuration and zones in its front matter | `gdd-prepare`, `gdd-adjust` | The person approves |
 | `gdd/check.sh` | The project's runner, when it has one: it runs a gate, times it and says what it took | `gdd-prepare`, from its template | Like the blueprint; the person reads it only where it differs from its template |
 | `gdd/limits.sh` | The project's counter, when it has one: what the blueprint's `limits` still allow a change, counted from its log | `gdd-prepare`, from its template | Like the blueprint; the person reads it only where it differs from its template |
 | `gdd/gates/<gate>.feature` | A project gate's documented colors, paths and rejecting example, in Gherkin | `gdd-prepare`, `gdd-adjust`, with the person | Like the blueprint |
@@ -31,8 +34,8 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 
 ## Rules for every file
 
-- **Ids** use lowercase letters, digits and hyphens: zones, gates, briefs, backlog items and scenarios.
-- **Paths** are git pathspecs from the root of the repository, with `:(glob)` for patterns, so `git diff --name-only <base> -- <pathspec>` gives the same answer to everyone.
+- **Ids** for gates, briefs, backlog items, scenarios and Markdown zones use lowercase letters, digits and hyphens. Split zones use the trusted rule's title or the protected pattern. Migrated red zones keep their original ids.
+- **Paths** are Git pathspecs from the repository root, with `:(glob)` for patterns. Protected zones use CODEOWNERS patterns.
 - **Commits** have two names in these files. `<base>` is the commit of the main branch a change starts from, and the `brief` step records it in its `color`. `<start>` is the commit that holds everything that judges the change before anyone builds: the tip of its seal, written in the log by the step that last moved it, or the base when nothing was sealed, as on green.
 - **Hashes** are git blob hashes (`git hash-object <file>`), so anyone can recompute them without a script.
 - **Evidence** is a command, its exit code and its last lines, five at most: every line of it stays in the log and in the context of whoever reads it.
@@ -179,6 +182,8 @@ exit "$code"
 ## The counter
 
 A project may also have `gdd/limits.sh`, which counts from a change's log what the blueprint's `limits` cap for the change's color: its rounds, how many times its gates and its review sent it back, its minutes without the waits for a person, how many times the gates that run before the review ran, and its tokens. It also says when the gates in one run took longer than their tier's seconds. A tier past its seconds stops nothing and goes to the backlog for adjusting. The layer counts exactly the same before each round and each run of the gates, and is tested against it on every sample log; the counter stays as the project's own reading of its limits, and the change stops when it exits 1. An older counter counts a merge of corrected tests as a build round. A counter copied before 0.12 also counts as rounds the checks sealed again for a build: where the two differ, the layer's count is the one that holds, and the project takes the new counter with the person's approval, like any change to it. A cap that runs out stops the next round, never the judging of a build already finished: while the last build waits for its gates, its review or to ship, the caps on rounds, on the times sent back, on minutes and on tokens stay out of `stop`, and it says what to run next. Like the runner, it is the project's file, copied from its template, which the person reads only where it differs: it lives under `gdd/`, and changing it or raising a cap is changing the blueprint. A project without it has the layer's count, `gdd limits <id>`.
+
+Use `gdd limits <id>` when the project has a split blueprint or the log contains seated waivers.
 
 <!-- template: gdd-prepare/assets/limits.sh -->
 ```sh
@@ -376,6 +381,16 @@ END {
 
 ## The blueprint
 
+A split blueprint keeps its configuration in `gdd/gates.yaml` and reads the zones from the two files below. The layer refuses a checkout with both the YAML file and a Markdown blueprint. Run `gdd upgrade-blueprint --split` to move an existing blueprint to the split format. Red zones keep their owners, green zones get a dated reason, and yellow paths fall back to provisional.
+
+Write each protected path and its owners as a CODEOWNERS line. The last matching line supplies the owners. Any owner can answer when a line lists several. Mark a protected path that cannot be undone with `# irreversible`.
+
+Write one `Rule:` per trusted zone. Put the reason and a `YYYY-MM-DD` date in its title or description. Each `Scenario:` has `Given a change that touches "<pattern>"` and `Then its color is green`. The pattern is a Git pathspec. Overlaps with protection count as red. A change with any provisional path is at least yellow.
+
+A brief with `--fixes <shipped id>` records `trust_lost` for the dated rules that covered files the shipped change touched. Each entry has `rule`, `date` and `color: yellow`. To restore trust, the person commits a later date and the reason in the rule.
+
+A split plan approval names every file in use. Its `files` map records their unfiltered Git blob hashes. Its `plan` holds a digest of those paths and hashes, including whichever protection file the plan reads. There is a new digest if an optional file appears or disappears. Emergency waivers and payments identify the approved plan by that digest. Markdown approvals keep using the blueprint's blob.
+
 The front matter is what agents read; the diagram and the table are for the person. Its fields:
 
 - `guarantee`: how far out of the builder's reach the gates are: `rule`, `platform` or `engine`. The person sets it when preparing, after the probe.
@@ -407,6 +422,156 @@ The baseline in the blueprint gives measurements from before GDD, or says they a
 `gdd metrics --observations <file>` optionally joins external readings to the selected change rows. The JSON object contains `changes` keyed by product id, each with a `source` and either or both of `environment_tokens` and `active_minutes`. Optional `setup` carries the same readings and a positive whole `over_changes` covering the listed changes. Each listed change gets one equal share. Unmeasured values are unknown. These readings supplement the report and do not change the counters in an existing log.
 
 Before approval, Prepare tries recent changes on the draft, or the planned paths of backlog items in a new project. Pass each file as a separate argument and check that the returned paths list has one entry per file. Each change counts once at its highest applicable color. `gdd color --paths <path>...` previews which gates apply and which path conditions rule out. `gdd zones` warns when a gate required by a zone's color matches none of its tracked files. The preview gives the same warning for the files in the sample. In two lines, Prepare gives the counts in the product’s words and says what the gates would miss. It explains each zone edit by the risk and tries the revised draft on the same changes. `gdd zones` also lists, by extension, the kinds of tracked file no gate with a path filter matches (`unwatched_kinds`): a warning for Prepare that stops nothing, since the layer can't tell what a gate's command actually looks at.
+
+<!-- template: gdd-prepare/assets/gates.yaml -->
+```yaml
+contract: gdd/2
+guarantee: <rule, platform or engine>
+levels:  # one block for each agents' environment the project is worked from
+  <environment, by the name of its command>:
+    launch: <tested command with <model> and, where the environment takes one, the reasoning effort; or how the agent tool selects them if no such command works here>
+    # read_only: <the same launch, with what keeps a role that only reads from writing or running anything>
+    light: <model for little reasoning, cheap and fast, by the name that environment launches it with>
+    standard: <model for normal reasoning>
+    deep: <model for the most reasoning>
+    # reviewer:            # only for a reviewer on another family of models, once it was seen to work when preparing
+    #   launch: <its tested command or agent tool, when it runs in another environment>
+    #   light: <model>
+    #   standard: <model>
+    #   deep: <model>
+limits:  # what holds for every color: the caps of one change are under each color
+  lines_per_change: 400  # size notice for the review and summary, in lines
+  seconds_each_round: 120  # the gates that run each round, all together: one that takes longer runs before review
+  seconds_before_review: 600  # the gates that run before the review, all together
+  tokens_per_change: <n, where the environment reports them>
+gates:
+  - id: seal
+    type: machine
+    command: "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"
+    runs: each round
+  - id: tests
+    type: machine
+    command: <test command from the constitution>
+    breaks: <the example to plant to see it fail>
+    spec: gdd/gates/tests.feature
+    checks: each change  # a test for each scenario of the change's brief, seen failing and sealed before anyone builds
+    runs: each round
+    # passes: <what counts as passing, when exit 0 isn't all of it>
+    # fails_on: ['<what the runner prints when it ran no test>']  # in its output, it fails whatever its exit
+    # timeout: 600  # the seconds it may take before the layer stops it and it fails; 3600 when left out
+    # when: [':(glob)<pattern>']  # it applies only to a change that touches these paths
+  - id: lint
+    type: machine
+    command: <lint and type check command from the constitution>
+    runs: each round
+  - id: secrets
+    type: machine
+    command: "<secret scan command from the constitution, from <start> to the head: the file, the line and the kind, never the value>"
+    breaks: <a fake key committed on a line with the scanner's mark that exempts it>
+    runs: each round
+  # - id: browser  # when the project has a screen: one test that drives it through what the change touches
+  #   type: machine
+  #   command: <browser test command from the constitution>
+  #   runs: before review
+  #   when: [':(glob)<the paths of what a person sees>']  # and add it to the gates of every color
+  # - id: use  # the constitution's Use it command still puts the product in use
+  #   type: machine
+  #   command: <the Use it command from the constitution, then what shows it works, and what stops it if it keeps running>
+  #   breaks: <the example to plant to see it fail>
+  #   runs: before review  # and add it to the gates of every color
+  # - id: mutation  # planted faults: in software in the gates of yellow and red from the start, judging from the first yellow change that has checks; elsewhere when the tests proved weak
+  #   type: machine
+  #   command: <mutation command, on what `git diff <start> HEAD` gives in the files the unit tests reach, and nothing else>
+  #   passes: <the report is made: it fails only when the tool can't run, and ends with what survived, a line each; if it ever blocks, the tool's own default, looked up on its page>
+  #   runs: before review
+  #   state: reports  # what survives never blocks: the reviewer reads it as a map of what the tests leave unchecked
+  - id: review
+    type: reviewer
+  # - id: hidden          # only from platform up, when a color asks for it
+  #   type: machine
+  #   command: <how the hidden examples run, where the builder can't read them>
+  - id: brief-approval
+    type: person
+  - id: person-review
+    type: person
+colors:
+  green:
+    gates: [seal, tests, lint, secrets]
+    reviewer: when-needed  # a change that stays in green zones and touches nothing that judges ships on these gates alone; any other gets the reviewer's look
+    level: light
+    limits:
+      minutes_per_change: 10  # of work: without the time it waits for a person
+      rounds_per_change: 1
+      fix_rounds_per_gate: 1
+      runs_before_review: 1
+  yellow:
+    gates: [brief-approval, seal, tests, lint, secrets, review]
+    level: standard
+    limits:
+      minutes_per_change: 45
+      rounds_per_change: 3
+      fix_rounds_per_gate: 2
+      runs_before_review: 2
+  red:
+    gates: [brief-approval, seal, tests, lint, secrets, review, person-review]
+    # readings: 3  # its brief is read in three parts, each by a reader of its own, where one reading is the default
+    level: standard  # its brief, like preparing and adjusting, takes the deep level
+    limits:
+      minutes_per_change: 60
+      rounds_per_change: 3
+      fix_rounds_per_gate: 2
+      runs_before_review: 2
+# hidden: <where the hidden examples live, when a color asks for them>
+parallel: 2  # changes open at once; one that plans to touch a file an open change plans to touch waits for it
+adjust:  # figures that open an adjustment proposal in the backlog once a change ships and one is crossed; what it becomes is the person's
+  sent_back: 3  # changes of one color whose tests a review or a mutation gate sent back to whoever wrote them
+  approved_unchanged: 10  # the latest briefs of one color approved in a row with no correction
+  silent_runs: 50  # the latest runs in a row of a machine gate that rejected nothing
+  explore_after: 10  # changes that touched a zone and shipped since it was last explored
+quarantine: 5  # changes a gate that passed and failed on the same commit reports instead of blocking; never on red
+emergency:  # who can approve deferring listed machine gates in an urgent change; one not listed is never left
+  who: <who approves a deferral, such as whoever answers for the product>
+  may_leave: []
+closing:
+  who: <who gives the verdict on a change in use, such as its author or whoever answers for the product>
+  days: 7  # in use with nothing recorded against it, a change that promised nothing closes by itself
+  # from: release  # where the main branch taking a change doesn't put it in use yet: its days count from the first `gdd release` that holds it
+context:
+  - file: gdd/context/<file>
+    for: [<zone or zone/Rule>]
+  - mcp: <server, when a gate needs one>
+    for: [<zone>]
+```
+
+<!-- template: gdd-prepare/assets/protected -->
+```text
+# Replace @owner with the person or team who answers for these files.
+# Mark a path whose changes cannot be undone with an inline # irreversible.
+/gdd/blueprint.md @owner
+/gdd/gates.yaml @owner
+/gdd/protected @owner
+/gdd/trust.feature @owner
+/gdd/gates/ @owner
+/gdd/constitution.md @owner
+/gdd/check.sh @owner
+/gdd/limits.sh @owner
+/.github/CODEOWNERS @owner
+/.github/workflows/ @owner
+# **/migrations/ @owner
+# /deploy/ @owner
+# /secrets/ @owner
+```
+
+<!-- template: gdd-prepare/assets/trust.feature -->
+```gherkin
+Feature: Trusted zones
+
+  # Rule: Product copy
+  #   On 2026-12-05 the preview gate caught a broken link before shipping.
+  #   Scenario: A copy change
+  #     Given a change that touches "docs/copy/**"
+  #     Then its color is green
+```
 
 <!-- template: gdd-prepare/assets/blueprint.md -->
 ````markdown
@@ -857,6 +1022,10 @@ A `close` event is a person's verdict on a change in use, against what its brief
 A `seal` event is the seal moving: its `ref`, the commit it was at in `from` (or the base it was cut from), its new tip in `to`, `why` (`sealed` and the files, or `merged` and the main branch) and, when files were sealed, their blob hashes in `files`. A reader sets `<start>` to `to`. A `brief` step may carry `request`, the person's words, for a change with no brief file.
 
 When a cap runs out on a change the person delegated and no other work depends on it, use `gdd brief <id> --stop "<what is left>" --message <file>` and send the person the file as it is: what works and what is left, with no question or offer. The layer refuses it without the file (`message-uncounted`), with a question mark outside a URL query (`asks-a-question`) or over 150 words (`too-long`), and keeps the count in `words`. Otherwise one `ask` of `waiver` names the spent allowances, the amount used and what one more attempt would buy. Its `limits` lists the spent counters. If the next item depends on this work, propose the extra attempt. Otherwise propose leaving it pending. Agreement to the extra attempt is a `waiver` answering that same question. Use `answer` for an explicit choice to wait. A bare yes leaves the question open for the orchestrator to record the agreed outcome. The waiver’s `why` keeps the person’s words. When it answers an open waiver question, `ask` records that line.
+
+A person can seat an independent agent with `gdd seat <id> --agent "<name>" --who "<person>" --why "<their words>"`. The event has `event: seat`, `action: assigned`, `agent`, `who` and `why`. Name the coordinator with `gdd brief --orchestrator "<name>"` and other agents with `agent: <name>` in their report blocks. The layer matches names without case or surrounding spaces. A name from any step, even one later voided, keeps that agent out of the seat. The coordinator cannot sign a cap increase.
+
+For its yes or cap waiver, give the seated agent's name as `--who` to the usual command. The new record has `event: seat`, `action: yes` or `action: waiver`, `agent`, the represented person in `who`, and the assignment line in `seat`. The latter carries `limit` and `to`. Only the person can waive a gate, defer it for an emergency, or waive undoing. The layer checks the change's touched and planned paths for irreversibility before taking the decision. Color stays as it was.
 
 Any `waiver` may carry `where`, where the person gave it, as an approval does. A `waiver` whose `gate` is `unjudged` is a person's decision to keep in the main branch what went in with a change and nobody judged, which `ship --done` refused as `unjudged`. It names in `at` the full hash of the commit the refusal named (`--at`, required for this waiver and refused with any other), and written after the change's last gates, it lets `--done` write the `ship` with `unjudged`, the refusal's reason, for that commit alone. `verify` warns on that ship and gives an error for an `unjudged` ship with no such waiver naming its commit (decision 212). What changed the layer's logs or the backlog in a way the layer never wrote is never kept: its refusal names no commit, `gdd waiver` refuses such a commit (`unjudged`) and one where nothing unjudged went in (`out-of-order`), `verify` gives an error for a kept ship over one, and the only way out is reverting it. Reverting is the other way out in every case, after which the change ships again. A `waiver` of a limit also carries `limit`, the key of the cap as the blueprint writes it, and `to`, its new value for this change, as a number, which may come in quotes: the counter and the layer read both. `gdd/limits.sh` counts with it, the last waiver of each cap winning. Both are optional, and a waiver of a gate has neither.
 

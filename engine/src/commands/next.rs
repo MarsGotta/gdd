@@ -268,7 +268,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     // A copy that doesn't parse stops no overview where the main branch holds one that does.
     let bp = match project.blueprint() {
         Ok(bp) => bp,
-        Err(fail) if fail.reason == "bad-blueprint" => return Err(fail),
+        Err(fail) if matches!(fail.reason.as_str(), "plan-conflict" | "bad-split-plan" | "bad-blueprint") => return Err(fail),
         Err(fail) => {
             let main = git::branch_ref(&git::main_branch(&ctx.root));
             let Some(held) = project.checked_blueprint_at(&main)? else {
@@ -369,9 +369,10 @@ fn show_blueprint_approval(project: &Project, bp: &Blueprint, out: &mut Out) {
             "nobody has asked the person what the gates should read, such as a design or a prototype to follow, documents or the MCP servers of their tools: ask them once, with gdd ask blueprint --of context, and if they give something, gdd-prepare adds it to the blueprint before the next brief",
         ),
     }
-    let now_hash = git::hash_object(&project.root, "gdd/blueprint.md").ok();
+    let now_hash = project.config_blob_in_copy(bp).ok();
     let approved = match project.last_blueprint_approval().map(|(_, blob)| blob) {
         None => "no approval of the blueprint in gdd/log/blueprint.jsonl".to_string(),
+        Some(None) if bp.split() => "the split plan needs the person's approval of all its files".into(),
         Some(None) => "the blueprint is approved; the approval names no hash of it".into(),
         Some(Some(h)) if Some(&h) == now_hash.as_ref() => "the blueprint is approved as it is now".into(),
         Some(Some(_)) => "the blueprint changed after its last approval: it needs the person's approval again".into(),

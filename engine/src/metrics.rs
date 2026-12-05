@@ -408,7 +408,7 @@ fn gate_changes(
     paths.iter().all(|path| {
         sealed.contains_key(path)
             || named.contains(path)
-            || (path == "gdd/blueprint.md" && {
+            || (matches!(path.as_str(), crate::blueprint::MARKDOWN | "gdd/gates.yaml") && {
                 let project = crate::project::Project::open(root);
                 let check = failure["gate"].as_str().unwrap_or_default();
                 let definition = |head| project.blueprint_at(head).and_then(|bp| bp.check(check));
@@ -724,7 +724,11 @@ fn change_row(
     }
     let count = |event: &str| events.iter().filter(|(_, v)| kind(v) == event).count();
     let extra = vec![
+        ("approvals", json!(count("approval"))),
         ("waivers", json!(count("waiver"))),
+        ("seat_assignments", json!(events.iter().filter(|(_, v)| kind(v) == "seat" && v["action"] == "assigned").count())),
+        ("seat_yes", json!(events.iter().filter(|(_, v)| kind(v) == "seat" && v["action"] == "yes").count())),
+        ("seat_waivers", json!(events.iter().filter(|(_, v)| kind(v) == "seat" && v["action"] == "waiver").count())),
         ("lowerings", json!(count("lower"))),
         ("reviews_to_checks", reviews_to_checks(id, events)),
         ("gates_to_checks", gates_to_checks(id, events)),

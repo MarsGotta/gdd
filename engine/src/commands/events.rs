@@ -19,6 +19,10 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
                 "gdd waiver {id} --who <person> --gate <gate or limit> --why \"<why>\" --backlog <item>"
             ),
         ),
+        ("seat", _) => (
+            "a seat".into(),
+            format!("gdd seat {id} --agent \"<agent>\" --who \"<person>\" --why \"<their words>\""),
+        ),
         ("lower", _) => (
             "a person's lowering of a color".into(),
             format!("gdd lower {id} --to <color> --who <person> --why \"<their words>\""),
@@ -685,6 +689,8 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             context_asked(&l)?;
             research_recorded(&l)?;
         }
+        let split = (a.of == "blueprint" && l.bp.split())
+            .then(|| l.project.approve_split(a.files)).transpose()?;
         // A change is approved as it was judged: its files as its judged head holds them, which
         // the orchestrator's copy, on the main branch, may not have at all. Where a question
         // showed the person a commit, their yes is for that one, whatever was judged since.
@@ -700,8 +706,10 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         let mut files = Map::new();
         for f in a.files {
             let on_head = judged.as_ref().and_then(|j| git::blob_at(&ctx.root, j, f));
-            let h = match on_head {
-                Some(b) => {
+            let plan_hash = split.as_ref().and_then(|(_, files)| files.get(f.trim_start_matches("./")));
+            let h = match (plan_hash, on_head) {
+                (Some(hash), _) => hash.clone(),
+                (None, Some(b)) => {
                     if git::hash_object(&ctx.root, f).is_ok_and(|w| w != b) {
                         out.say(format!(
                             "{f}: the change's version, at {}, not the working copy's",
@@ -710,7 +718,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                     }
                     b
                 }
-                None => git::hash_object(&ctx.root, f).map_err(|_| {
+                (None, None) => git::hash_object(&ctx.root, f).map_err(|_| {
                     Fail::missing(
                         f.to_string(),
                         format!(
@@ -780,29 +788,38 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         // What a person approves is what they saw: the commit that was judged, and the question
         // that showed it to them.
         let mut ev = ev;
+        if let Some((digest, _)) = split {
+            ev["plan"] = json!(digest);
+        }
         if let Some(saw) = &judged {
             ev["head"] = json!(saw);
         }
         if let Some(question) = question {
             ev["ask"] = json!(question.line);
         }
+        let seated = super::thresholds::use_seat(ctx, &l, id, &mut ev, "yes")?;
         let line = write(&l, id, &ev)?;
-        out.say(format!(
-            "wrote the approval of {}, line {line}, with {} files as the person saw them",
-            a.of,
-            files.len()
-        ));
+        if seated {
+            out.say(format!("wrote the seat's yes to the {}, line {line}", a.of));
+        } else {
+            out.say(format!(
+                "wrote the approval of {}, line {line}, with {} files as the person saw them",
+                a.of, files.len()
+            ));
+        }
         for (f, h) in &files {
             out.say(format!("  {f} {}", h.as_str().unwrap_or("")));
         }
         // Whoever gave it, it is taken: the layer can't tell who typed. It says whom the zones name.
-        let named = l.bp.who_answers(&l.state.progress.zones);
-        let is_them = |(_, who): &(String, String)| who.eq_ignore_ascii_case(a.who.trim());
+        let giving = str_of(&ev, "who");
+        let zones = if a.of == "change" { l.state.progress.touched_zones() } else { &l.state.progress.zones };
+        let named = l.bp.answering_zones(zones)
+            .any(|zone| zone.owner_choices().iter().any(|who| log::same_name(who, giving)));
         // It is written as it came, whoever gave it: the layer can't tell who typed. It counts
         // for the zones that name nobody, and the others wait for whom they name.
-        let missing = approvals_missing(&l, a.of, Some(a.who)).filter(|_| matches!(a.of, "brief" | "change"));
+        let missing = approvals_missing(&l, a.of, Some(giving)).filter(|_| matches!(a.of, "brief" | "change"));
         if let Some((said, fact)) = missing {
-            if !named.iter().any(is_them) {
+            if !seated && !named {
                 out.say(format!("{} gave this approval, and no zone the change touches names them: it is written as it came, and covers none of those zones", a.who));
             }
             out.say(said);
@@ -863,7 +880,7 @@ fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(usize, St
         return Err(Fail::refuse("out-of-order", why, way_on(l, id)));
     }
     let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
-    if !super::gating::leavable(ctx, &copy).iter().any(|c| c == check) {
+    if !super::gating::leavable(ctx, &copy)?.iter().any(|c| c == check) {
         return Err(Fail::refuse(
             "not-leavable",
             format!(
@@ -927,6 +944,33 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
         let l = load(ctx, id)?;
+        if w.limit.is_some() && super::thresholds::coordinates(&l, &who) {
+            return Err(Fail::refuse(
+                "own-cap", format!("{who} coordinates {id} and cannot raise the cap they spend"),
+                format!("ask the person to decide, or seat an independent agent with gdd seat {id} --agent <agent> --who <person> --why <reason>"),
+            ));
+        }
+        let mut m = obj(vec![
+            ("who", json!(who)),
+            ("gate", json!(w.check)),
+            ("why", json!(why)),
+            ("backlog", json!(w.backlog)),
+        ]);
+        if let Some(place) = w.place {
+            m.insert("where".into(), json!(place));
+        }
+        if let Some(at) = &at {
+            m.insert("at".into(), json!(at));
+        }
+        if let (Some(lim), Some(to)) = (w.limit, w.to) {
+            if let Some(a) = l.state.progress.open_ask().filter(|a| a.of == "waiver") {
+                m.insert("ask".into(), json!(a.line));
+            }
+            m.insert("limit".into(), json!(lim));
+            m.insert("to".into(), json!(to));
+        }
+        let mut ev = new_event(id, "waiver", &time::now_string(), m);
+        let seated = super::thresholds::use_seat(ctx, &l, id, &mut ev, "waiver")?;
         // A person keeps only what --done would let them keep at that commit (decision 212).
         if let Some(at) = &at {
             let (start, judged) = super::shipping::judged_commit(&l).unwrap_or_default();
@@ -983,38 +1027,18 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 way_on(&l, id),
             ));
         }
-        let mut m = obj(vec![
-            ("who", json!(who)),
-            ("gate", json!(w.check)),
-            ("why", json!(why)),
-            ("backlog", json!(w.backlog)),
-        ]);
-        if let Some(place) = w.place {
-            m.insert("where".into(), json!(place));
-        }
-        if let Some(at) = &at {
-            m.insert("at".into(), json!(at));
-        }
-        // The blueprint the person approved, by its blob: what is left is paid with its check.
+        // A waiver pins the plan that defined what it leaves for afterwards.
         if let Some((approval, blob)) = left_under {
-            m.insert("blueprint".into(), json!(blob));
-            m.insert("blueprint_approval".into(), json!(approval));
-        }
-        if let (Some(lim), Some(to)) = (w.limit, w.to) {
-            if let Some(a) = l.state.progress.open_ask().filter(|a| a.of == "waiver") {
-                m.insert("ask".into(), json!(a.line));
-            }
-            m.insert("limit".into(), json!(lim));
-            m.insert("to".into(), json!(to));
+            ev["blueprint"] = json!(blob);
+            ev["blueprint_approval"] = json!(approval);
         }
         // Given for the brief as it stands: a later version asks for it again.
         if undoing {
             let brief = format!("gdd/briefs/{id}.md");
             let held = l.state.progress.brief_files.get(&brief);
-            m.insert("version".into(), json!(l.state.progress.version));
-            m.insert("files".into(), held.map_or(Value::Null, |blob| json!({ brief: blob })));
+            ev["version"] = json!(l.state.progress.version);
+            ev["files"] = held.map_or(Value::Null, |blob| json!({ brief: blob }));
         }
-        let mut ev = new_event(id, "waiver", &time::now_string(), m);
         // The log carries the decision even when the board lives elsewhere. Hold the row lock
         // through the append so another waiver cannot take credit for this follow-up.
         let root = &l.project.root;
@@ -1050,7 +1074,8 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             }
         };
         drop(board);
-        out.say(format!("wrote the waiver, line {line}"));
+        let decision = if seated { "seat's waiver" } else { "waiver" };
+        out.say(format!("wrote the {decision}, line {line}"));
         if undoing {
             out.say(format!(
                 "{who} decided {id} ships with no way to undo it written: on red that is a person's decision, never yours to propose"
@@ -1092,6 +1117,9 @@ pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
         let theirs = |flag: &str, value: &str| theirs(flag, value, "lowering a color", &again);
         let (who, why) = (theirs("--who", who)?, theirs("--why", why)?);
         let l = load(ctx, id)?;
+        if l.state.progress.seat.as_ref().is_some_and(|(_, agent, _)| log::same_name(agent, &who)) {
+            return Err(Fail::refuse("seat-scope", "only the person can lower a change's color", again));
+        }
         let p = &l.state.progress;
         let in_prepare = "a zone's color changes in the blueprint, in Prepare, with the person's yes (load gdd-prepare)";
         p.allows_lower(to).map_err(|(code, said)| {

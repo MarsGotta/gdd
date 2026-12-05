@@ -215,13 +215,14 @@ pub struct Progress {
     pub approved_heads: BTreeMap<usize, String>,
     /// Who gave each approval, by its line, as they wrote their name, without case.
     pub approved_by: BTreeMap<usize, String>,
+    pub(crate) seat: Option<(usize, String, String)>,
     /// Whom the zones the change touches name, in the blueprint it obeys: an approval its color
     /// asks for counts once each of them gave it. The log doesn't say it: [`derive`] sets it, and
     /// read from the log alone, as `verify` reads it, any approval counts, as before.
-    pub answerers: Vec<String>,
+    pub answerers: Vec<Vec<String>>,
     /// The same for the person's review of the change, where the zones that count are the ones
     /// it touched, as its last review has them: one that appeared at build has its person too.
-    pub change_answerers: Vec<String>,
+    pub change_answerers: Vec<Vec<String>>,
     /// Paths that defined what had to pass when the brief was last approved.
     approved_paths: Vec<String>,
     /// How the change closed when the brief was last approved.
@@ -493,7 +494,7 @@ impl Progress {
         };
         match self.answerers.as_slice() {
             [] => by(None),
-            named => named.iter().all(|who| by(Some(who))),
+            named => named.iter().all(|owners| owners.iter().any(|who| by(Some(who)))),
         }
     }
 
@@ -522,7 +523,7 @@ impl Progress {
         }
         let since: Vec<usize> = self.approvals.iter().filter(|a| a.1 == "change" && a.0 > asked.line).map(|a| a.0).collect();
         let gave = |who: &String| since.iter().any(|line| self.approved_by.get(line) == Some(who));
-        (since.is_empty() || self.change_answerers.iter().any(|who| !gave(who))).then_some(asked)
+        (since.is_empty() || self.change_answerers.iter().any(|owners| !owners.iter().any(gave))).then_some(asked)
     }
 
     /// The zones the person's review of the change answers for: those it touched, as its last
@@ -551,7 +552,7 @@ impl Progress {
         };
         match self.change_answerers.as_slice() {
             [] => by(None),
-            named => named.iter().all(|who| by(Some(who))),
+            named => named.iter().all(|owners| owners.iter().any(|who| by(Some(who)))),
         }
     }
 
@@ -646,7 +647,16 @@ impl Progress {
         if let Some(t) = t {
             self.last_ts = Some(t);
         }
-        let k = kind(v);
+        let k = log::decision_kind(v);
+        if kind(v) == "seat" {
+            if self.allows_seat(v).is_err() {
+                return;
+            }
+            if k == "seat" {
+                self.seat = Some((line, str_of(v, "agent").into(), str_of(v, "who").into()));
+                return;
+            }
+        }
         // What a change owed, run once it shipped, answers no question: one about its verdict
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
@@ -662,7 +672,7 @@ impl Progress {
             a.ended_by = Some(if k == "step" {
                 step(v).to_string()
             } else {
-                k.to_string()
+                kind(v).to_string()
             });
             a.ended_at = t;
             if a.spent_limit && k == "answer" {
@@ -1137,8 +1147,31 @@ impl Progress {
             }
             "close" => self.allows_close(str_of(v, "verdict")),
             "lower" => self.allows_lower(str_of(v, "to")),
+            "seat" => self.allows_seat(v),
             _ => Ok(()),
         }
+    }
+
+    fn allows_seat(&self, v: &Value) -> Allowed {
+        if self.kind != Some(LogKind::Change) || self.brief_line.is_none()
+            || self.shipped.is_some() || self.brief_stopped.is_some()
+        {
+            return Err(("seat-out-of-order", "a seat is for an open, briefed product change".into()));
+        }
+        if v["action"] == "waiver" && (
+            !crate::blueprint::CAP_KEYS.contains(&str_of(v, "limit"))
+            || log::number_like(&v["to"]).is_none()
+            || v["blueprint"].is_string()
+        ) {
+            return Err(("seat-scope", "a seated waiver can only raise a cap".into()));
+        }
+        if v["action"] != "assigned" && !self.seat.as_ref().is_some_and(|(line, agent, who)| {
+            v["seat"].as_u64() == Some(*line as u64)
+                && log::same_name(str_of(v, "agent"), agent) && log::same_name(str_of(v, "who"), who)
+        }) {
+            return Err(("seat-out-of-order", "the decision must name the active seat and its agent and person".into()));
+        }
+        Ok(())
     }
 
     /// A person lowers the color of a change that was briefed and hasn't shipped, while no other
@@ -1575,8 +1608,10 @@ pub fn derive(
 ) -> State {
     let mut p = Progress::of(id, entries);
     // Whom the zones it touches name, each of whom approves what its color asks a person for.
-    let who_for = |zones: &[String]| -> Vec<String> {
-        bp.who_answers(zones).into_iter().map(|(_, who)| who.trim().to_lowercase()).collect()
+    let who_for = |zones: &[String]| -> Vec<Vec<String>> {
+        bp.answering_zones(zones).map(|zone| {
+            zone.owner_choices().iter().map(|who| who.trim().to_lowercase()).collect()
+        }).collect()
     };
     p.answerers = who_for(&p.zones);
     p.change_answerers = who_for(p.touched_zones());

@@ -1019,6 +1019,12 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 241. **Show overlapping scenarios at Brief.** Two changes can pass on their own and still disagree about what a scenario promises. When a brief seals a feature file or scenario ID another open change seals, show both and their goals. The orchestrator brings any disagreement to whoever decides.
 
+242. **Protection, trust and configuration each have one source.** Sapphik's hand-painted blueprint called 192 of 240 changes red. In a split plan, owners protect paths, dated rules earn trust, and everything else is provisional. The layer reads the three files together and still reads existing Markdown blueprints.
+
+243. **A shipped regression takes back the trust of the rules it touched.** A fix identifies the shipped change with `--fixes`. Its brief records which dated rules become provisional. A person can earn trust again with a newer date and a new reason in the rule.
+
+244. **The spender cannot raise its caps, and a delegated yes has its own record.** At Sapphik the orchestrator raised its caps seven times. The person can seat an independent agent for a reversible change. The seat records whose decision it represents, and its yeses and waivers remain visible apart from the person's.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

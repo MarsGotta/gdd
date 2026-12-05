@@ -36,7 +36,11 @@ enum Cmd {
     /// The single next step of a change, with the command that runs it; without an id, the project's.
     Next { id: Option<String> },
     /// Upgrade gdd/blueprint.md from gdd/1 to gdd/2 and print the diff.
-    UpgradeBlueprint,
+    UpgradeBlueprint {
+        /// Move the blueprint into gdd/gates.yaml, gdd/protected and gdd/trust.feature.
+        #[arg(long)]
+        split: bool,
+    },
     /// Writes nothing: it refuses an event an agent composed and names the command that writes it.
     Log { id: String, event: String },
     /// Start waiting for the person: written at the moment the question goes out.
@@ -75,6 +79,16 @@ enum Cmd {
         #[arg(long)]
         ask: Option<usize>,
         files: Vec<String>,
+    },
+    /// Record the person's delegation to an independent agent for this change.
+    Seat {
+        id: String,
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        who: String,
+        #[arg(long)]
+        why: String,
     },
     /// A limit the person raised or a gate they left for afterwards, with who and why.
     Waiver {
@@ -165,6 +179,9 @@ enum Cmd {
         /// An optional estimate of what the change may touch.
         #[arg(long, num_args = 1..)]
         paths: Vec<String>,
+        /// The name of the agent coordinating this change.
+        #[arg(long)]
+        orchestrator: Option<String>,
         /// The goal this change serves.
         #[arg(long, conflicts_with = "stop")]
         goal: Option<String>,
@@ -489,7 +506,7 @@ fn main() {
     }
     let (name, id, out) = match &cli.command {
         Cmd::Next { id } => ("next", id.clone(), c::next(&ctx, id.as_deref())),
-        Cmd::UpgradeBlueprint => ("upgrade-blueprint", None, c::upgrade_blueprint(&ctx)),
+        Cmd::UpgradeBlueprint { split } => ("upgrade-blueprint", None, c::upgrade_blueprint(&ctx, *split)),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),
         Cmd::Ask { id, of, what, message } => ("ask", Some(id.clone()), c::ask(&ctx, id, of, what, message.as_deref())),
         Cmd::Answer { id, words, parts } => ("answer", Some(id.clone()), c::answer(&ctx, id, words, parts)),
@@ -572,6 +589,9 @@ fn main() {
                 },
             ),
         ),
+        Cmd::Seat { id, agent, who, why } => (
+            "seat", Some(id.clone()), c::seat(&ctx, id, agent, who, why),
+        ),
         Cmd::Lower { id, to, who, why } => {
             ("lower", Some(id.clone()), c::lower(&ctx, id, to, who, why))
         }
@@ -595,6 +615,7 @@ fn main() {
         Cmd::Brief {
             id,
             paths,
+            orchestrator,
             goal,
             nature,
             retires,
@@ -622,6 +643,7 @@ fn main() {
                 id,
                 &c::BriefArgs {
                     paths,
+                    orchestrator: orchestrator.as_deref(),
                     goal: goal.as_deref(),
                     nature: nature.as_deref(),
                     retires: *retires,

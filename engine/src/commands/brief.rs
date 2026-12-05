@@ -4,6 +4,7 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub struct BriefArgs<'a> {
+    pub orchestrator: Option<&'a str>,
     pub paths: &'a [String],
     pub goal: Option<&'a str>,
     pub nature: Option<&'a str>,
@@ -1005,7 +1006,7 @@ const WONT: &str = "Tell each 'won't do yet' to the person as the consequence th
 /// the seal's tip, which must hold those same files.
 pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
     run_change(ctx, id, "brief", |out| {
-        let l = load_attempt(ctx, id, "brief", out)?;
+        let mut l = load_attempt(ctx, id, "brief", out)?;
         if log_kind(id) == LogKind::Setup {
             return Err(Fail::refuse(
                 "out-of-order",
@@ -1016,6 +1017,12 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ));
         }
         check_product_id(id)?;
+        if let Some(agent) = a.orchestrator {
+            if agent.trim().is_empty() || agent.contains(['\n', '\r']) {
+                return Err(Fail::usage("--orchestrator needs the agent's name on one line"));
+            }
+            super::thresholds::leave_seated_out_of_work(&l, id, agent)?;
+        }
         if let Some(why) = a.stop {
             return brief_stopped(&l, id, why, a, out);
         }
@@ -1035,13 +1042,24 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 )));
             }
         }
+        let mut trust_lost = vec![];
         if let Some(f) = a.fixes.filter(|f| *f != "none") {
             check_product_id(f)?;
-            let fixed = state::Progress::of(f, &Project::open(&ctx.root).read_log(f));
+            let fixed = state::Progress::of(f, &l.project.read_log(f));
             if f == id || fixed.shipped.is_none() {
                 return Err(Fail::usage(format!(
                     "--fixes names a change that shipped, and {f} is none: gdd next {f}"
                 )));
+            }
+            if l.bp.zones().iter().any(|zone| zone.trusted_on.is_some()) {
+                let commits = fixed.last_gates.as_ref()
+                    .and_then(|g| g.head.as_deref().map(|head| (g.start.as_str(), head)));
+                if let Some(paths) = commits.and_then(|(start, head)| touched(ctx, start, head).ok()) {
+                    trust_lost = color::trust_lost(&ctx.root, &l.bp, &paths).map_err(Fail::usage)?;
+                    color::remove_lost_trust(&mut l.bp, trust_lost.iter());
+                } else {
+                    out.act(format!("the log of {f} has no readable judged diff. Review its trusted rules with the person"));
+                }
             }
         }
         let starts = l.state.progress.briefs == 0 || l.state.progress.brief_stopped.is_some();
@@ -1131,6 +1149,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             }
             for (flag, value) in [
                 ("--color", a.color),
+                ("--orchestrator", a.orchestrator),
                 ("--why", Some(a.why)),
                 ("--level", a.level),
                 ("--skill-version", a.skill_version),
@@ -1175,6 +1194,16 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         let logged = l.state.progress.color_now();
         let mut c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged, a.why)
             .map_err(Fail::usage)?;
+        if l.bp.split() && a.why.trim().is_empty()
+            && crate::color_rank(&c.color) > crate::color_rank(&c.floor)
+            && crate::color_rank(&c.color) > logged.and_then(crate::color_rank)
+        {
+            return Err(Fail::refuse(
+                "raise-reason",
+                "raising the color above the one the paths and the log give needs a reason",
+                format!("{} --why \"<what raises the risk>\"", retry_commands().1),
+            ));
+        }
         if retires && !l.state.progress.retires {
             c.color = retirement_color(&c.color).into();
             c.why = if c.why.is_empty() {
@@ -1477,11 +1506,17 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         if let Some(parts) = parts {
             ev["parts"] = parts;
         }
+        if let Some(agent) = a.orchestrator {
+            ev["orchestrator"] = json!(agent.trim());
+        }
         // `none` takes back what an earlier version said (decision 146).
         match a.fixes {
             Some("none") => ev["fixes"] = Value::Null,
             Some(f) => ev["fixes"] = json!(f),
             None => {}
+        }
+        if !trust_lost.is_empty() {
+            ev["trust_lost"] = json!(trust_lost);
         }
         match a.waits_for.or(l.state.progress.waits_for.as_deref()) {
             Some("none") => ev["waits_for"] = Value::Null,
@@ -1544,6 +1579,11 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ev["unchecked"] = json!(unchecked);
         }
         let line = write(&l, id, &ev)?;
+        if !trust_lost.is_empty() {
+            out.say(format!("provisional again after {id}: {}", trust_lost.iter()
+                .map(|loss| str_of(loss, "rule")).collect::<Vec<_>>().join(", ")));
+            out.fact("trust_lost", json!(trust_lost));
+        }
         out.say(format!(
             "{id} is {} (floor {}), brief version {version}, base {}",
             c.color,
@@ -1557,7 +1597,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             out.say(format!("  zone {z}: {}", ps.join(", ")));
         }
         super::zones::show_plan(out, &plan);
-        if !c.uncovered.is_empty() {
+        if !c.uncovered.is_empty() && !l.bp.split() {
             out.act(format!(
                 "no zone covers {}: never green; propose its zone in the backlog",
                 c.uncovered.join(", ")

@@ -155,6 +155,9 @@ pub(super) fn write_report(
             format!("gdd launch {id} {st}"),
         ));
     }
+    if let Some(agent) = &r.agent {
+        super::thresholds::leave_seated_out_of_work(l, id, agent)?;
+    }
     // What the state allows comes before anything git says about the step.
     allowed(l, id, st, None)?;
     let p = &l.state.progress;
@@ -264,6 +267,9 @@ pub(super) fn write_report(
         m.insert("seal_only".into(), json!(true));
     }
     m["report"]["tokens_read"] = json!(a.tokens_read);
+    if let Some(agent) = &r.agent {
+        m["report"]["agent"] = json!(agent.trim());
+    }
     if matches!(st, "build" | "checks")
         && let Some(thread) = &a.codex_thread
     {

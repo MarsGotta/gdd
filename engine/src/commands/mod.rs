@@ -56,6 +56,7 @@ pub use own_steps::*;
 pub use reports::*;
 pub use sealing::*;
 pub use shipping::*;
+pub use thresholds::seat;
 pub use verifying::*;
 pub use waiting::*;
 pub use zones::*;
@@ -72,15 +73,21 @@ pub struct Ctx {
     pub head: Option<String>,
 }
 
-pub fn upgrade_blueprint(ctx: &Ctx) -> Out {
+pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
     run("upgrade-blueprint", |out| {
         const FILE: &str = "gdd/blueprint.md";
         let path = ctx.root.join(FILE);
         let repair = |why: String| Fail::refuse(
             "bad-blueprint",
             format!("{FILE}: {why}"),
-            format!("fix {FILE}, then run gdd upgrade-blueprint again"),
+            format!("fix {FILE}, then run gdd upgrade-blueprint{} again", if split { " --split" } else { "" }),
         );
+        if split && !path.exists() && ctx.root.join(crate::blueprint::PLAN_FILES[0]).is_file() {
+            Project::open(&ctx.root).blueprint()?;
+            out.say("the blueprint already uses the three plan files");
+            out.fact("upgraded", false);
+            return Ok(());
+        }
         let metadata = std::fs::symlink_metadata(&path).map_err(|e| crate::out::io(&path, e))?;
         let parent = path.parent().unwrap().canonicalize().map_err(|e| crate::out::io(&path, e))?;
         let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
@@ -88,6 +95,9 @@ pub fn upgrade_blueprint(ctx: &Ctx) -> Out {
             return Err(repair("use a regular file inside the project".into()));
         }
         let old = std::fs::read_to_string(&path).map_err(|e| crate::out::io(&path, e))?;
+        if split {
+            return zones::split_blueprint(ctx, &path, &old, out).map_err(repair);
+        }
         let Some(new) = crate::blueprint::upgrade(&old).map_err(repair)? else {
             out.say(format!("{FILE} already uses gdd/2"));
             out.fact("upgraded", false);
@@ -206,7 +216,7 @@ fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], 
 /// What to say where the copy's blueprint isn't the one a change obeys: it decides nothing.
 fn copy_differs(l: &Loaded) -> Option<&'static str> {
     let copy = l.project.blueprint().ok()?;
-    (copy.front != l.bp.front).then_some(
+    (copy.front != l.bp.front || copy.split_zones != l.bp.split_zones).then_some(
         "the copy's blueprint differs from the one this change obeys, which is the main branch's at its brief and afterwards the one its gates read: an edit nobody committed decides nothing for a change. When the copy's is the one the person approved, commit it to the main branch as the constitution says, and then brief",
     )
 }
@@ -244,6 +254,10 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     check_id(id)?;
     check_refs(ctx)?;
     let project = Project::open(&ctx.root);
+    let copy = project.blueprint();
+    if copy.as_ref().is_err_and(|e| e.reason == "plan-conflict") {
+        return Err(copy.unwrap_err());
+    }
     check_head(ctx)?;
     let entries = project.read_log(id);
     let gv = GitView::for_log(
@@ -267,7 +281,7 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     // doesn't read it.
     let bp = match judging_blueprint(ctx, &project, id, &entries, &gv)? {
         Some(obeyed) => obeyed,
-        None => project.blueprint()?,
+        None => copy?,
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
     let state = state::derive(id, &bp, &entries, gv, &named, undone, released, time::now());
@@ -320,10 +334,12 @@ fn approvals_missing(l: &Loaded, of: &str, giving: Option<&str>) -> Option<(Stri
     let p = &l.state.progress;
     let since = if of == "brief" { p.brief_line } else { p.last_build.map(|b| b.0) }.unwrap_or(0);
     let lines = l.entries.iter().skip(since).filter_map(Entry::event);
-    let approvals = lines.filter(|v| str_of(v, "event") == "approval" && str_of(v, "of") == of);
+    let approvals = lines.filter(|v| log::decision_kind(v) == "approval" && str_of(v, "of") == of);
     let gave: Vec<String> = approvals.map(|v| str_of(v, "who")).chain(giving).map(|who| who.trim().to_lowercase()).collect();
     let zones = if of == "change" { p.touched_zones() } else { &p.zones };
-    let missing: Vec<_> = l.bp.who_answers(zones).into_iter().filter(|(_, who)| !gave.contains(&who.trim().to_lowercase())).collect();
+    let missing: Vec<_> = l.bp.answering_zones(zones)
+        .filter(|zone| !zone.owner_choices().iter().any(|who| gave.contains(&who.trim().to_lowercase())))
+        .map(|zone| (zone.id, zone.who.unwrap())).collect();
     if gave.is_empty() || missing.is_empty() || p.shipped.is_some() {
         return None;
     }

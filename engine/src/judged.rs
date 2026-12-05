@@ -375,8 +375,11 @@ pub fn review_carries(
     }
     // What came in brought another blueprint: its color and what it asks are read again under
     // it, by a review of the new head.
-    let blueprint = |at: &str| git::blob_at(root, at, "gdd/blueprint.md");
-    if blueprint(reviewed) != blueprint(judged) {
+    let mut plan = vec![crate::blueprint::MARKDOWN, crate::blueprint::CODEOWNERS];
+    plan.extend(crate::blueprint::PLAN_FILES);
+    if !git::diff_names_in(root, reviewed, judged, &plan.iter().map(|path| format!(":(literal){path}")).collect::<Vec<_>>())
+        .is_ok_and(|changed| changed.is_empty())
+    {
         return false;
     }
     let mut args = vec![

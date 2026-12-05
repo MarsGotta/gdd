@@ -198,6 +198,9 @@ impl Tally {
     /// An event that counts: it moves the clock, the color, the caps a waiver raised and what
     /// waits to be judged, and it uses what it uses.
     fn take(&mut self, v: &Value, late: &[String]) {
+        if kind(v) == "seat" && v["action"] == "assigned" {
+            return;
+        }
         let t = ts(v);
         if let Some(t) = t {
             if self.first.is_none() {
@@ -215,7 +218,7 @@ impl Tally {
             self.asked = t;
             self.waiting = true;
         }
-        if kind(v) == "waiver"
+        if crate::log::decision_kind(v) == "waiver"
             && let Some(cap) = v.get("limit").and_then(Value::as_str)
             && !cap.is_empty()
             && cap.chars().all(|c| c.is_ascii_lowercase() || c == '_')
@@ -246,7 +249,7 @@ impl Tally {
             }
         }
         // A person left for afterwards a check those gates failed on: the same build is judged again.
-        if kind(v) == "waiver"
+        if crate::log::decision_kind(v) == "waiver"
             && v.get("limit").is_none()
             && self.again.iter().any(|c| c == str_of(v, "gate"))
         {

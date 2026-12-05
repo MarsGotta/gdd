@@ -177,7 +177,7 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
 /// seal's, or the main branch's where nothing is sealed. An edit of the copy that nobody committed
 /// changes nothing of what judges a change, and what the person approved reaches the change with
 /// the main branch. A start that holds no blueprint leaves the copy's, the only one there is.
-fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> R<Loaded> {
+fn judged_from_start(l: Loaded, start: &str, out: &mut Out) -> R<Loaded> {
     let Some(bp) = l.project.checked_blueprint_at(start)? else {
         out.say(format!(
             "<start> {} holds no blueprint the layer can read, so the gates read the copy's: commit it on the main branch, and nothing but what is committed judges a change",
@@ -185,8 +185,8 @@ fn judged_from_start(ctx: &Ctx, l: Loaded, start: &str, out: &mut Out) -> R<Load
         ));
         return Ok(l);
     };
-    let copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
-    if copy != git::blob_at(&ctx.root, start, "gdd/blueprint.md") {
+    let copy = l.project.blueprint().ok().and_then(|copy| l.project.config_blob_in_copy(&copy).ok());
+    if copy != l.project.config_blob_at(start) {
         out.say("the gates read the blueprint as <start> holds it, and the copy's differs: an edit nobody committed judges nothing, and what the main branch holds reaches the change when it takes the main branch in");
     }
     Ok(Loaded { bp, ..l })
@@ -246,7 +246,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // What an emergency may leave is the list the person approved, in the copy and in the
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
-        let l = judged_from_start(ctx, l, &start, out)?;
+        let l = judged_from_start(l, &start, out)?;
         check_triggers(&l.bp)?;
         let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
@@ -402,7 +402,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
             format!("fetch {main} and run {command}"),
         ))?;
         let project = Project::open(&ctx.root);
-        let bp = project.blueprint_at(&head).ok_or_else(|| Fail::refuse(
+        let bp = project.checked_blueprint_at(&head)?.ok_or_else(|| Fail::refuse(
             "bad-blueprint",
             format!("{main} at {} holds no readable gdd/blueprint.md", git::short(&head)),
             format!("bring the approved blueprint to {main}, then run {command}"),
@@ -509,7 +509,7 @@ fn check_facts(ran: &[gates::Ran]) -> Value {
 fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &mut Out) -> R<()> {
     let head = gate_head(&l, id)?.to_owned();
     let start = gate_start(ctx, &l, &head, out)?;
-    let l = judged_from_start(ctx, l, &start, out)?;
+    let l = judged_from_start(l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
     let mut seal = gates::Planned::seal(&l.bp);
     seal.fails_for = seal_case_twin(ctx, &l, &start, &touched);
@@ -649,9 +649,10 @@ fn judge(
 
 /// The checks an urgent change may leave for afterwards: those the blueprint's `emergency` lists
 /// in the copy and in the main branch as well, so an edit of the copy alone opens nothing.
-pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
-    let on_main = main_blueprint(ctx).map(|b| b.may_leave()).unwrap_or_default();
-    bp.may_leave().into_iter().filter(|c| on_main.contains(c)).collect()
+pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> R<Vec<String>> {
+    let main = git::branch_ref(&git::main_branch(&ctx.root));
+    let on_main = Project::open(&ctx.root).checked_blueprint_at(&main)?.map(|b| b.may_leave()).unwrap_or_default();
+    Ok(bp.may_leave().into_iter().filter(|c| on_main.contains(c)).collect())
 }
 
 /// The one blueprint the emergency gate reads, as its blob: the one of the person's last
@@ -660,16 +661,26 @@ pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> Vec<String> {
 /// opens nothing: no older approval stands in for the last.
 pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<(usize, String)> {
     let main = git::main_branch(&ctx.root);
-    let in_copy = git::hash_object(&ctx.root, "gdd/blueprint.md").ok();
-    let on_main = git::blob_at(&ctx.root, &git::branch_ref(&main), "gdd/blueprint.md");
+    let main_ref = git::branch_ref(&main);
+    let main_plan = project.checked_blueprint_at(&main_ref)?;
+    let copy = in_copy_too.then(|| project.blueprint()).transpose()?;
+    let in_copy = copy.as_ref().and_then(|bp| project.config_blob_in_copy(bp).ok());
+    let on_main = project.config_blob_at(&main_ref);
+    let approve = || {
+        if copy.as_ref().or(main_plan.as_ref()).is_some_and(Blueprint::split) {
+            APPROVE_BLUEPRINT.replace("gdd/blueprint.md", "gdd/gates.yaml <the protection file, if present> <gdd/trust.feature, if present>")
+        } else {
+            APPROVE_BLUEPRINT.to_string()
+        }
+    };
     let (wrong, way) = match project.last_blueprint_approval().and_then(|(line, blob)| blob.map(|b| (line, b))) {
         None => (
             "the blueprint has no approval of the person's that counts now".to_string(),
-            APPROVE_BLUEPRINT.to_string(),
+            approve(),
         ),
         Some((_, approved)) if in_copy_too && in_copy.as_ref() != Some(&approved) => (
             "the blueprint in this copy is not the one the person last approved".to_string(),
-            APPROVE_BLUEPRINT.to_string(),
+            approve(),
         ),
         Some((_, approved)) if on_main.as_ref() != Some(&approved) => (
             format!("the blueprint in {main} is not the one the person last approved"),
@@ -707,14 +718,14 @@ fn leave(
     head: &str,
     plan: &mut [gates::Planned],
 ) -> R<Vec<String>> {
-    let leavable = leavable(ctx, copy);
+    let leavable = leavable(ctx, copy)?;
     let mut left = vec![];
     for p in plan.iter_mut().filter(|p| p.skipped.is_none() && leavable.contains(&p.check)) {
         let Some(w) = l.state.progress.left_by(&p.check) else {
             continue;
         };
         let (_, approved) = approved_blueprint(ctx, &l.project, true)?;
-        if git::blob_at(&ctx.root, head, "gdd/blueprint.md").as_ref() != Some(&approved) {
+        if l.project.config_blob_at(head).as_ref() != Some(&approved) {
             let main = git::main_branch(&ctx.root);
             return Err(Fail::refuse(
                 "needs-approval",

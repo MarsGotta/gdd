@@ -28,6 +28,10 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
         check_refs(ctx)?;
         check_head(ctx)?;
         let project = Project::open(&ctx.root);
+        let copy = project.blueprint();
+        if copy.as_ref().is_err_and(|e| e.reason == "plan-conflict") {
+            return Err(copy.unwrap_err());
+        }
         if !project.has_log(id) {
             return Err(Fail::missing(
                 format!("gdd/log/{id}.jsonl"),
@@ -39,7 +43,7 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
         let gv = GitView::for_log(&ctx.root, id, ctx.branch.as_deref(), ctx.head.as_deref(), &entries);
         let bp = match judging_blueprint(ctx, &project, id, &entries, &gv)? {
             Some(obeyed) => obeyed,
-            None => project.blueprint()?,
+            None => copy?,
         };
         let lim = limits::count_entries(&bp, id, &entries, time::now());
         for t in lim.text() {

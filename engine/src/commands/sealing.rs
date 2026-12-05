@@ -9,8 +9,12 @@ use super::*;
 /// The debt baseline isn't one: lowering it needs no approval, and a seal is its route. Case
 /// doesn't tell them apart: on a disk that doesn't either, `agents.md` is `AGENTS.md`.
 pub(crate) fn judges_every_change(path: &str) -> bool {
-    const FILES: [&str; 7] = [
+    const FILES: [&str; 11] = [
         "gdd/blueprint.md",
+        "gdd/gates.yaml",
+        "gdd/protected",
+        "gdd/trust.feature",
+        ".github/codeowners",
         "gdd/constitution.md",
         "gdd/check.sh",
         "gdd/limits.sh",

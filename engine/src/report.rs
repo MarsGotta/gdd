@@ -194,6 +194,7 @@ fn has_citation(what: &str, blueprint: Option<&Blueprint>) -> bool {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RoleReport {
     pub skill: String,
+    pub agent: Option<String>,
     pub version: Option<String>,
     pub result: String,
     pub caught: String,
@@ -514,6 +515,7 @@ pub(crate) fn parse_with_blueprint(
     let version = words.next().map(str::to_string);
     let mut r = RoleReport {
         skill,
+        agent: get("agent").filter(|name| !name.trim().is_empty()),
         version,
         result: get("result").ok_or("its gdd-report block has no result line")?,
         caught: get("caught").unwrap_or_else(|| "none".into()),

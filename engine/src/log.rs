@@ -180,7 +180,12 @@ pub fn never_voided_in(entries: &[Entry], line: usize, v: &Value) -> Option<&'st
     let left_since = |(at, gates): &(usize, &Value)| {
         *at > line && gates["left"].as_array().is_some_and(|left| left.contains(&v["gate"]))
     };
-    let acted_on = kind(v) == "waiver" && events(entries).iter().any(left_since);
+    let acted_on = decision_kind(v) == "waiver" && events(entries).iter().any(left_since);
+    if kind(v) == "seat" && v["action"] == "assigned" && events(entries).iter().any(|(_, decision)| {
+        kind(decision) == "seat" && decision["seat"].as_u64() == Some(line as u64)
+    }) {
+        return Some("a delegation that a decision cites");
+    }
     never_voided(v).or(acted_on.then_some(
         "a waiver of a gate the change still owes to whoever approved leaving it for afterwards",
     ))
@@ -219,6 +224,19 @@ pub fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 /// `approval`, `waiver`, `ask`, `step`, `answer` or `correction`.
 pub fn kind(v: &Value) -> &str {
     str_of(v, "event")
+}
+
+/// How a decision moves the workflow. Reporting and metrics keep the original event name.
+pub(crate) fn decision_kind(v: &Value) -> &str {
+    match (kind(v), str_of(v, "action")) {
+        ("seat", "yes") => "approval",
+        ("seat", "waiver") => "waiver",
+        (kind, _) => kind,
+    }
+}
+
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 /// The step of a `step` event, or empty.
@@ -327,7 +345,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 10] = [
+pub const EVENTS: [&str; 11] = [
     "approval",
     "waiver",
     "lower",
@@ -337,6 +355,7 @@ pub const EVENTS: [&str; 10] = [
     "correction",
     "seal",
     "close",
+    "seat",
     "goal",
 ];
 pub const STEPS: [&str; 13] = [
@@ -381,7 +400,7 @@ pub(crate) fn agreed_parts(v: &Value) -> bool {
     })
 }
 
-const REPORT: [Field; 12] = [
+const REPORT: [Field; 13] = [
     ("skill", T::Str, Need::Must),
     ("result", T::Str, Need::Must),
     ("version", T::StrOrNull, Need::Writes),
@@ -394,6 +413,7 @@ const REPORT: [Field; 12] = [
     ("tokens_read", T::IntOrNull, Need::May),
     ("codex_thread", T::Obj, Need::May),
     ("session", T::Session, Need::May),
+    ("agent", T::Str, Need::May),
 ];
 
 fn fields_of(event: &str, step: &str) -> Vec<Field> {
@@ -406,6 +426,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("version", Int, Writes),
             ("files", Hashes, Must),
             ("where", Str, Must),
+            ("plan", Str, May),
             // Of a change: the commit the person saw, which its gates judged.
             ("head", Str, May),
         ],
@@ -479,6 +500,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("closing", Obj, May),
             ("alongside", OneOf(&["standing-checks"]), May),
             ("fixes", StrOrNull, May),
+            ("trust_lost", Arr, May),
+            ("orchestrator", Str, May),
             ("waits_for", StrOrNull, May),
             ("parts", Obj, May),
             // The machine gates its color and the paths it planned ask for.
@@ -659,7 +682,16 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         return (a.errors, a.warnings);
     }
     let stopped = obj.get("stop").is_some();
-    for (key, t, need) in fields_of(event, step) {
+    let decision = decision_kind(v);
+    if event == "seat" {
+        use Need::Must;
+        a.check("action", T::OneOf(&["assigned", "yes", "waiver"]), Must, obj.get("action"), "");
+        a.check("agent", T::Str, Must, obj.get("agent"), "");
+        a.check("who", T::Str, Must, obj.get("who"), "");
+        let (key, ty) = if decision == "seat" { ("why", T::Str) } else { ("seat", T::Int) };
+        a.check(key, ty, Must, obj.get(key), "");
+    }
+    for (key, t, need) in fields_of(decision, step) {
         // A role that stopped with CANNOT: leaves no seal and no verdict.
         let need = if stopped && matches!(key, "seal" | "verdict" | "claims" | "findings" | "color")
         {

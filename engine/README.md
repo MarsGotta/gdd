@@ -12,6 +12,28 @@ Run `gdd upgrade-blueprint` to rewrite the working copy of `gdd/blueprint.md` an
 
 The layer refuses a color list or gate flag written for the other contract and names the mismatch. To finish a partial migration with the upgrade command, first restore the `gdd/1` field names. The layer still reads `gdd/1` blueprints and historical records.
 
+### A plan in three files
+
+- `gdd/gates.yaml` holds the `gdd/2` configuration, including the gates, levels, limits and who looks at each color.
+- `gdd/protected` gives each protected pattern its owners in CODEOWNERS syntax. The layer uses `.github/CODEOWNERS` when `gdd/protected` is absent. The last matching line gives the owners for a path. Add `# irreversible` to a protected line when a change there cannot be undone. [GitHub CODEOWNERS syntax](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-syntax)
+- `gdd/trust.feature` gives each trusted zone a `Rule:` with a reason and a date in `YYYY-MM-DD` form. Give each pattern its own `Scenario:`, with `Given a change that touches "<pattern>"` and `Then its color is green`. Patterns in these scenarios are Git pathspecs.
+
+One protected path gives the change a red floor. A change is green when all its paths are trusted, and yellow everywhere else. To raise the color, give `gdd brief` a `--color` and a `--why`. A person can lower it with `gdd lower` as far as the floor allows.
+
+Run `gdd upgrade-blueprint --split` to replace the Markdown blueprint with these files. Red zones carry their owners, or `@owner` for you to fill in. Green zones get the blueprint's date, or the date of its last commit if it has no date. Yellow zones become the default. The Markdown body moves to YAML comments. If a red pathspec needs manual conversion to CODEOWNERS, the command names it and leaves the blueprint in place. Keep one format in the checkout.
+
+When a brief names a shipped change with `--fixes`, the layer looks at the files that change touched. Its trusted rules go back to yellow. The fix's brief carries `trust_lost`, with the rules and dates. To restore trust, the person commits a later date and the reason in `gdd/trust.feature`, updating the date where it appears in the rule.
+
+When approving a split plan, name `gdd/gates.yaml`, the protection file in use, and `gdd/trust.feature` in `gdd approve blueprint --of blueprint`. Omit optional files that are absent. One digest covers the set, so changing any of those files or adding a missing one calls for a new approval.
+
+### The person's seat
+
+Run `gdd seat <id> --agent "<name>" --who "<person>" --why "<their words>"` when the person delegates a decision on a reversible change. Keep agent names in the log with `gdd brief --orchestrator "<name>"` and an `agent: <name>` line in each role's `gdd-report` block. The layer compares those names without case or surrounding spaces, including steps later voided.
+
+Give the seated agent's name as `--who` to record its yes or raise a cap with `gdd waiver --limit`. Only the person can defer a gate or waive the way to undo a change. The agent's decisions go in `seat` events, and the change keeps its color. Metrics report `seat_yes` and `seat_waivers` apart from `approvals` and `waivers`. A coordinator's name cannot sign a cap increase for that change.
+
+Use `gdd limits` to count from a split blueprint or a log with seated waivers.
+
 ## Build
 
 ```sh

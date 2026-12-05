@@ -3,6 +3,54 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, out: &mut Out) -> Result<(), String> {
+    use crate::blueprint::{PLAN_FILES, split_files};
+    use std::io::Write;
+
+    let paths = PLAN_FILES.map(|path| ctx.root.join(path));
+    for path in &paths {
+        if path.symlink_metadata().is_ok() {
+            return Err(format!("{} already exists. Move it out of the way before splitting", path.display()));
+        }
+    }
+    let date = git::out(&ctx.root, &["log", "-1", "--format=%cs", "--", crate::blueprint::MARKDOWN])
+        .ok().filter(|date| !date.is_empty())
+        .unwrap_or_else(|| time::now_string()[..10].to_string());
+    let files = split_files(text, &date)?;
+    let mut staged = Vec::new();
+    for content in &files {
+        let mut file = tempfile::NamedTempFile::new_in(old.parent().unwrap()).map_err(|e| e.to_string())?;
+        file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+        staged.push(file);
+    }
+    let mut created = Vec::new();
+    let publish = || -> std::io::Result<()> {
+        for (file, path) in staged.into_iter().zip(&paths) {
+            file.persist_noclobber(path)?;
+            created.push(path);
+        }
+        if std::fs::read_to_string(old)? != text {
+            return Err(std::io::Error::other("the Markdown blueprint changed during the split"));
+        }
+        std::fs::remove_file(old)
+    };
+    if let Err(error) = publish() {
+        for path in created {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(error.to_string());
+    }
+    if !crate::journal::disabled() {
+        let _ = std::fs::create_dir_all(ctx.root.join("gdd/log"));
+    }
+    out.say(format!("replaced gdd/blueprint.md with {}", PLAN_FILES.join(", ")));
+    let approve = APPROVE_BLUEPRINT.replace("gdd/blueprint.md", &PLAN_FILES.join(" "));
+    out.act(format!("the split plan needs the person's approval like any edit. {approve}"));
+    out.fact("upgraded", true);
+    out.fact("files", json!(PLAN_FILES));
+    Ok(())
+}
+
 /// Git can exclude files from either a zone or a check's pathspecs.
 fn show_gaps(
     out: &mut Out,
@@ -10,6 +58,11 @@ fn show_gaps(
     scope: &str,
     matching: impl Fn(&[String]) -> Result<Vec<String>, String>,
 ) -> R<()> {
+    if bp.split() {
+        // Split zones say who looks. Gate path filters apply independently.
+        out.fact("gaps", json!([]));
+        return Ok(());
+    }
     let mut zones = Vec::new();
     for zone in bp.zones().into_iter().filter(|z| !z.paths.is_empty()) {
         let files = matching(&zone.paths).map_err(Fail::usage)?;
@@ -148,7 +201,11 @@ fn draft_of(
     let front = format!(
         "---\ncontract: {contract}\nid: {id}\nversion: {version}\ncolor: {}\nzones: [{}]\ntouches:\n{touches}scenarios: [{scenarios}]\nbacklog: {}\n---\n",
         c.color,
-        c.zones.keys().cloned().collect::<Vec<_>>().join(", "),
+        if bp.split() {
+            c.zones.keys().map(|z| json!(z).to_string()).collect::<Vec<_>>().join(", ")
+        } else {
+            c.zones.keys().cloned().collect::<Vec<_>>().join(", ")
+        },
         item.as_deref().unwrap_or("<item id>"),
     );
     let applying: Vec<&str> = plan.iter().filter(|p| p.skipped.is_none()).map(|p| p.check.as_str()).collect();

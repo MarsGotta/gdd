@@ -98,14 +98,56 @@ fn zone_hits(
     matching: impl Fn(&[String]) -> Result<Vec<String>, String>,
 ) -> Result<Vec<(String, Vec<String>)>, String> {
     let mut hits = vec![];
+    let mut protected = BTreeMap::new();
     // A zone with no paths holds nothing: given no pathspec, git would match every file.
     for z in bp.zones().into_iter().filter(|z| !z.paths.is_empty()) {
+        if bp.split() && z.color == "red" {
+            for path in matching(&codeowners_pathspecs(&z.paths[0]))? {
+                protected.insert(path, (!z.owners.is_empty()).then(|| z.id.clone()));
+            }
+            continue;
+        }
         let hit = matching(&z.paths)?;
         if !hit.is_empty() {
             hits.push((z.id, hit));
         }
     }
+    let mut owned: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (path, zone) in protected {
+        if let Some(zone) = zone {
+            owned.entry(zone).or_default().push(path);
+        }
+    }
+    hits.extend(owned);
     Ok(hits)
+}
+
+/// Match CODEOWNERS' root anchoring, basename patterns and directory descendants with Git.
+fn codeowners_pathspecs(pattern: &str) -> Vec<String> {
+    let anchored = pattern.starts_with('/') || pattern.trim_end_matches('/').contains('/');
+    let file = pattern.trim_matches('/');
+    let prefix = if anchored { "" } else { "**/" };
+    let path = format!(":(top,glob){prefix}{file}");
+    if pattern.ends_with('/') {
+        return vec![format!("{path}/**")];
+    }
+    if file.rsplit('/').next().is_some_and(|last| !last.contains(['*', '?'])) {
+        return vec![format!("{path}/**"), path];
+    }
+    vec![path]
+}
+
+pub(crate) fn irreversible_path(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Option<String>, String> {
+    let mut files: Vec<_> = planned_paths(root, paths)?.into_iter().flat_map(|(_, files)| files).collect();
+    files.sort();
+    files.dedup();
+    for zone in bp.zones().into_iter().filter(|z| z.irreversible && z.color == "red") {
+        let specs = if bp.split() { codeowners_pathspecs(&zone.paths[0]) } else { zone.paths };
+        if let Some(path) = crate::git::match_paths(root, &files, &specs)?.into_iter().next() {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }
 
 /// Put each path in the zones whose pathspecs git matches it to, and list what no zone covers.
@@ -125,7 +167,7 @@ pub fn sort_paths(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Sorte
             .map(|(p, _)| p.clone())
             .collect();
         covered.extend(hit);
-        zones.insert(zone, given);
+        zones.entry(zone).or_default().extend(given);
     }
     let uncovered = stands
         .iter()
@@ -133,6 +175,32 @@ pub fn sort_paths(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Sorte
         .map(|(p, _)| p.clone())
         .collect();
     Ok((zones, uncovered))
+}
+
+/// Which dated rules covered any of the paths of a shipped change that let something slip.
+pub(crate) fn trust_lost(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Vec<serde_json::Value>, String> {
+    let mut lost = vec![];
+    for zone in bp.zones().into_iter().filter(|z| z.trusted_on.is_some()) {
+        if !crate::git::match_paths(root, paths, &zone.paths)?.is_empty() {
+            lost.push(serde_json::json!({"rule": zone.id, "date": zone.trusted_on, "color": "yellow"}));
+        }
+    }
+    Ok(lost)
+}
+
+pub(crate) fn remove_lost_trust<'a>(bp: &mut Blueprint, losses: impl Iterator<Item = &'a serde_json::Value>) {
+    if let Some(zones) = &mut bp.split_zones {
+        let mut dates = BTreeMap::new();
+        for loss in losses {
+            if let (Some(rule), Some(date)) = (loss["rule"].as_str(), loss["date"].as_str()) {
+                let last = dates.entry(rule).or_insert(date);
+                *last = (*last).max(date);
+            }
+        }
+        zones.retain(|zone| {
+            zone.trusted_on.as_deref().is_none_or(|date| dates.get(zone.id.as_str()).is_none_or(|lost| date > *lost))
+        });
+    }
 }
 
 /// The color of some paths, raised by judgment or by the color already logged, never lowered.
@@ -210,6 +278,15 @@ pub fn excludes(spec: &str) -> bool {
 pub fn zones(root: &Path, bp: &Blueprint) -> Result<ZoneReport, String> {
     let mut r = ZoneReport::default();
     for z in bp.zones() {
+        if bp.split() && z.color == "red" {
+            let spec = &z.paths[0];
+            let hit = crate::git::ls_files(root, &codeowners_pathspecs(spec))?.len();
+            if hit == 0 {
+                r.empty.push((z.id.clone(), spec.clone()));
+            }
+            r.counts.push((z.id, spec.clone(), hit));
+            continue;
+        }
         let taken: Vec<String> = z.paths.iter().filter(|s| !excludes(s)).cloned().collect();
         let held = match z.paths.iter().any(|s| excludes(s)) {
             true => crate::git::ls_files(root, &taken)?.len(),

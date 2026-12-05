@@ -1,4 +1,4 @@
-//! The blueprint, `gdd/blueprint.md`: its YAML front matter, read as the contract's template writes it.
+//! Read the three plan files or the YAML front matter of a Markdown blueprint.
 //! Internal names like `Check` and `color_checks` still refer to gates.
 
 use serde_json::Value;
@@ -9,7 +9,13 @@ use std::ops::Range;
 pub struct Blueprint {
     pub front: Value,
     pub body: String,
+    pub(crate) split_zones: Option<Vec<Zone>>,
 }
+
+pub(crate) const MARKDOWN: &str = "gdd/blueprint.md";
+pub(crate) const PLAN_FILES: [&str; 3] = ["gdd/gates.yaml", "gdd/protected", "gdd/trust.feature"];
+pub(crate) const CODEOWNERS: &str = ".github/CODEOWNERS";
+pub(crate) const PLAN_CONFLICT: &str = "both gdd/blueprint.md and gdd/gates.yaml exist";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
@@ -86,6 +92,15 @@ pub struct Zone {
     pub gates: Option<String>,
     /// Who answers for what can go wrong here, when the zone names someone.
     pub who: Option<String>,
+    pub(crate) owners: Vec<String>,
+    pub(crate) irreversible: bool,
+    pub(crate) trusted_on: Option<String>,
+}
+
+impl Zone {
+    pub(crate) fn owner_choices(&self) -> &[String] {
+        if self.owners.is_empty() { self.who.as_slice() } else { &self.owners }
+    }
 }
 
 /// A person a key of the blueprint names: a line of words, and not the template's placeholder.
@@ -210,6 +225,172 @@ pub fn read_yaml(text: &str) -> Result<Value, String> {
         return Ok(Value::Object(Default::default()));
     }
     serde_saphyr::from_str::<Value>(text).map_err(|e| e.to_string())
+}
+
+fn protected_zones(text: &str) -> Vec<Zone> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut zones: Vec<_> = text.lines().rev().filter_map(|line| {
+        let line = line.trim();
+        if line.starts_with(['#', '!']) {
+            return None;
+        }
+        let comment = line.char_indices().find_map(|(i, c)| {
+            (c == '#' && line[..i].ends_with(char::is_whitespace)).then_some(i)
+        });
+        let (entry, comment) = comment.map_or((line, ""), |i| (&line[..i], &line[i + 1..]));
+        let mut words = entry.split_whitespace();
+        let pattern = words.next()?;
+        if pattern.contains(['[', ']']) || pattern.starts_with("\\#") || !seen.insert(pattern) {
+            return None;
+        }
+        let mut owners: Vec<String> = words.filter(|word| *word != "irreversible").map(str::to_string).collect();
+        let owner = comment.trim().strip_prefix("owner=")
+            .or_else(|| comment.split_once(" owner=").map(|(_, owner)| owner));
+        if let Some(owner) = owner.map(|s| s.trim_end_matches(" irreversible"))
+            .and_then(|owner| serde_json::from_str::<String>(owner).ok())
+        {
+            owners = vec![owner];
+        }
+        let id = comment.split_whitespace().find_map(|word| {
+            word.strip_prefix("zone=").filter(|id| crate::valid_id(id))
+        }).unwrap_or(pattern);
+        Some(Zone {
+            id: id.into(),
+            color: "red".into(),
+            paths: vec![pattern.into()],
+            gates: None,
+            who: (!owners.is_empty()).then(|| owners.join(" or ")),
+            owners,
+            irreversible: entry.split_whitespace().skip(1).chain(comment.split_whitespace())
+                .any(|word| word == "irreversible"),
+            trusted_on: None,
+        })
+    }).collect();
+    zones.reverse();
+    zones
+}
+
+fn date_in(text: &str) -> Option<&str> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '-')
+        .find(|word| word.len() == 10 && crate::time::parse(&format!("{word}T00:00:00Z"))
+            .is_some_and(|date| crate::time::format(date).starts_with(word)))
+}
+
+fn trusted_zones(text: &str) -> Result<Vec<Zone>, String> {
+    let lines: Vec<_> = text.lines().map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '@']))
+        .collect();
+    let mut zones = Vec::<Zone>::new();
+    for rule in lines.split(|line| line.starts_with("Feature:")) {
+        let mut start = 0;
+        while let Some(i) = rule[start..].iter().position(|line| line.starts_with("Rule:")) {
+            let i = start + i;
+            let title = rule[i]["Rule:".len()..].trim();
+            start = rule[i + 1..].iter().position(|line| line.starts_with("Rule:"))
+                .map_or(rule.len(), |next| i + 1 + next);
+            let mut scenarios = rule[i + 1..start].split(|line| line.starts_with("Scenario:"));
+            let description = scenarios.next().unwrap_or_default().join(" ");
+            let context = format!("{title} {description}");
+            let problem = |why: &str| format!("gdd/trust.feature, Rule {title:?}: {why}");
+            let date = date_in(&context).ok_or_else(|| problem("give the rule a date in YYYY-MM-DD form"))?;
+            if title.is_empty() || zones.iter().any(|z| z.id == title) {
+                return Err(problem("each rule needs a unique title"));
+            }
+            if context.replace(date, "").trim_matches(|c: char| !c.is_alphanumeric()).is_empty() {
+                return Err(problem("give the rule a reason as well as a date"));
+            }
+            let mut paths = Vec::new();
+            for scenario in scenarios {
+                let path = scenario.iter().find_map(|line| line.strip_prefix("Given a change that touches "))
+                    .and_then(|quoted| serde_json::from_str::<String>(quoted).ok())
+                    .filter(|path| !path.trim().is_empty())
+                    .ok_or_else(|| problem("each scenario needs Given a change that touches \"<pattern>\""))?;
+                if !scenario.contains(&"Then its color is green") {
+                    return Err(problem("each scenario needs Then its color is green"));
+                }
+                paths.push(path);
+            }
+            if paths.iter().all(|path| crate::color::excludes(path)) {
+                return Err(problem("add at least one Scenario"));
+            }
+            zones.push(Zone { id: title.into(), color: "green".into(), paths, gates: None,
+                who: None, owners: vec![], irreversible: false, trusted_on: Some(date.into()) });
+        }
+    }
+    Ok(zones)
+}
+
+/// Convert supported legacy red pathspecs to CODEOWNERS patterns. A lossy conversion can
+/// change who judges a path, so leave the original in place when a pattern needs rewriting.
+fn protected_pattern(path: &str) -> Result<String, String> {
+    let simple = path.strip_prefix(":(glob)").or_else(|| path.strip_prefix(":(glob,top)"))
+        .or_else(|| path.strip_prefix(":(top,glob)"));
+    let pattern = simple.unwrap_or(path).trim_start_matches('/');
+    if pattern.is_empty() || pattern.starts_with([':', '#', '!']) || pattern.contains(['[', ']', '\\'])
+        || pattern.chars().any(char::is_whitespace)
+        || simple.is_none() && pattern.strip_suffix("/**").unwrap_or(pattern).contains(['*', '?'])
+    {
+        return Err(format!("red pathspec {path:?} needs an equivalent CODEOWNERS pattern before splitting"));
+    }
+    Ok(format!("/{pattern}"))
+}
+
+pub(crate) fn split_files(text: &str, fallback_date: &str) -> Result<[String; 3], String> {
+    let upgraded = upgrade(text)?;
+    let mut bp = Blueprint::parse(upgraded.as_deref().unwrap_or(text))?;
+    let date = bp.front["date"].as_str().and_then(date_in).unwrap_or(fallback_date);
+    let mut protected = String::new();
+    let mut trust = String::from("Feature: Trusted zones\n");
+    let mut zone_gates = serde_json::Map::new();
+    for zone in bp.zones().into_iter().filter(|z| !z.paths.is_empty()) {
+        if matches!(zone.color.as_str(), "red" | "green") && let Some(file) = zone.gates {
+            zone_gates.insert(zone.id.clone(), Value::String(file));
+        }
+        match zone.color.as_str() {
+            "red" => {
+                let who = zone.who.as_deref().unwrap_or("@owner");
+                let mut note = format!("zone={}", zone.id);
+                let owner = if who.chars().any(char::is_whitespace) {
+                    note.push_str(&format!(" owner={}", serde_json::to_string(who).unwrap()));
+                    "@owner"
+                } else { who };
+                if zone.irreversible {
+                    note.push_str(" irreversible");
+                }
+                for path in &zone.paths {
+                    protected.push_str(&format!("{} {owner} # {note}\n", protected_pattern(path)?));
+                }
+            }
+            "green" => {
+                trust.push_str(&format!("\n  Rule: {}\n    Reason: carried over from the blueprint of {date}\n", zone.id));
+                for (i, path) in zone.paths.iter().enumerate() {
+                    let path = serde_json::to_string(path).unwrap();
+                    trust.push_str(&format!("    Scenario: Path {}\n      Given a change that touches {path}\n      Then its color is green\n", i + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    bp.front.as_object_mut().unwrap().shift_remove("zones");
+    if !zone_gates.is_empty() {
+        bp.front["zone_gates"] = Value::Object(zone_gates);
+    }
+    let mut gates = serde_saphyr::to_string(&bp.front).map_err(|why| why.to_string())?;
+    if let Some((front, _)) = split_front_matter(upgraded.as_deref().unwrap_or(text)) {
+        for stop in front.lines().filter(|line| line.starts_with("# gdd/1 stop ")) {
+            gates.push_str(stop);
+            gates.push('\n');
+        }
+    }
+    if !bp.body.trim().is_empty() {
+        gates.push_str("\n# Notes from gdd/blueprint.md\n");
+        for line in bp.body.trim().lines() {
+            gates.push_str(&format!("# {line}\n"));
+        }
+    }
+    let files = [gates, protected, trust];
+    Blueprint::from_files(|path| Ok(PLAN_FILES.iter().position(|f| *f == path).map(|i| files[i].clone())))?;
+    Ok(files)
 }
 
 /// Change only the named YAML keys and the old stops. Keep the Markdown and the rest of the
@@ -384,7 +565,47 @@ impl Blueprint {
         Ok(Blueprint {
             front,
             body: body.to_string(),
+            split_zones: None,
         })
+    }
+
+    pub(crate) fn from_files(
+        mut read: impl FnMut(&str) -> Result<Option<String>, String>,
+    ) -> Result<Option<Self>, String> {
+        let markdown = read(MARKDOWN)?;
+        let Some(gates) = read(PLAN_FILES[0])? else {
+            return markdown.as_deref().map(Self::parse).transpose();
+        };
+        if markdown.is_some() {
+            return Err(PLAN_CONFLICT.into());
+        }
+        let front = read_yaml(&gates).map_err(|why| format!("{}: {why}", PLAN_FILES[0]))?;
+        if front["contract"] != crate::CONTRACT || front.get("zones").is_some() {
+            return Err("gdd/gates.yaml must name contract gdd/2 and keep zones in gdd/protected and gdd/trust.feature".into());
+        }
+        let protected = match read(PLAN_FILES[1])? {
+            Some(text) => text,
+            None => read(CODEOWNERS)?.unwrap_or_default(),
+        };
+        let trust = read(PLAN_FILES[2])?.unwrap_or_default();
+        let mut zones = protected_zones(&protected);
+        let trusted = trusted_zones(&trust)?;
+        if let Some(duplicate) = trusted.iter().find(|rule| zones.iter().any(|zone| zone.id == rule.id)) {
+            return Err(format!("gdd/trust.feature: Rule {:?} has the same name as a protected pattern", duplicate.id));
+        }
+        zones.extend(trusted);
+        for zone in &mut zones {
+            zone.gates = front["zone_gates"][&zone.id].as_str().map(str::to_string);
+        }
+        Ok(Some(Self { front, body: String::new(), split_zones: Some(zones) }))
+    }
+
+    pub(crate) fn split(&self) -> bool {
+        self.split_zones.is_some()
+    }
+
+    pub(crate) fn config_path(&self) -> &'static str {
+        if self.split() { PLAN_FILES[0] } else { MARKDOWN }
     }
 
     pub fn contract(&self) -> Option<String> {
@@ -542,6 +763,9 @@ impl Blueprint {
     }
 
     pub fn zones(&self) -> Vec<Zone> {
+        if let Some(zones) = &self.split_zones {
+            return zones.clone();
+        }
         let Value::Array(items) = &self.front["zones"] else {
             return vec![];
         };
@@ -554,6 +778,9 @@ impl Blueprint {
                     paths: list(&z["paths"]),
                     gates: s(&z["gates"]),
                     who: person(&z["who"]),
+                    owners: vec![],
+                    irreversible: z["irreversible"] == true,
+                    trusted_on: None,
                 })
             })
             .collect()
@@ -641,9 +868,15 @@ impl Blueprint {
     /// Who answers for what can go wrong in each of these zones, those that name someone, in the
     /// blueprint's order: where a change that touches them waits for a person, they are named.
     pub fn who_answers(&self, zones: &[String]) -> Vec<(String, String)> {
-        let named = |z: Zone| Some((z.id, z.who?));
-        let touched = self.zones().into_iter().filter(|z| zones.contains(&z.id));
-        touched.filter_map(named).collect()
+        self.answering_zones(zones).map(|z| (z.id, z.who.unwrap())).collect()
+    }
+
+    pub(crate) fn answering_zones<'a>(&self, zones: &'a [String]) -> impl Iterator<Item = Zone> + 'a {
+        let mut seen = std::collections::BTreeSet::new();
+        self.zones().into_iter().filter(move |z| {
+            zones.contains(&z.id) && z.who.is_some()
+                && seen.insert((z.id.clone(), z.owner_choices().to_vec()))
+        })
     }
 
     /// The checks an urgent change may leave for afterwards, from `emergency.may_leave`: machine
@@ -739,6 +972,9 @@ impl Blueprint {
         };
         let gate_key = self.gate_key();
         let mut problems = vec![];
+        if contract == crate::CONTRACT && self.front.get("checks").is_some() {
+            problems.push("top-level checks uses the wrong key for gdd/2. Use gates".into());
+        }
         for color in self.color_names() {
             if self.front["colors"][&color].get(wrong_color_key).is_some() {
                 problems.push(format!(

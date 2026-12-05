@@ -353,7 +353,7 @@ fn open_asks(f: &mut Findings, p: &Progress, entries: &[Entry]) {
             (Some(end), Some("waiver")) if end == "answer" => {}
             (Some(_), Some(w)) => {
                 let got = events.iter().any(|(l, v)| {
-                    *l > a.line && kind(v) == w && (w == "waiver" || str_of(v, "of") == a.of)
+                    *l > a.line && log::decision_kind(v) == w && (w == "waiver" || str_of(v, "of") == a.of)
                 });
                 if !got {
                     f.push(
@@ -635,7 +635,7 @@ impl GitCheck<'_> {
                         // approved blueprint on main, but that comparison cannot disprove an old run.
                         let main = crate::git::branch_ref(self.main);
                         let bp = project.last_blueprint_approval().and_then(|(_, blob)| blob)
-                            .filter(|b| crate::git::held_blob(self.root, &main, "gdd/blueprint.md", b))
+                            .filter(|b| project.held_config_blob(&main, b))
                             .and_then(|b| project.blueprint_blob(&b));
                         (bp, "warning")
                     }

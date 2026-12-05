@@ -4,6 +4,116 @@
 
 use super::*;
 
+/// Match names of agents who coordinated the change, including names in older step records.
+pub(super) fn coordinates(l: &Loaded, agent: &str) -> bool {
+    l.entries.iter().filter_map(Entry::event).any(|event| {
+        log::same_name(str_of(event, "orchestrator"), agent)
+            || log::is_step(event, "brief") && named_agent(event, agent)
+    })
+}
+
+fn named_agent(event: &Value, agent: &str) -> bool {
+    ["agent", "by", "who"].iter().any(|key| {
+        log::same_name(str_of(event, key), agent) || log::same_name(str_of(&event["report"], key), agent)
+    })
+}
+
+fn seat_command(id: &str) -> String {
+    format!("gdd seat {id} --agent \"<independent agent>\" --who \"<person>\" --why \"<their words>\"")
+}
+
+fn check_independent(l: &Loaded, id: &str, agent: &str) -> R<()> {
+    if coordinates(l, agent) || l.entries.iter().filter_map(Entry::event)
+        .any(|event| log::kind(event) == "step" && named_agent(event, agent))
+    {
+        return Err(Fail::refuse(
+            "seat-participant", format!("{agent} took part in {id}"),
+            format!("ask the person to decide, or seat an agent who has taken no part: {}", seat_command(id)),
+        ));
+    }
+    Ok(())
+}
+
+fn check_reversible(ctx: &Ctx, l: &Loaded, id: &str) -> R<()> {
+    let p = &l.state.progress;
+    let mut paths = p.paths.clone();
+    if let (Some(start), Some(head)) = (p.start.as_deref(), l.state.git.head.as_deref()) {
+        paths.extend(touched(ctx, start, head)?);
+    }
+    let path = color::irreversible_path(&ctx.root, &l.bp, &paths).map_err(Fail::usage)?;
+    let why = if let Some(path) = path {
+        format!("{id} touches {path}, which the plan marks irreversible")
+    } else if p.undoing.as_ref().is_some_and(|u| u["no_way_back"].is_string()) {
+        format!("{id} has no way back in its brief")
+    } else {
+        return Ok(());
+    };
+    Err(Fail::refuse("seat-irreversible", why, "ask the person to decide"))
+}
+
+pub fn seat(ctx: &Ctx, id: &str, agent: &str, who: &str, why: &str) -> Out {
+    run_change(ctx, id, "seat", |out| {
+        check_product_id(id)?;
+        let (agent, who, why) = (agent.trim(), who.trim(), why.trim());
+        if [agent, who, why].iter().any(|s| s.is_empty() || s.contains(['\n', '\r']))
+            || log::same_name(agent, who)
+        {
+            return Err(Fail::refuse("bad-seat", "a seat needs a distinct agent, the person and their reason", seat_command(id)));
+        }
+        let l = load(ctx, id)?;
+        check_independent(&l, id, agent)?;
+        check_reversible(ctx, &l, id)?;
+        let ev = new_event(id, "seat", &time::now_string(),
+            obj(vec![("action", json!("assigned")), ("agent", json!(agent)), ("who", json!(who)), ("why", json!(why))]));
+        let line = write(&l, id, &ev)?;
+        out.say(format!("{agent} sits in {who}'s seat for {id}, line {line}"));
+        out.fact("line", line);
+        Ok(())
+    })
+}
+
+pub(super) fn leave_seated_out_of_work(l: &Loaded, id: &str, agent: &str) -> R<()> {
+    if l.state.progress.seat.as_ref().is_some_and(|(_, seated, _)| log::same_name(seated, agent)) {
+        return Err(Fail::refuse(
+            "seat-participant", format!("{agent} sits in the person's seat for {id}"),
+            "give the role to an agent outside the seat",
+        ));
+    }
+    Ok(())
+}
+
+/// Record the decision with its delegation and the person it represents.
+pub(super) fn use_seat(ctx: &Ctx, l: &Loaded, id: &str, event: &mut Value, action: &str) -> R<bool> {
+    let Some((line, agent, who)) = l.state.progress.seat.as_ref().filter(|(_, agent, _)| {
+        log::same_name(str_of(event, "who"), agent)
+    }) else {
+        return Ok(false);
+    };
+    check_independent(l, id, agent)?;
+    check_reversible(ctx, l, id)?;
+    if action == "yes" && !matches!(event["of"].as_str(), Some("brief" | "change")) {
+        return Err(Fail::refuse("seat-scope", "this decision belongs to the person", "ask the person to decide"));
+    }
+    let gate = str_of(event, "gate");
+    if action == "waiver" && (
+        !event["limit"].is_string()
+        || matches!(gate, super::shipping::UNDOING | crate::ship::UNJUDGED)
+        || l.bp.check(gate).is_some()
+    ) {
+        return Err(Fail::refuse(
+            "seat-scope",
+            "the seat can raise a cap. Waiving a gate, including for an emergency, belongs to the person",
+            "ask the person to give the waiver in their own name",
+        ));
+    }
+    event["event"] = json!("seat");
+    event["action"] = json!(action);
+    event["agent"] = json!(agent);
+    event["who"] = json!(who);
+    event["seat"] = json!(line);
+    Ok(true)
+}
+
 /// A figure crossed, as an item of the backlog.
 struct Crossed {
     id: String,
@@ -123,6 +233,9 @@ fn crossed(project: &Project, bp: &Blueprint) -> Vec<Crossed> {
             .filter_map(|(_, v)| Some((str_of(v, "zone").to_string(), log::ts(v)?)))
             .collect();
         for zone in bp.zones() {
+            if !crate::valid_id(&zone.id) {
+                continue;
+            }
             let since = explored
                 .iter()
                 .filter(|(z, _)| *z == zone.id)
@@ -263,7 +376,8 @@ fn add_all(root: &Path, bp: &Blueprint, found: Vec<Crossed>, why: &str, out: &mu
     if found.is_empty() {
         return;
     }
-    let color = color::color_of(root, bp, &["gdd/blueprint.md".to_string()], None, None, "")
+    let path = if bp.split() { crate::blueprint::PLAN_FILES[0] } else { crate::blueprint::MARKDOWN };
+    let color = color::color_of(root, bp, &[path.to_string()], None, None, "")
         .map(|c| c.color)
         .unwrap_or_else(|_| "red".into());
     let mut added = vec![];
