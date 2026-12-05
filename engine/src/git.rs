@@ -681,32 +681,35 @@ pub fn worktree_remove(root: &Path, dir: &Path) -> Result<(), String> {
 /// out moves with it by a fast-forward, and only with nothing of its own changed in what git tracks:
 /// what it holds is someone's work. In that worktree git runs no hook and no file monitor of its
 /// own, since whoever works there can write them.
-pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str) -> Result<(), String> {
+/// `args` for a git command the layer runs on its own, with no file monitor and no hook: neither a
+/// worktree's config nor the repository's runs anything through it.
+pub fn guarded<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
-    let off = |args: &[&'static str]| -> Vec<&str> {
-        ["-c", "core.fsmonitor=false", "-c", no_hooks].into_iter().chain(args.iter().copied()).collect()
-    };
+    ["-c", "core.fsmonitor=false", "-c", no_hooks].into_iter().chain(args.iter().copied()).collect()
+}
+
+pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str) -> Result<(), String> {
     let Some(dir) = checked_out_in(root, branch)? else {
-        return out(root, &["update-ref", &branch_ref(branch), new, old]).map(|_| ());
+        return out(root, &guarded(&["update-ref", &branch_ref(branch), new, old])).map(|_| ());
     };
     if commit_of(&dir, "HEAD").as_deref() != Some(old) {
         return Err(format!("{} has {branch} at another commit", dir.display()));
     }
-    if !out(&dir, &off(&["status", "--porcelain", "--untracked-files=no"]))?.is_empty() {
+    if !out(&dir, &guarded(&["status", "--porcelain", "--untracked-files=no"]))?.is_empty() {
         return Err(format!("{} has changes of its own on {branch}", dir.display()));
     }
-    let merge: Vec<&str> = off(&["merge", "--ff-only", "--quiet"]).into_iter().chain([new]).collect();
-    out(&dir, &merge).map(|_| ())
+    out(&dir, &guarded(&["merge", "--ff-only", "--quiet", new])).map(|_| ())
 }
 
 /// The worktree that has a branch checked out, the project's own checkout included, if one has.
+/// Read with `-z`, so that a worktree path with line breaks can't forge a block.
 pub fn checked_out_in(root: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
     let line = format!("branch {}", branch_ref(branch));
-    let list = out(root, &["worktree", "list", "--porcelain"])?;
+    let list = out(root, &["worktree", "list", "--porcelain", "-z"])?;
     Ok(list
-        .split("\n\n")
-        .find(|block| block.lines().any(|l| l == line))
-        .and_then(|block| block.lines().find_map(|l| l.strip_prefix("worktree ")))
+        .split("\0\0")
+        .find(|block| block.split('\0').any(|l| l == line))
+        .and_then(|block| block.split('\0').find_map(|l| l.strip_prefix("worktree ")))
         .map(PathBuf::from))
 }
 

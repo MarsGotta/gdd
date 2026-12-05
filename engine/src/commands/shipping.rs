@@ -67,8 +67,14 @@ fn main_remote(root: &Path, main: &str) -> Option<String> {
 /// The tip of `main` on `remote`, fetched now: a remote-tracking ref stored before may have been
 /// written by anyone who can write to this repository.
 fn fetch_main(root: &Path, remote: &str, main: &str) -> Result<String, String> {
-    let fetch = ["fetch", "--quiet", "--no-tags", "--end-of-options", remote, &format!("refs/heads/{main}")];
-    git::out_env(root, &fetch, &[("GIT_TERMINAL_PROMPT", "0")])?;
+    // The config may name what runs at the other end, or an `ext::` transport: neither does here.
+    // `--upload-pack` and not `-c`: git takes the config's own value before one given by `-c`.
+    let head = format!("refs/heads/{main}");
+    let fetch = [
+        "-c", "protocol.ext.allow=never", "fetch", "--quiet", "--no-tags", "--upload-pack=git-upload-pack",
+        "--end-of-options", remote, &head,
+    ];
+    git::out_env(root, &git::guarded(&fetch), &[("GIT_TERMINAL_PROMPT", "0")])?;
     git::commit_of(root, "FETCH_HEAD").ok_or_else(|| format!("{remote} gave no {main}"))
 }
 
@@ -81,12 +87,10 @@ fn follow_main(ctx: &Ctx, id: &str, main: &str, from: &str, tip: &str, out: &mut
         "with gdd/log and gdd/backlog.md moved out of the way, git merge --ff-only {tip} on {main}, then put them back: this copy's are the newer"
     );
     if on != main {
-        let elsewhere = git::out(&ctx.root, &["worktree", "list", "--porcelain"])
-            .unwrap_or_default()
-            .lines()
-            .any(|w| w.trim() == format!("branch refs/heads/{main}"));
+        let elsewhere = !matches!(git::checked_out_in(&ctx.root, main), Ok(None));
         let old = git::commit_of(&ctx.root, &git::branch_ref(main)).unwrap_or_default();
-        if elsewhere || git::out(&ctx.root, &["update-ref", &git::branch_ref(main), tip, &old]).is_err() {
+        let move_it = || git::out(&ctx.root, &git::guarded(&["update-ref", &git::branch_ref(main), tip, &old]));
+        if elsewhere || move_it().is_err() {
             out.act(format!("this copy's {main} stays behind {from}, which holds the change: where it is checked out, {by_hand}"));
         }
         return;
@@ -98,7 +102,7 @@ fn follow_main(ctx: &Ctx, id: &str, main: &str, from: &str, tip: &str, out: &mut
             return;
         }
     };
-    let merged = git::out(&ctx.root, &["merge", "--ff-only", "--quiet", tip]);
+    let merged = git::out(&ctx.root, &git::guarded(&["merge", "--ff-only", "--quiet", tip]));
     aside.put_back(ctx, merged.is_err());
     match merged {
         Ok(_) => out.say(format!("brought this copy's {main} up to {from}, keeping the copy's logs and backlog")),

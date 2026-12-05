@@ -2586,6 +2586,37 @@ fn a_change_the_platform_merged_ships_and_main_follows() {
     assert!(status.lines().all(|l| l.contains("gdd/log/") || l.contains("gdd/backlog.md")), "{status}");
 }
 
+/// Decision 212: the fetch and the fast-forward of `--done` run nothing the repository's config
+/// names: no hook and no upload command at the other end.
+#[test]
+fn the_ship_runs_no_hook_or_upload_command_the_config_names() {
+    let r = tracked_logs_repo();
+    with_origin(&r);
+    yellow_with_bookkeeping(&r, "y1");
+    let squash = squashed_on_origin(&r, "work/y1", &[]);
+    let git_dir = r.dir.path().join(".git");
+    let hooks = git_dir.join("planted-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let mark = |name: &str| format!("#!/bin/sh\ntouch '{}'\n", git_dir.join(name).display());
+    let pack = git_dir.join("planted-pack.sh");
+    for (file, body) in [
+        (hooks.join("post-merge"), mark("ran-post-merge")),
+        (hooks.join("reference-transaction"), mark("ran-reference-transaction")),
+        (pack.clone(), format!("{}exec git-upload-pack \"$@\"\n", mark("ran-upload-pack"))),
+    ] {
+        std::fs::write(&file, body).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    r.git(&["config", "core.hooksPath", &hooks.to_string_lossy()]);
+    r.git(&["config", "remote.origin.uploadpack", &pack.to_string_lossy()]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert_eq!(r.git(&["rev-parse", "main"]), squash, "{}", s.out);
+    for ran in ["ran-post-merge", "ran-reference-transaction", "ran-upload-pack"] {
+        assert!(!git_dir.join(ran).exists(), "{ran}: {}", s.out);
+    }
+}
+
 /// Decision 212: with other work pending in the checkout, main stays where it is, and the ship
 /// says how to bring it up.
 #[test]
