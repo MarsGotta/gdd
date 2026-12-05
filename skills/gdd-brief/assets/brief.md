@@ -4,8 +4,6 @@ id: <id>
 version: 1
 color: <expected color>
 zones: [<zone ids>]
-touches:
-  - '<pathspec>'
 scenarios: [<ids of the scenarios it adds or changes>]
 backlog: <item id>
 ---
@@ -36,19 +34,15 @@ Where: <where it will be looked at>
 Undo: <in one line, how it's undone if it goes wrong, and what its gates can't see>
 <Or, where there is no way back, only this line: No way back: <why>. On red that waits for a person's decision.>
 
-## What it touches
-
-<The pathspecs, including twins, wiring, fixtures and the tests that assert the behavior it changes.>
-
 ## Color
 
-<The expected color: the zones its paths fall in, and anything judgment raised, with the reason.>
+<The estimated color and anything judgment raised, with the reason.>
 
 ## Gates
 
 | Scope | Gates | Context |
 |---|---|---|
-| <zone>/<Rule>, or its own scenarios | <gate ids: those of its color whose `when` it touches, as `gdd brief` lists them> | <files from gdd/context/, or none> |
+| <zone>/<Rule>, or its own scenarios | <gate ids from an optional preview, where useful> | <files from gdd/context/, or none> |
 
 ## Decisions
 

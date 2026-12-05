@@ -24,10 +24,10 @@ The first build downloads what the layer depends on, once for each computer. Whe
 
 On `rule`, the layer is within the reach of the agents that run it, like any file of the repository. What keeps it honest is CI, where no agent writes:
 
-- Run `gdd verify --all` on every change with the full Git history. In GitHub Actions, set `fetch-depth: 0` in the `actions/checkout` step. A shallow clone gives one error and asks for the full history. A broken log, a mismatched hash or a step out of order also exits 1.
-- `gdd gates <id> --at .` where the platform builds the change's branch, with its dependencies installed and its seal fetched (`gdd-seal/<id>`, which a full fetch brings): it runs the gates the change's color asks for on exactly that commit, from the seal git holds.
+- Run `gdd verify --all` on every change with the full Git history. Fetch the full Git history in the platform's job.
+- `gdd gates <id> --at .` where the platform builds the change's branch, with its dependencies installed and its seal fetched (`gdd-seal/<id>`, which a full fetch brings): it runs the gates that apply to the paths touched on exactly that commit, from the seal git holds.
 
-The gates run in a fresh copy of the repository, which holds only what git holds. When the gates need more, such as the project's dependencies, the blueprint names the command that installs them (`install: npm ci`): the layer runs it in that copy before any gate. Without it, a gate that ends with "command not found" there is the environment and not the change, and the layer says so and names `--at`.
+The gates run in a fresh copy of the repository, which holds only what git holds. When the gates need more, such as the project's dependencies, the plan's `install` names the command that installs them: the layer runs it in that copy before the project gates. Without it, a gate that ends with "command not found" there is the environment and not the change, and the layer says so and names `--at`.
 
 A job that runs in a container often checks the repository out as another user, and git then refuses to read it. The layer refuses every command there, `verify` included, instead of going on without git, and names the line that marks the folder as safe: put it in the job, before the layer runs (`git config --global --add safe.directory "$PWD"`). Neither command writes a commit, so CI needs no name and email in git. A copy that seals or ships does, and where git has none the layer stops and asks whose they are: never make them up.
 

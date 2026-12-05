@@ -1,6 +1,6 @@
 ---
 name: gdd-brief
-description: Fixes what has to pass for one change in a Gate-Driven Development (GDD) project before anyone builds it, with a first estimate of its risk. Loaded by the GDD orchestrator for every change, and when one comes back because it doesn't fit its brief or its color rose. Not for setting up a project, writing checks or building.
+description: Records the goal and nature of a Gate-Driven Development (GDD) change and writes the scenarios that must hold. Loaded by the GDD orchestrator before work starts or when a change needs a revised brief.
 license: MIT
 metadata:
   version: "0.23.1"
@@ -9,38 +9,46 @@ metadata:
 
 # Briefing a change
 
-Write the scenarios first. Before anyone builds, do this work yourself with the person. Once you see the result, it is easy to check only what the agent built. Use the deep level for a red brief, as `gdd` says.
+As orchestrator, give each change one goal and one nature. Propose a split before building when the request mixes goals or natures, or when the person asks for parts. Open `references/proposing-parts.md` to agree the parts. Brief the whole request unless the person clearly says yes to the split. Keep their request in their own words. For a ticket, open `references/from-a-ticket.md`.
 
-**One request, one change, unless it holds more than one thing of value.** When the person asks for parts, or the request names several such things, or one thing with extras that can come after its basic form (more options, examples or users), open `references/proposing-parts.md` and propose parts before any brief. Without a clear yes, brief the whole request and never ask again. A detail it can't be used without is no extra: propose nothing. Never count lines, zones or scenarios. Above green the layer asks: `--of parts`, `--one-thing` or `--part-of`.
+Ask one question at a time. State the decision and your proposed answer in words the person can answer with a yes. Record the question when you send it and keep their answer. Resolve detail within the agreed goal yourself when it is yours to decide. Ask the person when it would change the goal, an agreed rule or a protected decision.
 
-## Write the rules first
+## Goal and nature
 
-With a story, a ticket or acceptance criteria, open `references/from-a-ticket.md` first. For a change with a brief, start in `features/<capability>.feature`. Read the rules that cover what the change touches. Write only rules it adds or changes. In an older file, leave untouched top-level scenarios before the first rule. Group only scenarios this change adds or changes.
+Reuse a goal already recorded for the outcome. For a new one, record what it is for, how the person will know it helped and where they will look. Use their words for all three.
 
-Write one behavior per `Rule:` line. Say who acts, under what condition and what someone can observe. Replace a measurable adjective with a number and its unit. If the rule forbids an action, say what happens when someone tries it. If two readings fit, choose values for the first scenario that give different results.
+```sh
+gdd goal <goal-id> "<what for>" --know "<how they will know>" --where "<where they will look>"
+```
 
-    Rule: When you set a timer for 30 seconds or more, you see "Choose a shorter time"
-      @brief:timer-limit @id:timer-1
-      Scenario: Exactly 30 seconds
-        Given a timer set to 10 seconds
-        When you set it to 30 seconds
-        Then you see "Choose a shorter time"
+A `new` change needs a recorded goal. Link it with `gdd brief <id> <files> --goal <goal-id> --nature new`. Several changes can serve that goal. The other natures start from the scenarios the project already has, and need no new goal. Keep a link to an existing goal when the work serves it.
 
-Under each rule, use one `When`, concrete values and a definite outcome per scenario. Spell out what someone sees in place of "correct", "adequate" or "A or B". Tag scenarios for rules over varied inputs `@property`, and outcomes that must stay the same `@preserve`. Cover failures. A few examples suffice on yellow. On red cover every one that matters. Keep implementation out of scenarios: the builder decides how.
+Choose the nature by what the request changes. The Conventional Commits names below help classify the work. Pass the layer's name to `gdd brief`, then follow `gdd next <id>` for the actual route and any revisions it asks for.
 
-## The color: git sets the floor, and judgment can only raise it
+| Nature | Conventional Commit | Work to arrange |
+|---|---|---|
+| `new` | `feat` | Agree the new behavior in scenarios, then have the checks role cover it before build where the plan calls for checks. |
+| `fix` | `fix` | Have the checks role prove a regression check fails on the base, then build the fix and run the applicable gates. |
+| `tidy` | `refactor`, `perf`, `style` | Build and run the existing gates while preserving behavior. |
+| `text` | `docs` | Build and use the existing gates that apply. |
+| `around` | `build`, `ci`, `chore` | Build and use the existing gates. Bring changes to what judges the project to the person. |
+| `checks` | `test` | The checks role changes and seals the checks for their gates. |
+| `undo` | `revert` | Put the revert on the change branch and go to gates. Ask what let the original problem through. |
+| `debt` | | Have the checks role capture existing behavior as `@observed`. The person confirms each scenario with `gdd confirm <id> <scenario>` before it is sealed. |
 
-1. **The floor.** List every path the change will touch, new files too: `gdd color <id> --paths <path>...` gives the zone each one falls in, and the change takes the highest color among them. A path no zone covers is never green: its floor is yellow, unless the blueprint says what it counts as.
-2. **Judgment.** Look for what the paths miss: code that a delicate zone imports or that feeds it, configuration and environment, dependencies and lockfiles, migrations and data, permissions and feature flags, build and CI files. Judgment may raise the color, never lower it, and you give its reason to `gdd brief` with `--color <color> --why "<reason>"`. By default, a change that adds behavior someone would see is at least yellow, wherever its paths fall. Correcting a text adds none, and behind a switch that is off nobody sees it yet. What can't be undone is never green: deleting data, a migration with no way back, anything sent outside.
-3. **What no zone covers.** Judge it against what the blueprint marks as delicate, and why: red if it does what a red zone does, or feeds one, and yellow if it doesn't, and ask only when you can't tell which. The request was the yes: brief it at that color with `--color` and `--why`, even at the floor, and add the pathspec or zone you'd propose to the backlog with `gdd backlog add`, without asking. Tell the person in one line what you judged, never as the plan's rule, "The plan doesn't cover the guide yet. I treated the change as medium risk and proposed a place for guides in the plan", and go on. The blueprint changes only when they approve it, with `gdd-prepare`, and until then every change that touches the path is judged again.
+The Conventional Commits `!` means something that used to hold is being retired. Use `gdd brief <id> --retires` when recording that change. Arrange one sweep by the checks role for obsolete scenarios and checks before building. Tell the person what their work can no longer rely on.
 
-"It's just a small change" isn't a color: what can go wrong decides it.
+## Scenarios and risk
 
-On green there's no brief file, unless the blueprint's green asks for `brief-approval`: run `gdd brief <id> --paths <path>... --why "<reason>" --request "<their words>"`, with `--expected`, `--signal` and `--where` if it promises its user something, and it goes on with the existing gates.
+Write the rules the change adds or alters in `features/<capability>.feature`, using `assets/scenarios.feature`. Keep unrelated rules and scenarios intact. Search for current scenarios and checks that contradict the proposed rules, and bring contradictions to whoever decides.
 
-## Before any scenario
+Use one behavior per rule, one action per scenario, concrete values and an observable outcome. Cover failure as well as success. Use `@property` for rules that hold across inputs and `@preserve` for outcomes that must stay the same. Keep implementation choices with the builder. Give each new or changed scenario its own `@brief:<id>` and `@id:<capability>-<n>`.
 
-On yellow and red, answer these seven questions from the request, constitution, blueprint, backlog and code before writing scenarios for the change's use cases. Look beyond the paths to see what the change affects.
+Use a plain `Rule:` only for a rule the person gives in their own words. Mark a rule you choose `@assumed` and keep the tag after approval. Remove it only when the person corrects the rule or states it themselves. Mark a question that can wait `@question` and a fact you could not verify `@unverified`. A rule the person gives for later work belongs to that backlog item.
+
+For scenario decisions, ask before briefing only to settle what to leave out. Put other choices you can propose in the brief as assumptions. At the brief, ask only the product questions you cannot settle with a proposal. Allow none on green, at most one on yellow and at most two on red, one at a time. Settle what the change needs before building.
+
+Before writing scenarios, answer these questions from the request, constitution, plan, backlog and existing behavior.
 
 1. **The product's rules.** Go through each rule of the constitution, and what the blueprint says can go wrong in every zone whose data this change changes, not only in the zones its paths fall in. Say whether this change can break each one. Every one it can gets a scenario with an example that breaks it.
 2. **What it leaves behind.** For each thing it creates, uses up or ends, and each value it changes that another zone owns, name in the scenario what someone sees afterwards and from where else in the product. "After a car leaves, the sign at the gate shows 12 free spaces." Propose the timing under question 5.
@@ -50,60 +58,30 @@ On yellow and red, answer these seven questions from the request, constitution, 
 6. **What waits for later.** If a part waits for another backlog item, does the product still tell the truth about what happened and what is available? If it doesn't, that part goes in this change with its scenario. A line under question 7 isn't enough.
 7. **What it won't do.** Tell the person under "What it won't do yet", three at most, each as a consequence they can weigh. "Until you can save a draft, closing it means starting again." Never as what stays as it was.
 
-Each answer ends up in a rule, a scenario, a technical decision, a path or a line of the brief, never as a paragraph of its own. A risk the product meets for the first time, which no gate covers: open `references/new-risk.md`.
+Keep the answers in the rules, scenarios and decisions they affect. If the change brings a risk no gate covers, open `references/new-risk.md`.
 
-## The brief
+The layer reads color from the files the change actually touches. Use the brief without a list of paths. If an estimate helps with planning, `gdd brief <id> --paths <path>...` records one. Judge risk Git cannot see, such as a dependency that feeds a protected area or an effect that cannot be undone. An agent may only raise the color, with `gdd brief <id> --color <color> --why "<reason>"`. The files determine the applicable machine gates. Color determines who else looks.
 
-Use `assets/scenarios.feature`. Tag each scenario with `@brief:<id> @id:<capability>-<n>`. Both tags belong to the scenario alone.
+## Record and hand off
 
-Use `assets/brief.md`, filled from `gdd color <id> --paths <path>... --draft`, never an older brief as the model. On yellow, six sections suffice: Request, Closing it, Rules (the feature files), What it won't do yet, Undoing it and What it touches. Red fills them all. Keep the scenario ids in the front matter.
+When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<id>.md`. Leave out path, zone and color estimates unless one helps explain a decision. Keep the scenario ids, links and choices the person needs to read. Fill the required Closing it fields from the recorded goal and write the way back in the form the layer asks for. Keep goal evidence in the goal record when revising a brief.
 
-- **What it touches.** Include:
-  - the twins: a document and its translation, a feature and its reference page;
-  - the wiring: where the new piece gets registered or connected, such as routes, step definitions, a module index or an installer;
-  - the fixtures and the existing tests that assert the behavior the change alters;
-  - the reference documents of anything it adds, such as an error code, a setting or a command.
-  Never the sealed checks or `gdd/`: those aren't the builder's. Check that each path, or its folder, exists. If you can launch agents, give this search to one that only reads.
-- **Scenarios it contradicts.** Search `features/` and the tests for the behavior the request changes. If a rule or scenario in `features/` says the opposite, change it and say so in the brief, because that changes what has to pass.
-- **Gates.** The change's own scenarios, the rules of the zones it touches and the gates its color asks for, each with the context the blueprint gives it. On yellow and red, if it changes what a person sees and no context reaches that, ask once for a design or prototype (`--of context`), apart from product questions, unless their answer in `gdd next` says there is none. If they give one, `gdd-prepare` adds it to that zone first.
-- **What connects it.** If it builds a part, say which item of the backlog it serves and what will put it in use, and set that item to `briefed` with `gdd backlog briefed <item> --brief <id>`.
+Seal the brief, its scenarios and any supplied files they depend on with `gdd seal <id> <files>`. Record the brief with `gdd brief` using the sealed files, nature and goal as applicable. Read the clashes and other open goals it shows. Compare the scenarios and goals for a disagreement and bring it to whoever decides before building. An overlap in files alone can wait for the changes to meet at merge.
 
-## Assumptions and open questions
+### Reading the brief
 
-Use a plain `Rule:` only for a rule the person gives in their own words. Put `@assumed` above every rule you choose yourself. State it firmly, including what you leave out: "The only limit is 80 characters per line." Look for a missing number and edges: empty, twice, midnight. Keep the tag after approval: it records who chose the rule, and the approval what the person saw. Remove the tag only when they correct the rule or state it themselves. Use their wording and update its scenarios. A correction changes what must pass.
+Follow `gdd next <id>` for the required reading. Have sealed red briefs read and do the same on yellow when the change alters data owned by another zone. The layer calls for the red reading before brief approval and flags the yellow condition for the orchestrator to judge. Where the route requires no approval, read before checks or build.
 
-Ask about the most consequential unknown you cannot settle. Use an open question: "What happens when time runs out?" None on green, at most one on yellow or two on red. One brief approval covers all your assumptions. For an unknown this change can leave for later, write `@question` above `Rule: <the open question?>` and leave it without scenarios. Tag an outside fact you haven't seen `@unverified` likewise.
+Give the reader the sealed brief and scenarios, plus the constitution, plan, relevant backlog items, earlier briefs, code and tests at the base. The reader reads only. Accept `pass` when nothing blocks. Resolve every `MISSING:` line in a revised seal before approval or work on checks.
 
-Before sealing, settle each rule the change needs and check it has a scenario. Reread each rule for one behavior, who acts, under what condition, what someone observes, and a unit for each measured number. Use `git grep --untracked -nE '^[[:space:]]*@(assumed|question)[[:space:]]*$' -- features` to locate the tags. Check that each open question can wait and has no scenarios. Ask before briefing (`--of decision`) only to settle what to leave out if the request won't fit, or a rule you cannot assume. Mark all other product choices the change needs `@assumed`. The person can correct them at approval, or in your line if the color asks for none.
+When you need to choose where findings go, launch with `gdd launch <id> reading` without `--run`. Record the destinations with `gdd report <id> reading <file> --went <destinations>`. Put agreed changes and findings that cite the constitution in the brief. Send disputed choices to whoever decides and keep observations in the log. Drop a finding only with a file and line the reader could see that answers it. Seal corrections in the version the person will see.
 
-A rule the person gives for something not asked yet goes to that item of the backlog, not into this brief.
+### Asking for approval
 
-## Sealing and approval
+If the color calls for no brief approval, tell the person in one sentence what the change will do, including any assumption they might correct, and go on.
 
-Always in this order: write, `gdd seal`, `gdd brief`, the reading where the color has one, and only then the approval, because a person approves only what is sealed.
+When approval is due, explain what the change will do in the person's language. Start with the rules they'll notice, theirs in their words and then yours marked as yours. Include each added or changed rule, each assumption and each scenario without a rule once. Include how they will know the goal helped and where they will look. For work without a goal verdict, include its close condition. Give them any decision still open and end with one question a yes answers.
 
-Write the brief and its scenarios in your own copy, the one the person has open, at the paths they will have in the project, and seal them from there with `gdd seal <id> <files>`, which commits them on `gdd-seal/<id>` without touching your copy. A file the person handed over that git doesn't track goes in the seal too. Then `gdd brief <id> <files> --paths <path>...` writes the `brief` step with that commit and each file's hash: exactly what has to pass. The seal is what judges, and their copy is what they read.
+Name the files with their scenarios. Show the files beside the message when you group rules, and on red always show them as sealed. Recommend approval on a pull request from `gdd-seal/<id>`, especially on red. Leave that request unmerged so the approved files ship with the change. Send the message you recorded with `gdd ask <id> --of brief "<question>" --message .gdd/approval.txt` as written.
 
-Have the sealed brief read before approval on red and on yellow when it changes another zone's data. To choose findings' destinations, launch a reading without `--run`. An automatic run records each finding as `went: log`, one citing the constitution as `brief`. Record your choices with `gdd report <id> reading <file> --went f1=brief,f2=person`. Accept `pass` when nothing blocks. Resolve every `MISSING:` line before approval. Take up to three separate additions, including form findings. Drop one only with the line, in what the reader could read, that answers it: `f3=dropped:<file>:<line>`. Seal the corrections in a new version. Where approval is required, raise disputed additions there. Other observations stay in the log.
-
-If this color omits `brief-approval`, tell the person in a sentence what the change will do, including any assumption they might correct, and go on. Otherwise follow the layer's step. Ask only when approval is due, in one message in their language covering every line it prints, in a file the layer counts (200 words, 250 on red), as `gdd/references/person.md` says. If it doesn't fit, say less, never in notes:
-
-    <What the change will do for whoever uses it, in whole sentences.>
-    <The rules they'll notice: theirs in their words, then yours, marked as yours.>
-    <What you decided so it works, grouped by what it protects, each rule named in a few words.>
-    <Each scenario without a rule above it, in their words, a sentence on its own line.>
-    <Any open question, left for later.>
-    <What closes it, in a sentence.>
-    <On red: product rules it touches and up to three things it won't do yet, each as a consequence.>
-    <Any disputed addition they need to decide, and why.>
-    <Where to read the scenarios. One question a yes answers.>
-
-Example for a photo gallery:
-
-> You'll see "Album full" when you try to add a 21st photo. I assumed you can make as many albums as you like, and we can decide later who may change the limit.
->
-> We'll know it helped if albums open faster, which the page load times will show. You can read the scenarios in `features/albums.feature`. Shall I build it with these rules?
-
-Check that each added or changed rule, each assumption and each scenario without a rule is in it once, and what closes it too. When you group rules, show the files beside the message on any color. Name each feature file in the person's copy. On red, show those files beside the message, open to the scenarios as sealed, so they see what they approve. Run `gdd ask <id> --of brief "<the question, in a line>" --message .gdd/approval.txt` and send that file as it is. Recommend approving it as a pull request on the platform, above all on red: one from `gdd-seal/<id>`, which the person approves and nobody merges, because the brief reaches the main branch with the change. Without one, their commit or their yes here is what there is.
-
-If the person edits their copy, you revise a logged brief, or a change comes back (an agent stopped or its color rose), open `references/brief-versions.md`.
+If the person edits the brief, a role stops or the color rises, open `references/brief-versions.md` before revising it.

@@ -98,7 +98,7 @@ zones:
     # gates: gdd/gates/<zone>.feature   # include for the red zone rules approved with the blueprint, or whenever the zone has rules of its own
     # who: <who answers for what can go wrong here, when it isn't each change's author>
 # hidden: <where the hidden examples live, when a color asks for them>
-parallel: 2  # changes open at once; one that plans to touch a file an open change plans to touch waits for it
+parallel: 2  # changes open at once
 provisional: [green, yellow]  # what these colors ask is a proposal until the person decides it, when the first change of each comes
 adjust:  # figures that open an adjustment proposal in the backlog once a change ships and one is crossed; what it becomes is the person's
   sent_back: 3  # changes of one color whose tests a review or a mutation gate sent back to whoever wrote them
