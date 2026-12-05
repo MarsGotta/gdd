@@ -205,6 +205,10 @@ pub struct Progress {
     pub around_judges: bool,
     pub brief_stopped: Option<String>,
     pub brief_files: BTreeMap<String, String>,
+    pub(crate) gate_setup_paths: Vec<String>,
+    pub(crate) setup_gates: BTreeSet<String>,
+    pub(crate) gate_proofs_due: BTreeSet<String>,
+    gate_plan_line: Option<usize>,
     pub sealed: BTreeMap<String, String>,
     pub uncovered: Vec<String>,
     pub zones: Vec<String>,
@@ -464,6 +468,28 @@ impl Progress {
 
     pub fn has_brief(&self) -> bool {
         !self.brief_files.is_empty()
+    }
+
+    pub(crate) fn gate_plan(&self) -> Option<(&str, &str)> {
+        self.gate_plan_line?;
+        ["gdd/gates.yaml", "gdd/blueprint.md"].into_iter()
+            .find_map(|file| self.checks_sealed.get(file).map(|hash| (file, hash.as_str())))
+    }
+
+    pub(crate) fn gate_plan_approved(&self) -> bool {
+        let Some((file, hash)) = self.gate_plan() else { return true };
+        let signed = |who: Option<&String>| self.approvals.iter().any(|(line, of, files)| {
+            of == "brief"
+                && Some(*line) > self.gate_plan_line
+                && who.is_none_or(|who| self.approved_by.get(line) == Some(who))
+                && files.get(file).is_some_and(|seen| seen == hash)
+                && self.requirements().all(|(path, blob)| files.get(path) == Some(blob))
+        });
+        if self.answerers.is_empty() {
+            signed(None)
+        } else {
+            self.answerers.iter().all(|owners| owners.iter().any(|who| signed(Some(who))))
+        }
     }
 
     fn requirements(&self) -> impl Iterator<Item = (&String, &String)> {
@@ -963,6 +989,11 @@ impl Progress {
                         self.sealed_any = true;
                         self.checked = Some((line, self.color.clone()));
                     }
+                    let added = strings(&v["setup_gates"]);
+                    if !added.is_empty() {
+                        self.gate_plan_line = Some(line);
+                        self.setup_gates.extend(added);
+                    }
                     for (p, h) in hashes(&v["seal"]["checks"]) {
                         self.sealed.insert(p.clone(), h.clone());
                         self.checks_sealed.insert(p, h);
@@ -987,8 +1018,10 @@ impl Progress {
                     if self.base.is_none() {
                         self.base = v["color"]["base"].as_str().map(str::to_string);
                     }
-                    self.built_since_seal = false;
-                    self.build_stop = None;
+                    if v["seal"]["proof_only"] != true {
+                        self.built_since_seal = false;
+                        self.build_stop = None;
+                    }
                     self.last_gates = None;
                     self.set_aside = None;
                     self.last_review = None;
@@ -1167,7 +1200,9 @@ impl Progress {
                 Some(why) => Err(("out-of-order", why)),
                 None => Ok(()),
             },
-            "step" => self.allows_step(bp, step(v), v["head"].as_str()),
+            "step" => self.allows_round(
+                bp, step(v), v["head"].as_str(), !strings(&v["setup_gates"]).is_empty(),
+            ),
             "goal" if self.kind != Some(LogKind::Blueprint) => {
                 Err(("out-of-order", "a goal is recorded in the blueprint log".into()))
             }
@@ -1325,6 +1360,10 @@ impl Progress {
 
     /// Whether a step may be written next. `head` is the commit a gates step would judge.
     pub fn allows_step(&self, bp: Option<&Blueprint>, st: &str, head: Option<&str>) -> Allowed {
+        self.allows_round(bp, st, head, false)
+    }
+
+    fn allows_round(&self, bp: Option<&Blueprint>, st: &str, head: Option<&str>, setting_up: bool) -> Allowed {
         let kind = self.kind.unwrap_or(LogKind::Change);
         if kind == LogKind::Blueprint {
             return match st {
@@ -1365,12 +1404,27 @@ impl Progress {
                 ),
             ));
         }
+        if matches!(st, "build" | "gates" | "review" | "ship") {
+            if !self.gate_setup_paths.is_empty() {
+                return Err(("missing-gate", format!(
+                    "the checks role sets up a gate for {} first", self.gate_setup_paths.join(", ")
+                )));
+            }
+            if !self.gate_proofs_due.is_empty() {
+                return Err(("missing-proofs", "the new gate needs proof on the protected paths first".into()));
+            }
+            if !self.gate_plan_approved() {
+                return Err(("needs-approval", "the person approves the new gate with the brief first".into()));
+            }
+        }
         match st {
             "checks" | "reading" if kind == LogKind::Change => {
                 if self.brief_line.is_none() {
                     return Err(("out-of-order", format!("a {st} step before the brief step")));
                 }
-                if st == "checks" && self.brief_approval_applies() && asks("brief-approval") && !self.approved() {
+                if st == "checks" && !setting_up && self.gate_setup_paths.is_empty() && self.gate_proofs_due.is_empty()
+                    && self.brief_approval_applies() && asks("brief-approval") && !self.approved()
+                {
                     return Err((
                         "needs-approval",
                         format!(
@@ -1408,7 +1462,9 @@ impl Progress {
             }
             "gates" => {
                 if kind == LogKind::Change
-                    && if self.skips_build() { !self.ready_without_build() } else { self.last_build.is_none() }
+                    && if self.skips_build() { !self.ready_without_build() } else {
+                        self.last_build.is_none() || self.gate_plan().is_some() && !self.built_since_seal
+                    }
                 {
                     return Err(("out-of-order", "gates before the brief and its required rounds are ready".into()));
                 }

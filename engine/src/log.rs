@@ -525,7 +525,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             // Of a change set aside with a message to the person: how many words it had.
             ("words", Int, May),
         ],
-        ("step", "checks") => vec![("seal", Obj, Must), ("color", Obj, May)],
+        ("step", "checks") => vec![("seal", Obj, Must), ("color", Obj, May), ("setup_gates", Arr, May)],
         ("step", "build") => vec![("claims", Arr, Writes), ("decisions", Arr, May)],
         ("step", "gates") => vec![
             ("start", Str, Must),

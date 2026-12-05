@@ -143,6 +143,7 @@ pub(super) fn seal_problem(
         let changed = paths.iter().find(|f| {
             f.ends_with(".feature")
                 || l.state.progress.brief_files.contains_key(*f)
+                || l.state.progress.gate_plan().is_some_and(|(file, _)| f.eq_ignore_ascii_case(file))
                 || protects_tests && test_file(l, f)
         })?;
         Some(format!(

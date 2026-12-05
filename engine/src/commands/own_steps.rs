@@ -394,7 +394,7 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str) -> Out {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct ZoneChange {
     at: i64,
     reviewed: bool,
@@ -450,12 +450,15 @@ pub fn sitting(ctx: &Ctx) -> Out {
         use std::collections::BTreeMap;
         let project = Project::open(&ctx.root);
         let main = git::branch_ref(&git::main_branch(&ctx.root));
-        let bp = match project.checked_blueprint_at(&main)? {
-            Some(bp) => bp,
-            None => project.blueprint()?,
-        };
+        let bp = project.blueprint()?;
         let mut gates: BTreeMap<String, Vec<metrics::Row>> = bp.checks().into_iter().map(|g| (g.id, Vec::new())).collect();
-        let mut changes = BTreeMap::new();
+        let mut changes: BTreeMap<String, Vec<(String, ZoneChange)>> = BTreeMap::new();
+        let mut zones: BTreeMap<_, _> = bp.zones().into_iter().map(|zone| {
+            let state = bp.front["zones"].as_array().into_iter().flatten()
+                .find(|row| row["id"] == zone.id).and_then(|row| row["state"].as_str());
+            let provisional = zone.color != "red" && state.map_or(zone.color == "yellow", |s| s == "provisional");
+            (zone.id, provisional)
+        }).collect();
         for id in project.log_ids() {
             let entries = project.read_log(&id);
             for row in metrics::gate_history(&id, &entries, &ctx.root) {
@@ -468,7 +471,25 @@ pub fn sitting(ctx: &Ctx) -> Out {
             if log_kind(&id) == LogKind::Change {
                 let p = state::Progress::of(&id, &entries);
                 if p.shipped.is_some() {
-                    changes.insert(id, (p.touched_zones().to_vec(), zone_change(&entries, &p)));
+                    let mut hits = p.touched_zones().to_vec();
+                    if bp.split() {
+                        let paths = p.last_gates.as_ref().and_then(|run| {
+                            touched(ctx, &run.start, run.head.as_deref()?).ok()
+                        }).unwrap_or_else(|| p.paths.clone());
+                        let (matched, provisional) = color::sort_paths(&ctx.root, &bp, &paths).map_err(Fail::usage)?;
+                        hits = matched.into_keys().collect();
+                        for path in provisional.into_iter().filter(|path| !crate::judged::is_bookkeeping(path)) {
+                            if *zones.entry(path.clone()).or_insert(true) {
+                                hits.push(path);
+                            }
+                        }
+                    }
+                    hits.sort();
+                    hits.dedup();
+                    let result = zone_change(&entries, &p);
+                    for zone in hits {
+                        changes.entry(zone).or_default().push((id.clone(), result));
+                    }
                 }
             }
         }
@@ -499,26 +520,31 @@ pub fn sitting(ctx: &Ctx) -> Out {
         }
         let mut zone_rows = Map::new();
         let mut trusted = Vec::new();
-        for zone in bp.front["zones"].as_array().into_iter().flatten() {
-            let Some(id) = zone["id"].as_str() else { continue };
-            let mut touched: Vec<_> = changes.iter().filter_map(|(change, (zones, result))| {
-                zones.iter().any(|z| z == id).then_some((change, result))
-            }).collect();
-            touched.sort_by_key(|(id, r)| (r.at, *id));
+        let mut trust_rules = Vec::new();
+        for (id, provisional) in zones {
+            let mut touched = changes.remove(&id).unwrap_or_default();
+            touched.sort_by(|(a, first), (b, second)| (first.at, a).cmp(&(second.at, b)));
             let findings: usize = touched.iter().map(|(_, r)| r.new_findings).sum();
             let hidden = touched.iter().filter(|(_, r)| r.hidden_first_pass).count();
-            let provisional = zone["state"] == "provisional" || zone["state"].is_null() && zone["color"] == "yellow";
-            if provisional && zone["color"] != "red"
-                && bp.adjust_figure("trust_after").is_some_and(|n| touched.len() >= n
+            if provisional
+                && let Some(n) = bp.adjust_figure("trust_after").filter(|&n| touched.len() >= n
                     && touched.iter().rev().take(n).all(|(_, r)| r.reviewed && r.new_findings == 0))
             {
-                trusted.push(id);
+                trusted.push(id.clone());
+                if bp.split() {
+                    let date = time::now_string();
+                    let date = &date[..10];
+                    let reason = format!("{n} reviewed changes with 0 new findings in the latest {n}. {hidden} first hidden-example passes across {} shipped changes.", touched.len());
+                    let title = format!("Trust {}", id.escape_debug());
+                    let pattern = json!(format!(":(top,literal){id}"));
+                    out.say(format!("Consider adding this rule to gdd/trust.feature:\n  Rule: {title}\n    Reason: {date}. {reason}\n    Scenario: Changes to this path\n      Given a change that touches {pattern}\n      Then its color is green"));
+                    trust_rules.push(json!({"rule": title, "paths": [id], "date": date, "reason": reason}));
+                } else {
+                    out.say(format!("Consider trusting zone {id}. Its last reviewed changes brought no new findings."));
+                }
             }
             out.say(format!("{id}. {} shipped changes, {findings} findings missed by gates, {hidden} first hidden-example passes.", touched.len()));
             zone_rows.insert(id.into(), json!({"changes": touched.len(), "new_findings": findings, "hidden_first_pass": hidden}));
-        }
-        for id in &trusted {
-            out.say(format!("Consider trusting zone {id}. Its last reviewed changes brought no new findings."));
         }
         for id in &silent {
             out.say(format!("Consider retiring {id}. It has caught no product failure in the last {} runs.", silent_after.unwrap()));
@@ -531,9 +557,13 @@ pub fn sitting(ctx: &Ctx) -> Out {
         out.fact("debt", json!(debt));
         out.fact("gates", gate_rows);
         out.fact("zones", zone_rows);
-        out.fact("proposals", json!({
+        let mut proposals = json!({
             "trusted_zones": trusted, "silent_gates": silent, "open_goals": out.facts["open_goals"]
-        }));
+        });
+        if bp.split() {
+            proposals["trust_rules"] = json!(trust_rules);
+        }
+        out.fact("proposals", proposals);
         Ok(())
     })
 }

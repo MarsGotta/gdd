@@ -417,6 +417,7 @@ fn report_checks(
     }
     if p.retires
         && !p.checks_done
+        && p.gate_setup_paths.is_empty()
         && (p.nature() != "new" || !p.has_brief())
         && !p.checks_only()
         && p.nature() != "fix"
@@ -465,8 +466,9 @@ fn report_checks(
     // A new version of the brief sends its checks back to the role, which may find that what it
     // sealed before still covers it: in one run the brief only gained a port, and the layer refused
     // the role's word that nothing had to change, round after round.
+    let proof_only = tip == from && pending.is_empty() && !p.gate_proofs_due.is_empty();
     let standing = if tip == from && pending.is_empty() {
-        let s = (!p.checks_done).then(|| standing_checks(ctx, l, id, &tip));
+        let s = (!p.checks_done || proof_only).then(|| standing_checks(ctx, l, id, &tip));
         let Some(s) = s.flatten() else {
             return Err(Fail::refuse(
                 "not-sealed",
@@ -498,9 +500,14 @@ fn report_checks(
             }
         }
     }
+    let new_gates = gate_additions(l, id, &tip, &changed)?;
     if p.checks_only() {
         let written = changes(ctx, &cut().unwrap_or_else(|| start.clone()), &tip)?;
-        if let Some(file) = written.iter().find(|f| !crate::judged::checks_path(f, id)) {
+        let own_plan = |f: &str| f == l.bp.config_path() && (!new_gates.is_empty()
+            || p.gate_plan().is_some_and(|(file, hash)| file == f
+                && git::blob_at(&ctx.root, &tip, file).as_deref() == Some(hash)));
+        if let Some(file) = written.iter().find(|f| !crate::judged::checks_path(f, id) && !own_plan(f))
+        {
             return Err(Fail::refuse(
                 "nature-mismatch",
                 format!("a {} change keeps the product as it is, and the seal changes {file}", p.nature()),
@@ -523,6 +530,7 @@ fn report_checks(
     let on_main = |f: &str| git::blob_at(&ctx.root, &git::branch_ref(&main), f);
     let carried = |f: &&String| {
         super::sealing::judges_every_change(f) && git::blob_at(&ctx.root, &tip, f) != on_main(f)
+            && (new_gates.is_empty() || f.as_str() != l.bp.config_path())
     };
     if let Some(f) = changed.iter().find(carried) {
         return Err(super::sealing::judge_in_a_seal(
@@ -556,14 +564,23 @@ fn report_checks(
         }
         proofs = previous_proofs;
     }
-    check_proofs(l, id, &proofs, &tip, &checks)?;
+    let protected = super::sealing::protected(l, &p.gate_setup_paths).map_err(Fail::usage)?;
+    let mut protected_gates = p.gate_proofs_due.clone();
+    if protected {
+        protected_gates.extend(new_gates.iter().cloned());
+    }
+    check_proofs(l, id, &proofs, &tip, &checks, &protected_gates)?;
+    if !new_gates.is_empty() {
+        m.insert("setup_gates".into(), json!(new_gates));
+    }
     if p.nature() == "fix" {
         let regression = proofs.iter().find(|proof| {
             proof["check"] == "rejects"
                 && p.base.as_deref().is_some_and(|base| proof["on"] == base)
                 && proof["test"].as_str().is_some_and(|name| !name.trim().is_empty())
                 && failed_assertion(proof)
-                && proof["gate"].as_str().and_then(|id| l.bp.check(id)).is_some_and(|gate| gate.kind == "machine")
+                && proof["gate"].as_str().is_some_and(|id| new_gates.contains(id)
+                    || l.bp.check(id).is_some_and(|gate| gate.kind == "machine"))
         });
         let regression = regression.filter(|_| !checks.is_empty()).ok_or_else(|| {
             missing_proof(id, "a fix seals a regression check with a rejects run on the base commit in `on`, the test name in `test`, and the assertion in `failed` and `tail`")
@@ -580,6 +597,9 @@ fn report_checks(
         "seal".into(),
         json!({"ref": format!("gdd-seal/{id}"), "commit": tip, "checks": checks, "hidden": hidden, "proofs": proofs}),
     );
+    if proof_only {
+        m.get_mut("seal").unwrap()["proof_only"] = json!(true);
+    }
     // A setup log's color is the one the paths it sealed give, from where it was cut.
     if log_kind(id) == LogKind::Setup {
         let base = p.base.clone().or_else(cut).unwrap_or_else(|| start.clone());
@@ -598,6 +618,54 @@ fn report_checks(
         checks.keys().cloned().collect::<Vec<_>>().join(", ")
     ));
     Ok(())
+}
+
+/// A checks round can add coverage to this change's seal. The rest of the plan stays as read.
+fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTreeSet<String>> {
+    let paths = &l.state.progress.gate_setup_paths;
+    if paths.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let file = l.bp.config_path();
+    let remedy = format!("add the missing gate in {file} on gdd-seal/{id}, then gdd report {id} checks <file>");
+    let refuse = |why: String| Fail::refuse("missing-gate", why, &remedy);
+    if !changed.iter().any(|path| path == file) {
+        return Err(refuse(format!("no gate was added for {}", paths.join(", "))));
+    }
+    let candidate = l.project.checked_blueprint_at(tip)?
+        .filter(|bp| bp.config_path() == file)
+        .ok_or_else(|| refuse(format!("the seal must contain {file}")))?;
+    let old = &l.bp.front["gates"];
+    let old = old.as_array().map(Vec::as_slice).unwrap_or_default();
+    let rows = candidate.front["gates"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut same_config = candidate.front.clone();
+    same_config.as_object_mut().unwrap().shift_remove("gates");
+    let mut existing = l.bp.front.clone();
+    existing.as_object_mut().unwrap().shift_remove("gates");
+    if same_config != existing || !rows.starts_with(old)
+        || candidate.split_zones != l.bp.split_zones || candidate.body != l.bp.body
+    {
+        return Err(refuse(format!("this checks step can only add gates to {file}")));
+    }
+    let mut ids: BTreeSet<_> = l.bp.checks().into_iter().map(|gate| gate.id).collect();
+    ids.insert("seal".into());
+    let mut added = BTreeSet::new();
+    for row in &rows[old.len()..] {
+        let name = str_of(row, "id");
+        if !crate::valid_id(name) || !ids.insert(name.into()) || row["type"] != "machine"
+            || !matches!(row["on"].as_str(), None | Some("touch"))
+            || row["command"].as_str().is_none_or(|command| command.trim().is_empty())
+            || row["state"] == "reports" || row["mutates"] == "touched-tests" || row["debt"] == "compare"
+        {
+            return Err(refuse(format!("each new gate in {file} needs a unique id and a blocking machine command that runs on touch")));
+        }
+        added.insert(name.into());
+    }
+    let uncovered = super::brief::uncovered_by_gates(&l.project.root, &candidate, paths.clone())?;
+    if !uncovered.is_empty() {
+        return Err(refuse(format!("the new gates still leave {} uncovered", uncovered.join(", "))));
+    }
+    Ok(added)
 }
 
 fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
@@ -765,6 +833,37 @@ fn failed_assertion(proof: &Value) -> bool {
             .is_some_and(|tail| tail.contains(failed))
 }
 
+pub(super) fn gate_proofs_due(
+    project: &Project, bp: &Blueprint, p: &state::Progress, entries: &[Entry], paths: &[String],
+) -> R<BTreeSet<String>> {
+    let mut due = BTreeSet::new();
+    if p.setup_gates.is_empty() || paths.is_empty() {
+        return Ok(due);
+    }
+    let (zones, _) = color::sort_paths(&project.root, bp, paths).map_err(Fail::usage)?;
+    let protected: Vec<String> = bp.zones().into_iter()
+        .filter(|zone| zone.color == "red")
+        .filter_map(|zone| zones.get(&zone.id)).flatten().cloned().collect();
+    if protected.is_empty() {
+        return Ok(due);
+    }
+    for gate in bp.checks().into_iter().filter(|gate| p.setup_gates.contains(&gate.id)) {
+        if !gate.when.is_empty() && git::match_paths(&project.root, &protected, &gate.when).map_err(Fail::usage)?.is_empty() {
+            continue;
+        }
+        let proved = entries.iter().filter_map(Entry::event).filter(|event| log::is_step(event, "checks"))
+            .filter_map(|event| event["seal"]["proofs"].as_array())
+            .any(|proofs| proof_runs("", &BTreeSet::new(), proofs).is_ok_and(|runs| {
+                runs.get(gate.id.as_str()).is_some_and(|r| !r.rejects.is_empty()
+                    && r.rejects.is_subset(&r.seen) && (r.passes.contains("") || r.rejects.is_subset(&r.passes)))
+            }));
+        if !proved {
+            due.insert(gate.id);
+        }
+    }
+    Ok(due)
+}
+
 /// For a preserved outcome the role ran the same case twice before the change was built.
 fn characterized(proofs: &[Value], reject: &Value, base: Option<&str>) -> bool {
     reject["on"] == "wrong"
@@ -786,12 +885,14 @@ fn check_proofs(
     proofs: &[Value],
     tip: &str,
     checks: &Map<String, Value>,
+    new_gates: &BTreeSet<String>,
 ) -> R<()> {
     let p = &l.state.progress;
     let setup = log_kind(id) == LogKind::Setup;
     let required = required_proofs(l, id)?;
+    let all = required.union(new_gates).cloned().collect();
     let red = !setup && p.color.as_deref() == Some("red");
-    let runs = proof_runs(id, &required, proofs)?;
+    let runs = proof_runs(id, &all, proofs)?;
     let zone_trial = id.starts_with("gates-");
     if zone_trial && runs.is_empty() {
         return Err(missing_proof(
@@ -801,7 +902,8 @@ fn check_proofs(
     }
     let mut scenario_tests = 0;
     for (check, runs) in runs {
-        if !zone_trial && !required.contains(check) {
+        let new_gate = new_gates.contains(check);
+        if !zone_trial && !required.contains(check) && !new_gate {
             continue;
         }
         if runs.rejects.is_empty() {
@@ -812,11 +914,13 @@ fn check_proofs(
             };
             return Err(missing_proof(id, format!("missing the rejects proof for {check}{preserve}")));
         }
-        scenario_tests += runs.rejects.len();
+        if required.contains(check) {
+            scenario_tests += runs.rejects.len();
+        }
         // A wrong solution named from reading the test, with a run on the code as it is, shows
         // nothing was seen. On red one entry of each test is its run on the version made wrong:
         // an entry copied from a step logged before that rule is answered by a new one beside it.
-        if red && let Some(test) = runs.rejects.difference(&runs.seen).next() {
+        if (red || new_gate) && let Some(test) = runs.rejects.difference(&runs.seen).next() {
             return Err(missing_proof(
                 id,
                 if runs.unnamed.contains(test) {
@@ -830,7 +934,7 @@ fn check_proofs(
                 },
             ));
         }
-        if !setup && !red {
+        if !setup && !red && !new_gate {
             continue;
         }
         let missing_pass =

@@ -247,6 +247,15 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
         let l = judged_from_start(l, &start, out)?;
+        if let Some((file, hash)) = l.state.progress.gate_plan()
+            && git::blob_at(&ctx.root, &start, file).as_deref() != Some(hash)
+        {
+            return Err(Fail::refuse(
+                "needs-approval",
+                format!("the seal's {file} differs from the gate configuration approved with the brief"),
+                format!("restore the approved version on the seal or have the checks role seal the new gate on the updated plan, then gdd next {id}"),
+            ));
+        }
         check_triggers(&l.bp)?;
         let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
@@ -270,7 +279,8 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         } else {
             l.bp.checks()
                 .into_iter()
-                .filter(|c| c.reports() || quarantined.contains(&c.id))
+                .filter(|c| !l.state.progress.setup_gates.contains(&c.id)
+                    && (c.reports() || quarantined.contains(&c.id)))
                 .map(|c| c.id)
                 .collect()
         };
@@ -747,6 +757,9 @@ fn leave(
     let leavable = leavable(ctx, copy)?;
     let mut left = vec![];
     for p in plan.iter_mut().filter(|p| p.skipped.is_none() && leavable.contains(&p.check)) {
+        if l.state.progress.setup_gates.contains(&p.check) {
+            continue;
+        }
         let Some(w) = l.state.progress.left_by(&p.check) else {
             continue;
         };

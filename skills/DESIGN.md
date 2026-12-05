@@ -1041,6 +1041,10 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 252. **Bring the gate numbers to one sitting.** Sapphik's log could tell us that a run failed, but the project's owner had to piece together what the gate caught and how much it cost. Show the run counts, failure causes and times beside what reviews and hidden examples found in each zone. Use that record to propose where to extend trust, where to reconsider a gate and which goals to close.
 
+258. **The first gate is born with the first change.** Sapphik spent 500 minutes setting up gates before its first real change. The design gate was wrong three times once that change arrived. Prepare takes minutes to mark protected paths, keep the default caps and inventory the gates an existing project already runs. In a `gdd/2` plan the checks role sets up missing coverage in the change that needs it, and the person approves the gate with the brief. A protected change can ship once the new gate has failed on a planted fault and passed on the change. A `gdd/1` blueprint keeps its setup workflow.
+
+259. **The sitting reads the same zones as color.** The sitting could propose trust from a Markdown blueprint, but missed provisional paths in a split plan. It now reads the project plan and uses the same protection and trust rules as color. For a provisional zone with enough evidence, it proposes a dated rule for `gdd/trust.feature` with the paths and the numbers behind the proposal.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

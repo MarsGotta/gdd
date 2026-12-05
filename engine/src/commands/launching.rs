@@ -1002,6 +1002,18 @@ fn prompt_for(
         setup_prompt(&mut s, &x);
     } else {
         change_prompt(&mut s, &x);
+        if role == "checks" && !p.gate_setup_paths.is_empty() {
+            s.push(format!(
+                "Set up a machine gate for {} as part of this checks step. Add it with `looks_at` to {} on gdd-seal/{id}, alongside its checks. The person approves it with the brief. If it covers protected paths, report the assertion it rejected on a planted fault and a passing run.",
+                p.gate_setup_paths.join(", "), l.bp.config_path(),
+            ));
+        }
+        if role == "checks" && !p.gate_proofs_due.is_empty() {
+            s.push(format!(
+                "The change touched protected paths. Report a planted fault and a passing run for {} in the checks proofs.",
+                p.gate_proofs_due.iter().cloned().collect::<Vec<_>>().join(", "),
+            ));
+        }
         if role == "review" {
             review_examples(&mut s, l, id);
         }

@@ -46,6 +46,7 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
     }
     // While the project's gates are set up, one change of the product goes alongside them.
     if l.state.next.step == "brief"
+        && l.bp.gate_key() == "checks"
         && log_kind(id) == LogKind::Change
         && brief::standing_pending(ctx)?
         && !super::alongside::is_open(&l.state.progress)
@@ -317,15 +318,18 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         out.fact("backlog_problems", json!(problems));
     }
     let items = read.items;
+    let legacy = bp.gate_key() == "checks";
     let standing = backlog::standing_checks(&items);
-    out.say(match standing {
-        Some("done") => "the project's gates are set up".to_string(),
-        Some(s) => format!(
-            "the project's gates are {s}: they hold before any change gets through its gates, and one change of the product can be briefed and built alongside them"
-        ),
-        None => "the backlog has no standing-checks item".into(),
-    });
-    out.fact("project_gates", json!(standing));
+    if legacy {
+        out.say(match standing {
+            Some("done") => "the project's gates are set up".to_string(),
+            Some(s) => format!(
+                "the project's gates are {s}: they hold before any change gets through its gates, and one change of the product can be briefed and built alongside them"
+            ),
+            None => "the backlog has no standing-checks item".into(),
+        });
+        out.fact("project_gates", json!(standing));
+    }
     let provisional = brief::provisional_colors(ctx, &bp);
     if !provisional.is_empty() {
         out.say(format!(
@@ -337,11 +341,12 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     show_work_under_way(ctx, &project, &bp, out);
     super::alongside::say(ctx, &bp, None, &[], out);
     // While they are set up, one change of the product goes alongside them (decision 140).
-    let alongside = standing.is_some_and(|s| s != "done")
+    let alongside = legacy && standing.is_some_and(|s| s != "done")
         && super::alongside::open_changes(ctx, None).is_empty();
     let item = |i: &backlog::Item| format!("{} ({}, {}): {}", i.id, i.color, i.state, i.what);
-    match backlog::next(&items) {
-        Some(i) if standing == Some("done") || i.id == "standing-checks" => {
+    let next = if legacy { backlog::next(&items) } else { backlog::next_of_product(&items) };
+    match next {
+        Some(i) if !legacy || standing == Some("done") || i.id == "standing-checks" => {
             out.say(format!("next in the backlog: {}", item(i)));
             out.fact("backlog_next", json!(i.id));
             if let Some(p) = backlog::next_of_product(&items).filter(|_| alongside) {

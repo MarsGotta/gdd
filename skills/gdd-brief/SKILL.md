@@ -44,7 +44,7 @@ Write the rules the change adds or alters in `features/<capability>.feature`, us
 
 Use one behavior per rule, one action per scenario, concrete values and an observable outcome. Cover failure as well as success. Use `@property` for rules that hold across inputs and `@preserve` for outcomes that must stay the same. Keep implementation choices with the builder. Give each new or changed scenario its own `@brief:<id>` and `@id:<capability>-<n>`.
 
-Use a plain `Rule:` only for a rule the person gives in their own words. Mark a rule you choose `@assumed` and keep the tag after approval. Remove it only when the person corrects the rule or states it themselves. Mark a question that can wait `@question` and a fact you could not verify `@unverified`. A rule the person gives for later work belongs to that backlog item.
+Use a plain `Rule:` only for a rule the person gives in their own words. Mark a rule you choose `@assumed` and keep the tag after approval. Remove it only when the person corrects the rule or states it themselves. Mark a question that can wait `@question` and a fact you could not verify `@unverified`. A rule the person gives for later work belongs to that backlog item. Find the tags with `git grep --untracked -nE '^[[:space:]]*@(assumed|question)[[:space:]]*$' -- features`.
 
 For scenario decisions, ask before briefing only to settle what to leave out. Put other choices you can propose in the brief as assumptions. At the brief, ask only the product questions you cannot settle with a proposal. Allow none on green, at most one on yellow and at most two on red, one at a time. Settle what the change needs before building.
 

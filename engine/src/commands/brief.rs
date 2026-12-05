@@ -413,7 +413,7 @@ pub(super) fn item_state(ctx: &Ctx, item: &str) -> R<Option<String>> {
 /// brief: dropping the gate settled nothing of the risk the change brings, and releases nothing.
 pub(super) fn dropped_wait(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Next> {
     let p = &l.state.progress;
-    if log_kind(id) != LogKind::Change || p.shipped.is_some() || p.brief_stopped.is_some() {
+    if l.bp.gate_key() != "checks" || log_kind(id) != LogKind::Change || p.shipped.is_some() || p.brief_stopped.is_some() {
         return None;
     }
     let item = p.waits_for.as_deref()?;
@@ -449,7 +449,7 @@ fn without_its_gate(id: &str, red: bool) -> String {
 /// them (decision 140). A change briefed once they held waits for nothing here.
 pub(super) fn standing_hold(ctx: &Ctx, l: &Loaded, id: &str) -> R<Option<state::Next>> {
     let p = &l.state.progress;
-    if log_kind(id) != LogKind::Change {
+    if l.bp.gate_key() != "checks" || log_kind(id) != LogKind::Change {
         return Ok(None);
     }
     // The gate a risk it brings needs, which its brief said it waits for (decision 146).
@@ -515,6 +515,9 @@ pub(super) fn setup_ahead(
     files: &[String],
     out: &mut Out,
 ) {
+    if bp.gate_key() != "checks" {
+        return;
+    }
     let text = read_backlog(ctx).map(|(_, text)| text).unwrap_or_default();
     let items = backlog::items(&text);
     let mut ahead = vec![];
@@ -980,6 +983,14 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
         found = true;
         lines.push(line);
     }
+    if let Some((file, hash)) = p.gate_plan().filter(|_| !p.gate_plan_approved()) {
+        found = true;
+        lines.push(format!(
+            "gate: {}. Show what it looks at and how it judges the change.",
+            p.setup_gates.iter().cloned().collect::<Vec<_>>().join(", ")
+        ));
+        lines.push(format!("read: {file} from the seal (git cat-file blob {hash})"));
+    }
     if !found {
         return None;
     }
@@ -1097,6 +1108,13 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             out.act(differs);
         }
         if let Some(item) = a.waits_for.filter(|w| *w != "none") {
+            if l.bp.gate_key() == "gates" {
+                return Err(Fail::refuse(
+                    "waits-for",
+                    "a gdd/2 change sets up its missing gate in its own checks step",
+                    format!("gdd brief {id} <files>, then gdd next {id}"),
+                ));
+            }
             let (_, text) = read_backlog(ctx)?;
             let found = backlog::items(&text).into_iter().find(|i| i.id == item);
             let over = |i: &backlog::Item| matches!(i.state.as_str(), "done" | "dropped");
@@ -1153,7 +1171,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         } else {
             None
         };
-        let alongside = log_kind(id) == LogKind::Change && standing_pending(ctx)?;
+        let alongside = l.bp.gate_key() == "checks" && log_kind(id) == LogKind::Change && standing_pending(ctx)?;
         if alongside
             && starts
             && let Some(other) = super::alongside::open_changes(ctx, Some(id)).first()
@@ -1298,7 +1316,8 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ));
         }
         // On red, a change that waits for its gate goes on only with it: never `--waits-for none`.
-        if let Some(item) = l.state.progress.waits_for.as_deref()
+        if l.bp.gate_key() == "checks"
+            && let Some(item) = l.state.progress.waits_for.as_deref()
             && a.waits_for == Some("none")
             && c.color == "red"
             && item_state(ctx, item)?.as_deref() != Some("done")
@@ -1732,6 +1751,46 @@ pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, Str
     let floor = if p.retires { retirement_color(&c.floor) } else { &c.floor };
     let raised = p.lowered.as_ref().map(|l| l.to.as_str()).or(p.raised_color.as_deref());
     Ok(Some((paths, crate::higher(floor, raised.unwrap_or(floor)).to_string())))
+}
+
+/// Planned paths guide the first checks round. Once the builder reports, Git supplies the paths.
+pub(super) fn gate_paths(ctx: &Ctx, bp: &Blueprint, state: &State) -> R<Vec<String>> {
+    let p = &state.progress;
+    if bp.gate_key() != "gates" || p.kind != Some(LogKind::Change)
+        || p.brief_line.is_none() || p.shipped.is_some() || p.brief_stopped.is_some()
+    {
+        return Ok(vec![]);
+    }
+    match (&p.start, &state.git.head) {
+        (Some(start), Some(head)) if p.last_build.is_some() || p.nature() == "undo" => {
+            Ok(touched(ctx, start, head)?.into_iter()
+                .filter(|file| !p.brief_files.contains_key(file) && !crate::judged::is_bookkeeping(file))
+                .collect())
+        }
+        _ => Ok(color::planned_paths(&ctx.root, &p.paths).map_err(Fail::usage)?
+            .into_iter().flat_map(|(_, files)| files).collect()),
+    }
+}
+
+pub(super) fn uncovered_by_gates(root: &std::path::Path, bp: &Blueprint, mut paths: Vec<String>) -> R<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(paths);
+    }
+    paths.sort();
+    paths.dedup();
+    for gate in bp.checks().into_iter()
+        .filter(|gate| gate.id != "seal" && gate.kind == "machine" && gate.on == "touch" && gate.command.is_some())
+    {
+        if gate.when.is_empty() {
+            return Ok(vec![]);
+        }
+        let covered = git::match_paths(root, &paths, &gate.when).map_err(Fail::usage)?;
+        paths.retain(|path| !covered.contains(path));
+        if paths.is_empty() {
+            break;
+        }
+    }
+    Ok(paths)
 }
 
 fn scenario_ids(root: &Path, files: &BTreeMap<String, String>) -> BTreeSet<String> {

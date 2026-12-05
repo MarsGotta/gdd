@@ -691,6 +691,16 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             check_product_id(id)?;
         }
         let l = load(ctx, id)?;
+        let gate_plan = (a.of == "brief").then(|| l.state.progress.gate_plan()).flatten();
+        if let Some((file, _)) = gate_plan
+            && !a.files.iter().any(|path| path == file)
+        {
+            return Err(Fail::refuse(
+                "needs-approval",
+                format!("approve the new gate in {file} with the brief"),
+                way_on(&l, id),
+            ));
+        }
         if a.of == "blueprint" {
             context_asked(&l)?;
             research_recorded(&l)?;
@@ -711,6 +721,10 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             .flatten();
         let mut files = Map::new();
         for f in a.files {
+            if let Some((file, hash)) = gate_plan.filter(|(file, _)| f == file) {
+                files.insert(file.into(), json!(hash));
+                continue;
+            }
             let on_head = judged.as_ref().and_then(|j| git::blob_at(&ctx.root, j, f));
             let plan_hash = split.as_ref().and_then(|(_, files)| files.get(f.trim_start_matches("./")));
             let h = match (plan_hash, on_head) {
@@ -804,6 +818,9 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             ev["ask"] = json!(question.line);
         }
         let seated = super::thresholds::use_seat(ctx, &l, id, &mut ev, "yes")?;
+        if seated && gate_plan.is_some() {
+            return Err(Fail::refuse("needs-person", "the new gate needs the person's approval with the brief", way_on(&l, id)));
+        }
         let line = write(&l, id, &ev)?;
         if seated {
             out.say(format!("wrote the seat's yes to the {}, line {line}", a.of));

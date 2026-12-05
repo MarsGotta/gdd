@@ -86,3 +86,44 @@ fn sitting_reports_the_runs_and_proposes_changes_for_the_person() {
     assert_eq!(r.read("gdd/blueprint.md"), bp);
     assert_eq!(r.read("gdd/backlog.md"), board);
 }
+
+#[test]
+fn sitting_proposes_a_dated_rule_only_for_provisional_paths_in_the_split_plan() {
+    let r = Repo::new();
+    let start = r.git(&["rev-parse", "main"]);
+    let head = r.commit_on("work/sitting", Some("main"), &[
+        ("src/core/app.txt", "a provisional edit\n"),
+        ("src/pay/pay.txt", "a protected edit\n"),
+        ("src/ui/page.txt", "a trusted edit\n"),
+    ], "Change paths in all three zones");
+    // The working plan is the one color reads, even while main still holds Markdown.
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.write("gdd/gates.yaml", "contract: gdd/2\ngates: []\nadjust:\n  trust_after: 1\n");
+    r.write("gdd/protected", "/src/pay/ @mars # zone=payments\n");
+    let trust = "Feature: Trusted zones\n  Rule: ui\n    Reason: Reviewed on 2026-11-20\n    Scenario: Pages\n      Given a change that touches \"src/ui\"\n      Then its color is green\n";
+    r.write("gdd/trust.feature", trust);
+    let mut log = String::new();
+    for (step, hour, fields) in [
+        ("brief", 10, json!({"start": start, "color":{"paths":["src/core/app.txt", "src/pay/pay.txt", "src/ui/page.txt"]}})),
+        ("gates", 11, json!({"start":start,"head":head,"gates":[]})),
+        ("review", 12, json!({"verdict":"pass","findings":[],"color":{"head":head,"zones":["payments","ui"]}})),
+        ("ship", 13, json!({"where":"main","in":head})),
+    ] {
+        let mut event = json!({"contract":"gdd/2","brief":"sitting","event":"step","step":step,"ts":format!("2026-12-01T{hour}:00:00Z")});
+        event.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        log.push_str(&format!("{event}\n"));
+    }
+    r.write_as_it_is("gdd/log/sitting.jsonl", &log);
+    let got = r.gdd_env(&["sitting"], &[("GDD_NOW", "2026-12-06T09:00:00Z")]);
+    assert_eq!(got.code, 0, "{}\n{}", got.out, got.err);
+    assert_eq!(got.facts["zones"]["payments"]["changes"], 1);
+    assert_eq!(got.facts["zones"]["ui"]["changes"], 1);
+    assert_eq!(got.facts["proposals"]["trusted_zones"], json!(["src/core/app.txt"]));
+    let rule = &got.facts["proposals"]["trust_rules"][0];
+    assert_eq!(rule["paths"], json!(["src/core/app.txt"]));
+    assert_eq!(rule["date"], "2026-12-06");
+    assert!(rule["reason"].as_str().unwrap().contains("1 reviewed"));
+    assert!(rule["reason"].as_str().unwrap().contains("0 new findings"));
+    assert!(got.has("gdd/trust.feature") && got.has("Rule: Trust src/core/app.txt"), "{}", got.out);
+    assert_eq!(r.read("gdd/trust.feature"), trust);
+}

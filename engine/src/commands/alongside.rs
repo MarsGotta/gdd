@@ -123,6 +123,7 @@ pub(super) fn say(ctx: &Ctx, bp: &Blueprint, id: Option<&str>, paths: &[String],
     // While the project's gates are set up, one change goes alongside them, whatever `parallel`
     // allows (decision 140).
     if let Some(first) = open.first()
+        && bp.gate_key() == "checks"
         && super::brief::standing_pending(ctx).unwrap_or(false)
     {
         out.fact("parallel", json!({"allows": most, "open": open.len(), "room": 0}));

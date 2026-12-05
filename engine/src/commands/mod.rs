@@ -288,6 +288,12 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
     let now = time::now();
     let mut state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
+    let paths = brief::gate_paths(ctx, &bp, &state)?;
+    state.progress.gate_proofs_due = reports::gate_proofs_due(&project, &bp, &state.progress, &entries, &paths)?;
+    state.progress.gate_setup_paths = brief::uncovered_by_gates(&ctx.root, &bp, paths)?;
+    if !state.progress.gate_setup_paths.is_empty() || !state.progress.gate_proofs_due.is_empty() {
+        state.next = crate::next::next_step(id, &bp, &state.progress, &state.limits, &state.git, now);
+    }
     crate::closing::apply_goal_verdict(&mut state, &blueprint_log, now);
     Ok(Loaded {
         project,
