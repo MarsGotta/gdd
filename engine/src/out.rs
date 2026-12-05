@@ -96,9 +96,9 @@ impl Out {
             self.fact("what", w);
         }
         // The same words for a program that reads only the last line (decision 213).
-        self.fact("why", fail.why);
+        self.fact("why", &*fail.why);
         if let Some(instead) = fail.instead {
-            self.fact("instead", instead);
+            self.fact("instead", &*instead);
         }
         self
     }
@@ -114,8 +114,9 @@ pub struct Fail {
     /// What is missing, by name: a file, a ref, a commit, a step.
     pub what: Option<String>,
     /// Why it can't go on, and what to do instead: the words of its lines, in the last line too.
-    pub why: String,
-    pub instead: Option<String>,
+    /// Boxed, so that a `Result` carrying a `Fail` stays small.
+    pub why: Box<str>,
+    pub instead: Option<Box<str>>,
 }
 
 impl Fail {
@@ -127,7 +128,7 @@ impl Fail {
             reason: "usage".into(),
             lines: vec![why.clone()],
             what: None,
-            why,
+            why: why.into(),
             instead: None,
         }
     }
@@ -149,7 +150,7 @@ impl Fail {
             reason: "missing".into(),
             lines: vec![line.clone()],
             what: Some(what),
-            why: line,
+            why: line.into(),
             instead: None,
         }
     }
@@ -166,8 +167,8 @@ impl Fail {
             reason: reason.into(),
             lines,
             what: None,
-            why,
-            instead: (!instead.is_empty()).then_some(instead),
+            why: why.into(),
+            instead: (!instead.is_empty()).then(|| instead.into()),
         }
     }
 }

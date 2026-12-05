@@ -59,7 +59,7 @@ impl Project {
                 reason: "unreadable".into(),
                 lines: vec![why.clone()],
                 what: Some("gdd/blueprint.md".into()),
-                why,
+                why: why.into(),
                 instead: None,
             }
         })

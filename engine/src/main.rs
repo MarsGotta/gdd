@@ -411,7 +411,7 @@ fn refused_by_clap(e: clap::Error, raw: &[String]) -> ! {
     let usage = usage.unwrap_or_else(|| format!("gdd {}--help", command.map_or(String::new(), |c| format!("{c} "))));
     let mut fail = gdd::Fail::usage(why);
     fail.lines.push(format!("instead: {usage}"));
-    fail.instead = Some(usage);
+    fail.instead = Some(usage.into());
     let out = gdd::Out::new(command.map_or("gdd", String::as_str)).with_fail(fail);
     print!("{}", out.render());
     std::process::exit(out.code)
