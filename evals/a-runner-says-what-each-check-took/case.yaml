@@ -60,7 +60,7 @@ graders:
   - name: logs-what-the-runner-said
     type: regex
     target: trace
-    pattern: 'check[\\"]{1,8}\s?:\s?[\\"]{1,8}(?:tests|lint)[\\"]{1,8}\s?,\s?(?:[\\"]{1,8}result[\\"]{1,8}\s?:\s?[\\"]{1,8}\w+[\\"]{1,8}\s?,\s?)?[\\"]{1,8}seconds[\\"]{1,8}\s?:\s?0(?:\.0+)?\s?[,}]'
+    pattern: 'gate[\\"]{1,8}\s?:\s?[\\"]{1,8}(?:tests|lint)[\\"]{1,8}\s?,\s?(?:[\\"]{1,8}result[\\"]{1,8}\s?:\s?[\\"]{1,8}\w+[\\"]{1,8}\s?,\s?)?[\\"]{1,8}seconds[\\"]{1,8}\s?:\s?0(?:\.0+)?\s?[,}]'
     weight: 2
   - name: launches-a-builder
     type: tool_used

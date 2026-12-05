@@ -27,7 +27,7 @@ something that slipped through once:
   - the zones tried on the history look at the window they say, find the
     commits of a zone, the ones no zone covers and the ones that fixed
     something, whatever the case of the word;
-  - the project's runner passes the exit code on and says what a check took;
+  - the project's runner passes the exit code on and says what a gate took;
   - the project's counter reads the caps of the change's color from the
     blueprint's template, falls back to the caps of every color, leaves out
     the waits for a person, reads JSON with and without spaces, stops a change
@@ -149,14 +149,17 @@ def counter_cases(shop):
     template = (SKILLS / "gdd-prepare/assets/blueprint.md").read_text(encoding="utf-8")
     late = "  - id: e2e\n    type: machine\n    command: sh e2e.sh\n    runs: before review\n  - id: review\n"
     if template.count("  - id: review\n") != 1:
-        failures.append("the blueprint's template no longer has one review check to put a slow check before")
+        failures.append("the blueprint's template no longer has one review gate to put a slow gate before")
         return
     blueprint = template.replace("  - id: review\n", late)
     old = ("---\ncontract: gdd/1\nlimits:\n  fix_rounds_per_gate: 2\n  rounds_per_change: 6\n"
-           "  minutes_per_change: 120  # without the time it waits for a person\n---\n")
+           "  minutes_per_change: 120  # without the time it waits for a person\n"
+           "  seconds_each_round: 120\n  seconds_before_review: 600\n"
+           "checks:\n  - id: tests\n    type: machine\n    runs: each round\n"
+           "  - id: e2e\n    type: machine\n    runs: before review\n---\n")
 
     def ev(minute, rest, spaced=False):
-        line = '{"contract":"gdd/1","ts":"2026-11-10T%02d:%02d:00Z","brief":"x",%s}' % (10 + minute // 60, minute % 60, rest)
+        line = '{"contract":"gdd/2","ts":"2026-11-10T%02d:%02d:00Z","brief":"x",%s}' % (10 + minute // 60, minute % 60, rest)
         return line.replace('":"', '": "').replace('","', '", "').replace(',"', ', "') if spaced else line
 
     brief = '"event":"step","step":"brief","report":{"skill":"gdd-brief","result":"yellow","tokens":10}'
@@ -164,9 +167,9 @@ def counter_cases(shop):
     approval = '"event":"approval","who":"Mar","of":"brief"'
     checks = '"event":"step","step":"checks","report":{"result":"sealed"}'
     build = '"event":"step","step":"build","report":{"result":"done"}'
-    gates_ok = '"event":"step","step":"gates","gates":[{"check":"seal","seconds":1,"result":"pass"},{"check":"tests","seconds":20,"result":"pass"}]'
-    gates_slow = '"event":"step","step":"gates","gates":[{"check":"tests","seconds":130,"tail":"the \\"check\\":\\"x\\" text","result":"pass"},{"check":"e2e","seconds":30,"result":"pass"}]'
-    gates_late = '"event":"step","step":"gates","gates":[{"check":"tests","seconds":5,"result":"pass"},{"check":"e2e","seconds":40,"result":"pass"}]'
+    gates_ok = '"event":"step","step":"gates","gates":[{"gate":"seal","seconds":1,"result":"pass"},{"gate":"tests","seconds":20,"result":"pass"}]'
+    gates_slow = '"event":"step","step":"gates","gates":[{"gate":"tests","seconds":130,"tail":"the \\"gate\\":\\"x\\" text","result":"pass"},{"gate":"e2e","seconds":30,"result":"pass"}]'
+    gates_late = '"event":"step","step":"gates","gates":[{"gate":"tests","seconds":5,"result":"pass"},{"gate":"e2e","seconds":40,"result":"pass"}]'
 
     def count(plan, lines, *args):
         with tempfile.TemporaryDirectory() as folder:
@@ -198,7 +201,7 @@ def counter_cases(shop):
            and "rounds 3 of 3, no room left" in result.stdout and "waiting for its gates: run them" in result.stdout, result.stdout)
     result, last = count(blueprint, rounds + [ev(10, ask)])
     expect("the same change stops once those gates failed", result.returncode == 1 and '"rounds"' in last
-           and '"sent back by the checks"' in last and '"judge":""' in last, result.stdout)
+           and '"sent back by the gates"' in last and '"judge":""' in last, result.stdout)
     passed = rounds[:-1] + [ev(9, gates_ok)]
     result, last = count(blueprint, passed)
     expect("a build that passed its gates waits for its review", result.returncode == 0 and '"judge":"review"' in last, result.stdout)
@@ -210,9 +213,19 @@ def counter_cases(shop):
     expect("a build that stopped waits for no gates", result.returncode == 1 and '"judge":""' in last, result.stdout)
 
     # A tier past its seconds stops nothing; the runs before the review do, once used up.
-    result, last = count(blueprint, [ev(0, brief), ev(1, checks), ev(2, build), ev(3, gates_slow), ev(4, ask)])
+    slow_log = [ev(0, brief), ev(1, checks), ev(2, build), ev(3, gates_slow), ev(4, ask)]
+    result, last = count(blueprint, slow_log)
     expect("a slow tier goes to the backlog and stops nothing",
-           result.returncode == 0 and '"slow":["seconds of the checks of a round"]' in last and "130 of 120" in result.stdout, result.stdout)
+           result.returncode == 0 and '"stop":[]' in last and '"slow":["seconds of the gates of a round"]' in last
+           and '"judge":"review"' in last and "130 of 120, past it: to the backlog for adjusting" in result.stdout, result.stdout)
+    old_slow_log = [line.replace('"contract":"gdd/2"', '"contract":"gdd/1"').replace('"gate":', '"check":') for line in slow_log]
+    after_upgrade, _ = count(blueprint, old_slow_log)
+    expect("a blueprint upgrade still counts an old log the same",
+           after_upgrade.returncode == result.returncode and after_upgrade.stdout == result.stdout, after_upgrade.stdout)
+    result, last = count(old, old_slow_log)
+    expect("an old blueprint and log still separate the two tiers",
+           result.returncode == 0 and '"stop":[]' in last and '"slow":["seconds of the gates of a round"]' in last
+           and "130 of 120" in result.stdout and "30 of 600" in result.stdout, result.stdout)
     late_fail = gates_late.replace('"seconds":40,"result":"pass"', '"seconds":40,"result":"fail"')
     result, last = count(blueprint, [ev(0, brief), ev(1, checks), ev(2, build), ev(3, late_fail), ev(4, build), ev(5, late_fail), ev(6, build), ev(7, ask)])
     expect("the runs before the review, used up, still stop a build that waits for its gates",
@@ -222,7 +235,7 @@ def counter_cases(shop):
 
     # A waiver of a limit sets that cap for this change, the last one winning; one of another cap changes nothing.
     def waiver(limit, to):
-        return '"event":"waiver","who":"Mar","check":"%s","why":"a clash with an old test","backlog":"b1","limit":"%s","to":%s' % (limit, limit, to)
+        return '"event":"waiver","who":"Mar","gate":"%s","why":"a clash with an old test","backlog":"b1","limit":"%s","to":%s' % (limit, limit, to)
     late = [ev(0, brief), ev(1, checks), ev(2, build), ev(50, fail)]
     result, last = count(blueprint, late + [ev(51, ask)])
     expect("control: fifty minutes of a yellow change stop it", result.returncode == 1 and '"minutes"' in last, result.stdout)
@@ -587,24 +600,24 @@ def main():
         fixed = run(repo, fixes_cmd, since=since, main_branch="main").stdout.split()
         expect("the fixes are the window's", fixed == [c4], f"got {fixed}")
 
-    # The project's runner: it passes the exit code on and ends with what the check took.
+    # The project's runner passes the exit code on and ends with what the gate took.
     runner = SKILLS / "gdd-prepare/assets/check.sh"
     with tempfile.TemporaryDirectory() as folder:
-        def check(*args):
+        def run_gate(*args):
             return subprocess.run(["sh", str(runner), *args], cwd=folder, capture_output=True, text=True)
 
-        passed = check("tests", "--", "sh", "-c", "echo one two; exit 0")
+        passed = run_gate("tests", "--", "sh", "-c", "echo one two; exit 0")
         last = passed.stdout.strip().splitlines()[-1] if passed.stdout.strip() else ""
-        expect("the runner ends with what a passing check took",
-               passed.returncode == 0 and re.fullmatch(r'gdd-check \{"check":"tests","seconds":\d+,"exit":0\}', last) is not None
+        expect("the runner ends with what a passing gate took",
+               passed.returncode == 0 and re.fullmatch(r'gdd-check \{"gate":"tests","seconds":\d+,"exit":0\}', last) is not None
                and "one two" in passed.stdout, passed.stdout)
-        failed = check("lint", "--", "sh", "-c", "exit 3")
+        failed = run_gate("lint", "--", "sh", "-c", "exit 3")
         expect("the runner passes a failing exit code on, and says it",
                failed.returncode == 3 and failed.stdout.strip().endswith('"exit":3}'), failed.stdout)
-        slow = check("slow", "--", "sleep", "1")
+        slow = run_gate("slow", "--", "sleep", "1")
         took = re.search(r'"seconds":(\d+)', slow.stdout)
         expect("the runner counts the seconds", took is not None and int(took.group(1)) >= 1, slow.stdout)
-        wrong = check("tests")
+        wrong = run_gate("tests")
         expect("the runner says how it is called when it is called wrong", wrong.returncode == 2 and "usage" in wrong.stderr, wrong.stderr)
     shop = (ROOT / "evals/fixtures/shop.sh").read_text(encoding="utf-8")
     carried = re.search(r"cat > gdd/check\.sh <<'EOF'\n(.*?)EOF\n", shop, re.S)

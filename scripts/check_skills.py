@@ -187,7 +187,7 @@ def words(text):
 def scenario_proof_examples(path):
     """A checks agent can copy either the blank proof or its worked example."""
     body = path.read_text(encoding="utf-8")
-    required = {"scenario", "example", "check", "test", "wrong", "case", "command", "exit", "tail"}
+    required = {"scenario", "example", "gate", "test", "wrong", "check", "command", "exit", "tail"}
     for label in ("Template", "Filled in"):
         match = re.search(rf"{label}: `(\[.*?\])`", body)
         try:
@@ -291,8 +291,8 @@ def main():
         version = fields.get("version")
         if not version:
             problem(skill, "metadata has no version")
-        if fields.get("contract") != "gdd/1":
-            problem(skill, "metadata doesn't say contract: gdd/1")
+        if fields.get("contract") != "gdd/2":
+            problem(skill, "metadata doesn't say contract: gdd/2")
 
         block = report_block(body)
         template = role_reports.get(name, report)
@@ -382,13 +382,13 @@ def main():
     everything = "\n".join(installed.values())
     files = sorted(set(re.findall(r"^\| `((?:gdd|features)/[^`<]*)", contract, re.M)))
     blueprint = found.get("gdd-prepare/assets/blueprint.md", "")
-    checks = sorted(set(re.findall(r"^  - id: ([a-z-]+)$", blueprint, re.M)))
+    gates = sorted(set(re.findall(r"^  - id: ([a-z-]+)$", blueprint, re.M)))
     log = found.get("gdd/assets/log-events.jsonl", "")
     steps = sorted(set(re.findall(r'"step":"([a-z]+)"', log)))
     events = sorted(set(re.findall(r'"event":"([a-z]+)"', log)) - {"step"})
     prose = "\n".join((SKILLS / name / "SKILL.md").read_text(encoding="utf-8") for name in ALL)
-    examples = {"tests", "lint"}  # checks of the template that stand for a project's own, not the method's
-    for kind, names in (("file", files), ("check", [c for c in checks if c not in examples])):
+    examples = {"tests", "lint"}  # the template's examples of project gates
+    for kind, names in (("file", files), ("gate", [gate for gate in gates if gate not in examples])):
         for item in names:
             if f"`{item}" not in prose:
                 problem(CONTRACT, f"the {kind} `{item}` of the contract is named in no SKILL.md")
