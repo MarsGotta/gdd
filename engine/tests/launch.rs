@@ -1175,6 +1175,20 @@ fn a_planted_session_never_reaches_the_command_line() {
     assert!(verify.has("report.session is not a session id"), "{}", verify.out);
 }
 
+/// The way on proposes `--run` for a returned builder whose session the log names, which the
+/// launch resumes, and leaves it off where the launch would refuse (decision 224).
+#[test]
+fn the_way_on_runs_a_returned_builder_only_with_its_session() {
+    let (r, _) = returned_codex_builder();
+    // The branch as the failed gates left it, before the fix the helper commits.
+    r.git(&["update-ref", "refs/heads/work/l1", "work/l1~1"]);
+    let next = |r: &Repo| r.gdd(&["next", "l1"]).facts["state"]["next"]["command"].clone();
+    assert_eq!(next(&r), "gdd launch l1 build --run");
+    let log = r.read("gdd/log/l1.jsonl");
+    r.write_as_it_is("gdd/log/l1.jsonl", &log.replace("s-build", "--some-flag"));
+    assert_eq!(next(&r), "gdd launch l1 build");
+}
+
 /// A role the layer runs that worked in a clone of its own names it, and its branch comes back
 /// before its report is read (decision 220).
 #[test]

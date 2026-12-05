@@ -2767,3 +2767,33 @@ fn a_change_shipped_by_squash_verifies_in_a_fresh_clone() {
     let v = run_gdd(&clone, &["--no-journal", "verify", "y1"], &[]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
+
+/// Decision 222: once a change is in, the worktrees its roles left inside the project go: at a
+/// commit the change made, which its branch holds. Git keeps any with uncommitted files, the layer
+/// keeps any with commits nothing else holds, and never touches one at a commit of main, such as a
+/// session's fresh worktree, one outside the project, or a branch.
+#[test]
+fn a_shipped_change_removes_the_copies_its_roles_left() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let copy = |name: &str| r.root.join(".gdd-copias").join(name);
+    let add = |dir: &std::path::Path, at: &str| r.git(&["worktree", "add", "-q", "--detach", &dir.to_string_lossy(), at]);
+    add(&copy("build-1"), "work/y1^");
+    add(&copy("dirty"), "work/y1");
+    std::fs::write(copy("dirty").join("notes.txt"), "a note\n").unwrap();
+    add(&copy("own"), "work/y1");
+    common::git(&copy("own"), &["commit", "-q", "--allow-empty", "-m", "Nobody else has this"]);
+    let outside = r.dir.path().join("outside");
+    add(&outside, "work/y1");
+    let session = r.root.join(".claude/worktrees/other");
+    add(&session, "main");
+    platform_squash(&r, "work/y1", &[]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(!copy("build-1").exists(), "{}", s.out);
+    assert!(copy("dirty").join("notes.txt").exists() && copy("own").exists() && outside.exists(), "{}", s.out);
+    assert!(session.join("AGENTS.md").exists() && !s.has("other"), "{}", s.out);
+    assert!(s.has("removed 1 worktree"), "{}", s.out);
+    assert!(s.has("dirty: uncommitted files") && s.has("own: commits nothing else holds"), "{}", s.out);
+    assert!(git_ok(&r.root, &["rev-parse", "--verify", "work/y1"]) && git_ok(&r.root, &["rev-parse", "--verify", "gdd-seal/y1"]));
+}

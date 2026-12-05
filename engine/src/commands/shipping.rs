@@ -660,6 +660,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
             git::short(&main_tip)
         ));
         let line = write_ship(&l, id, &main_tip, &tip, (None, &[], None), out)?;
+        remove_copies(ctx, id, Some(&branch), &main_tip, out);
         out.fact("line", line);
         out.fact("head", json!(tip));
         out.fact("merge", json!(main_tip));
@@ -938,10 +939,59 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         if let Some((from, tip)) = &fetched {
             follow_main(ctx, id, &main, from, tip, out);
         }
+        remove_copies(ctx, id, gv.branch.as_deref(), &landed, out);
         out.fact("line", line);
         out.fact("head", json!(shipped));
         Ok(())
     })
+}
+
+/// Once a change is in, the copies its roles worked in are left over: remove the worktrees inside
+/// the project that have its branch or its seal checked out, or whose HEAD is a commit the change
+/// made: one its branch or its seal holds and the main branch didn't before `landed`, where it
+/// went in. A plain `git worktree remove` keeps any with uncommitted files. Never one at a commit
+/// of the main branch, such as a session's fresh worktree, the project's own checkout, the one
+/// running this, one outside the project, nor a branch (decision 222).
+fn remove_copies(ctx: &Ctx, id: &str, branch: Option<&str>, landed: &str, out: &mut Out) {
+    let root = &ctx.root;
+    let Ok(list) = git::out(root, &["worktree", "list", "--porcelain"]) else { return };
+    let Some(before) = git::commit_of(root, &format!("{landed}^1")) else { return };
+    let real = |p: &str| std::fs::canonicalize(p).ok();
+    let here = git::out(root, &["rev-parse", "--show-toplevel"]).ok().and_then(|p| real(&p));
+    let seal = format!("gdd-seal/{id}");
+    let own: Vec<String> = [branch, Some(seal.as_str())].into_iter().flatten().map(git::branch_ref).collect();
+    let tips: Vec<String> = own.iter().filter_map(|b| git::commit_of(root, b)).collect();
+    let made = |c: &str| tips.iter().any(|t| git::is_ancestor(root, c, t)) && !git::is_ancestor(root, c, &before);
+    let mut blocks = list.split("\n\n").map(|b| {
+        let field = |k: &str| b.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_default();
+        (field("worktree "), field("HEAD "), field("branch "))
+    });
+    let Some(project) = blocks.next().and_then(|(p, _, _)| real(p)) else { return };
+    let (mut removed, mut kept) = (0, vec![]);
+    for (path, head, on) in blocks {
+        let Some(dir) = real(path).filter(|d| d.starts_with(&project) && Some(d) != here.as_ref()) else {
+            continue;
+        };
+        if !own.iter().any(|b| b == on) && !made(head) {
+            // Not this change's, unless it went on from a commit of the change.
+            let from = tips.iter().find_map(|t| git::merge_base(root, head, t));
+            if from.is_some_and(|f| made(&f)) {
+                kept.push(format!("{}: commits nothing else holds", dir.display()));
+            }
+            continue;
+        }
+        match git::out(root, &["worktree", "remove", "--", path]) {
+            Ok(_) => removed += 1,
+            Err(e) if e.contains("modified or untracked") => kept.push(format!("{}: uncommitted files", dir.display())),
+            Err(e) => kept.push(format!("{}: {}", dir.display(), e.lines().last().unwrap_or_default())),
+        }
+    }
+    if removed + kept.len() > 0 {
+        out.say(format!("removed {removed} worktree{} the roles of {id} left, at commits its branch holds", if removed == 1 { "" } else { "s" }));
+    }
+    for k in kept {
+        out.say(format!("kept the worktree {k}"));
+    }
 }
 
 /// What a command leaves for after its call is journaled: for `ship --merge`, committing the

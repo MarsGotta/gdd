@@ -973,6 +973,12 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 221. **A check of inherited failures runs the base only for what fails.** The project's own debt check ran fifteen minutes of tests on the base and fifteen on the change, every round, so that an inherited failure wasn't blamed on the change. That is the project's gate, not the layer's, and the method stays out of it: the software recipe now says to run the change first and the base only for the test files that failed outside the written debt. A cache of the base's results is left to `guarantee: rule`, since above it the cache would sit within the builder's reach (decision 154).
 
+222. **A shipped change takes its role copies away.** Each role and round left its own worktree, and in the project of that night they reached fifty-four, one of them holding the seal branch. Once a change ships, `--done` and `--merge` remove the worktrees inside the project that hold the change's branch or its seal, or whose HEAD is a commit only the change made, with plain `git worktree remove`. Git itself keeps any with uncommitted files, so the promise of decision 209 stands: nothing nobody committed is lost. A worktree at a commit of the main branch is never removed, since it may be another session's that hasn't changed anything yet, and neither is a branch.
+
+223. **A call the layer can't parse ends like any other failure.** After decision 213 every refusal carried its `why` and `instead` in its last line, but an unknown flag or a missing value still printed only the argument parser's message, with no line for a program to read. It now ends like any usage error, with the parser's first line as `why` and the command's usage as `instead`.
+
+224. **The way on runs a returned role when it can resume.** After decision 208, `gdd next` still proposed a returned role's launch without `--run`, a leftover from when `--run` refused it, so following the way on still took two orders for a round. It now proposes `--run` whenever the launch itself would find a session of that role to resume, through the same check, and leaves it off where the launch would refuse.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

@@ -1395,3 +1395,19 @@ fn a_waiver_says_where_the_person_gave_it() {
     assert_eq!(waivers[0]["where"], "conversation", "{waivers:?}");
     assert!(waivers[1].get("where").is_none(), "{waivers:?}");
 }
+
+/// Decision 223: a call clap can't parse ends like every other failure, with the usage as the way
+/// on; help and the version print as they did.
+#[test]
+fn a_call_clap_refuses_ends_with_the_last_line() {
+    let r = Repo::new();
+    let u = r.gdd(&["waiver", "g1", "--bogus"]);
+    assert_eq!((u.code, &u.facts["reason"]), (2, &json!("usage")), "{}", u.out);
+    assert!(u.facts["why"].as_str().unwrap().contains("--bogus"), "{}", u.out);
+    assert!(u.facts["instead"].as_str().unwrap().starts_with("gdd waiver"), "{}", u.out);
+    let h = r.gdd(&["waiver", "--help"]);
+    assert_eq!((h.code, &h.facts), (0, &json!(null)), "{}", h.out);
+    let v = r.gdd(&["--version"]);
+    assert_eq!(v.code, 0, "{}", v.out);
+    assert!(v.out.starts_with("gdd "), "{}", v.out);
+}

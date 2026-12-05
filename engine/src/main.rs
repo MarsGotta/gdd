@@ -397,11 +397,31 @@ fn pairs(v: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A call clap can't parse ends as every other failure does, with its usage as the way on; help
+/// and the version print as clap prints them (decision 223).
+fn refused_by_clap(e: clap::Error, raw: &[String]) -> ! {
+    use clap::error::ErrorKind::{DisplayHelp, DisplayHelpOnMissingArgumentOrSubcommand, DisplayVersion};
+    if matches!(e.kind(), DisplayHelp | DisplayHelpOnMissingArgumentOrSubcommand | DisplayVersion) {
+        e.exit()
+    }
+    let said = e.render().to_string();
+    let why = said.lines().next().unwrap_or_default().trim_start_matches("error: ");
+    let command = raw.iter().find(|a| Cli::command().find_subcommand(a.as_str()).is_some());
+    let usage = said.lines().find_map(|l| l.strip_prefix("Usage: ")).map(str::to_string);
+    let usage = usage.unwrap_or_else(|| format!("gdd {}--help", command.map_or(String::new(), |c| format!("{c} "))));
+    let mut fail = gdd::Fail::usage(why);
+    fail.lines.push(format!("instead: {usage}"));
+    fail.instead = Some(usage);
+    let out = gdd::Out::new(command.map_or("gdd", String::as_str)).with_fail(fail);
+    print!("{}", out.render());
+    std::process::exit(out.code)
+}
+
 fn main() {
     let started = std::time::Instant::now();
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let matches = Cli::command().get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let matches = Cli::command().try_get_matches().unwrap_or_else(|e| refused_by_clap(e, &raw));
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| refused_by_clap(e, &raw));
     if cli.no_journal {
         // SAFETY: set before any thread starts; the journal reads it once at the end.
         unsafe { std::env::set_var("GDD_NO_JOURNAL", "1") };

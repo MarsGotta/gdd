@@ -61,9 +61,11 @@ pub(super) fn model_for(
     Ok((e.name.clone(), model.to_string(), launch))
 }
 
-/// A fresh role can run and report in one call. A returned build or set of checks needs
+/// A role can run and report in one call where the blueprint's launch is a command. A returned
+/// role, a build or checks after the first or a reviewer sent back, does only where `--run`
+/// resumes the session that did the work: the launch's own check (decision 224). Elsewhere it gets
 /// the prompt for the agent that did the work, which may have been launched by hand.
-pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
+pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State, entries: &[Entry]) {
     let next = &mut state.next;
     if !next.command.starts_with("gdd launch ") {
         return;
@@ -74,17 +76,12 @@ pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
     }
     let p = &state.progress;
     let role = next.step.as_str();
-    if returned_role(
-        p,
-        role,
-        role == "review" && review_sent_back(&ctx.root, &state.id).is_some(),
-    ) {
-        return;
-    }
     let level = level_of(bp, p, role, None);
-    if let Ok((_, _, Some(template))) = model_for(bp, &ctx.env, role, &level)
-        && launch::is_command(&template)
-    {
+    let Ok((_, _, Some(template))) = model_for(bp, &ctx.env, role, &level) else { return };
+    let sent_back = role == "review" && review_sent_back(&ctx.root, &state.id).is_some();
+    let journal = Project::open(&ctx.root).journal_path(&state.id);
+    let resumes = || resume_launch(entries, &journal, &state.id, role, None, Some(&template)).is_ok();
+    if launch::is_command(&template) && (!returned_role(p, role, sent_back) || resumes()) {
         next.command.push_str(" --run");
     }
 }
@@ -1176,7 +1173,7 @@ fn run_role(
         reviewed,
         part,
     } = who;
-    let adapter = adapter_of(a, &argv[0])?;
+    let adapter = adapter_of(a.adapter.as_deref(), &argv[0])?;
     let left = l
         .state
         .limits
@@ -1375,8 +1372,8 @@ fn merged_tests_only(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
 }
 
 /// The adapter that reads a launch's output: the one `--adapter` names, else its program's.
-fn adapter_of(a: &LaunchArgs, program: &str) -> R<Adapter> {
-    match &a.adapter {
+fn adapter_of(named: Option<&str>, program: &str) -> R<Adapter> {
+    match named {
         Some(n) => Adapter::by_name(n).ok_or(Fail::usage("--adapter is claude, codex or plain")),
         None => Ok(Adapter::of_program(program)),
     }
@@ -1387,11 +1384,10 @@ fn adapter_of(a: &LaunchArgs, program: &str) -> R<Adapter> {
 /// lines), or for a reviewer sent back, as the journal kept it. Never another role's. Without one,
 /// or with a launch whose resume the layer doesn't know, it refuses and names the command to pass
 /// (decision 208).
-fn resume_launch(l: &Loaded, id: &str, role: &str, a: &LaunchArgs, template: Option<&str>) -> R<(String, String)> {
+fn resume_launch(entries: &[Entry], journal: &Path, id: &str, role: &str, adapter: Option<&str>, template: Option<&str>) -> R<(String, String)> {
     let session = match role {
-        "review" => crate::journal::sent_back_session(&l.project.journal_path(id)),
-        _ => l
-            .entries
+        "review" => crate::journal::sent_back_session(journal),
+        _ => entries
             .iter()
             .rev()
             .filter_map(|e| e.event())
@@ -1406,7 +1402,7 @@ fn resume_launch(l: &Loaded, id: &str, role: &str, a: &LaunchArgs, template: Opt
     // The resumed launch keeps its placeholders, filled in as any launch is.
     let resumed = |s: &str| {
         let w = words.clone()?;
-        let w = launch::resumed(adapter_of(a, &w[0]).ok()?, w, "<prompt>", s)?;
+        let w = launch::resumed(adapter_of(adapter, &w[0]).ok()?, w, "<prompt>", s)?;
         Some(w.iter().map(|w| gates::quote(w)).collect::<Vec<_>>().join(" "))
     };
     if let Some(s) = &session
@@ -1456,7 +1452,8 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         // accident (decision 79). Run by the layer, it resumes the one the log names for that same
         // role, with the launch's own settings (decision 208).
         if a.run && a.command.is_none() && returned {
-            let (session, resuming) = resume_launch(&l, id, role, a, template.as_deref())?;
+            let journal = l.project.journal_path(id);
+            let (session, resuming) = resume_launch(&l.entries, &journal, id, role, a.adapter.as_deref(), template.as_deref())?;
             out.say(format!("resuming the session of the last {role}: {session}"));
             out.fact("resumed", json!(session));
             template = Some(resuming);

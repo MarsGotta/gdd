@@ -134,7 +134,7 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
         l.state.next.say =
             "the layer sent the reviewer's report back: resume that reviewer for its whole report again, never a fresh one".into();
     }
-    prefer_run(ctx, &l.bp, &mut l.state);
+    prefer_run(ctx, &l.bp, &mut l.state, &l.entries);
     // Asked again, the brief's approval carries the same lines: they are given right here.
     if let Some(lines) = brief::approval_again(&l, id) {
         let with = crate::next::ask_again_with(&lines);
@@ -420,7 +420,7 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
             if p.events == 0 && s.next.blocked.as_deref() != Some("needs-person") {
                 continue;
             }
-            prefer_run(ctx, bp, &mut s);
+            prefer_run(ctx, bp, &mut s, &e);
             under_way.push(json!({"id": lid, "next": s.next.step, "command": s.next.command, "blocked": s.next.blocked}));
             out.say(match &s.next.blocked {
                 Some(b) => format!("under way: {lid}, stopped ({b}): {}", s.next.command),
