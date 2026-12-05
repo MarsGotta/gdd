@@ -446,7 +446,7 @@ a{color:inherit}a:hover{color:inherit}
     <div class="g-side"><h2 class="g-h2">Una puerta comprueba si lo que tenía que ser cierto lo es.</h2><blockquote class="g-quote">La idea del producto sigue siendo nuestra, pero ya no lo construimos a mano. Escribimos qué tiene que ser cierto y diseñamos las puertas por las que pasarán nuestros agentes.</blockquote></div>
     <div class="g-main">
       <ol class="g-how">
-        <li><span class="g-num">1</span><div><h3 class="g-h3">Antes de empezar, decides qué tiene que ser verdad.</h3><p class="g-p">Que un cobro se haga una sola vez. Que un total nunca sea negativo. Lo escribes tú, antes de que el agente toque nada.</p></div></li>
+        <li><span class="g-num">1</span><div><h3 class="g-h3">Antes de empezar, decides qué tiene que ser verdad.</h3><p class="g-p">Que un cobro se haga una sola vez. Que un total nunca sea negativo. Queda escrito antes de que el agente toque nada: lo puede redactar otro agente, y en lo delicado lo confirmas tú.</p></div></li>
         <li><span class="g-num">2</span><div><h3 class="g-h3">Lo demuestra algo que el agente no puede tocar.</h3><p class="g-p">Un test, un linter o la revisión de otra persona: cosas que ya usas y que no dependen de lo que diga el agente.</p></div></li>
         <li><span class="g-num">3</span><div><h3 class="g-h3">A más riesgo, más miradas.</h3><p class="g-p">Las puertas que cruza un cambio las decide lo que toca. El riesgo decide quién mira además: nadie, otro agente, o también tú si toca el cobro.</p></div></li>
         <li><span class="g-num">4</span><div><h3 class="g-h3">Lo que se cuela, se blinda.</h3><p class="g-p">Añades la comprobación que lo habría parado. La puerta que ya no aporta, la rebajas o la retiras.</p></div></li>
@@ -538,7 +538,7 @@ a{color:inherit}a:hover{color:inherit}
     <span><span class="g-chip"><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg></span>Tú: solo donde importa</span>
     <button type="button" class="g-ghost" style="margin-left: auto" aria-pressed="{{paused}}" onClick="{{togglePause}}"><span class="when-off">Pausar animaciones</span><span class="when-on">Reanudar animaciones</span></button>
   </div>
-  <p class="g-cap" style="margin-top: 16px">Tres puertas de ejemplo: en tu proyecto habrá las que hagan falta. Lo que no se puede deshacer nunca es verde. Y en rojo, nada sale sin una forma comprobada de deshacerlo, y si no la hay, lo decide una persona sabiéndolo.</p>
+  <p class="g-cap" style="margin-top: 16px">Tres paradas de ejemplo, no una fila fija: qué puertas cruza un cambio lo decide lo que toca, y el color, quién mira además. Lo que no se puede deshacer nunca es verde. Y en rojo, nada sale sin una forma comprobada de deshacerlo, y si no la hay, lo decide una persona sabiéndolo.</p>
   </div>
 </div>
 </section>
@@ -554,7 +554,7 @@ a{color:inherit}a:hover{color:inherit}
       <table class="g-tbl g-ba">
         <thead><tr><th scope="col" class="g-lbl">Sin puertas</th><th scope="col" class="g-lbl">Con puertas</th></tr></thead>
         <tbody>
-          <tr><td>Revisas cada diff, o ninguno.</td><td>Revisas lo que tu plano marca como delicado. Con la plantilla, en un cambio verde, nada.</td></tr>
+          <tr><td>Revisas cada diff, o ninguno.</td><td>Revisas lo rojo: lo que no se puede deshacer y lo que juzga a lo demás. En verde, nada.</td></tr>
           <tr><td>«Hecho» es lo que dice el agente.</td><td>«Hecho» es lo que ha cruzado sus puertas.</td></tr>
           <tr><td>Las reglas viven en el prompt, y el agente puede ignorarlas.</td><td>Una regla solo cuenta si algo la comprueba.</td></tr>
           <tr><td>El mismo fallo vuelve en otro cambio.</td><td>Una comprobación intenta reproducir el fallo y bloquea esa regresión.</td></tr>
@@ -573,7 +573,7 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
   <div class="g-in">
   <div class="g-body">
-    <div class="g-side"><h2 class="g-h2">GDD ordena lo que ya funciona.</h2><p class="g-p">Controles fuera del agente, exigencia según el riesgo y una persona donde importa. GDD le pone a eso un lenguaje común, una prueba para saber si una puerta vale y un recorrido.</p><p><a class="g-link" href="Cap-de-donde-viene.dc.html">Todas las fuentes, con sus enlaces <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
+    <div class="g-side"><h2 class="g-h2">GDD ordena lo que ya funciona.</h2><p class="g-p">Controles fuera del agente, más miradas donde hay más riesgo y una persona donde importa. GDD le pone a eso un lenguaje común, una prueba para saber si una puerta vale y un recorrido.</p><p><a class="g-link" href="Cap-de-donde-viene.dc.html">Todas las fuentes, con sus enlaces <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
     <div class="g-main">
       <figure class="g-chart">
         <h3 class="g-h3">Pedirle que no hiciera trampas no cambió nada.</h3>
@@ -622,14 +622,14 @@ a{color:inherit}a:hover{color:inherit}
       <tbody>
         <tr><th scope="row">Qué decide que está hecho</th><td data-th="Vibe coding">Que parece funcionar.</td><td data-th="SDD">Que coincide con la especificación.</td><td data-th="TDD">Que el test pasa.</td><td class="is-gdd" data-th="GDD">Que cruza las puertas que le tocan.</td></tr>
         <tr><th scope="row">Quién escribe lo que lo juzga</th><td data-th="Vibe coding">Nadie.</td><td data-th="SDD">Quien lee el documento: tú o el propio agente.</td><td data-th="TDD">Normalmente, quien escribe el código.</td><td class="is-gdd" data-th="GDD">Quien no construye. El agente no puede tocarlo.</td></tr>
-        <tr><th scope="row">Cómo reparte la exigencia</th><td data-th="Vibe coding">No la hay.</td><td data-th="SDD">Por documento, no por riesgo.</td><td data-th="TDD">Igual en todo el código.</td><td class="is-gdd" data-th="GDD">Según el riesgo: verde, amarillo o rojo.</td></tr>
+        <tr><th scope="row">Cómo reparte la exigencia</th><td data-th="Vibe coding">No la hay.</td><td data-th="SDD">Por documento, no por riesgo.</td><td data-th="TDD">Igual en todo el código.</td><td class="is-gdd" data-th="GDD">Las puertas, según lo que toca; quién mira además, según el riesgo: verde, amarillo o rojo.</td></tr>
         <tr><th scope="row">Cuando algo se cuela</th><td data-th="Vibe coding">Lo arreglas y sigues.</td><td data-th="SDD">Amplías la especificación.</td><td data-th="TDD">Añades un test.</td><td class="is-gdd" data-th="GDD">Se convierte en una comprobación más.</td></tr>
         <tr><th scope="row">Tu papel</th><td data-th="Vibe coding">Probarlo a mano.</td><td data-th="SDD">Escribir y mantener el documento.</td><td data-th="TDD">Escribir tests y código.</td><td class="is-gdd" data-th="GDD">Diseñar las puertas y entrar donde importa.</td></tr>
       </tbody>
     </table>
   </div>
   <div class="g-notes">
-    <p class="g-p"><strong>TDD cabe dentro de GDD,</strong> que añade quién escribe qué, cuánta exigencia pide cada riesgo y qué hacer con lo que se cuela. <a class="g-src" href="Cap-y-tdd.dc.html">¿Y TDD?</a></p>
+    <p class="g-p"><strong>TDD cabe dentro de GDD,</strong> que añade quién escribe qué, quién mira según el riesgo y qué hacer con lo que se cuela. <a class="g-src" href="Cap-y-tdd.dc.html">¿Y TDD?</a></p>
     <p class="g-p"><strong>Con SDD comparte la especificación,</strong> pero aquí es corta y ejecutable (reglas y unos pocos escenarios en Dado, Cuando, Entonces) y lo que decide es la puerta.</p>
   </div>
   </div>
@@ -643,13 +643,13 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-in">
   <div class="g-top">
     <h2 class="g-h2">Una regla, seis principios, cinco momentos.</h2>
-    <p class="g-lead">Cada cambio se encarga, se ejecuta y se cierra. Vuelves a Preparar y a Ajustar cuando lo que necesita trabajo son las propias puertas.</p>
+    <p class="g-lead">Cada cambio se encarga y se ejecuta, y su objetivo se cierra cuando está en uso. Vuelves a Preparar y a Ajustar cuando lo que necesita trabajo son las propias puertas.</p>
   </div>
   <ol class="g-mom">
     <li><h3 class="g-h3">Preparar</h3><p class="g-p">Marcas lo que está protegido. La primera puerta nace con el primer cambio que la necesita, y antes de fiarte de una intentas burlarla a propósito.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Encargar</h3><p class="g-p">Dices el objetivo y dónde mirarás si sirvió. De ahí salen las reglas y los escenarios, que confirmas en lo delicado.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Ejecutar</h3><p class="g-p">El agente cruza las puertas que le tocan. Si se atasca, pregunta.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Cerrar</h3><p class="g-p">Cuando el cambio llega a sus destinatarios, quien responde del producto decide si sirvió.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
+    <li><h3 class="g-h3">Cerrar</h3><p class="g-p">Cuando lo hecho llega a sus destinatarios, quien responde del producto vuelve al objetivo y dice si sirvió.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Ajustar</h3><p class="g-p">Exploras lo que ninguna puerta mira, blindas lo que se escapó y rebajas o retiras lo que ya no compensa. Tú apruebas los cambios en el plano.</p></li>
   </ol>
   <div class="g-two">
@@ -670,7 +670,7 @@ a{color:inherit}a:hover{color:inherit}
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Quedó escrito qué tenía que ser cierto antes de empezar a construir?</span></li>
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Se comprueba sin fiarse de lo que diga el agente?</span></li>
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿Están fuera del alcance de quien construye lo que se le exige, la ejecución que cuenta y la evidencia que abre la puerta?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿La has visto rechazar un caso incorrecto por la razón prevista y dejar pasar uno correcto?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>¿La has visto rechazar una entrega incorrecta por la razón prevista y dejar pasar una correcta?</span></li>
       </ul>
       <p><a class="g-link" href="Manifiesto.dc.html">Leer el manifiesto <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p>
       <p><a class="g-link" href="Metodo.dc.html">Cómo aplicar el método</a></p>

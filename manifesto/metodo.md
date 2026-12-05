@@ -10,7 +10,7 @@ Aplicar GDD es repartir bien los papeles y recorrer cinco momentos. Qué puertas
 |---|---|---|
 | Tú, o tu equipo | Dices para qué es cada cambio. Diseñas las puertas: decides cuáles hacen falta, las construyes con ayuda de tus agentes, miras cómo funcionan y las ajustas. Entras donde el color lo pide, dices si lo hecho sirvió y respondes del resultado | Delegar esa responsabilidad |
 | El asistente | Te guía y decide por ti lo que le delegues. Es opcional | Construir, o aprobar en tu nombre |
-| El orquestador | Coordina: lleva el orden, reparte el trabajo, propone las partes de lo que pides, redacta sus escenarios y contesta lo que cabe dentro del objetivo. Puede ser un programa, un agente o las dos cosas | Construir, saltarse una puerta, cambiar el plano o subirse sus propios límites |
+| El orquestador | Coordina: lleva el orden, reparte el trabajo, propone las partes de lo que pides, redacta sus escenarios y contesta lo que cabe dentro del objetivo. Puede ser un programa, un agente o las dos cosas | Construir, saltarse una puerta, cambiar el plano, bajar un color o subirse sus propios límites |
 | Quien escribe las comprobaciones | Otro agente, o una persona. Ata cada escenario del cambio a lo que una puerta va a mirar | Construir ese cambio |
 | Quien construye | Es el agente que hace el cambio y cruza las puertas | Decidir qué se hace, tocar el plano o lo que se le exige, o dar el cambio por hecho |
 | El vigilante | Otro agente, con el contexto limpio. Revisa el cambio contra lo que tenía que pasar y, donde el riesgo lo pide, lo prueba e intenta hacerlo fallar | Ser quien hizo el trabajo, o aprobar por una persona |
@@ -64,13 +64,13 @@ Si sientas a un agente en tu sitio para lo rojo, tiene que ser uno que no haya p
 
 Las puertas se definen en el plano, no en cada cambio. En cada cambio solo se escriben sus comprobaciones, que es lo que cada puerta va a mirar esta vez.
 
-**Cada puerta mira lo suyo.** En el plano, cada puerta dice qué parte del proyecto mira. Una comprobación corre cuando cambia lo que mira, o cuando le toca por calendario. Si un cambio toca una pieza, corren todas las comprobaciones de esa pieza. De lo que depende de ella, corren las que pasan por lo tocado. Lo demás no corre.
+**Cada puerta mira lo suyo.** En el plano, cada puerta dice qué parte del proyecto mira. Una comprobación corre cuando cambia lo que mira, o cuando le toca por calendario. Si un cambio toca una parte del producto (una pieza), corren todas las comprobaciones de esa pieza. De lo que depende de ella, corren las que pasan por lo tocado. Lo demás no corre.
 
 **Las puertas no van en fila.** Cada una se activa por lo suyo: porque han tocado lo que mira, porque ha pasado el tiempo acordado o porque acaba de ocurrir algo, como una entrega. Una puerta que corre después de entregar no puede parar el cambio: su fallo abre trabajo. Por eso lo que no se puede deshacer se comprueba siempre antes.
 
 | Tipo | Qué es | Cómo sabes que sirve |
 |---|---|---|
-| De máquina | Una prueba automática | Rechaza un caso incorrecto por el motivo previsto y acepta el correcto |
+| De máquina | Una prueba automática | Rechaza una entrega incorrecta por el motivo previsto y acepta la correcta |
 | De vigilante | Otro agente que revisa y, si hace falta, lo prueba | Caza errores conocidos o puestos a propósito y da por buenas muestras que cumplen |
 | De persona | Tu aprobación | Puedes devolver algo que incumple lo acordado y aprobar algo que cumple. Lo que tardas en contestar dice poco de cómo lo leíste |
 
@@ -84,7 +84,7 @@ Pueden estar hechas con herramientas que el sector ya da por buenas, o con herra
 
 No montes puertas antes de tener un cambio delante. La primera nace con el primer cambio que la necesita, con lo que tiene que ser cierto decidido de antemano y cada trabajo en manos distintas. Una puerta construida imaginando cómo va a ser el producto se imagina mal, y se termina de ajustar con un cambio de verdad.
 
-Antes de fiarte de una, intentas burlarla a propósito. Es la parte más delicada del método. Para una regla que debe seguir cumpliéndose, conserva un caso válido e introduce un fallo en una copia. La puerta debe aceptar el original y rechazar la copia por ese fallo. Cuando hace falta criterio, como al revisar un texto, acuerda de antemano qué se va a mirar y elige muestras que cumplen y otras que tienen un defecto conocido.
+Antes de fiarte de una, intentas burlarla a propósito. Es la parte más delicada del método. Para una regla que debe seguir cumpliéndose, conserva un ejemplo válido e introduce un fallo en una copia. La puerta debe aceptar el original y rechazar la copia por ese fallo. Cuando hace falta criterio, como al revisar un texto, acuerda de antemano qué se va a mirar y elige muestras que cumplen y otras que tienen un defecto conocido.
 
 En lo protegido y en lo que te pide una norma, el primer cambio espera a que su puerta esté probada.
 
@@ -133,7 +133,7 @@ No todos los cambios piden lo mismo antes de construirse.
 | Poner orden sin cambiar lo que hace | Nada | Las comprobaciones que ya hay |
 | Lo que explica el producto | Nada | Lo que haya. Si no cruza ninguna puerta, queda apuntado así y lo mira alguien |
 | Lo que rodea al producto | Nada | Lo que haya, y siempre una persona si toca lo que juzga a lo demás |
-| Un cambio en las propias comprobaciones | Nada | No es de quien construye: es cuidar las puertas |
+| Un cambio en las propias comprobaciones | Nada | Su propia puerta: fallos puestos a propósito que esas comprobaciones tienen que cazar. No es de quien construye: es cuidar las puertas |
 | Deshacer | Nada | Nada nuevo. Deja una pregunta: qué comprobación faltó |
 | Pagar deuda de una pieza vieja | Los escenarios de lo que hace hoy, que confirmas tú | Las comprobaciones que se les atan |
 
@@ -143,7 +143,7 @@ La naturaleza se dice en una palabra al empezar y se contrasta con lo que el cam
 
 ### Escribir las comprobaciones
 
-Quien no va a construir ata cada escenario a lo que una puerta va a mirar. Para algo nuevo, se ve faltar lo que has pedido. Para algo que debe conservarse, se parte de un caso que ya funciona y se introduce un fallo para ver que la comprobación lo detecta. Si aún falta ver pasar el caso correcto, se deja apuntado y se completa la prueba antes de confiar la entrega a esa puerta.
+Quien no va a construir ata cada escenario a lo que una puerta va a mirar. Para algo nuevo, se ve faltar lo que has pedido. Para algo que debe conservarse, se parte de algo que ya funciona y se introduce un fallo para ver que la comprobación lo detecta. Si aún falta ver pasar lo correcto, se deja apuntado y se completa la prueba antes de confiar la entrega a esa puerta.
 
 Una comprobación tiene dos partes. Qué exige sale del escenario y se sabe antes de construir. Cómo mira, que es por dónde llega a lo construido, depende de cómo se construya, y antes solo se puede suponer. Lo intocable es lo primero.
 
@@ -151,7 +151,7 @@ En zona provisional y en zona protegida, las comprobaciones llevan además ejemp
 
 ### Lo que se resuelve aquí
 
-- **Lo que pides trae más de un objetivo, o mezcla naturalezas.** Un cambio lleva un objetivo y una naturaleza. El orquestador te propone partirlo antes de construir, y decides tú. Cada parte le aporta ya algo a quien usa el producto, así que se entrega por separado. Vale también para algo grande: primero lo básico que ya sirve, y después el resto. Un trozo que solo no le sirve a nadie no es una parte. La última parte lleva además un escenario que las recorre todas juntas.
+- **Lo que pides trae más de un objetivo, o mezcla naturalezas.** Un cambio lleva un objetivo y una naturaleza. El orquestador te propone partirlo antes de construir, y decides tú. Si se parte por objetivos, cada parte le aporta ya algo a quien usa el producto y se entrega por separado. Si se parte por naturaleza, cada parte sigue el camino de la suya. Vale también para algo grande: primero lo básico que ya sirve, y después el resto. Un trozo que solo no le sirve a nadie no es una parte. La última parte lleva además un escenario que las recorre todas juntas.
 - **Dos cambios chocan en lo que tiene que ser cierto.** Se ve aquí, antes de construir. Si el objetivo o los escenarios de un cambio contradicen los de otro que sigue abierto, el orquestador levanta la mano y decide quien está a cargo. Que dos cambios toquen lo mismo no es un choque.
 - **El cambio trae un riesgo que ninguna puerta mira.** Lo mira alguien: un vigilante, o tú si es delicado. Si el riesgo es rojo o lo cubre una norma, el cambio espera a su puerta antes de entregarse.
 - **Dudas de que merezca construirse.** Antes de encargarlo, el agente puede mirar un rato acordado, sin construir nada, y decirte lo que ha visto: adelante, falta saber algo o no merece la pena. Descartarlo lo decides tú, y queda apuntado con su razón.
@@ -175,13 +175,13 @@ Una medición vale más que una explicación. Cada vez que algo pide prueba (una
 
 ## Cerrar: mirar si sirvió
 
-Integrar un cambio indica que ya forma parte del producto. Para mirar si sirvió, cuenta desde que llegó a las personas o al proceso al que iba dirigido. Una función integrada que todavía está desactivada sigue esperando.
+Que un cambio ya forme parte del producto no quiere decir que esté en uso. Para mirar si sirvió, cuenta desde que llegó a las personas o al proceso al que iba dirigido. Lo que ya está dentro pero nadie puede usar todavía sigue esperando.
 
 Se cierra el objetivo, no cada cambio. Con lo hecho ya en uso, se mira contra la línea que se escribió al encargarlo. El agente reúne lo que se ve, de donde quien construyó no puede fabricarlo. El veredicto lo das tú, o quien responda del producto en tu equipo: sí, todavía no o no.
 
 - **Un objetivo no caduca.** Mientras nadie ha mirado, espera a la vista. No se cierra solo, no se cancela y no frena lo siguiente. Pero estorba: se te recuerda al abrir otro, y hay un límite de objetivos sin veredicto que avisa.
 - **Un no también cierra.** Lo que haya que hacer después es un encargo nuevo. Si todo cruzó sus puertas y aun así no sirvió, mira los escenarios: estaba mal lo que se escribió que tenía que ser cierto.
-- **Lo que no promete nada se cierra solo.** El plano dice qué mantenimiento entra aquí y qué plazo le das desde su entrada en uso. Si se ha comunicado un fallo o se ha deshecho el cambio, vuelve a la persona.
+- **Lo que no trae objetivo nuevo no espera veredicto.** Un arreglo, o poner orden, los juzgan sus puertas. Vuelven a ti si después se comunica un fallo o se deshace el cambio.
 
 Cierras en la misma sentada en que cuidas las puertas, porque una cosa alimenta a la otra: lo que ves al cerrar te enseña qué puertas faltan.
 
@@ -195,8 +195,8 @@ Lo que las puertas no enseñan es lo que falta, porque solo ven lo que miran. Es
 
 Con esos hechos delante, ajustar es una de estas cosas:
 
-- **Blindar.** Lo que se coló se convierte en comprobación. Si además pasó por delante de un vigilante, se añade a su examen. Si se coló porque nadie lo había escrito, pasa a ser una regla, con lo que la comprueba. Y la zona donde se coló vuelve a provisional.
-- **Rebajar o retirar.** Si una puerta lleva tiempo sin cazar nada, ponle un caso malo conocido y mira qué lo rechazaría si la quitaras. Con lo que cuesta y lo que aún protege, decides si rebajarla o retirarla. La regla del producto sigue vigente y necesita una forma de comprobarse. Si la regla también ha dejado de tener sentido, cambiarla es otra decisión tuya.
+- **Blindar.** Lo que se coló se convierte en comprobación. Si además pasó por delante de un vigilante, se añade a su examen. Si se coló porque nadie lo había escrito, pasa a ser una regla, con lo que la comprueba. Y si se coló en una zona de confianza, esa zona vuelve a provisional.
+- **Rebajar o retirar.** Si una puerta lleva tiempo sin cazar nada, ponle un fallo conocido y mira qué lo rechazaría si la quitaras. Con lo que cuesta y lo que aún protege, decides si rebajarla o retirarla. La regla del producto sigue vigente y necesita una forma de comprobarse. Si la regla también ha dejado de tener sentido, cambiarla es otra decisión tuya.
 - **Dar confianza.** Bajas a zona de confianza la que se lo ha ganado, con el dato que lo demuestra.
 - **Pagar deuda.** Pides que se escriban los escenarios y las comprobaciones de una pieza vieja.
 - **Explorar.** Mirar una zona a propósito, sin guion, encuentra las puertas que faltan antes de que algo se cuele.
@@ -213,7 +213,7 @@ Para no depender de acordarte, en el plano escribes de antemano las cifras que a
 
 En rojo, todas bloquean.
 
-Todo ajuste cambia el plano, así que se vuelve a Preparar y lo apruebas tú.
+Lo que cambia el plano (una puerta nueva, rebajada o retirada, o una zona que baja a confianza) vuelve a Preparar y lo apruebas tú. Que una zona vuelva a provisional no espera a nadie.
 
 ## Cómo se mide
 

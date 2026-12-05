@@ -75,7 +75,7 @@ Apruebas donde tu plano lo diga. Lo demás lo resuelven las puertas, porque quie
 
 3. **Ejecutar.** El agente trabaja y cruza las puertas que le tocan. Mientras trabaja puede preguntarle a una puerta cuantas veces quiera. Si lo que entrega no cumple, la puerta no se abre, por mucho que diga "hecho". Lo intenta otra vez, o pregunta. En cada vuelta el color se vuelve a mirar con lo que de verdad ha tocado, y si sube, entra quien diga ese color. Varios cambios pueden ir a la vez: antes de entrar, cada uno vuelve a cruzar sus puertas junto a lo que ya entró.
 
-4. **Cerrar.** Que haya pasado las puertas no quiere decir que haya servido. Cuando lo hecho llega a quienes iba dirigido, vuelves al objetivo y lo dices tú: sí, todavía no o no. Se cierra el objetivo, que puede haber pedido varios cambios. Si todo pasó sus puertas y aun así no sirvió, las puertas no fallaron: estaba mal lo que se escribió que tenía que ser cierto. El mantenimiento sin un resultado prometido puede cerrarse solo tras el tiempo en uso que acordaste, si no hay incidencias registradas.
+4. **Cerrar.** Que haya pasado las puertas no quiere decir que haya servido. Cuando lo hecho llega a quienes iba dirigido, vuelves al objetivo y lo dices tú: sí, todavía no o no. Se cierra el objetivo, que puede haber pedido varios cambios. Si todo pasó sus puertas y aun así no sirvió, las puertas no fallaron: estaba mal lo que se escribió que tenía que ser cierto. Lo que no trae objetivo nuevo, como un arreglo o poner orden, no espera veredicto: lo juzgan sus puertas, y vuelve a ti si después se comunica un fallo o se deshace.
 
 5. **Ajustar.** Aquí es donde más vale tu criterio. De cada puerta miras qué caza, qué cuesta y qué se le escapa. Un día algo se cuela, y blindas la puerta que lo dejó pasar: lo conviertes en una comprobación para que no vuelva a ocurrir. Y al revés, si una puerta lleva tiempo sin parar nada y lo retrasa todo, la rebajas o la retiras. Aquí bajas también una zona a confianza, y aquí vas pagando la deuda de lo que ya existía. Todo eso cambia el plano.
 
@@ -104,7 +104,7 @@ Antes de dar una puerta por buena, hazte cuatro preguntas. Si alguna respuesta e
 - ¿Quedó escrito qué tenía que ser cierto antes de empezar a construir?
 - ¿Se comprueba sin fiarse de lo que diga el agente?
 - ¿Están fuera del alcance de quien construye lo que se le exige, la ejecución que cuenta y la evidencia que abre la puerta?
-- ¿La has visto rechazar un caso incorrecto por la razón prevista y dejar pasar uno correcto?
+- ¿La has visto rechazar una entrega incorrecta por la razón prevista y dejar pasar una correcta?
 
 Mira los permisos que realmente tiene quien construye. Si puede cambiar lo que se le exige, sustituir el resultado o aprobar su propio trabajo, la puerta sigue a su alcance aunque corra en otra máquina.
 

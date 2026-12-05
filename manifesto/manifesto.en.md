@@ -75,7 +75,7 @@ You approve where your blueprint says you should. The gates handle the rest, bec
 
 3. **Execute.** The agent does the work and goes through the gates that apply to it. While it works, it can ask a gate as many times as it likes. If its work falls short, saying "done" won't open the gate. It tries again, or asks. On each round the color is looked at again against what the agent actually touched, and if it rises, whoever that color calls for steps in. Several changes can run at the same time: before going in, each one goes through its gates again together with what has already gone in.
 
-4. **Close.** Passing the gates alone can't tell you whether a change helped. Once the work reaches the people it was meant for, go back to the goal and give your verdict: yes, not yet or no. What closes is the goal, which may have taken several changes. If everything passed its gates and it still didn't help, the gates didn't fail: what was written down as having to be true was wrong. Maintenance with no promised outcome can close on its own after the agreed time in use if the log shows no incidents.
+4. **Close.** Passing the gates alone can't tell you whether a change helped. Once the work reaches the people it was meant for, go back to the goal and give your verdict: yes, not yet or no. What closes is the goal, which may have taken several changes. If everything passed its gates and it still didn't help, the gates didn't fail: what was written down as having to be true was wrong. Work that brings no new goal, like a fix or tidying up, doesn't wait for a verdict: its gates judge it, and it comes back to you if a defect is reported later or it's undone.
 
 5. **Adjust.** This is where your judgment counts most. For each gate, you look at what it catches, what it costs and what slips through. When a defect slips through, harden the gate that missed it by turning the defect into a check that will catch it next time. If a gate keeps holding everything up and hasn't caught anything in a long time, relax it or retire it. This is also where you lower a zone to trusted, and where you pay off, bit by bit, the debt of what already existed. All of that changes the blueprint.
 
@@ -104,7 +104,7 @@ Before you rely on a gate, ask four questions. Each one needs a yes.
 - Was what had to be true written down before building started?
 - Can it judge the change independently of what the agent says?
 - Are what's required of the builder, the run that counts and the evidence that opens the gate all beyond the builder's reach?
-- Have you seen it reject a bad case for the expected reason and let a valid one through?
+- Have you seen it reject a bad submission for the expected reason and let a valid one through?
 
 Look at the permissions the builder actually has. If it can change what's required of it, replace the result or approve its own work, the gate is still within reach even if it runs on another machine.
 

@@ -10,7 +10,7 @@ Using GDD means giving each role the right work and going through five moments. 
 |---|---|---|
 | You or your team | State what each change is for. Design the gates: you decide which ones you need, build them with your agents' help, watch how they perform and adjust them. You step in where the color calls for it, say whether the work helped and answer for the outcome | Delegate that responsibility |
 | The assistant | Guides you and decides for you whatever you delegate to it. It's optional | Build, or approve in your name |
-| The orchestrator | Coordinates: keeps the order, assigns the work, proposes the parts of what you ask for, drafts their scenarios and answers whatever fits within the goal. It can be a program, an agent or both | Build, skip a gate, change the blueprint or raise its own limits |
+| The orchestrator | Coordinates: keeps the order, assigns the work, proposes the parts of what you ask for, drafts their scenarios and answers whatever fits within the goal. It can be a program, an agent or both | Build, skip a gate, change the blueprint, lower a color or raise its own limits |
 | Whoever writes the checks | Another agent or a person. Ties each of the change's scenarios to what a gate will look at | Build that change |
 | The builder | The agent that makes the change and goes through the gates | Decide what gets done, touch the blueprint or what's required of it, or declare the change done |
 | The reviewer | Another agent, starting with clean context. Reviews the change against what has to pass and, where the risk calls for it, tries it out and attempts to make it fail | Review its own work or approve on a person's behalf |
@@ -64,13 +64,13 @@ If you seat an agent in your place for red work, it has to be one that took no p
 
 Define the gates in the blueprint. For each change, write just its checks, the things each gate will look at this time.
 
-**Each gate looks at its own part.** The blueprint says which part of the project each gate looks at. A check runs when what it looks at changes, or when its turn comes on the schedule. If a change touches a piece, all of that piece's checks run. For the pieces that depend on it, the checks that go through what was touched run. Nothing else runs.
+**Each gate looks at its own part.** The blueprint says which part of the project each gate looks at. A check runs when what it looks at changes, or when its turn comes on the schedule. If a change touches a part of the product (a piece), all of that piece's checks run. For the pieces that depend on it, the checks that go through what was touched run. Nothing else runs.
 
 **Gates don't stand in line.** Each one has its own trigger: someone touched what it looks at, the agreed time has passed, or something has just happened, like a change shipping. A gate that runs after shipping can't stop the change: its failure opens new work. That's why what can't be undone is always checked beforehand.
 
 | Type | What it is | How you know it works |
 |---|---|---|
-| Machine | An automated test | It rejects a bad case for the expected reason and accepts the valid one |
+| Machine | An automated test | It rejects a bad submission for the expected reason and accepts the valid one |
 | Reviewer | Another agent that reviews the change and tries it out when necessary | It catches known or deliberately planted defects and accepts examples that meet the requirements |
 | Person | Your approval | You can send back something that breaks your agreement and approve something that meets it. How long you took to reply tells you little about how carefully you read it |
 
@@ -84,7 +84,7 @@ You might use tools your industry already trusts or tools built for your product
 
 Don't set up gates before you have a change in front of you. The first one is born with the first change that needs it, with what must be true decided in advance and each job in different hands. A gate built around how you imagine the product will be imagines it wrong, and only a real change finishes tuning it.
 
-Before you trust a gate, deliberately try to get a bad result through it. This is the part of the method that takes the most care. For a rule that must continue to hold, keep a valid case and introduce a defect in a copy. The gate should accept the original and reject the copy because of that defect. When a gate calls for judgment, as a writing review does, agree in advance on what to look for and choose both sound examples and examples with a known defect.
+Before you trust a gate, deliberately try to get a bad result through it. This is the part of the method that takes the most care. For a rule that must continue to hold, keep a valid example and introduce a defect in a copy. The gate should accept the original and reject the copy because of that defect. When a gate calls for judgment, as a writing review does, agree in advance on what to look for and choose both sound examples and examples with a known defect.
 
 In protected zones and in work covered by a regulatory requirement, the first change waits until its gate has been tested.
 
@@ -133,7 +133,7 @@ Not every change needs the same things before it's built.
 | Tidying up without changing what it does | Nothing | The checks that already exist |
 | What explains the product | Nothing | Whatever there is. If it goes through no gate, the log says so and someone looks at it |
 | What surrounds the product | Nothing | Whatever there is, and always a person if it touches what judges everything else |
-| A change to the checks themselves | Nothing | It isn't the builder's job: it's tending the gates |
+| A change to the checks themselves | Nothing | Its own gate: deliberately planted defects that those checks have to catch. It isn't the builder's job: it's tending the gates |
 | Undoing | Nothing | Nothing new. It leaves a question: which check was missing |
 | Paying off an old piece's debt | The scenarios for what it does today, which you confirm | The checks tied to them |
 
@@ -143,7 +143,7 @@ The nature is stated in one word at the start and compared with what the change 
 
 ### Writing the checks
 
-Someone who won't build the change ties each scenario to what a gate will look at. For something new, the check shows that what you asked for is missing. For something that must be preserved, start with a case that already works and introduce a defect to see whether the check catches it. If you haven't yet seen the valid case pass, say so and finish testing the gate before relying on it to ship.
+Someone who won't build the change ties each scenario to what a gate will look at. For something new, the check shows that what you asked for is missing. For something that must be preserved, start with something that already works and introduce a defect to see whether the check catches it. If you haven't yet seen something valid pass, say so and finish testing the gate before relying on it to ship.
 
 A check has two parts. What it requires comes from the scenario and is known before building. How it looks, meaning the way it reaches what was built, depends on how it gets built, and beforehand it can only be guessed. The first part is the one nobody touches.
 
@@ -151,7 +151,7 @@ In provisional and protected zones, the checks also carry hidden examples: extra
 
 ### What gets settled here
 
-- **What you ask for has more than one goal, or mixes natures.** A change carries one goal and one nature. Before building, the orchestrator proposes splitting it. You decide. Each part must give the people using the product something of value on its own, so each can ship separately. You can split something large the same way. Start with the basics people can already use and add the rest later. A chunk that serves nobody on its own isn't a part. The final part also includes a scenario that exercises all the parts together.
+- **What you ask for has more than one goal, or mixes natures.** A change carries one goal and one nature. Before building, the orchestrator proposes splitting it. You decide. If it's split by goal, each part already gives the people using the product something of value and ships separately. If it's split by nature, each part follows the path for its own nature. You can split something large the same way. Start with the basics people can already use and add the rest later. A chunk that serves nobody on its own isn't a part. The final part also includes a scenario that exercises all the parts together.
 - **Two changes clash over what must be true.** You see it here, before building. If one change's goal or scenarios contradict those of another that's still open, the orchestrator raises its hand and whoever is in charge decides. Two changes touching the same thing isn't a clash.
 - **The change introduces a risk that no gate covers.** Someone looks at it: a reviewer, or you if it's delicate. If the risk is red or a regulation covers it, the change must wait for its gate before it can ship.
 - **You're unsure whether the change is worth building.** Before you brief it, the agent can investigate for an agreed time without building anything. It tells you what it found and whether the work looks worthwhile, needs more information or doesn't justify proceeding. You decide whether to drop it, and your decision and reason go in the log.
@@ -175,13 +175,13 @@ A measurement is worth more than an explanation. Whenever something calls for ev
 
 ## Close: seeing whether it helped
 
-Integration means the change is now part of the product. To judge whether it helped, start from when it reached the people or the process it was meant for. A feature that has been integrated but is still switched off is still waiting.
+Being part of the product doesn't mean a change is in use. To judge whether it helped, start from when it reached the people or the process it was meant for. Something that's already in but nobody can use yet is still waiting.
 
 What closes is the goal, not each change. Once the work is in use, you look at it against the line written when it was briefed. The agent gathers evidence from a source where the builder can't fabricate it. You, or whoever is responsible for the product on your team, give the verdict: yes, not yet or no.
 
 - **A goal doesn't expire.** Until someone looks, it stays visible and waits. It won't close on its own, be canceled or hold up the next change. But it gets in the way: you're reminded of it when you open another one, and a limit on goals without a verdict sends a warning.
 - **A no also closes the goal.** Any follow-up work gets a new brief. If everything went through its gates and it still didn't help, look at the scenarios: what was written down as having to be true was wrong.
-- **A change that promises no outcome closes on its own.** The blueprint says which maintenance work qualifies and how long it must be in use. If someone reports a defect or the change has been undone, it goes back to the person responsible.
+- **Work that brings no new goal doesn't wait for a verdict.** A fix, or tidying up, is judged by its gates. It comes back to you if a defect is reported later or the change is undone.
 
 You close goals in the same sitting where you tend the gates, because each feeds the other: what you see when closing shows you which gates are missing.
 
@@ -195,8 +195,8 @@ What the gates can't show you is what's missing, because they only see what they
 
 Based on that evidence, adjusting means one of these things.
 
-- **Harden.** Turn a defect that slipped through into a check. If a reviewer also missed it, add it to the reviewer's exam. If it slipped through because nobody had written down the requirement, add the rule along with the check that covers it. And the zone where it slipped through goes back to provisional.
-- **Relax or retire.** If a gate hasn't caught anything in a while, give it a known bad case and see what would reject that case if you removed the gate. Weigh its cost and the protection it still provides, then decide whether to relax or retire it. The product rule still holds and needs a way to check it. If the rule itself no longer makes sense, changing it is a separate decision for you.
+- **Harden.** Turn a defect that slipped through into a check. If a reviewer also missed it, add it to the reviewer's exam. If it slipped through because nobody had written down the requirement, add the rule along with the check that covers it. And if it slipped through in a trusted zone, that zone goes back to provisional.
+- **Relax or retire.** If a gate hasn't caught anything in a while, give it a known defect and see what would reject it if you removed the gate. Weigh its cost and the protection it still provides, then decide whether to relax or retire it. The product rule still holds and needs a way to check it. If the rule itself no longer makes sense, changing it is a separate decision for you.
 - **Grant trust.** Lower a zone that has earned it to trusted, with the evidence that proves it.
 - **Pay off debt.** Ask for the scenarios and checks of an old piece to be written.
 - **Explore.** Explore a zone deliberately, without a script, to find missing gates before a defect slips through.
@@ -213,7 +213,7 @@ Put the figures that trigger an adjustment proposal in the blueprint ahead of ti
 
 On red, every gate blocks.
 
-Every adjustment changes the blueprint, so it goes back to Prepare for your approval.
+Whatever changes the blueprint (a new gate, a gate relaxed or retired, or a zone lowered to trusted) goes back to Prepare for your approval. A zone going back to provisional doesn't wait for anyone.
 
 ## How it is measured
 

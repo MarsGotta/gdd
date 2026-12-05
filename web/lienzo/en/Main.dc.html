@@ -446,7 +446,7 @@ a{color:inherit}a:hover{color:inherit}
     <div class="g-side"><h2 class="g-h2">A gate checks whether what had to be true is true.</h2><blockquote class="g-quote">The idea for the product is still ours, even when we no longer build it by hand. We write down what must be true and design the gates our agents will go through.</blockquote></div>
     <div class="g-main">
       <ol class="g-how">
-        <li><span class="g-num">1</span><div><h3 class="g-h3">Before it starts, you decide what has to be true.</h3><p class="g-p">That a charge happens only once. That a total is never negative. You write it yourself, before the agent touches anything.</p></div></li>
+        <li><span class="g-num">1</span><div><h3 class="g-h3">Before it starts, you decide what has to be true.</h3><p class="g-p">That a charge happens only once. That a total is never negative. It's written down before the agent touches anything: another agent can draft it, and for delicate work you confirm it.</p></div></li>
         <li><span class="g-num">2</span><div><h3 class="g-h3">It's proven by something the agent can't touch.</h3><p class="g-p">A test, a linter or another person's review: things you already use, which don't depend on what the agent says.</p></div></li>
         <li><span class="g-num">3</span><div><h3 class="g-h3">More risk, more eyes.</h3><p class="g-p">What a change touches decides which gates it goes through. Risk decides who else looks: nobody, another agent, or you too if it touches payment.</p></div></li>
         <li><span class="g-num">4</span><div><h3 class="g-h3">What slips through gets hardened.</h3><p class="g-p">You add the check that would have stopped it. A gate that no longer adds anything, you relax or retire.</p></div></li>
@@ -538,7 +538,7 @@ a{color:inherit}a:hover{color:inherit}
     <span><span class="g-chip"><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg></span>You: only where it matters</span>
     <button type="button" class="g-ghost" style="margin-left: auto" aria-pressed="{{paused}}" onClick="{{togglePause}}"><span class="when-off">Pause animations</span><span class="when-on">Resume animations</span></button>
   </div>
-  <p class="g-cap" style="margin-top: 16px">Three example gates: your project will have the ones it needs. What can't be undone is never green. And on red, nothing ships without a verified way to undo it, and if there isn't one, a person decides knowing that.</p>
+  <p class="g-cap" style="margin-top: 16px">Three example stops, not a fixed line: what a change touches decides which gates it goes through, and the color decides who else looks. What can't be undone is never green. And on red, nothing ships without a verified way to undo it, and if there isn't one, a person decides knowing that.</p>
   </div>
 </div>
 </section>
@@ -554,7 +554,7 @@ a{color:inherit}a:hover{color:inherit}
       <table class="g-tbl g-ba">
         <thead><tr><th scope="col" class="g-lbl">Without gates</th><th scope="col" class="g-lbl">With gates</th></tr></thead>
         <tbody>
-          <tr><td>You review every diff, or none.</td><td>You review what your blueprint marks as delicate. With the template, on a green change, nothing.</td></tr>
+          <tr><td>You review every diff, or none.</td><td>You review what's red: what can't be undone and what judges everything else. On green, nothing.</td></tr>
           <tr><td>"Done" is what the agent says.</td><td>"Done" is what got through its gates.</td></tr>
           <tr><td>The rules live in the prompt, and the agent can ignore them.</td><td>A rule only counts if something checks it.</td></tr>
           <tr><td>The same failure comes back in another change.</td><td>A check reproduces the failure and blocks that regression.</td></tr>
@@ -573,7 +573,7 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-wall"><i></i><svg viewBox="0 0 84 84" aria-hidden="true"><path class="g-arc" d="M84 5A84 84 0 0 1 0 89"></path><path class="g-leaf" d="M0 5H84"></path></svg><i></i></div>
   <div class="g-in">
   <div class="g-body">
-    <div class="g-side"><h2 class="g-h2">GDD puts order into what already works.</h2><p class="g-p">Controls outside the agent, demands that follow the risk, and a person where it matters. GDD gives that a common language, a test to know whether a gate holds, and a path to follow.</p><p><a class="g-link" href="Cap-de-donde-viene.dc.html">All the sources, with their links <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
+    <div class="g-side"><h2 class="g-h2">GDD puts order into what already works.</h2><p class="g-p">Controls outside the agent, more eyes where there's more risk, and a person where it matters. GDD gives that a common language, a test to know whether a gate holds, and a path to follow.</p><p><a class="g-link" href="Cap-de-donde-viene.dc.html">All the sources, with their links <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p></div>
     <div class="g-main">
       <figure class="g-chart">
         <h3 class="g-h3">Asking it not to cheat changed nothing.</h3>
@@ -622,14 +622,14 @@ a{color:inherit}a:hover{color:inherit}
       <tbody>
         <tr><th scope="row">What decides it is done</th><td data-th="Vibe coding">That it seems to work.</td><td data-th="SDD">That it matches the specification.</td><td data-th="TDD">That the test passes.</td><td class="is-gdd" data-th="GDD">That it gets through the gates it has to.</td></tr>
         <tr><th scope="row">Who writes what judges it</th><td data-th="Vibe coding">Nobody.</td><td data-th="SDD">Whoever reads the document: you or the agent itself.</td><td data-th="TDD">Usually, whoever writes the code.</td><td class="is-gdd" data-th="GDD">Someone who doesn't build. The agent can't touch it.</td></tr>
-        <tr><th scope="row">How it spreads the demand</th><td data-th="Vibe coding">There is none.</td><td data-th="SDD">By document, not by risk.</td><td data-th="TDD">The same across the code.</td><td class="is-gdd" data-th="GDD">By risk: green, yellow or red.</td></tr>
+        <tr><th scope="row">How it spreads the demand</th><td data-th="Vibe coding">There is none.</td><td data-th="SDD">By document, not by risk.</td><td data-th="TDD">The same across the code.</td><td class="is-gdd" data-th="GDD">The gates, by what it touches; who else looks, by risk: green, yellow or red.</td></tr>
         <tr><th scope="row">When something slips through</th><td data-th="Vibe coding">You fix it and move on.</td><td data-th="SDD">You extend the specification.</td><td data-th="TDD">You add a test.</td><td class="is-gdd" data-th="GDD">It becomes one more check.</td></tr>
         <tr><th scope="row">Your role</th><td data-th="Vibe coding">Trying it by hand.</td><td data-th="SDD">Writing and keeping the document.</td><td data-th="TDD">Writing tests and code.</td><td class="is-gdd" data-th="GDD">Designing the gates and stepping in where it matters.</td></tr>
       </tbody>
     </table>
   </div>
   <div class="g-notes">
-    <p class="g-p"><strong>TDD fits inside GDD,</strong> which adds who writes what, how much each risk demands and what to do with what slips through. <a class="g-src" href="Cap-y-tdd.dc.html">What about TDD?</a></p>
+    <p class="g-p"><strong>TDD fits inside GDD,</strong> which adds who writes what, who looks depending on the risk and what to do with what slips through. <a class="g-src" href="Cap-y-tdd.dc.html">What about TDD?</a></p>
     <p class="g-p"><strong>With SDD it shares the specification,</strong> but here it is short and executable (rules and a few scenarios in Given, When, Then), and what decides is the gate.</p>
   </div>
   </div>
@@ -643,13 +643,13 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-in">
   <div class="g-top">
     <h2 class="g-h2">One rule, six principles, five moments.</h2>
-    <p class="g-lead">Every change goes through Brief, Execute and Close. You return to Prepare and Adjust when the gates themselves need work.</p>
+    <p class="g-lead">Every change goes through Brief and Execute, and its goal is closed once it's in use. You return to Prepare and Adjust when the gates themselves need work.</p>
   </div>
   <ol class="g-mom">
     <li><h3 class="g-h3">Prepare</h3><p class="g-p">You mark what is protected. The first gate comes with the first change that needs it, and before you rely on one you try to fool it on purpose.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Brief</h3><p class="g-p">You state the goal and where you will look to see whether it helped. The rules and scenarios come from there, and you confirm them where it is delicate.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Execute</h3><p class="g-p">The agent gets through the gates it has to. If it gets stuck, it asks.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
-    <li><h3 class="g-h3">Close</h3><p class="g-p">Once the change reaches its intended users, the person responsible for the product decides whether it helped.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
+    <li><h3 class="g-h3">Close</h3><p class="g-p">Once the work reaches its intended users, the person responsible for the product goes back to the goal and says whether it helped.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
     <li><h3 class="g-h3">Adjust</h3><p class="g-p">Explore what the gates miss, add checks for defects that escaped, and relax or retire gates that cost more than they protect. You approve changes to the blueprint.</p></li>
   </ol>
   <div class="g-two">
@@ -670,7 +670,7 @@ a{color:inherit}a:hover{color:inherit}
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Was what had to be true written down before building started?</span></li>
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Can it judge the change independently of what the agent says?</span></li>
         <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Are what's required of the builder, the run that counts and the evidence that opens the gate all beyond the builder's reach?</span></li>
-        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Have you seen it reject a bad case for the expected reason and let a valid one through?</span></li>
+        <li><svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg><span>Have you seen it reject a bad submission for the expected reason and let a valid one through?</span></li>
       </ul>
       <p><a class="g-link" href="Manifiesto.dc.html">Read the manifesto <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></p>
       <p><a class="g-link" href="Metodo.dc.html">How to apply the method</a></p>
