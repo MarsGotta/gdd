@@ -24,8 +24,7 @@ fn later(r: &Repo, start: i64, days: i64, args: &[&str]) -> Run {
 /// The `changes` row of the metrics for one change.
 fn metrics_row(r: &Repo, id: &str) -> serde_json::Value {
     let m = r.gdd(&["metrics", id, "--format", "json"]);
-    let body: Vec<&str> = m.out.lines().collect();
-    let all: serde_json::Value = serde_json::from_str(&body[..body.len() - 1].join("\n")).unwrap();
+    let all: serde_json::Value = serde_json::from_str(&m.out).unwrap();
     all["tables"]["changes"][0].clone()
 }
 

@@ -90,6 +90,12 @@ enum Cmd {
         limit: Option<String>,
         #[arg(long)]
         to: Option<i64>,
+        /// Where the person gave it, as an approval says: a pull request, a commit or conversation.
+        #[arg(long = "where")]
+        place: Option<String>,
+        /// With --check unjudged: the commit of the main branch whose unjudged content it keeps.
+        #[arg(long)]
+        at: Option<String>,
     },
     /// A person lowers the color of a change, with who and why; never under what the zones give.
     Lower {
@@ -291,7 +297,7 @@ enum Cmd {
         /// Record the ship once git shows the change's head in the main branch.
         #[arg(long = "done")]
         done: Option<String>,
-        /// Commit the logs, the journals and the backlog on top of the change's branch.
+        /// Commit the logs, the change's journal and the backlog on top of the change's branch.
         #[arg(long)]
         bookkeeping: bool,
         /// Ship by a local merge into the main branch, which the checkout is on.
@@ -471,6 +477,8 @@ fn main() {
             backlog,
             limit,
             to,
+            place,
+            at,
         } => (
             "waiver",
             Some(id.clone()),
@@ -484,6 +492,8 @@ fn main() {
                     backlog,
                     limit: limit.as_deref(),
                     to: *to,
+                    place: place.as_deref(),
+                    at: at.as_deref(),
                 },
             ),
         ),
@@ -590,6 +600,7 @@ fn main() {
                         closed: (!closed.is_empty()).then(|| closed.join(",")),
                         went: pairs(went),
                         codex_thread: None,
+                        session: None,
                         launch_reviewed: None,
                         launch_part: None,
                         launched: false,
@@ -676,13 +687,9 @@ fn main() {
                 (false, Some(w), false, false) => c::ship_done(&ctx, id, w),
                 (false, None, true, false) => c::ship_bookkeeping(&ctx, id),
                 (false, None, false, true) => c::ship_merge(&ctx, id),
-                _ => {
-                    let mut o = gdd::Out::new("ship");
-                    o.say("one of: gdd ship <id> --describe, --bookkeeping, --merge, or --done <where>");
-                    o.code = 2;
-                    o.fact("reason", "usage");
-                    o
-                }
+                _ => gdd::Out::new("ship").with_fail(gdd::Fail::usage(
+                    "one of: gdd ship <id> --describe, --bookkeeping, --merge, or --done <where>",
+                )),
             };
             ("ship", Some(id.clone()), out)
         }
@@ -781,6 +788,12 @@ fn main() {
     // What waits for the journal, such as the commit of a ship's bookkeeping, then the output.
     let mut out = out;
     gdd::commands::finish(&ctx, &mut out);
-    print!("{}", out.render());
+    match out.data.take() {
+        Some(data) => {
+            print!("{data}");
+            eprint!("{}", out.render());
+        }
+        None => print!("{}", out.render()),
+    }
     std::process::exit(out.code);
 }

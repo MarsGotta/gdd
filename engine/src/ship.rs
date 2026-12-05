@@ -249,15 +249,45 @@ pub enum WentIn {
     Content { files: usize, at: String },
 }
 
-/// Why what the main branch holds can't be said to be what was judged: a refusal's code and words.
+/// Why what the main branch holds can't be said to be what was judged: a refusal's code and words,
+/// and, when the change is in it with what nobody judged, the commit of the main branch it landed
+/// in, which a person may keep. None where it wrote the layer's own logs: those nobody keeps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotIn {
     pub code: &'static str,
     pub why: String,
+    pub at: Option<String>,
 }
 
 fn not_in(code: &'static str, why: String) -> NotIn {
-    NotIn { code, why }
+    NotIn { code, why, at: None }
+}
+
+/// What the waiver of a person names when they keep what the main branch took with a change and
+/// nobody judged: it is in the main branch either way (decision 212).
+pub const UNJUDGED: &str = "unjudged";
+
+/// The person's waiver that keeps what nobody judged at the commit `at`, written since the
+/// change's last gates for that commit and no other.
+pub fn kept_unjudged<'a>(p: &'a crate::state::Progress, at: &str) -> Option<&'a crate::state::Left> {
+    let gates = p.last_gates.as_ref().map_or(0, |g| g.line);
+    p.left_by(UNJUDGED).filter(|w| w.line > gates && w.at.as_deref() == Some(at))
+}
+
+/// In the main branch at `at`, with what nobody judged; never to keep when it wrote the layer's
+/// logs or the backlog, which the layer alone writes (decision 212).
+fn unjudged(at: &str, wrote_logs: bool, why: String) -> NotIn {
+    NotIn { code: "unjudged", why, at: (!wrote_logs).then(|| at.to_string()) }
+}
+
+/// Whether, from `from` to `to`, a log of the layer or the backlog came to hold what the layer
+/// never wrote there.
+fn wrote_logs(root: &Path, id: &str, from: &str, to: &str) -> bool {
+    git::diff_names(root, from, to).map_or(true, |names| {
+        names.iter().any(|p| {
+            crate::judged::is_bookkeeping(p) && !crate::judged::bookkeeping_known(root, id, to, p)
+        })
+    })
 }
 
 /// What went into `main`, at `main_tip`, of a change judged at `judged` from `start`. `stands(c)`
@@ -342,8 +372,9 @@ pub fn went_in(
         .skip(1)
         .find(|p| git::is_ancestor(root, judged, p))
     else {
-        return Err(not_in(
-            "unjudged",
+        return Err(unjudged(
+            merge,
+            wrote_logs(root, id, judged, merge),
             format!(
                 "{} brought {} into {main}, and it is not a merge of it: what came with it can't be told",
                 git::short(merge),
@@ -352,8 +383,9 @@ pub fn went_in(
         ));
     };
     if !stands(&tip) {
-        return Err(not_in(
-            "unjudged",
+        return Err(unjudged(
+            merge,
+            wrote_logs(root, id, judged, &tip),
             format!(
                 "{main} took {} by the merge {}, and it differs from {}, the commit that was judged, in more than the layer's bookkeeping",
                 git::short(&tip),
@@ -366,8 +398,9 @@ pub fn went_in(
         for q in git::parents(root, later).iter().skip(1) {
             if git::is_ancestor(root, judged, q) && !git::is_ancestor(root, merge, q) && !stands(q)
             {
-                return Err(not_in(
-                    "unjudged",
+                return Err(unjudged(
+                    later,
+                    wrote_logs(root, id, judged, q),
                     format!(
                         "{main} took {} by the merge {}, which carries on from {} with what nobody judged",
                         git::short(q),
@@ -385,8 +418,8 @@ pub fn went_in(
 }
 
 /// A change merged by squash or by rebase, whose commits aren't in `main`: the commits of the
-/// main branch's own line since it met the change's `<start>` that touched the change's files are
-/// what brought it. They, and any commit between them, must change nothing but the change's files
+/// main branch's own line since it met the change's `<start>` that touched the change's files, its
+/// seal's among them, are what brought it. They, and any commit between them, must change nothing but the change's files
 /// and the layer's bookkeeping, and the last of them must hold the judged blob of every file the
 /// change touched. Commits before the first of them and after the last, which touch none of its
 /// files, are taken for other changes; one between them can't be told from the change, and is
@@ -411,12 +444,14 @@ pub fn by_content(
     if start.is_empty() {
         return Err(missing("no <start> to compare from".into()));
     }
-    let touched = git::diff_names(root, start, judged).map_err(&missing)?;
+    let base = git::merge_base(root, start, main_tip)
+        .ok_or_else(|| missing(format!("<start> shares no commit with {main}")))?;
+    // From where it met the main branch, not from its seal: a squash brings the brief, the
+    // scenarios and the sealed tests with the build, and the gates judged them too (decision 210).
+    let touched = git::diff_names(root, &base, judged).map_err(&missing)?;
     if touched.is_empty() {
         return Err(missing("the change touched no file".into()));
     }
-    let base = git::merge_base(root, start, main_tip)
-        .ok_or_else(|| missing(format!("<start> shares no commit with {main}")))?;
     let line = git::first_parents(root, &base, main_tip).map_err(&missing)?;
     let mut changed = vec![];
     for c in &line {
@@ -431,7 +466,7 @@ pub fn by_content(
             git::short(&base)
         )));
     };
-    let files = crate::judged::holds_judged(root, start, judged, &line[last]).map_err(&missing)?;
+    let files = crate::judged::holds_judged(root, &base, judged, &line[last]).map_err(&missing)?;
     for k in first..=last {
         let extra: Vec<&str> = changed[k]
             .iter()
@@ -443,8 +478,9 @@ pub fn by_content(
         if extra.is_empty() {
             continue;
         }
-        return Err(not_in(
-            "unjudged",
+        return Err(unjudged(
+            &line[last],
+            extra.iter().any(|p| crate::judged::is_bookkeeping(p)),
             if brought.contains(&k) {
                 format!(
                     "{} brought {} into {main} along with the change's files, and nobody judged them",

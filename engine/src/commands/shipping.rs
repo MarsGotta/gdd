@@ -18,10 +18,10 @@ pub fn ship_describe(ctx: &Ctx, id: &str) -> Out {
         if let Some(size) = counting::size_warning(&l) {
             text.push_str(&format!("\n{size}\n"));
         }
+        // Printed once, as the lines a pull request takes: the skills read it there (decision 213).
         for line in text.lines() {
             out.say(line.to_string());
         }
-        out.fact("description", json!(text));
         Ok(())
     })
 }
@@ -50,6 +50,59 @@ pub(super) fn judged_commit(l: &Loaded) -> Option<(String, String)> {
     } else {
         let g = p.last_gates.as_ref().filter(|g| g.passed)?;
         Some((g.start.clone(), g.head.clone()?))
+    }
+}
+
+/// The remote the main branch follows, else `origin`: one this repository has, by a plain name
+/// that can't reach git as an option, a path or a URL (decision 212).
+fn main_remote(root: &Path, main: &str) -> Option<String> {
+    let follows = git::out(root, &["config", &format!("branch.{main}.remote")]).unwrap_or_default();
+    let name = if follows.is_empty() { "origin".to_string() } else { follows };
+    let plain = name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let listed = git::out(root, &["remote"]).unwrap_or_default().lines().any(|r| r == name);
+    (plain && listed).then_some(name)
+}
+
+/// The tip of `main` on `remote`, fetched now: a remote-tracking ref stored before may have been
+/// written by anyone who can write to this repository.
+fn fetch_main(root: &Path, remote: &str, main: &str) -> Result<String, String> {
+    let fetch = ["fetch", "--quiet", "--no-tags", "--end-of-options", remote, &format!("refs/heads/{main}")];
+    git::out_env(root, &fetch, &[("GIT_TERMINAL_PROMPT", "0")])?;
+    git::commit_of(root, "FETCH_HEAD").ok_or_else(|| format!("{remote} gave no {main}"))
+}
+
+/// Bring this copy's main up to `tip`, fetched from `from`, when it only falls behind it: the
+/// copy's logs and backlog, which hold more than any branch's, are set aside and put back as
+/// `--merge` does. Then what comes next here sees the change shipped. Otherwise, what to do.
+fn follow_main(ctx: &Ctx, id: &str, main: &str, from: &str, tip: &str, out: &mut Out) {
+    let on = git::out(&ctx.root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
+    let by_hand = format!(
+        "with gdd/log and gdd/backlog.md moved out of the way, git merge --ff-only {tip} on {main}, then put them back: this copy's are the newer"
+    );
+    if on != main {
+        let elsewhere = git::out(&ctx.root, &["worktree", "list", "--porcelain"])
+            .unwrap_or_default()
+            .lines()
+            .any(|w| w.trim() == format!("branch refs/heads/{main}"));
+        let old = git::commit_of(&ctx.root, &git::branch_ref(main)).unwrap_or_default();
+        if elsewhere || git::out(&ctx.root, &["update-ref", &git::branch_ref(main), tip, &old]).is_err() {
+            out.act(format!("this copy's {main} stays behind {from}, which holds the change: where it is checked out, {by_hand}"));
+        }
+        return;
+    }
+    let aside = match Aside::take(ctx, id, tip, out) {
+        Ok(aside) => aside,
+        Err(f) => {
+            out.act(format!("this copy's {main} stays behind {from}, which holds the change: {}. Set that aside, then {by_hand}", f.why));
+            return;
+        }
+    };
+    let merged = git::out(&ctx.root, &["merge", "--ff-only", "--quiet", tip]);
+    aside.put_back(ctx, merged.is_err());
+    match merged {
+        Ok(_) => out.say(format!("brought this copy's {main} up to {from}, keeping the copy's logs and backlog")),
+        Err(e) => out.act(format!("this copy's {main} stays behind {from}: {}. Settle that, then {by_hand}", e.lines().last().unwrap_or(""))),
     }
 }
 
@@ -160,9 +213,12 @@ fn judged_for(ctx: &Ctx, l: &Loaded, id: &str, head: &str) -> R<String> {
 }
 
 /// The orchestrator's bookkeeping in the working copy that travels with a change: the backlog,
-/// and of the logs and journals directly in `gdd/log/` named for a valid id
-/// ([`crate::judged::is_bookkeeping`]), the change's own, the blueprint's, and those of every change that
-/// is over, shipped or dropped. A change still under way ships its log with itself.
+/// and of the logs directly in `gdd/log/` named for a valid id ([`crate::judged::is_bookkeeping`]),
+/// the change's own, the blueprint's, and those of every change that is over, shipped or dropped.
+/// A change still under way ships its log with itself. Their engine journals go with them, which
+/// vouch for each bookkeeping commit, but not the blueprint's: the copy goes on writing it, and
+/// two pull requests would carry it with different tails, which their merge can't hold as the
+/// layer wrote it (decision 211).
 fn bookkeeping_files(l: &Loaded, root: &Path, id: &str) -> Vec<String> {
     let travels = |x: &str| {
         if x == id || x == "blueprint" {
@@ -177,9 +233,10 @@ fn bookkeeping_files(l: &Loaded, root: &Path, id: &str) -> Vec<String> {
             if e.file_type().is_ok_and(|t| t.is_file())
                 && let Ok(n) = e.file_name().into_string()
                 && crate::judged::is_bookkeeping(&format!("gdd/log/{n}"))
-                && n.strip_suffix(".engine.jsonl")
-                    .or_else(|| n.strip_suffix(".jsonl"))
-                    .is_some_and(travels)
+                && match n.strip_suffix(".engine.jsonl") {
+                    Some(journal) => journal != "blueprint" && travels(journal),
+                    None => n.strip_suffix(".jsonl").is_some_and(travels),
+                }
             {
                 out.push(format!("gdd/log/{n}"));
             }
@@ -248,7 +305,7 @@ fn commit_bookkeeping(
             "note: {branch} is checked out in a worktree, which now trails it by the bookkeeping: remove it once the change is in"
         ));
     }
-    let msg = format!("Bookkeeping of {id}: its log, the journals and the backlog");
+    let msg = format!("Bookkeeping of {id}: the logs, its journal and the backlog");
     let c = seal::commit_on(&ctx.root, &reference, &tip, &files, &msg)
         .map_err(|e| Fail::refuse("bookkeeping", e, format!("gdd next {id}")))?;
     if !c.unchanged {
@@ -284,7 +341,7 @@ pub fn ship_bookkeeping(ctx: &Ctx, id: &str) -> Out {
         let (commit, moved) = commit_bookkeeping(ctx, &l, id, &head, out)?;
         if moved {
             out.say(format!(
-                "committed the logs, the journals and the backlog on {} as {commit}; the checkout and its index were not touched",
+                "committed the logs, its journal and the backlog on {} as {commit}; the checkout and its index were not touched",
                 l.state.git.branch.clone().unwrap_or_default()
             ));
         } else {
@@ -602,7 +659,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
             git::short(&tip),
             git::short(&main_tip)
         ));
-        let line = write_ship(&l, id, &main_tip, &tip, (None, &[]), out)?;
+        let line = write_ship(&l, id, &main_tip, &tip, (None, &[], None), out)?;
         out.fact("line", line);
         out.fact("head", json!(tip));
         out.fact("merge", json!(main_tip));
@@ -620,7 +677,7 @@ fn write_ship(
     id: &str,
     place: &str,
     head: &str,
-    (matched_in, behind): (Option<&str>, &[String]),
+    (matched_in, behind, unjudged): (Option<&str>, &[String], Option<&str>),
     out: &mut Out,
 ) -> R<usize> {
     let main = git::main_branch(&l.project.root);
@@ -637,6 +694,9 @@ fn write_ship(
     }
     if !behind.is_empty() {
         m.insert("behind".into(), json!(behind));
+    }
+    if let Some(why) = unjudged {
+        m.insert("unjudged".into(), json!(why));
     }
     let board = l.project.path("gdd/backlog.md");
     let item_id = std::fs::read_to_string(&board).ok().and_then(|text| {
@@ -778,31 +838,71 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         // What went in, from git: the merge that brought it, a fast-forward bounded by what comes
         // after it, or, by squash or rebase, exactly the content that was judged and nothing else.
         let (start, _) = judged_commit(&l).unwrap_or_default();
-        let went = crate::ship::went_in(
-            &ctx.root,
-            id,
-            &main,
-            &main_tip,
-            &start,
-            &judged,
-            bound.as_deref(),
-            &stands,
-        )
-        .map_err(|n| {
+        let went_in = |tip: &str| {
+            crate::ship::went_in(&ctx.root, id, &main, tip, &start, &judged, bound.as_deref(), &stands)
+        };
+        let mut went = went_in(&main_tip);
+        // After a platform merged it, this copy's main is behind its remote's, and a pull can't
+        // bring that in while the layer's own logs are in the way: the remote's main, fetched now,
+        // says what went in (decision 212).
+        let remote = main_remote(&ctx.root, &main);
+        let mut fetched = None;
+        if let (Err(n), Some(r)) = (&went, &remote)
+            && n.code == "not-merged"
+        {
+            match fetch_main(&ctx.root, r, &main) {
+                Ok(tip) if tip != main_tip && git::is_ancestor(&ctx.root, &main_tip, &tip) => {
+                    let there = went_in(&tip);
+                    if !matches!(&there, Err(n) if n.code == "not-merged") {
+                        out.say(format!("read from {r}/{main}, fetched now: this copy's {main} is behind it"));
+                        went = there;
+                        fetched = Some((format!("{r}/{main}"), tip));
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => out.say(format!("{} couldn't be fetched: {e}", crate::gates::quote(r))),
+            }
+        }
+        let refused = |n: crate::ship::NotIn| {
+            let place = crate::gates::quote(place);
             let instead = match n.code {
                 "which-tip" => format!(
                     "name the tip that was merged: gdd ship {id} --done {place} --head <that commit>"
                 ),
-                "unjudged" => format!("tell the person: what went into {main} wasn't judged"),
+                // What wrote the layer's own logs nobody keeps: the way out is undoing it.
+                "unjudged" => match &n.at {
+                    Some(at) => format!(
+                        "it is in {main} either way, and what to do is the person's: ask them (gdd ask {id} --of waiver \"<what went in that nobody judged>\"). To undo it they revert it in {main}, and the change ships again; to keep it, their waiver records it for that commit: gdd waiver {id} --who <person> --check {} --at {at} --why \"<their words>\" --backlog <item>, then gdd ship {id} --done {place}",
+                        crate::ship::UNJUDGED
+                    ),
+                    None => format!(
+                        "it wrote the layer's own logs, which nobody keeps: tell the person (gdd ask {id} --of stop \"<what went in>\"), and undoing it is theirs: git revert the commit named above in {main} (with -m 1 for a merge); then the change ships again, and gdd ship {id} --done {place}"
+                    ),
+                },
                 _ => format!(
-                    "merge it as the constitution says (gdd ship {id} --merge, or a pull request after gdd ship {id} --bookkeeping), then: gdd ship {id} --done <where>"
+                    "merge it as the constitution says (gdd ship {id} --merge, or a pull request after gdd ship {id} --bookkeeping), then: gdd ship {id} --done {place}"
                 ),
             };
             Fail::refuse(n.code, n.why, instead)
-        })?;
+        };
         // Where it landed in the main branch, next to what went in.
+        let mut unjudged = None;
         let (shipped, matched_in, landed) = match went {
-            crate::ship::WentIn::Merged { tip, merge } => {
+            // Kept by the person's waiver for that very commit (decision 212).
+            Err(crate::ship::NotIn { code: "unjudged", why, at: Some(at) })
+                if crate::ship::kept_unjudged(&l.state.progress, &at).is_some() =>
+            {
+                let item = crate::ship::kept_unjudged(&l.state.progress, &at).map(|w| w.backlog.clone());
+                out.act(format!(
+                    "{main} took at {} what nobody judged, and the person kept it: {why}. Tell them it shipped so, and that {} keeps it in sight",
+                    git::short(&at),
+                    item.unwrap_or_default()
+                ));
+                unjudged = Some(why);
+                (at.clone(), None, at)
+            }
+            Err(n) => return Err(refused(n)),
+            Ok(crate::ship::WentIn::Merged { tip, merge }) => {
                 out.say(format!(
                     "{main} took {} by the merge {}",
                     git::short(&tip),
@@ -810,14 +910,14 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                 ));
                 (tip, None, merge)
             }
-            crate::ship::WentIn::FastForward { tip } => {
+            Ok(crate::ship::WentIn::FastForward { tip }) => {
                 out.say(format!(
                     "{main} took {} by a fast-forward",
                     git::short(&tip)
                 ));
                 (tip.clone(), None, tip)
             }
-            crate::ship::WentIn::Content { files, at } => {
+            Ok(crate::ship::WentIn::Content { files, at }) => {
                 out.say(format!(
                     "matched by content: {main} took at {} exactly what was judged at {} in each of the {files} files the change touched, and nothing else, though not its commits (a merge by squash or rebase)",
                     git::short(&at),
@@ -831,10 +931,13 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         // behind the main branch, and here the merge is already made.
         let mut behind = git::diff_names(&ctx.root, &shipped, &landed).unwrap_or_default();
         behind.retain(|p| !crate::judged::is_bookkeeping(p));
-        let line = write_ship(&l, id, place, &shipped, (matched_in.as_deref(), &behind), out)?;
+        let line = write_ship(&l, id, place, &shipped, (matched_in.as_deref(), &behind, unjudged.as_deref()), out)?;
         out.say(
             "the ship line stays in this copy and travels with the next change's bookkeeping: it is not something to report to the person",
         );
+        if let Some((from, tip)) = &fetched {
+            follow_main(ctx, id, &main, from, tip, out);
+        }
         out.fact("line", line);
         out.fact("head", json!(shipped));
         Ok(())

@@ -223,6 +223,8 @@ pub(super) fn waiver_what(id: &str, waiver: &Value) -> String {
     let check = str_of(waiver, "check");
     if check == super::shipping::UNDOING && waiver["limit"].is_null() {
         format!("{id} ships with no way to undo it written, as {} decided", str_of(waiver, "who"))
+    } else if check == crate::ship::UNJUDGED && waiver["limit"].is_null() {
+        format!("Go through what {id} brought into main that nobody judged, which {} kept", str_of(waiver, "who"))
     } else {
         format!("Go through what {id} left for afterwards: {}", waiver["limit"].as_str().unwrap_or(check))
     }
@@ -238,7 +240,8 @@ fn administrative_item(project: &Project, item: &backlog::Item) -> R<bool> {
         for (_, w) in log::events(&entries).into_iter().filter(|(_, v)| log::kind(v) == "waiver" && v["backlog"] == item.id) {
             owns_item |= w["opened_backlog"].as_bool().unwrap_or_else(|| item.what == waiver_what(&id, w));
             let check = str_of(w, "check");
-            if w["limit"].is_null() && check != super::shipping::UNDOING
+            // Only a check the gates left is paid by a run: a person's decision is acknowledged.
+            if w["limit"].is_null() && check != super::shipping::UNDOING && check != crate::ship::UNJUDGED
                 && !p.owed_runs.iter().any(|r| r.check == check && r.passed)
             {
                 pending = Some((id.clone(), check.to_owned()));

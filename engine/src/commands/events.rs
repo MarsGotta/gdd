@@ -817,6 +817,10 @@ pub struct Waiver<'a> {
     pub backlog: &'a str,
     pub limit: Option<&'a str>,
     pub to: Option<i64>,
+    /// Where the person gave it, when they say so (decision 213).
+    pub place: Option<&'a str>,
+    /// For `unjudged`, the commit of the main branch whose unjudged content it keeps (decision 212).
+    pub at: Option<&'a str>,
 }
 
 /// What a decision that is a person's carries of them, who they are or their words: one line,
@@ -890,13 +894,26 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         if w.check == "review" && w.limit.is_none() {
             out.say("note: a reviewer's stop is never waived: it gets a fix and a new review");
         }
+        // What nobody judged is kept for the commit the refusal named, and no other (decision 212).
+        let keeps = w.limit.is_none() && w.check == crate::ship::UNJUDGED;
+        if keeps != w.at.is_some() {
+            return Err(Fail::usage(format!(
+                "--at goes with --check {0} alone, and a waiver of {0} names the commit its refusal named: --at <commit>",
+                crate::ship::UNJUDGED
+            )));
+        }
+        let at = match w.at {
+            Some(at) => Some(git::commit_of(&ctx.root, at).ok_or(Fail::missing(at, format!("--at {at} names no commit here")))?),
+            None => None,
+        };
         check_id(w.backlog)?;
         if !state::product_id(w.backlog) {
             return Err(Fail::usage(format!("--backlog needs a product item id. {} is reserved for the project", w.backlog)));
         }
         // A waiver is the person's to give, never the agent's: who they are and their words.
-        let limit = match (w.limit, w.to) {
-            (Some(cap), Some(to)) => format!(" --limit {cap} --to {to}"),
+        let limit = match (w.limit, w.to, &at) {
+            (Some(cap), Some(to), _) => format!(" --limit {cap} --to {to}"),
+            (_, _, Some(at)) => format!(" --at {at}"),
             _ => String::new(),
         };
         let again = format!(
@@ -939,6 +956,12 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             ("why", json!(why)),
             ("backlog", json!(w.backlog)),
         ]);
+        if let Some(place) = w.place {
+            m.insert("where".into(), json!(place));
+        }
+        if let Some(at) = &at {
+            m.insert("at".into(), json!(at));
+        }
         // The blueprint the person approved, by its blob: what is left is paid with its check.
         if let Some((approval, blob)) = left_under {
             m.insert("blueprint".into(), json!(blob));

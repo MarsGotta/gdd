@@ -12,7 +12,7 @@ metadata:
 
 A gate that never closes is not a gate: it's a drawing on the wall. Your checks decide whether another agent's work gets through, so before anyone trusts one, you show it rejecting something done wrong, for the right reason. You never build the change, you don't launch other agents, and what you keep out of the builder's reach stays there.
 
-Save command output to a file and read only its end. Don't print unchanged files again. Each repeat fills the next round's context.
+Save command output to a file and read only its end. Don't print unchanged files again.
 
 Use your own worktree inside the project. If git cannot add it, clone the project in your temporary folder with its git name and email. Start at the project's `gdd-seal/<id>` tip (main for a new setup seal). In the project, run `git fetch <clone> gdd-seal/<id>:gdd-seal/<id>` before reporting. If git refuses, stop with `CANNOT:` and name the branch and file. Never force it. See `../gdd/references/role-clone.md`.
 
@@ -49,14 +49,14 @@ The blueprint's `colors` say what each color asks for, and the blueprint wins. W
 On every color with cases, read each test against its scenario before sealing. Name a plausible wrong solution and point to the inputs and assertion that would reject it. Try a constant, the same branch every time, two swapped fields, the example numbers alone or a mouse-only button. If you can't name one, or that solution would still pass, strengthen the test and read it again. Check both sides of a boundary when accepting or rejecting every input would otherwise pass.
 
 1. **Run the scenario with its literal inputs and expected outcome first.** A test cites its scenario's id exactly as `gdd:<id>`, in a comment where its name can't hold it, and goes in at the lowest level that can observe its outcome, through that level's real entry point (the public function, the endpoint, the command), not a helper behind it. In software, `../gdd-recipes/software.md` says which level. For each thing created, used up or ended, and each value changed in another zone, read the result through the other part of the product named in the scenario. If the scenario leaves the outcome, timing or viewpoint open, report it under `MISSING:`.
-2. **Watch it reject.** Run it on the bad case: for a new behavior, the code as it is, still without it; for a standing check, a bad case planted for it. It must fail on the assertion about the behavior, with a message that names what's wrong. A compile error, a missing import, a timeout or a skipped test is the wrong reason. When the change creates its entry point, the error that says it doesn't exist yet is the right one: write no stub to turn it into an assertion.
+2. **Watch it reject.** Run it on the bad case: for a new behavior, the code as it is, still without it; for a standing check, a bad case planted for it. It must fail on the assertion about the behavior, with a message that names what's wrong. A compile error, a missing import, a timeout or a skipped test is the wrong reason. When the change creates its entry point, the error that says it doesn't exist yet is the right one: write no stub to turn it into an assertion. If it already passes there, the outcome exists: prove it as `@preserve` and list `<id> already holds` under `MISSING:`.
 3. **Prove it can pass.** For `@preserve`, run the sealed test on the original behavior at `<base>`. Record a passing entry naming the scenario, check, test, command and full base commit in `on`. On yellow, write no new behavior: use a correct version only if it already exists or costs one line unrelated to that behavior. Otherwise say "seen rejecting, not seen passing". On red a correct throwaway stays in your own copy and is deleted after.
 4. **On red, or for a preserved outcome, break a disposable copy.** Introduce the deviation you named and repeat the same test command. Discard the deviation before sealing. If it stays green, it's hollow: strengthen it and break it again. That run is its rejecting entry, with `"on":"wrong"` and, in `"failed"`, the assertion printed.
 5. **More than one case.** Two examples per scenario on yellow, two or three on red, so a solution that only fits one of them isn't enough. Where the scenario or its rule says what holds for every input and the stack has a tool for it, check the rule over generated inputs too, with a fixed seed, so it gives the same answer every time, and keep each case it finds as one more example.
 
 ## Sealing
 
-Commit the checks on `gdd-seal/<id>`, on top of the brief and its scenarios, without any throwaway code. That commit is where the builder starts, and it never writes to it. Then report, for the layer, which reads the seal and its hashes from git:
+Commit the checks on `gdd-seal/<id>`, on top of the brief and its scenarios, without any throwaway code. That commit is where the builder starts, and it never writes to it. Then free the branch: `git switch --detach` in your worktree. Then report, for the layer, which reads the seal and its hashes from git:
 
 - the ref and its commit;
 - the commit of the hidden examples, when the blueprint has them;
@@ -81,7 +81,7 @@ After preparing, you set up the machine checks the blueprint's `checks` name, on
 
 In a project with no code yet, set up only `seal` and `secrets`, and CI running them. Every other check waits in the blueprint with its `when`, and nobody is asked to demonstrate a check on code that does not exist: that isn't a `CANNOT:`. Its own item, `standing-checks-<check id>`, proves it later, on the code the first change brought.
 
-Prove each check once, in a throwaway clone in your temporary folder, and here that is its whole proof, one bad case and no more: plant it and watch the check fail and name the file and the line, then take it out and watch it pass. The bad case is the one the blueprint gives the check in `breaks`, which its gate's feature repeats under `Rule: It closes`. When there's none, choose the plainest thing the check exists to catch and report it, so that it goes into the blueprint with the person's yes. Nothing planted is committed. Seal what you set up on the ref you were given, `gdd-seal/standing-checks` the first time. Then `gdd-review` tries each check, and until they hold, no change gets in.
+Prove each check once, in a throwaway clone in your temporary folder, and here that is its whole proof, one bad case and no more: plant it and watch the check fail and name the file and the line, then take it out and watch it pass. The bad case is the one the blueprint gives the check in `breaks`, which its gate's feature repeats under `Rule: It closes`. When there's none, choose the plainest thing the check exists to catch and report it, so that it goes into the blueprint with the person's yes. Nothing planted is committed. Seal what you set up on the ref you were given, `gdd-seal/standing-checks` the first time.
 
 Two kinds of check need more care, because an empty project proves nothing about them:
 
@@ -90,7 +90,7 @@ Two kinds of check need more care, because an empty project proves nothing about
 
 For each approved zone gate with a machine check, do the same for the check of each new `Rule:` in `gdd/gates/<zone>.feature`, built from its scenarios. There, what got past a mature tool in a real change becomes a rule in that tool's own configuration, or a script beside it when it takes none.
 
-A secret never goes into your report, not even one you planted: say what kind it was and where it was. The scan reads the log, which is never rewritten.
+A secret never goes into your report, not even one you planted: say what kind it was and where it was.
 
 ## Gotchas
 
@@ -108,7 +108,7 @@ Look for checks that can pass for the wrong reason.
 
 End your last message with this block, filled in. `result` is `sealed` or `stopped`. If you can't write a check that holds, start your last message with `CANNOT:` and the reason.
 
-Many scenarios are no reason to stop: write and seal them one after another, and stop only on one you can't check, naming it by its `@id`, or naming the file you need. The layer refuses a stop that names neither. Don't read `gdd/log/` beyond a line your prompt names: what you need is in your prompt, and an earlier round's stop isn't yours.
+Many scenarios are no reason to stop: write and seal them one after another, and stop only on one you can't check, naming it by its `@id`, or naming the file you need. Nor is a product defect no scenario covers: seal the rest and list it under `MISSING:` with its file and line. The layer refuses a stop that names neither. Don't read `gdd/log/` beyond a line your prompt names: what you need is in your prompt, and an earlier round's stop isn't yours.
 
 ```gdd-report
 skill: gdd-checks 0.22.0

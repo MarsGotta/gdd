@@ -704,7 +704,7 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":%s,"cached_input_toke
     let codex = script(
         &r,
         "codex",
-        "test \"$1 $2 $3 $4\" = 'exec resume --json -m' || exit 1\nshift 4\nexec sh role.sh \"$@\"",
+        "test \"$1 $2 $3 $4 $5\" = 'exec --sandbox workspace-write --json -m' || exit 1\nmodel=$6\ntest \"$7\" = resume || exit 1\nshift 7\nexec sh role.sh \"$model\" \"$@\"",
     );
     assert!(
         std::process::Command::new("chmod")
@@ -1103,4 +1103,74 @@ fn a_role_launched_by_hand_is_given_one_line_that_names_its_prompt() {
         assert!(!printed.into_iter().any(|said| said.contains(last)), "{role}: the prompt itself is printed: {}", l.out);
         assert!(l.has("the whole prompt, which the agent reads itself"), "{}", l.out);
     }
+}
+
+/// A green change whose first build ran through a fake `codex` that names its session `s-build`,
+/// with gates that failed and a fix committed: the next build is a returned one. The second value is
+/// the file where the fake writes the words of each run.
+fn returned_codex_builder() -> (Repo, std::path::PathBuf) {
+    let r = Repo::new();
+    let codex = r.dir.path().join("codex");
+    let args = r.dir.path().join("codex-args");
+    let reply = serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": report_block("gdd-build", "done")}});
+    std::fs::write(
+        &codex,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat <<'END'\n{{\"type\":\"thread.started\",\"thread_id\":\"s-build\"}}\n{reply}\n{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}}}\nEND\n",
+            args.display()
+        ),
+    )
+    .unwrap();
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
+    // The settings of the launch go with the resume: one night's hand-made resumes dropped the
+    // sandbox, and the resumed role couldn't write.
+    let launch = format!("{} exec --sandbox danger-full-access --json -m <model>", codex.display());
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
+    r.write("tests/run.sh", "grep -q page-ok src/ui/page.txt\n");
+    r.commit("Launch with codex");
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/l1", Some("main"), &[("src/ui/page.txt", "broken\n")], "Build");
+    let first = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(first.code, 0, "{}", first.out);
+    assert_eq!(r.log_lines("l1").last().unwrap()["report"]["session"], "s-build");
+    assert_eq!(r.gdd(&["gates", "l1"]).code, 1);
+    r.commit_on("work/l1", None, &[("src/ui/page.txt", "page-ok\n")], "Fix");
+    (r, args)
+}
+
+/// A returned builder launched with --run goes back to its own session, which the log names, with
+/// no command copied by hand: 35 of 65 refusals in one night asked for it (decision 208).
+#[test]
+fn a_returned_builder_resumes_the_session_its_log_names() {
+    let (r, args) = returned_codex_builder();
+    let fixed = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(fixed.code, 0, "{}", fixed.out);
+    assert!(fixed.has("resuming the session of the last build: s-build"), "{}", fixed.out);
+    assert_eq!(fixed.facts["round"], 2);
+    // The first launch started the session; the second went back to it with every setting.
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert!(runs.starts_with("exec --sandbox danger-full-access --json -m model-a "), "{runs}");
+    let resumed = "exec --sandbox danger-full-access --json -m model-a resume s-build ";
+    assert_eq!(runs.matches(resumed).count(), 1, "{runs}");
+}
+
+/// The log is a file anyone who commits can write: a session planted there that could read as a
+/// flag is no session, and nothing runs with it (decision 208).
+#[test]
+fn a_planted_session_never_reaches_the_command_line() {
+    let (r, args) = returned_codex_builder();
+    let log = r.read("gdd/log/l1.jsonl");
+    let planted = log
+        .replace("\"session\":\"s-build\"", "\"session\":\"--some-flag\"")
+        .replace("\"id\":\"s-build\"", "\"id\":\"--some-flag\"");
+    assert_ne!(planted, log);
+    r.write_as_it_is("gdd/log/l1.jsonl", &planted);
+    let refused = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(refused.facts["refused"], "resume-required", "{}", refused.out);
+    assert!(!refused.has("--some-flag"), "{}", refused.out);
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert_eq!(runs.matches("exec --sandbox").count(), 1, "{runs}");
+    assert!(!runs.contains("--some-flag"), "{runs}");
+    let verify = r.gdd(&["verify", "l1"]);
+    assert!(verify.has("report.session is not a session id"), "{}", verify.out);
 }

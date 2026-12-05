@@ -263,6 +263,7 @@ enum T {
     Arr,
     Hashes,
     OneOf(&'static [&'static str]),
+    Session,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -330,7 +331,7 @@ pub(crate) fn agreed_parts(v: &Value) -> bool {
     })
 }
 
-const REPORT: [Field; 11] = [
+const REPORT: [Field; 12] = [
     ("skill", T::Str, Need::Must),
     ("result", T::Str, Need::Must),
     ("version", T::StrOrNull, Need::Writes),
@@ -342,6 +343,7 @@ const REPORT: [Field; 11] = [
     ("tokens", T::NumOrNull, Need::Writes),
     ("tokens_read", T::IntOrNull, Need::May),
     ("codex_thread", T::Obj, Need::May),
+    ("session", T::Session, Need::May),
 ];
 
 fn fields_of(event: &str, step: &str) -> Vec<Field> {
@@ -368,6 +370,10 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             // Of the emergency gate: the blob of the approved blueprint it was opened on.
             ("blueprint", Str, May),
             ("blueprint_approval", Int, May),
+            // Where the person gave it, when they said (decision 213).
+            ("where", Str, May),
+            // The commit whose unjudged content it keeps (decision 212).
+            ("at", Str, May),
         ],
         ("lower", _) => vec![
             ("who", Str, Must),
@@ -452,6 +458,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("head", Str, May),
             // What the main branch had changed where it went in, when it shipped behind it.
             ("behind", Arr, May),
+            // What went in that nobody judged, which the person kept (decision 212).
+            ("unjudged", Str, May),
         ],
         ("step", "prepare") => vec![
             ("files", Arr, May),
@@ -501,6 +509,7 @@ fn fits(v: &Value, t: T) -> bool {
             .as_object()
             .is_some_and(|m| m.values().all(Value::is_string)),
         T::OneOf(words) => v.as_str().is_some_and(|s| words.contains(&s)),
+        T::Session => v.as_str().is_some_and(crate::launch::valid_session),
     }
 }
 
@@ -516,6 +525,7 @@ fn describe(t: T) -> String {
         T::Arr => "a list".into(),
         T::Hashes => "an object of paths and blob hashes".into(),
         T::OneOf(w) => format!("one of {}", w.join(", ")),
+        T::Session => "a session id: a letter or digit, then letters, digits, - or _".into(),
     }
 }
 

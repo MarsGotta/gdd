@@ -225,13 +225,7 @@ fn metrics_tables_on_a_logged_project() {
         &[("GDD_NO_JOURNAL", "1")],
     );
     assert_eq!(m.code, 0, "{}", m.out);
-    let body: String = m
-        .out
-        .lines()
-        .take(m.out.lines().count() - 1)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let all: Value = serde_json::from_str(&body).unwrap();
+    let all: Value = serde_json::from_str(&m.out).unwrap();
     assert_eq!(all["schema"], "gdd-metrics/2");
     let changes = all["tables"]["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 13, "twelve changes and the standing checks");
@@ -454,13 +448,7 @@ fn metrics_join_the_journal() {
         &["metrics", "m1", "--format", "json"],
         &[("GDD_NO_JOURNAL", "1")],
     );
-    let body: String = m
-        .out
-        .lines()
-        .take(m.out.lines().count() - 1)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let all: Value = serde_json::from_str(&body).unwrap();
+    let all: Value = serde_json::from_str(&m.out).unwrap();
     let engine = all["tables"]["engine"].as_array().unwrap();
     assert_eq!(engine.len(), 5, "{engine:?}");
     assert!(
@@ -712,4 +700,21 @@ fn observations_check_the_shape_of_each_external_reading() {
         let result = metrics(invalid.clone());
         assert_eq!(result.code, 2, "{invalid}: {}", result.out);
     }
+}
+
+/// Decision 213: a program reads the tables of `gdd metrics` in one pass: they alone are on
+/// standard output, and the lines for a person and the last line go to standard error.
+#[test]
+fn metrics_give_their_tables_alone_on_standard_output() {
+    let r = Repo::new();
+    r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]);
+    let json = r.gdd(&["metrics", "--all", "--format", "json"]);
+    assert_eq!(json.code, 0, "{}", json.out);
+    let all: Value = serde_json::from_str(&json.out).expect(&json.out);
+    assert_eq!(all["schema"], "gdd-metrics/2");
+    assert_eq!(json.facts["schema"], "gdd-metrics/2", "the last line, on standard error");
+    let jsonl = r.gdd(&["metrics", "--all", "--format", "jsonl"]);
+    assert!(jsonl.out.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()), "{}", jsonl.out);
+    let csv = r.gdd(&["metrics", "--all", "--format", "csv"]);
+    assert!(!csv.out.contains("gdd {"), "{}", csv.out);
 }

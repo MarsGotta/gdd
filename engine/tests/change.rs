@@ -308,6 +308,7 @@ fn a_yellow_change_waits_for_a_yes_and_goes_through_a_fix_round() {
         "{}",
         launch.out
     );
+    assert!(launch.has("checked out nowhere (`git switch --detach` in your worktree)"), "{}", launch.out);
     let seal_tip = r.git(&["rev-parse", "gdd-seal/y1"]);
     r.commit_on(
         "gdd-seal/y1",
@@ -745,6 +746,75 @@ fn a_new_version_of_a_brief_needs_new_checks_and_keeps_its_base() {
     // Once they stand, the same word again is nothing sealed.
     let again = r.report("y4", "checks", &sealed_case("y4"), &[]);
     assert_eq!(again.facts["refused"], "not-sealed", "{}", again.out);
+}
+
+/// A test older than the seal is never sealed back over it: in one night the orchestrator sealed
+/// its own copy of a test over the newer one the checks role sealed after it (decision 207).
+#[test]
+fn a_test_older_than_the_seal_is_restored_and_never_sealed_back() {
+    let r = Repo::new();
+    yellow_brief(&r, "so", "src/core/app.txt");
+    approved(&r, "so");
+    // The checks role seals its test and changes one of the main branch's.
+    let ran = "grep -q ok src/core/app.txt # gdd:so-1\n";
+    r.commit_on("gdd-seal/so", None, &[("tests/so.sh", "true\n"), ("tests/run.sh", ran)], "Seal");
+    assert_eq!(r.report("so", "checks", &sealed_case("so"), &[]).code, 0);
+    // It corrects its test after the orchestrator copied the first version.
+    r.commit_on("gdd-seal/so", None, &[("tests/so.sh", "test -s src/core/app.txt\n")], "Correct");
+    r.write("tests/so.sh", "true\n");
+    let tip = r.git(&["rev-parse", "gdd-seal/so"]);
+    // The orchestrator's copy sits on main, and holds main's version of the other test.
+    for file in ["tests/so.sh", "tests/run.sh"] {
+        let s = r.gdd(&["seal", "so", file]);
+        assert_eq!(s.facts["refused"], "older-copy", "{file}: {}", s.out);
+        let restore = format!("instead: git restore --source gdd-seal/so --worktree -- {file}");
+        assert!(s.has(&restore), "{}", s.out);
+    }
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/so"]), tip);
+    r.git(&["restore", "--source", "gdd-seal/so", "--worktree", "--", "tests/so.sh"]);
+    assert_eq!(r.read("tests/so.sh"), "test -s src/core/app.txt\n");
+}
+
+/// The brief names the seal's copy for a scenario file older than it, and sealing it is still
+/// the way back to that version, a scenario cut for one (decision 207).
+#[test]
+fn a_brief_older_than_the_seal_names_both_ways() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "sb");
+    let old = r.read("features/sb.feature");
+    r.write("features/sb.feature", &old.replace("it says ok", "it says ok, plainly"));
+    assert_eq!(r.gdd(&["seal", "sb", "features/sb.feature"]).code, 0);
+    r.write("features/sb.feature", &old);
+    let b = r.gdd(&["brief", "sb", &files[0], &files[1], "--paths", "src/core/app.txt"]);
+    assert_eq!(b.facts["refused"], "seal-mismatch", "{}", b.out);
+    let both = "instead: git restore --source gdd-seal/sb --worktree -- features/sb.feature, or to go back to that version on purpose: gdd seal sb features/sb.feature";
+    assert!(b.has(both), "{}", b.out);
+    assert_eq!(r.gdd(&["seal", "sb", "features/sb.feature"]).code, 0);
+    assert_eq!(r.gdd(&["brief", "sb", &files[0], &files[1], "--paths", "src/core/app.txt"]).code, 0);
+}
+
+/// A seal branch checked out in a role's worktree doesn't move under it: that copy would fall
+/// behind the seal without a word, and a commit there would undo what was sealed (decision 209).
+/// The layer names the worktree and never removes it itself.
+#[test]
+fn a_seal_checked_out_in_another_worktree_is_not_moved() {
+    let r = Repo::new();
+    sealed_brief(&r, "sw");
+    let dir = r.dir.path().join("checks-sw");
+    r.git(&["worktree", "add", "-q", dir.to_str().unwrap(), "gdd-seal/sw"]);
+    let tip = r.git(&["rev-parse", "gdd-seal/sw"]);
+    r.write("features/sw.feature", &ok_feature("sw").replace("it says ok", "it says ok, plainly"));
+    for args in [&["seal", "sw", "features/sw.feature"][..], &["seal", "sw", "--merge-main"][..]] {
+        let s = r.gdd(args);
+        assert_eq!(s.facts["refused"], "seal-checked-out", "{}", s.out);
+        assert!(s.has("instead: git worktree remove ") && s.has("checks-sw"), "{}", s.out);
+        assert!(s.has("switch --detach"), "{}", s.out);
+    }
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/sw"]), tip);
+    assert!(dir.is_dir());
+    git(&dir, &["switch", "-q", "--detach"]);
+    let s = r.gdd(&["seal", "sw", "features/sw.feature"]);
+    assert_eq!(s.code, 0, "{}", s.out);
 }
 
 fn approved(r: &Repo, id: &str) {
@@ -2711,12 +2781,7 @@ fn a_large_change_gets_its_review_and_a_size_note_without_a_waiver() {
         .code,
         0
     );
-    assert!(
-        r.gdd(&["ship", id, "--describe"]).facts["description"]
-            .as_str()
-            .unwrap()
-            .contains(note)
-    );
+    assert!(r.gdd(&["ship", id, "--describe"]).has(note));
     let w = r.gdd(&[
         "waiver",
         id,
@@ -3286,8 +3351,7 @@ fn the_metrics_count_the_brief_approvals_that_brought_a_correction() {
     assert_eq!(up.code, 0, "{}", up.out);
     approve("y11");
     let m = r.gdd(&["metrics", "--all", "--format", "json"]);
-    let body: Vec<&str> = m.out.lines().collect();
-    let all: serde_json::Value = serde_json::from_str(&body[..body.len() - 1].join("\n")).unwrap();
+    let all: serde_json::Value = serde_json::from_str(&m.out).unwrap();
     let rows = all["tables"]["changes"].as_array().unwrap().clone();
     let of = |id: &str| rows.iter().find(|c| c["change"] == id).unwrap()["brief_corrections"].clone();
     let none = serde_json::Value::Null;

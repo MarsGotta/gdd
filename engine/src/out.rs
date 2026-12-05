@@ -20,6 +20,9 @@ pub struct Out {
     pub attempt: Option<Value>,
     /// Bookkeeping to commit on the main branch once the call is journaled: the message.
     pub commit_log: Option<String>,
+    /// What a program reads in one pass, such as the tables of `metrics`: printed alone on
+    /// standard output, with the lines and the last line on standard error (decision 213).
+    pub data: Option<String>,
 }
 
 impl Out {
@@ -92,6 +95,11 @@ impl Out {
         if let Some(w) = fail.what {
             self.fact("what", w);
         }
+        // The same words for a program that reads only the last line (decision 213).
+        self.fact("why", fail.why);
+        if let Some(instead) = fail.instead {
+            self.fact("instead", instead);
+        }
         self
     }
 }
@@ -105,16 +113,22 @@ pub struct Fail {
     pub lines: Vec<String>,
     /// What is missing, by name: a file, a ref, a commit, a step.
     pub what: Option<String>,
+    /// Why it can't go on, and what to do instead: the words of its lines, in the last line too.
+    pub why: String,
+    pub instead: Option<String>,
 }
 
 impl Fail {
     /// Called wrong: exit 2.
     pub fn usage(why: impl Into<String>) -> Fail {
+        let why = why.into();
         Fail {
             exit: 2,
             reason: "usage".into(),
-            lines: vec![why.into()],
+            lines: vec![why.clone()],
             what: None,
+            why,
+            instead: None,
         }
     }
 
@@ -133,15 +147,17 @@ impl Fail {
         Fail {
             exit: 2,
             reason: "missing".into(),
-            lines: vec![line],
+            lines: vec![line.clone()],
             what: Some(what),
+            why: line,
+            instead: None,
         }
     }
 
     /// Refused by the state, with why and what to do instead: exit 1.
     pub fn refuse(reason: &str, why: impl Into<String>, instead: impl Into<String>) -> Fail {
-        let instead = instead.into();
-        let mut lines = vec![format!("refused: {}", why.into())];
+        let (why, instead) = (why.into(), instead.into());
+        let mut lines = vec![format!("refused: {why}")];
         if !instead.is_empty() {
             lines.push(format!("instead: {instead}"));
         }
@@ -150,6 +166,8 @@ impl Fail {
             reason: reason.into(),
             lines,
             what: None,
+            why,
+            instead: (!instead.is_empty()).then_some(instead),
         }
     }
 }

@@ -359,12 +359,7 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         if log::is_step(event, "adjust") && e.kind() == std::io::ErrorKind::InvalidInput {
             return Fail::usage(e.to_string());
         }
-        Fail {
-            exit: 1,
-            reason: "bad-shape".into(),
-            lines: vec![format!("refused: {e}")],
-            what: None,
-        }
+        Fail::refuse("bad-shape", e.to_string(), "")
     })
 }
 

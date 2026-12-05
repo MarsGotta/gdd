@@ -11,6 +11,8 @@ pub struct ReportArgs {
     pub tokens: Option<i64>,
     pub tokens_read: Option<u64>,
     pub codex_thread: Option<Value>,
+    /// The session the launched role ran in, which a returned role goes back to (decision 208).
+    pub session: Option<String>,
     pub proofs: Option<String>,
     pub claims: Option<String>,
     pub closed: Option<String>,
@@ -204,6 +206,9 @@ pub(super) fn write_report(
     {
         m["report"]["codex_thread"] = thread.clone();
     }
+    if let Some(session) = a.session.as_ref().filter(|s| launch::valid_session(s)) {
+        m["report"]["session"] = json!(session);
+    }
     if let Some((reason, needs)) = &r.cannot {
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
@@ -264,9 +269,9 @@ pub(super) fn write_report(
     Ok((line, r))
 }
 
-/// Whether a stop names something concrete: a scenario by its `@id` in `features/`, or a file
-/// (a word with a path or an extension, such as `tools/fakepay.mjs`). A ref such as
-/// `gdd-seal/<id>` or a hash names nothing.
+/// Whether a stop names something concrete: a scenario by its `@id` in `features/`, bare or as
+/// `@id:<id>`, or a file (a word with a path or an extension, such as `tools/fakepay.mjs`), with
+/// or without its `:<line>` (decision 206). A ref such as `gdd-seal/<id>` or a hash names nothing.
 fn names_a_blocker(root: &Path, text: &str) -> bool {
     let ids: Vec<String> = std::fs::read_dir(root.join("features"))
         .into_iter()
@@ -289,7 +294,11 @@ fn names_a_blocker(root: &Path, text: &str) -> bool {
         })
     };
     text.split(|c: char| c.is_whitespace() || "`'\"()[]{},;<>".contains(c))
-        .map(|w| w.trim_end_matches(['.', ':']).trim_start_matches("gdd:"))
+        .map(|w| w.trim_end_matches(['.', ':']).trim_start_matches("gdd:").trim_start_matches("@id:"))
+        .map(|w| match w.split_once(':') {
+            Some((file, at)) if at.bytes().all(|b| b.is_ascii_digit() || b == b':') => file,
+            _ => w,
+        })
         .any(|w| !w.is_empty() && (ids.iter().any(|i| i == w) || file_like(w)))
 }
 
@@ -1081,7 +1090,7 @@ fn report_review(
                 backed(reason)
             ),
             format!(
-                "send these lines to that reviewer, in its own session, for its whole report again: gdd launch {id} review --run --command \"<the command that resumes it>\", or by hand, then gdd report {id} review <file>. Never a fresh reviewer, which would start over"
+                "send these lines to that reviewer, in its own session, for its whole report again: gdd launch {id} review --run, which resumes the session the layer ran it in, or by hand, then gdd report {id} review <file>. Never a fresh reviewer, which would start over"
             ),
         ));
     }
@@ -1385,4 +1394,33 @@ fn contests(l: &Loaded, r: &RoleReport) -> R<Vec<Value>> {
         contested.push(json!({"id": id, "where": line, "why": why}));
     }
     Ok(contested)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stop names a file by its line too, as a link or bare, and a scenario by `@id:` (decision 206).
+    #[test]
+    fn a_stop_names_a_file_with_its_line_and_a_scenario_by_its_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("features")).unwrap();
+        std::fs::write(dir.path().join("features/social.feature"), "@id:x\nScenario: shares\n").unwrap();
+        for named in [
+            "CANNOT: tests/e2e/social.spec.ts:163 expects the old title",
+            "CANNOT: social.spec.ts:163 expects the old title",
+            "CANNOT: social.spec.ts:163:9 expects the old title",
+            "CANNOT: see [social.spec.ts:163](tests/e2e/social.spec.ts:163)",
+            "CANNOT: @id:x needs a second account",
+        ] {
+            assert!(names_a_blocker(dir.path(), named), "{named}");
+        }
+        for vague in [
+            "CANNOT: I could not prove the checks for all eleven scenarios",
+            "CANNOT: gdd-seal/yx stays at 4575d37, version 0.15.0",
+            "CANNOT: @id:y isn't a scenario here",
+        ] {
+            assert!(!names_a_blocker(dir.path(), vague), "{vague}");
+        }
+    }
 }

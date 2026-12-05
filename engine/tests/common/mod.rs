@@ -62,10 +62,14 @@ pub fn run_gdd(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Run {
     }
     let o = c.output().expect("gdd runs");
     let out = String::from_utf8_lossy(&o.stdout).to_string();
-    let last = out.lines().last().unwrap_or("");
-    let facts = last
-        .strip_prefix("gdd ")
-        .and_then(|j| serde_json::from_str(j).ok())
+    // A command that gives a program its data alone, as metrics does, ends on standard error.
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    let facts = [&out, &err]
+        .iter()
+        .find_map(|s| {
+            let last = s.lines().last()?;
+            serde_json::from_str(last.strip_prefix("gdd ")?).ok()
+        })
         .unwrap_or(Value::Null);
     Run {
         code: o.status.code().unwrap_or(-1),

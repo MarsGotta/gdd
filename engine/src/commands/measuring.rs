@@ -215,32 +215,18 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
                     dir.display()
                 ));
             }
-            ("csv", None) => {
-                if !a.summary {
-                    for name in metrics::TABLES {
-                        out.say(format!("# {name}"));
-                        for l in metrics::csv(t.get(name)).lines() {
-                            out.say(l.to_string());
-                        }
-                    }
-                }
+            (f, None) if !a.summary => {
+                let tables: String = match f {
+                    "csv" => metrics::TABLES
+                        .iter()
+                        .map(|name| format!("# {name}\n{}", metrics::csv(t.get(name))))
+                        .collect(),
+                    "jsonl" => metrics::TABLES.iter().map(|name| metrics::jsonl(&t, name)).collect(),
+                    _ => serde_json::to_string_pretty(&metrics::json_all(&t)).unwrap_or_default() + "\n",
+                };
+                out.data = Some(tables);
             }
-            ("jsonl", None) => {
-                if !a.summary {
-                    for name in metrics::TABLES {
-                        for l in metrics::jsonl(&t, name).lines() {
-                            out.say(l.to_string());
-                        }
-                    }
-                }
-            }
-            (_, None) => {
-                if !a.summary {
-                    out.say(
-                        serde_json::to_string_pretty(&metrics::json_all(&t)).unwrap_or_default(),
-                    );
-                }
-            }
+            (_, None) => {}
         }
         if a.summary {
             if a.observations.is_none() {

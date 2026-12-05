@@ -175,8 +175,7 @@ fn the_metrics_say_how_each_first_brief_took_its_request() {
     }
     assert_eq!(r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
     let m = r.gdd(&["metrics", "--all", "--format", "json"]);
-    let body: Vec<&str> = m.out.lines().collect();
-    let all: serde_json::Value = serde_json::from_str(&body[..body.len() - 1].join("\n")).unwrap();
+    let all: serde_json::Value = serde_json::from_str(&m.out).unwrap();
     let rows = all["tables"]["changes"].as_array().unwrap();
     let of = |id: &str| rows.iter().find(|c| c["change"] == id).unwrap()["parts"].clone();
     assert_eq!([of("y1"), of("y2"), of("y3"), of("g1")], [json!("asked"), json!("one_thing"), json!("part_of"), json!(null)]);

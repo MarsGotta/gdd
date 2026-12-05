@@ -52,11 +52,16 @@ impl Project {
                 "gdd/blueprint.md is missing: the next moment is Prepare",
             )
         })?;
-        Blueprint::parse(&text).map_err(|e| Fail {
-            exit: 2,
-            reason: "unreadable".into(),
-            lines: vec![format!("gdd/blueprint.md can't be read: {e}")],
-            what: Some("gdd/blueprint.md".into()),
+        Blueprint::parse(&text).map_err(|e| {
+            let why = format!("gdd/blueprint.md can't be read: {e}");
+            Fail {
+                exit: 2,
+                reason: "unreadable".into(),
+                lines: vec![why.clone()],
+                what: Some("gdd/blueprint.md".into()),
+                why,
+                instead: None,
+            }
         })
     }
 

@@ -246,6 +246,10 @@ fn order_and_caps(
             let said = shipped.behind_said().unwrap_or_default();
             f.push(line, "warning", "behind-main", format!("it shipped {said}"));
         }
+        // What went in that nobody judged stays in sight too, kept by the person (decision 212).
+        if st == "ship" && let Some(why) = v["unjudged"].as_str() {
+            f.push(line, "warning", "unjudged", format!("it shipped with what nobody judged, which the person kept: {why}"));
+        }
         if st == "gates" {
             // A check is left only by the emergency gate, which a person opens with a waiver.
             // Whether the blueprint listed it then is git's to say, in `check_git`.
@@ -783,8 +787,14 @@ impl GitCheck<'_> {
         use crate::judged;
         let (root, id) = (self.root, self.id);
         let g = p.last_gates.as_ref().and_then(|g| g.head.clone());
+        // What went in that nobody judged ships on the person's waiver alone (decision 212).
+        let kept = v["unjudged"].is_string();
+        if kept && crate::ship::kept_unjudged(p, str_of(v, "head")).is_none() {
+            self.found.push(line, "error", "unjudged", "it says the person kept what nobody judged, and no waiver of theirs since its gates names that commit".into());
+        }
         if let (Some(h), Some(g)) = (v["head"].as_str(), &g)
             && h != g
+            && !kept
             && !judged::only_bookkeeping(root, id, g, h)
         {
             self.found.push(

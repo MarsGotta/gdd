@@ -85,8 +85,7 @@ fn state(r: &Repo, id: &str) -> Value {
 /// The row of a change in the `changes` table of `gdd metrics`.
 fn metrics_row(r: &Repo, id: &str) -> Value {
     let m = r.gdd(&["metrics", id, "--format", "json"]);
-    let body: String = m.out.lines().take(m.out.lines().count() - 1).collect();
-    let tables: Value = serde_json::from_str(&body).expect(&m.out);
+    let tables: Value = serde_json::from_str(&m.out).expect(&m.out);
     let rows = tables["tables"]["changes"].as_array().expect(&m.out);
     rows.iter().find(|row| row["change"] == id).expect(&m.out).clone()
 }

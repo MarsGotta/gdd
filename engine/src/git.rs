@@ -2,7 +2,7 @@
 //! The layer never pushes or deletes a project branch.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 /// Whether a git answers one command once: the hash of the empty blob, on one line. On macOS, the
@@ -664,23 +664,28 @@ pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str) -> Result<(
     let off = |args: &[&'static str]| -> Vec<&str> {
         ["-c", "core.fsmonitor=false", "-c", no_hooks].into_iter().chain(args.iter().copied()).collect()
     };
-    let r = branch_ref(branch);
-    let list = out(root, &["worktree", "list", "--porcelain"])?;
-    let checked_out = list
-        .split("\n\n")
-        .find(|block| block.lines().any(|l| l == format!("branch {r}")))
-        .and_then(|block| block.lines().find_map(|l| l.strip_prefix("worktree ")));
-    let Some(dir) = checked_out.map(Path::new) else {
-        return out(root, &["update-ref", &r, new, old]).map(|_| ());
+    let Some(dir) = checked_out_in(root, branch)? else {
+        return out(root, &["update-ref", &branch_ref(branch), new, old]).map(|_| ());
     };
-    if commit_of(dir, "HEAD").as_deref() != Some(old) {
+    if commit_of(&dir, "HEAD").as_deref() != Some(old) {
         return Err(format!("{} has {branch} at another commit", dir.display()));
     }
-    if !out(dir, &off(&["status", "--porcelain", "--untracked-files=no"]))?.is_empty() {
+    if !out(&dir, &off(&["status", "--porcelain", "--untracked-files=no"]))?.is_empty() {
         return Err(format!("{} has changes of its own on {branch}", dir.display()));
     }
     let merge: Vec<&str> = off(&["merge", "--ff-only", "--quiet"]).into_iter().chain([new]).collect();
-    out(dir, &merge).map(|_| ())
+    out(&dir, &merge).map(|_| ())
+}
+
+/// The worktree that has a branch checked out, the project's own checkout included, if one has.
+pub fn checked_out_in(root: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
+    let line = format!("branch {}", branch_ref(branch));
+    let list = out(root, &["worktree", "list", "--porcelain"])?;
+    Ok(list
+        .split("\n\n")
+        .find(|block| block.lines().any(|l| l == line))
+        .and_then(|block| block.lines().find_map(|l| l.strip_prefix("worktree ")))
+        .map(PathBuf::from))
 }
 
 /// The first branch of a change that exists: `work/<id>`, `gdd-build/<id>` or `build/<id>`.

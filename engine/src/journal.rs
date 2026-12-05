@@ -174,14 +174,7 @@ fn attempts(journal: &str) -> impl Iterator<Item = Value> + '_ {
 /// after it, keeps the report out.
 pub(crate) fn sent_back(path: &Path) -> Option<(String, Vec<String>)> {
     let journal = std::fs::read_to_string(path).ok()?;
-    let refusal = attempts(&journal)
-        .take_while(|j| !j["wrote"].is_object())
-        .find(|j| {
-            matches!(
-                j["refused"].as_str(),
-                Some("unbacked-fix" | "unbacked-pass")
-            )
-        })?;
+    let refusal = sent_back_line(&journal)?;
     let lacks = refusal["unbacked"]
         .as_array()
         .into_iter()
@@ -190,6 +183,20 @@ pub(crate) fn sent_back(path: &Path) -> Option<(String, Vec<String>)> {
         .map(str::to_owned)
         .collect();
     Some((refusal["refused"].as_str()?.to_owned(), lacks))
+}
+
+/// The session of the reviewer whose report the layer sent back, as the run it refused named it:
+/// no step was written, so the journal is where it stays (decision 208).
+pub(crate) fn sent_back_session(path: &Path) -> Option<String> {
+    let journal = std::fs::read_to_string(path).ok()?;
+    let session = sent_back_line(&journal)?["launch"]["session"].as_str()?.to_owned();
+    crate::launch::valid_session(&session).then_some(session)
+}
+
+fn sent_back_line(journal: &str) -> Option<Value> {
+    attempts(journal)
+        .take_while(|j| !j["wrote"].is_object())
+        .find(|j| matches!(j["refused"].as_str(), Some("unbacked-fix" | "unbacked-pass")))
 }
 
 /// The same refusal twice in a row, at the same refs: the attempt and its reason.

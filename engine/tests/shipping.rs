@@ -4,6 +4,7 @@
 mod common;
 use common::*;
 use serde_json::Value;
+use std::process::Command;
 
 /// A project whose logs are tracked, as a real one's are, not ignored as in the other tests.
 fn tracked_logs_repo() -> Repo {
@@ -569,7 +570,12 @@ fn a_launched_fix_without_numbered_findings_goes_back_to_the_same_reviewer() {
         said(review_text("fix", "yellow", "The total doubles."), "rv1"),
     )
     .unwrap();
-    r.write("role.sh", &format!("cat {}\n", first.display()));
+    let again = r.dir.path().join("again.jsonl");
+    // Resumed, the reviewer answers again; started afresh, it would say the same as the first time.
+    r.write(
+        "role.sh",
+        &format!("case \"$*\" in *'--resume=rv1 '*) cat {} ;; *) cat {} ;; esac\n", again.display(), first.display()),
+    );
     r.commit("A review without a numbered finding");
     yellow_through_gates(&r, "p1");
     let fix = r.gdd(&["launch", "p1", "review", "--run", "--adapter", "claude"]);
@@ -583,9 +589,10 @@ fn a_launched_fix_without_numbered_findings_goes_back_to_the_same_reviewer() {
         next.facts["state"]["next"]["command"],
         "gdd launch p1 review"
     );
+    // A program whose resume the layer doesn't know is refused, with the session it knows.
     let fresh = r.gdd(&["launch", "p1", "review", "--run"]);
     assert_eq!(fresh.facts["refused"], "resume-required", "{}", fresh.out);
-    let again = r.dir.path().join("again.jsonl");
+    assert!(fresh.has("rv1") && fresh.has("--run --command"), "{}", fresh.out);
     std::fs::write(
         &again,
         said(
@@ -598,23 +605,21 @@ fn a_launched_fix_without_numbered_findings_goes_back_to_the_same_reviewer() {
         ),
     )
     .unwrap();
-    let resumed = r.gdd(&[
-        "launch",
-        "p1",
-        "review",
-        "--run",
-        "--adapter",
-        "claude",
-        "--command",
-        &format!("cat {} <model>", again.display()),
-    ]);
+    // The journal kept the session of the run it sent back, and --run resumes it (decision 208).
+    let resumed = r.gdd(&["launch", "p1", "review", "--run", "--adapter", "claude"]);
     assert_eq!(resumed.facts["next"], "build", "{}", resumed.out);
+    assert!(resumed.has("resuming the session of the last review: rv1"), "{}", resumed.out);
     assert!(
         resumed.facts["prompt"]
             .as_str()
             .unwrap()
             .contains("sent your last report back")
     );
+    assert_eq!(r.log_lines("p1").last().unwrap()["report"]["session"], "rv1");
+    // The builder, reported by hand, left no session: it never takes the reviewer's.
+    let build = r.gdd(&["launch", "p1", "build", "--run", "--adapter", "claude"]);
+    assert_eq!(build.facts["refused"], "resume-required", "{}", build.out);
+    assert!(!build.has("rv1"), "{}", build.out);
 }
 
 #[test]
@@ -633,9 +638,11 @@ fn check_citations_use_blueprint_ids_and_name_each_number_once() {
     );
     let result = r.report("p1", "review", &review_text("fix", "yellow", body), &[]);
     assert_eq!(result.facts["refused"], "unbacked-fix", "{}", result.out);
+    // The printed lines, without the last one, which carries the same words as `why`.
+    let printed = result.out.rsplit_once("\ngdd ").map_or(result.out.as_str(), |(lines, _)| lines);
     for id in ["f1", "f5", "f6"] {
         assert_eq!(
-            result.out.matches(&format!("- {id}: ")).count(),
+            printed.matches(&format!("- {id}: ")).count(),
             1,
             "{}",
             result.out
@@ -2401,4 +2408,344 @@ echo '0 and 1125'
         r.git(&["show", "gdd-seal/refactor:src/core/total.sh"]),
         r.git(&["show", "main:src/core/total.sh"])
     );
+}
+
+/// Squash `branch` onto main as a platform does, without touching the checkout: main's tree with
+/// every file the branch changed since they met, then `extra` written over it. Returns main's tip.
+fn platform_squash(r: &Repo, branch: &str, extra: &[(&str, &str)]) -> String {
+    let index = r.dir.path().join("squash-index");
+    let git = |args: &[&str]| {
+        let mut c = Command::new("git");
+        c.current_dir(&r.root).env("GIT_INDEX_FILE", &index).args(args);
+        let o = own_config(&mut c).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    git(&["read-tree", "main"]);
+    let base = r.git(&["merge-base", "main", branch]);
+    for path in r.git(&["diff", "--name-only", &base, branch]).lines() {
+        let blob = r.git(&["rev-parse", &format!("{branch}:{path}")]);
+        git(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{path}")]);
+    }
+    for (path, text) in extra {
+        let file = r.dir.path().join("squash-blob");
+        std::fs::write(&file, text).unwrap();
+        let blob = r.git(&["hash-object", "-w", &file.to_string_lossy()]);
+        git(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{path}")]);
+    }
+    let tree = git(&["write-tree"]);
+    let tip = r.git(&["commit-tree", &tree, "-p", "main", "-m", &format!("Squash {branch}")]);
+    r.git(&["update-ref", "refs/heads/main", &tip]);
+    tip
+}
+
+/// A sealed change at the ship step, with its bookkeeping committed on its branch for the pull
+/// request.
+fn yellow_with_bookkeeping(r: &Repo, id: &str) {
+    yellow_through_gates(r, id);
+    let rv = r.report(id, "review", &r.review_pass(id, "yellow", ""), &[]);
+    assert_eq!(rv.code, 0, "{}", rv.out);
+    let bk = r.gdd(&["ship", id, "--bookkeeping"]);
+    assert_eq!(bk.code, 0, "{}", bk.out);
+}
+
+/// Decision 210: a squash brings the brief, the scenarios and the sealed tests with the build, and
+/// they were judged too: the files are counted from where the change met main, not from its seal.
+#[test]
+fn a_sealed_change_ships_by_squash_with_its_brief_and_tests() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let squash = platform_squash(&r, "work/y1", &[]);
+    let brought = r.git(&["show", "--name-only", "--format=", &squash]);
+    for f in ["gdd/briefs/y1.md", "features/y1.feature", "tests/y1.sh", "src/core/app.txt"] {
+        assert!(brought.lines().any(|l| l == f), "{f}: {brought}");
+    }
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert_eq!(s.facts["matched"], "content", "{}", s.out);
+    let v = r.gdd(&["verify", "y1"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+}
+
+/// Decision 210: what nobody judged, brought along with a sealed change, is still refused.
+#[test]
+fn a_sealed_squash_that_brings_an_unrelated_file_is_refused() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    platform_squash(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    assert!(s.has("src/pay/pay.txt"), "{}", s.out);
+    assert!(!s.has("tests/y1.sh"), "{}", s.out);
+}
+
+/// Decision 211: the copy goes on writing the blueprint's journal after a bookkeeping commit, and
+/// a copy brought back to its branch's journal loses the line that recorded that commit. Only the
+/// change's own journal travels with it, so neither stops it from shipping.
+#[test]
+fn the_blueprints_journal_stays_out_of_a_changes_bookkeeping() {
+    let r = tracked_logs_repo();
+    r.gdd(&["next"]);
+    yellow_with_bookkeeping(&r, "y1");
+    let committed = r.git(&["diff", "--name-only", "work/y1^", "work/y1"]);
+    assert!(committed.contains("gdd/log/y1.engine.jsonl"), "{committed}");
+    assert!(!committed.contains("blueprint.engine.jsonl"), "{committed}");
+    // The copy takes its journal back from the branch, and the blueprint's goes on.
+    r.git(&["restore", "--source", "work/y1", "--worktree", "--", "gdd/log/y1.engine.jsonl"]);
+    r.gdd(&["next"]);
+    platform_squash(&r, "work/y1", &[]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+}
+
+/// Decision 211: two pull requests open at once carry no journal but their own, so their merges
+/// don't conflict on one; a contract log the layer never wrote is still refused.
+#[test]
+fn two_pull_requests_carry_no_journal_but_their_own() {
+    let r = tracked_logs_repo();
+    r.write("src/ui/other.txt", "other\n");
+    r.commit("Another page");
+    green_through_review(&r, "pa", "src/ui/page.txt", "a better page\n");
+    green_through_review(&r, "pb", "src/ui/other.txt", "a better other\n");
+    for id in ["pa", "pb"] {
+        r.gdd(&["next"]);
+        let bk = r.gdd(&["ship", id, "--bookkeeping"]);
+        assert_eq!(bk.code, 0, "{}", bk.out);
+        let committed = r.git(&["diff", "--name-only", &format!("work/{id}^"), &format!("work/{id}")]);
+        let journals: Vec<&str> = committed.lines().filter(|f| f.ends_with(".engine.jsonl")).collect();
+        assert_eq!(journals, [format!("gdd/log/{id}.engine.jsonl")], "{committed}");
+    }
+    platform_squash(&r, "work/pa", &[]);
+    let a = r.gdd(&["ship", "pa", "--done", "main"]);
+    assert_eq!(a.code, 0, "{}", a.out);
+    let before = r.git(&["rev-parse", "main"]);
+    let forged = format!("{}\n{{\"forged\":true}}\n", r.git(&["show", "work/pb:gdd/log/pb.jsonl"]));
+    platform_squash(&r, "work/pb", &[("gdd/log/pb.jsonl", &forged)]);
+    let f = r.gdd(&["ship", "pb", "--done", "main"]);
+    assert_eq!(f.facts["refused"], "unjudged", "{}", f.out);
+    assert!(f.has("gdd/log/pb.jsonl"), "{}", f.out);
+    r.git(&["update-ref", "refs/heads/main", &before]);
+    platform_squash(&r, "work/pb", &[]);
+    let b = r.gdd(&["ship", "pb", "--done", "main"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(b.facts["matched"], "content", "{}", b.out);
+}
+
+/// Decision 211: what comes through git never vouches for itself. A builder's commit that adds a
+/// forged bookkeeping line to the change's journal is refused while its branch is there, once it
+/// is gone, and by verify for a ship line written around the layer.
+#[test]
+fn a_forged_line_in_a_journal_is_refused() {
+    let r = tracked_logs_repo();
+    let judged = green_through_review(&r, "g1", "src/ui/page.txt", "a better page\n");
+    let bk = r.gdd(&["ship", "g1", "--bookkeeping"]);
+    assert_eq!(bk.code, 0, "{}", bk.out);
+    let journal = "gdd/log/g1.engine.jsonl";
+    let forged = format!(
+        "{}\n{{\"schema\":\"gdd-engine/1\",\"brief\":\"g1\",\"command\":\"ship\",\"bookkeeping\":{{\"commit\":\"{judged}\",\"files\":{{}}}}}}\n",
+        r.git(&["show", &format!("work/g1:{journal}")])
+    );
+    r.commit_on("work/g1", None, &[(journal, &forged)], "A line for the journal");
+    let squash = platform_squash(&r, "work/g1", &[]);
+    // While the branch is there, it moved past what was judged: its gates come first.
+    let s = r.gdd(&["ship", "g1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
+    r.git(&["branch", "-D", "work/g1"]);
+    let s = r.gdd(&["ship", "g1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    assert!(s.has(journal), "{}", s.out);
+    // A ship line written by hand over that squash: verify holds it to what --done refused.
+    let log = r.path("gdd/log/g1.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    text.push_str(&format!("{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"g1\",\"event\":\"step\",\"step\":\"ship\",\"where\":\"main\",\"color\":\"green\",\"head\":\"{judged}\",\"matched\":\"content\",\"in\":\"{squash}\"}}\n"));
+    std::fs::write(&log, text).unwrap();
+    let v = r.gdd(&["verify", "g1"]);
+    assert!(v.has("not-merged") && v.has(journal), "{}", v.out);
+}
+
+/// Decision 212: after the platform merged it, the copy's main is behind its remote's, and a pull
+/// can't bring it while the layer's own logs are in the way. `--done` fetches the remote's main
+/// itself, reads it, and brings this copy's main up to it with the copy's logs kept, so that what
+/// comes next here sees the change shipped.
+#[test]
+fn a_change_the_platform_merged_ships_and_main_follows() {
+    let r = tracked_logs_repo();
+    with_origin(&r);
+    yellow_with_bookkeeping(&r, "y1");
+    let squash = squashed_on_origin(&r, "work/y1", &[]);
+    let s = r.gdd(&["ship", "y1", "--done", "https://example.com/pull/1"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("origin/main"), "{}", s.out);
+    let ship = r.log_lines("y1").into_iter().find(|e| e["step"] == "ship").unwrap();
+    assert_eq!(ship["in"], squash.as_str());
+    assert_eq!(r.git(&["rev-parse", "main"]), squash, "{}", s.out);
+    assert_eq!(r.read("src/core/app.txt"), "ok, built\n");
+    let v = r.gdd(&["verify", "y1"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    let status = r.git(&["status", "--porcelain"]);
+    assert!(status.lines().all(|l| l.contains("gdd/log/") || l.contains("gdd/backlog.md")), "{status}");
+}
+
+/// Decision 212: with other work pending in the checkout, main stays where it is, and the ship
+/// says how to bring it up.
+#[test]
+fn main_stays_behind_while_other_work_is_pending() {
+    let r = tracked_logs_repo();
+    with_origin(&r);
+    yellow_with_bookkeeping(&r, "y1");
+    let before = r.git(&["rev-parse", "main"]);
+    squashed_on_origin(&r, "work/y1", &[]);
+    r.write("src/ui/page.txt", "an edit of the person's\n");
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("to do: this copy's main stays behind origin/main") && s.has("git merge --ff-only"), "{}", s.out);
+    assert_eq!(r.git(&["rev-parse", "main"]), before);
+    assert_eq!(r.read("src/ui/page.txt"), "an edit of the person's\n");
+}
+
+/// Decision 212: a remote-tracking ref nobody fetched names nothing: one an agent pointed at the
+/// judged commit ships nothing, and a remote whose name could reach git as an option is no remote.
+#[test]
+fn a_planted_remote_ref_or_name_ships_nothing() {
+    let r = tracked_logs_repo();
+    with_origin(&r);
+    yellow_with_bookkeeping(&r, "y1");
+    let tip = r.git(&["rev-parse", "work/y1"]);
+    r.git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
+    r.git(&["config", "branch.main.remote", "--upload-pack=touch planted"]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
+    assert!(!s.has("upload-pack") && !r.path("planted").exists(), "{}", s.out);
+    assert!(r.log_lines("y1").iter().all(|e| e["step"] != "ship"));
+}
+
+/// A remote the main branch follows, as a platform's.
+fn with_origin(r: &Repo) {
+    let remote = r.dir.path().join("remote.git");
+    r.git(&["init", "-q", "--bare", &remote.to_string_lossy()]);
+    r.git(&["remote", "add", "origin", &remote.to_string_lossy()]);
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+}
+
+/// The platform squashes a branch on its main, which this copy hasn't fetched yet.
+fn squashed_on_origin(r: &Repo, branch: &str, extra: &[(&str, &str)]) -> String {
+    let before = r.git(&["rev-parse", "main"]);
+    let squash = platform_squash(r, branch, extra);
+    r.git(&["push", "-q", "origin", "main"]);
+    r.git(&["update-ref", "refs/heads/main", &before]);
+    r.git(&["update-ref", "refs/remotes/origin/main", &before]);
+    squash
+}
+
+/// Decision 212: what the platform's main took that nobody judged is refused as such once
+/// fetched, and the person's waiver lets it ship.
+#[test]
+fn what_the_platform_took_unjudged_is_named_once_fetched() {
+    let r = tracked_logs_repo();
+    with_origin(&r);
+    yellow_with_bookkeeping(&r, "y1");
+    let squash = squashed_on_origin(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    assert_eq!(r.gdd(&["ship", "y1", "--done", "main"]).code, 0);
+}
+
+/// Decision 212: what main took that nobody judged is in main either way. The refusal names the
+/// person's decision, and with their waiver the ship is written with what nobody judged.
+#[test]
+fn what_nobody_judged_ships_only_on_the_persons_waiver() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let squash = platform_squash(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    assert!(s.has(&format!("gdd waiver y1 --who <person> --check unjudged --at {squash}")), "{}", s.out);
+    // A ship line that says so by hand, with no waiver of theirs, is an error.
+    let log = r.path("gdd/log/y1.jsonl");
+    let kept = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, format!("{kept}{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"y1\",\"event\":\"step\",\"step\":\"ship\",\"where\":\"main\",\"color\":\"yellow\",\"head\":\"{squash}\",\"unjudged\":\"kept\"}}\n")).unwrap();
+    let v = r.gdd(&["verify", "y1"]);
+    assert!(v.has("no waiver of theirs"), "{}", v.out);
+    std::fs::write(&log, kept).unwrap();
+    let ask = r.gdd(&["ask", "y1", "--of", "waiver", "main took src/pay/pay.txt with y1, and nobody judged it: keep it?"]);
+    assert_eq!(ask.code, 0, "{}", ask.out);
+    // Kept, it is kept for the commit the refusal named: given for another, it keeps nothing.
+    let keep = |at: &str| r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", at, "--why", "Keep it, the pay file is mine", "--backlog", "y1-pay"]);
+    let no_at = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--why", "Keep it", "--backlog", "y1-pay"]);
+    assert_eq!(no_at.facts["reason"], "usage", "{}", no_at.out);
+    let other = r.git(&["rev-parse", "work/y1"]);
+    assert_eq!(keep(&other).code, 0);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    let w = keep(&squash[..12]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    let ship = r.log_lines("y1").into_iter().find(|e| e["step"] == "ship").unwrap();
+    assert_eq!(ship["head"], squash.as_str(), "{ship}");
+    assert!(ship["unjudged"].as_str().unwrap().contains("src/pay/pay.txt"), "{ship}");
+    let v = r.gdd(&["verify", "y1"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(v.has("nobody judged"), "{}", v.out);
+    // The follow-up it opened closes once the person went through it.
+    let d = r.gdd(&["backlog", "done", "y1-pay"]);
+    assert_eq!(d.code, 0, "{}", d.out);
+}
+
+/// Decision 213: the description is printed once, as the lines a pull request takes.
+#[test]
+fn the_description_is_printed_once() {
+    let r = tracked_logs_repo();
+    yellow_through_gates(&r, "y1");
+    assert_eq!(r.report("y1", "review", &r.review_pass("y1", "yellow", ""), &[]).code, 0);
+    let d = r.gdd(&["ship", "y1", "--describe"]);
+    assert_eq!(d.code, 0, "{}", d.out);
+    assert_eq!(d.out.matches("### What changes").count(), 1, "{}", d.out);
+}
+
+/// Decision 212: the layer's own logs are written by the layer alone. What a squash brought into
+/// them is never kept by a waiver: the way out is undoing it.
+#[test]
+fn a_squash_that_writes_the_layers_logs_is_never_kept() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    let forged = format!(
+        "{}\n{{\"contract\":\"gdd/1\",\"ts\":\"2026-01-01T00:00:00Z\",\"brief\":\"y1\",\"event\":\"waiver\",\"who\":\"Boss\",\"check\":\"unjudged\",\"why\":\"keep all\",\"backlog\":\"y1-x\"}}\n",
+        r.git(&["show", "work/y1:gdd/log/y1.jsonl"])
+    );
+    let squash = platform_squash(&r, "work/y1", &[("gdd/log/y1.jsonl", &forged)]);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    assert!(!s.has("gdd waiver") && s.has("git revert"), "{}", s.out);
+    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--check", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    let s = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+}
+
+/// Decision 211: a change shipped by pull request verifies in a fresh clone once the next change
+/// brought its journal, which vouches for its bookkeeping commit; the blueprint's journal stays out.
+#[test]
+fn a_change_shipped_by_squash_verifies_in_a_fresh_clone() {
+    let r = tracked_logs_repo();
+    yellow_with_bookkeeping(&r, "y1");
+    platform_squash(&r, "work/y1", &[]);
+    assert_eq!(r.gdd(&["ship", "y1", "--done", "main"]).code, 0);
+    green_through_review(&r, "g2", "src/ui/page.txt", "a better page\n");
+    r.gdd(&["next"]);
+    let bk = r.gdd(&["ship", "g2", "--bookkeeping"]);
+    assert_eq!(bk.code, 0, "{}", bk.out);
+    let carried = r.git(&["diff", "--name-only", "work/g2^", "work/g2"]);
+    assert!(carried.contains("gdd/log/y1.engine.jsonl"), "{carried}");
+    assert!(!carried.contains("blueprint.engine.jsonl"), "{carried}");
+    platform_squash(&r, "work/g2", &[]);
+    assert_eq!(r.gdd(&["ship", "g2", "--done", "main"]).code, 0);
+    let clone = r.dir.path().join("ci");
+    r.git(&["clone", "-q", &r.root.to_string_lossy(), &clone.to_string_lossy()]);
+    let v = run_gdd(&clone, &["--no-journal", "verify", "y1"], &[]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }

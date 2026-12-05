@@ -67,6 +67,48 @@ pub(super) fn judge_in_a_seal(id: &str, path: &str, said: &str, first: &str) -> 
     )
 }
 
+/// How to take the seal's copy of a file back into the working copy, when the working copy holds
+/// a version the seal held before and has replaced since, the main branch's included: sealed
+/// again, it would undo what was sealed after it (decision 207).
+pub(super) fn restore_from_seal(root: &Path, id: &str, tip: &str, file: &str) -> Option<String> {
+    let file = color::clean_path(file).ok()?;
+    let copy = git::hash_object(root, &file).ok()?;
+    let sealed = git::blob_at(root, tip, &file)?;
+    (copy != sealed && git::held_blob(root, tip, &file, &copy)).then(|| {
+        format!("git restore --source gdd-seal/{id} --worktree -- {}", gates::quote(&file))
+    })
+}
+
+/// The seal moves its ref without a checkout, so a worktree that has the branch checked out would
+/// fall behind it without a word, and a commit made there would undo what the seal added. Only the
+/// worktree running the command may hold it, and the engine never removes one (decision 209).
+fn seal_not_checked_out(ctx: &Ctx, id: &str) -> R<()> {
+    // Where git can't tell, the seal doesn't move blind.
+    let dir = match git::checked_out_in(&ctx.root, &format!("gdd-seal/{id}")) {
+        Ok(None) => return Ok(()),
+        Ok(Some(dir)) => dir,
+        Err(e) => {
+            return Err(Fail::refuse(
+                "seal-checked-out",
+                format!("git can't say whether a worktree has gdd-seal/{id} checked out ({e}), and the seal doesn't move blind"),
+                "git worktree list --porcelain; once it answers, run this command again",
+            ));
+        }
+    };
+    // Whoever seals from that very worktree sees what it seals.
+    let here = git::out(&ctx.root, &["rev-parse", "--show-toplevel"]).ok();
+    let here = here.and_then(|h| std::fs::canonicalize(h).ok());
+    if here.is_some() && here == std::fs::canonicalize(&dir).ok() {
+        return Ok(());
+    }
+    let wt = gates::quote(&dir.to_string_lossy());
+    Err(Fail::refuse(
+        "seal-checked-out",
+        format!("gdd-seal/{id} is checked out in the worktree {}: moving it would leave that copy behind the seal, and a commit there would undo what this one seals", dir.display()),
+        format!("git worktree remove {wt}, or to keep its files: git -C {wt} switch --detach; then run this command again"),
+    ))
+}
+
 pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out {
     run_change(ctx, id, "seal", |out| {
         if log_kind(id) != LogKind::Setup {
@@ -109,6 +151,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         need_repo(ctx, "sealing needs git")?;
         git_writes(ctx)?;
         git_commits(ctx)?;
+        seal_not_checked_out(ctx, id)?;
         let main = git::main_branch(&ctx.root);
         if merge_main {
             let old = l.state.git.seal_tip.clone();
@@ -147,6 +190,23 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                 ))?,
             },
         };
+        // The checks role's tests go back to an older version by its own hand only: sealed from a
+        // copy that holds one, they would undo what it sealed after, as an orchestrator did in one
+        // night (decision 207). The brief and its scenarios are the orchestrator's, and may go
+        // back to an earlier version: a scenario cut, for one.
+        if let Some(tip) = &l.state.git.seal_tip {
+            let tests = &l.state.progress.checks_sealed;
+            let theirs = |f: &&String| color::clean_path(f).is_ok_and(|p| tests.contains_key(&p));
+            for f in files.iter().filter(theirs) {
+                if let Some(restore) = restore_from_seal(&ctx.root, id, tip, f) {
+                    return Err(Fail::refuse(
+                        "older-copy",
+                        format!("{f} in the working copy is a version gdd-seal/{id} held before and has replaced since: sealing it would undo what the checks role sealed after it"),
+                        restore,
+                    ));
+                }
+            }
+        }
         let msg = format!("Seal {id}: what judges it, before anyone builds");
         let s = seal::seal(&ctx.root, id, &parent, files, &msg)
             .map_err(|e| Fail::refuse("seal", e, format!("gdd next {id}")))?;

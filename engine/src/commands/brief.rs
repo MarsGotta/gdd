@@ -1128,15 +1128,24 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             if let Some(tip) = &seal_tip {
                 match git::blob_at(&ctx.root, tip, f) {
                     Some(b) if b == h => {}
+                    // A copy older than the seal most likely missed what was sealed after it, and
+                    // takes the seal's; going back to it is sealing it on purpose (decision 207).
                     Some(b) => {
+                        let (older, instead) = match super::sealing::restore_from_seal(&ctx.root, id, tip, f) {
+                            Some(restore) => (
+                                ", a version the seal held before and has replaced since",
+                                format!("{restore}, or to go back to that version on purpose: gdd seal {id} {f}"),
+                            ),
+                            None => ("", format!("gdd seal {id} {f}")),
+                        };
                         return Err(Fail::refuse(
                             "seal-mismatch",
                             format!(
-                                "{f} is {} in the working copy and {} on the seal",
+                                "{f} is {} in the working copy and {} on the seal{older}",
                                 git::short(&h),
                                 git::short(&b)
                             ),
-                            format!("gdd seal {id} {f}"),
+                            instead,
                         ));
                     }
                     None => {

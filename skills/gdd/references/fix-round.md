@@ -4,10 +4,10 @@ If every finding names a test sealed for this change, resume the checks agent wi
 
 Send the prompt from `gdd launch <id> <role>` to the last builder or checks agent for this change and role. It gives the seal tip, what sent the change back and what the last builder tried. When the reviewer returns the change, the prompt keeps that review’s findings and citations in full, along with its notes for the builder. A command’s output may show only its end. The agent can run it again if it needs more.
 
-When the role first ran with `--run`, use the `session_id` that Codex or Claude printed for it. A shortcut that picks the latest session could send the fix to the reviewer. A returned role needs an explicit resume command because a plain `--run` would start a new session and the layer refuses it. Keep the original launch settings. For a builder started with `codex exec --json -m <model>`, put its exact id in place of `SESSION_ID`.
+When the role first ran with `--run`, `gdd launch <id> <role> --run` resumes that role's last session itself. It keeps every setting of the blueprint's launch (model, sandbox, approvals) and says which session it resumed. A returned role never starts a new session. If the layer knows no session it can use, it refuses with `resume-required`. Then pass the command its `instead` prints with `--command`: the original launch whole, with `resume SESSION_ID` after every `codex exec` option (Codex refuses `--sandbox` after `resume`), or `--resume=SESSION_ID` for Claude. Put the exact id the role printed in place of `SESSION_ID`. A shortcut that picks the latest session could send the fix to the reviewer.
 
 ```sh
-gdd launch <id> build --run --command 'codex exec resume --json -m <model> SESSION_ID <prompt>'
+gdd launch <id> build --run --command 'codex exec --sandbox workspace-write --json -m <model> resume SESSION_ID <prompt>'
 ```
 
 The layer records the round. For Codex it compares the thread counters with the previous step for that role. Keep the session for that role alone so the difference measures its work. If the session has done other work, resume by hand and report only what you can measure for this round.

@@ -354,8 +354,7 @@ fn a_reviewer_key_the_layer_does_not_know_is_a_problem_and_changes_nothing() {
 /// The tables of `gdd metrics --all`.
 fn tables(r: &Repo) -> serde_json::Value {
     let m = r.gdd(&["metrics", "--all", "--format", "json"]);
-    let body: Vec<&str> = m.out.lines().collect();
-    let all: serde_json::Value = serde_json::from_str(&body[..body.len() - 1].join("\n")).expect(&m.out);
+    let all: serde_json::Value = serde_json::from_str(&m.out).expect(&m.out);
     all["tables"].clone()
 }
 

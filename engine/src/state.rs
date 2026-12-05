@@ -120,6 +120,8 @@ pub struct Left {
     pub blueprint_approval: Option<usize>,
     /// When it was written: the blob above counts only if the person's approval then named it.
     pub ts: Option<i64>,
+    /// The commit of the main branch whose unjudged content it keeps (decision 212).
+    pub at: Option<String>,
 }
 
 /// A check a change owed, run once it shipped: the line of that `gates` step and how it went.
@@ -698,6 +700,7 @@ impl Progress {
                     blueprint: v["blueprint"].as_str().filter(|b| log::is_hash(b)).map(str::to_string),
                     blueprint_approval: v["blueprint_approval"].as_u64().map(|n| n as usize),
                     ts: log::ts(v),
+                    at: v["at"].as_str().map(str::to_string),
                 });
                 let failed_on_it =
                     |g: &GatesRun| !g.seal_failed() && g.failed.iter().any(|c| c == check);

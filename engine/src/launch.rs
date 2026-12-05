@@ -138,6 +138,20 @@ pub fn argv(
     Ok(out)
 }
 
+/// The words that resume a session instead of starting one: the launch as it is, its model, sandbox
+/// and every other setting kept, with Codex's `resume <id>` or Claude's `--resume=<id>` just before
+/// the prompt. Another program has no resume the layer knows (decision 208).
+pub fn resumed(adapter: Adapter, mut words: Vec<String>, prompt: &str, session: &str) -> Option<Vec<String>> {
+    let resume = match adapter {
+        Adapter::Codex => vec!["resume".to_string(), session.to_string()],
+        Adapter::Claude => vec![format!("--resume={session}")],
+        Adapter::Plain => return None,
+    };
+    let at = words.iter().rposition(|w| w == prompt)?;
+    words.splice(at..at, resume);
+    Some(words)
+}
+
 /// How a launched program reports its last message and its tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Adapter {
@@ -232,15 +246,17 @@ fn int(v: &Value, k: &str) -> i64 {
     v.get(k).and_then(Value::as_i64).unwrap_or(0)
 }
 
-/// Only an identifier can be copied into an explicit resume command.
-fn session_id(value: &Value) -> Option<String> {
-    let id = value.as_str()?;
-    (id.len() <= 128
+/// Only an identifier can go into a resume command: a letter or digit first, then letters, digits,
+/// `-` and `_`, 128 at most, so that it never reads as a flag. A session read back from the log or
+/// the journal, which anyone who commits can write, is held to it too (decision 208).
+pub fn valid_session(id: &str) -> bool {
+    id.len() <= 128
         && id.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
-    .then(|| id.to_owned())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn session_id(value: &Value) -> Option<String> {
+    value.as_str().filter(|id| valid_session(id)).map(str::to_owned)
 }
 
 /// Read a launched role's output with the adapter of its program.
@@ -583,5 +599,23 @@ mod tests {
             Adapter::Claude
         );
         assert_eq!(Adapter::of_program("sh"), Adapter::Plain);
+    }
+
+    /// A resume keeps every setting of the launch and only adds its own words (decision 208).
+    #[test]
+    fn a_resume_keeps_the_launch_and_adds_its_words_before_the_prompt() {
+        let words = |t: &str| argv(t, "m1", "do it", "p.txt").unwrap();
+        let codex = words("codex exec --sandbox danger-full-access -m <model> --json");
+        assert_eq!(
+            resumed(Adapter::Codex, codex, "do it", "s1").unwrap(),
+            ["codex", "exec", "--sandbox", "danger-full-access", "-m", "m1", "--json", "resume", "s1", "do it"]
+        );
+        let claude = words("claude -p --model <model> <prompt> --output-format stream-json");
+        assert_eq!(
+            resumed(Adapter::Claude, claude, "do it", "s2").unwrap(),
+            ["claude", "-p", "--model", "m1", "--resume=s2", "do it", "--output-format", "stream-json"]
+        );
+        assert!(resumed(Adapter::Plain, words("sh role.sh <model>"), "do it", "s3").is_none());
+        assert!(resumed(Adapter::Codex, words("codex exec --prompt=<prompt>"), "do it", "s4").is_none());
     }
 }

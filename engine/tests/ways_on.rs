@@ -1357,3 +1357,41 @@ fn status_messages_allow_url_queries_and_still_refuse_questions() {
         }
     }
 }
+
+/// Decision 213: a program that reads only the last line gets a refusal's why and what to do
+/// instead, and the words of a usage error.
+#[test]
+fn the_last_line_carries_why_and_what_to_do_instead() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let w = r.gdd(&["waiver", "g1", "--who", "Person", "--check", "lines_per_change", "--why", "It is big", "--backlog", "g1-size"]);
+    assert_eq!((w.code, &w.facts["reason"]), (2, &json!("usage")), "{}", w.out);
+    assert_eq!(w.facts["why"], "lines_per_change only tells the reviewer the size. Continue without a waiver.", "{}", w.out);
+    let s = r.gdd(&["ship", "g1", "--describe"]);
+    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
+    assert!(s.facts["why"].as_str().unwrap().starts_with("g1 isn't ready to ship"), "{}", s.out);
+    let instead = s.facts["instead"].as_str().unwrap();
+    assert!(s.has(&format!("instead: {instead}")), "{}", s.out);
+    let u = r.gdd(&["ship", "g1"]);
+    assert_eq!((u.code, &u.facts["reason"]), (2, &json!("usage")), "{}", u.out);
+    assert!(u.facts["why"].as_str().unwrap().contains("--done <where>"), "{}", u.out);
+}
+
+/// Decision 213: a waiver says where the person gave it, as an approval does, when they say so.
+#[test]
+fn a_waiver_says_where_the_person_gave_it() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    let waive = |extra: &[&str]| {
+        let mut args = vec!["waiver", "g1", "--who", "Person", "--check", "rounds_per_change", "--limit", "rounds_per_change", "--to", "3", "--why", "One more round", "--backlog", "g1-more"];
+        args.extend(extra);
+        r.gdd(&args)
+    };
+    let w = waive(&["--where", "conversation"]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    let w = waive(&[]);
+    assert_eq!(w.code, 0, "{}", w.out);
+    let waivers: Vec<_> = r.log_lines("g1").into_iter().filter(|e| e["event"] == "waiver").collect();
+    assert_eq!(waivers[0]["where"], "conversation", "{waivers:?}");
+    assert!(waivers[1].get("where").is_none(), "{waivers:?}");
+}
