@@ -327,7 +327,7 @@ def layer_cases(binary):
         write(repo, "gdd/backlog.md", "# Backlog\n\n| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n| standing-checks | Set up the checks | red | 0 | | done |\n")
         (repo / "gdd/log").mkdir(parents=True)
         base = commit(repo, "base")
-        briefed = gdd(repo, "brief", "g1", "--paths", "src/ui/b.js", "--why", "a typo")
+        briefed = gdd(repo, "brief", "g1", "--nature", "tidy", "--why", "a typo")
         expect("the layer writes the brief step of a green change", briefed.returncode == 0 and "green" in briefed.stdout, briefed.stdout[-300:])
 
         # A build that left nothing: the orchestrator no longer looks with git diff, the layer refuses it.
@@ -393,7 +393,11 @@ def layer_cases(binary):
         write(repo, brief, "# Lines\n\n## Closing it\n\nNothing to close: it keeps the text as it is\n")
         git(repo, "config", "user.name", "check")
         git(repo, "config", "user.email", "check@example.com")
-        for args in [("seal", "lines", brief, feature), ("brief", "lines", brief, feature, "--paths", "src/ui/b.js")]:
+        for args in [
+            ("goal", "status", "Show the correct status", "--know", "The page shows the current status", "--where", "Status page"),
+            ("seal", "lines", brief, feature),
+            ("brief", "lines", brief, feature, "--goal", "status"),
+        ]:
             result = gdd(repo, *args)
             expect(f"the approval fixture can run {args[0]}", result.returncode == 0, result.stdout)
         ask = command("gdd-brief/SKILL.md", r'gdd ask <id> --of brief "<[^"]+>"')

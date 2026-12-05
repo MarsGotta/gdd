@@ -1003,6 +1003,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
      A metrics reader asking for the old `checks` table got the engine's invocation rows. Table lookup accepts `checks` as an alias of `gates` and rejects unknown names.
 
+238. **A brief can start without paths.** In Sapphik, nine brief versions revised the path list or notes, and builders stopped six times for a file nobody had listed. Keep any paths supplied as an estimate and let Git show what the round touched. Concurrent changes may plan the same file within the parallel cap. The second takes in the first at merge and runs its gates again.
+
+239. **Several changes can serve one goal.** Sapphik asked for expected outcomes one change at a time, even where several changes served the same outcome. Record what a goal is for, how someone will know it helped, and where they will look. Link new changes to that record. The three older promise flags still work and name an implicit goal after the change.
+
+240. **The nature of a change decides who goes next.** Changing one preload setting in Sapphik went through a brief, seal, reading and new checks. A fix gets a regression check. Tidying, text and surrounding changes can use existing checks. Checks and debt go to the checks role, and an undo goes to gates. A retirement raises the color and sends the old checks for a sweep before the build.
+
+241. **Show overlapping scenarios at Brief.** Two changes can pass on their own and still disagree about what a scenario promises. When a brief seals a feature file or scenario ID another open change seals, show both and their goals. The orchestrator brings any disagreement to whoever decides.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

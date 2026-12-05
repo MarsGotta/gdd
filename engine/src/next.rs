@@ -96,6 +96,7 @@ fn color_rose(id: &str, p: &Progress, color: &str) -> Option<Next> {
     if untold || crate::color_rank(found) <= crate::color_rank(color) {
         return None;
     }
+    let checks = if p.needs_first_checks() { ", and gdd-checks adds its checks" } else { "" };
     let dropped = if stop {
         format!("; if the person dropped it: gdd brief {id} --stop \"<their words>\"")
     } else {
@@ -110,10 +111,10 @@ fn color_rose(id: &str, p: &Progress, color: &str) -> Option<Next> {
     Some(n(
         "brief",
         format!(
-            "{held} higher than {color}: back to Brief, and gdd-checks adds its checks{dropped}"
+            "{held} higher than {color}: back to Brief{checks}{dropped}"
         ),
         format!(
-            "gdd brief {id} <files> --color {found} --why \"<what raised it>\" --paths <path>..."
+            "gdd brief {id} <files> --color {found} --why \"<what raised it>\""
         ),
     ))
 }
@@ -128,6 +129,12 @@ fn review_sent_back(id: &str, p: &Progress, lim: &Limits, verdict: &str) -> Next
             "the reviewer said stop: the change doesn't go in. Tell the person why; a stop is never waived, it gets a fix and a new review",
             format!("gdd ask {id} --of stop \"<why it stopped>\""),
         );
+    }
+    if p.checks_only() {
+        return checks_step(id, p, lim);
+    }
+    if p.skips_build() {
+        return n("brief", "review the failed undo before judging another attempt", format!("gdd brief {id} --nature undo"));
     }
     let say = if verdict == "stop" {
         "a fix round after the reviewer's stop, for the agent that built it"
@@ -149,6 +156,13 @@ fn seal_broken(id: &str, p: &Progress, lim: &Limits) -> Next {
         );
     }
     // Told: what judges it goes back as it was sealed, in a fix round, and the gates again.
+    if p.skips_build() {
+        return n(
+            "brief",
+            "restore what judges the change to its sealed contents before judging another attempt",
+            format!("gdd brief {id} --nature {}", p.nature()),
+        );
+    }
     round_needs_room(
         id,
         lim,
@@ -399,9 +413,10 @@ pub(crate) fn next_step(
     } else {
         let split = bp.splits_reading(&color);
         color_rose(id, p, &color)
-            .or_else(|| before_the_build(id, p, lim, &color, split, asks("brief-approval"), now))
+            .or_else(|| nature_mismatch(id, p, git))
+            .or_else(|| before_the_build(id, p, lim, &color, split, p.brief_approval_applies() && asks("brief-approval"), now))
             .unwrap_or_else(|| {
-                from_the_build_on(id, p, lim, git, &color, asks("person-review"), now)
+                from_the_build_on(id, p, lim, git, &color, asks("person-review") || p.around_judges, now)
             })
     };
     if next.blocked.as_deref() == Some("cap-spent") && p.limit_deferred {
@@ -486,6 +501,18 @@ fn next_in_setup(
     }
 }
 
+fn nature_mismatch(id: &str, p: &Progress, git: &GitView) -> Option<Next> {
+    if git.nature_mismatch.is_empty() || p.brief_stopped.is_some() {
+        return None;
+    }
+    Some(blocked(
+        "brief",
+        "nature-mismatch",
+        format!("the files touched by {id} do not match its `{}` nature: {}", p.nature(), git.nature_mismatch.join(", ")),
+        format!("gdd brief {id} --nature <the nature that matches what was touched>"),
+    ))
+}
+
 /// What comes before anyone builds a change: its brief, its reading on red, the person's approval
 /// and its checks. None when all of it is done.
 fn before_the_build(
@@ -502,7 +529,7 @@ fn before_the_build(
             "brief",
             "load gdd-brief: its color goes to the log before anyone builds",
             format!(
-                "gdd brief {id} [<brief and scenario files>] --paths <path the change will touch>... [--color <color> --why \"<reason>\"] [--request \"<their words>\" or --request-file <a file with them>, when there is no brief file]"
+                "gdd brief {id} [<brief and scenario files>] [--goal <goal-id>] [--nature <nature>] [--color <color> --why \"<reason>\"] [--request \"<their words>\" or --request-file <a file with them>, when there is no brief file]"
             ),
         ));
     }
@@ -517,6 +544,7 @@ fn before_the_build(
         ));
     }
     if color == "red"
+        && p.brief_approval_applies()
         && p.has_brief()
         && !p.brief_read(split)
         && !p.approved()
@@ -543,13 +571,13 @@ fn before_the_build(
                     "its checks"
                 }
             ),
-            format!("gdd brief {id} <files of the new version> --paths <path>..."),
+            format!("gdd brief {id} <files of the new version>"),
         ));
     }
     if asks_approval && !p.approved() {
         return Some(approval_step(id, p, color, now));
     }
-    if p.needs_checks_fix() || p.has_brief() && !p.checks_done {
+    if p.needs_checks_fix() || p.needs_first_checks() && !p.checks_done {
         return Some(checks_step(id, p, lim));
     }
     None
@@ -627,8 +655,15 @@ fn checks_step(id: &str, p: &Progress, lim: &Limits) -> Next {
             "checks",
             if p.needs_checks_fix() {
                 "return the findings to the checks agent to correct its sealed tests"
+            } else if p.retires && !p.checks_done {
+                "launch gdd-checks to look for old checks the retirement leaves wrong and correct them before building"
             } else {
-                "launch gdd-checks: a test for each scenario, seen failing and sealed"
+                match p.nature() {
+                    "fix" => "launch gdd-checks to seal one regression check that fails before the fix and passes after it",
+                    "checks" => "launch gdd-checks to make and seal the checks change",
+                    "debt" => "launch gdd-checks to write and seal scenarios and checks for the existing behavior",
+                    _ => "launch gdd-checks: a test for each scenario, seen failing and sealed",
+                }
             },
             format!("gdd launch {id} checks{deep}"),
         ),
@@ -651,7 +686,8 @@ fn from_the_build_on(
         .map(crate::git::short)
         .unwrap_or("its head");
 
-    let Some((_, build_stopped)) = p.last_build.filter(|_| p.built_since_seal) else {
+    let built = p.last_build.filter(|_| p.built_since_seal);
+    if built.is_none() && !p.ready_without_build() {
         return round_needs_room(
             id,
             lim,
@@ -667,8 +703,8 @@ fn from_the_build_on(
                 format!("gdd launch {id} build"),
             ),
         );
-    };
-    if build_stopped {
+    }
+    if built.is_some_and(|(_, stopped)| stopped) {
         return blocked(
             "stopped",
             "cannot",
@@ -702,7 +738,8 @@ fn from_the_build_on(
             (Some(was), Some(now)) => !git.stands_for(was, now),
             _ => false,
         };
-        if let Some(failed) = p.failed_gates().filter(moved)
+        if !p.skips_build()
+            && let Some(failed) = p.failed_gates().filter(moved)
             && (!p.seal_since_gates || git.seal_brought_more)
         {
             // That round is a new one, and its report is refused where a cap has no room, also
@@ -725,11 +762,21 @@ fn from_the_build_on(
         }
         return n(
             "gates",
-            format!("run the gates on {head_short}, out of the builder's reach"),
+            if p.nature() == "undo" && git.head.is_none() {
+                format!("put the revert on work/{id}, then run its gates")
+            } else {
+                format!("run the gates on {head_short}, out of the builder's reach")
+            },
             format!("gdd gates {id}"),
         );
     };
     if !g.passed {
+        if p.checks_only() {
+            return checks_step(id, p, lim);
+        }
+        if p.skips_build() {
+            return n("brief", "the undo failed its gates. Review the revert before another attempt", format!("gdd brief {id} --nature undo"));
+        }
         return round_needs_room(
             id,
             lim,
@@ -741,6 +788,13 @@ fn from_the_build_on(
                 ),
                 format!("gdd launch {id} build"),
             ),
+        );
+    }
+    if let Some(gate) = p.regression_gate.as_ref().filter(|_| !p.regression_passed) {
+        return blocked(
+            "brief", "regression-unjudged",
+            format!("the fix's regression check needs a passing run of {gate}"),
+            format!("choose a regression gate that runs on this fix and re-brief: gdd brief {id} --nature fix"),
         );
     }
     let review_on_head = p.last_review.as_ref().filter(|r| match (&r.head, &g.head) {
@@ -770,7 +824,8 @@ fn from_the_build_on(
                     p,
                     "change",
                     &format!(
-                        "the person reviews the change{again}, which {color} asks for{}",
+                        "the person reviews the change{again}, which {} asks for{}",
+                        if p.around_judges { "touching what judges it" } else { color },
                         evidence_for_the_person(p)
                     ),
                     &format!(

@@ -797,12 +797,13 @@ fn a_change_named_by_an_adjustment_has_nothing_to_gather_and_metrics_see_it() {
             m.out
         );
     }
+    let adjustment = h.facts["line"].as_u64().unwrap().to_string();
     // Voiding the record that named it is said by verify.
     let void = r.gdd(&[
         "correct",
         "blueprint",
         "--line",
-        "1",
+        &adjustment,
         "--void",
         "--who", "P", "--why",
         "wrong change",

@@ -68,9 +68,8 @@ fn full(open: &[Open], most: usize) -> String {
 }
 
 /// A new change, or one taken up again after a stop, starts alongside the open ones only while
-/// the blueprint's `parallel` has room and it shares no planned path with any of them. Without
-/// `parallel`, nothing is held back.
-pub(super) fn room_for(ctx: &Ctx, bp: &Blueprint, id: &str, paths: &[String]) -> R<()> {
+/// the blueprint's `parallel` has room. Without `parallel`, nothing is held back.
+pub(super) fn room_for(ctx: &Ctx, bp: &Blueprint, id: &str) -> R<()> {
     let Some(most) = bp.parallel() else {
         return Ok(());
     };
@@ -82,16 +81,6 @@ pub(super) fn room_for(ctx: &Ctx, bp: &Blueprint, id: &str, paths: &[String]) ->
             format!(
                 "{id} starts once one of them ships or stops (gdd next <id>; a change the person dropped: gdd brief <id> --stop \"<their words>\"), or the person raises parallel in gdd/blueprint.md"
             ),
-        ));
-    }
-    if let Some((other, files)) = shared(&open, paths).into_iter().next() {
-        return Err(Fail::refuse(
-            "paths-shared",
-            format!(
-                "{id} would touch {}, which the open change {other} plans to touch too",
-                files.join(", ")
-            ),
-            format!("{id} starts once {other} ships: gdd next {other}"),
         ));
     }
     Ok(())
@@ -162,7 +151,7 @@ pub(super) fn say(ctx: &Ctx, bp: &Blueprint, id: Option<&str>, paths: &[String],
     }
     for (other, files) in shared(&open, paths) {
         out.say(format!(
-            "it shares {} with the open change {other}: it starts once {other} ships",
+            "it shares {} with the open change {other}: rerun the gates on the combined change at merge",
             files.join(", ")
         ));
     }

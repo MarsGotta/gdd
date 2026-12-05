@@ -337,8 +337,21 @@ fn approvals_missing(l: &Loaded, of: &str, giving: Option<&str>) -> Option<(Stri
 
 /// Keep the refs the command actually judged, including when a role moved them during --run.
 fn load_attempt(ctx: &Ctx, id: &str, step: &str, out: &mut Out) -> R<Loaded> {
-    let l = load(ctx, id)?;
+    let mut l = load(ctx, id)?;
     out.attempt = Some(crate::journal::attempt(step, &l.state.git, &l.entries));
+    if step == "gates"
+        && l.state.progress.shipped.is_none()
+        && let Some((paths, color)) = brief::touched_color(ctx, &l)?
+    {
+        out.fact("touched", json!(paths));
+        out.fact("touched_color", color.as_str());
+        // A blueprint carried on the branch cannot change which waivers need its approval.
+        let carried_blueprint = paths.iter().any(|p| p.eq_ignore_ascii_case("gdd/blueprint.md"));
+        let waived_gate = l.state.progress.left.iter().any(|w| l.bp.check(&w.check).is_some());
+        if !carried_blueprint || !waived_gate {
+            l.state.progress.color = Some(color);
+        }
+    }
     Ok(l)
 }
 
@@ -384,6 +397,11 @@ fn main_blueprint(ctx: &Ctx) -> Option<Blueprint> {
 /// Refuse a step the state doesn't allow yet, with what moves the work instead. `head` is the
 /// commit a gates step would judge.
 fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
+    if matches!(step, "gates" | "review" | "ship")
+        && l.state.next.blocked.as_deref() == Some("nature-mismatch")
+    {
+        return Err(Fail::refuse("nature-mismatch", &l.state.next.say, &l.state.next.command));
+    }
     l.state
         .progress
         .allows_step(Some(&l.bp), step, head)

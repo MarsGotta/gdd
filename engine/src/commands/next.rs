@@ -124,17 +124,17 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
             state::Next {
                 step: "brief".into(),
                 say: format!("{why}: {way}"),
-                command: format!("gdd brief {id} <files> --paths <path>..."),
+                command: format!("gdd brief {id} <files>"),
                 blocked: None,
             }
         };
     }
-    // A report the layer sent back goes to the reviewer who wrote it, never to a fresh one.
     if l.state.next.step == "review" && review_sent_back(&ctx.root, id).is_some() {
-        l.state.next.say =
-            "the layer sent the reviewer's report back: resume that reviewer for its whole report again, never a fresh one".into();
+        l.state.next.say = format!(
+            "the layer sent the reviewer's report back. The launch will resume that reviewer by default. To start clean, use gdd launch {id} review --fresh --why \"<reason>\""
+        );
     }
-    prefer_run(ctx, &l.bp, &mut l.state, &l.entries);
+    prefer_run(ctx, &l.bp, &mut l.state);
     // Asked again, the brief's approval carries the same lines: they are given right here.
     if let Some(lines) = brief::approval_again(&l, id) {
         let with = crate::next::ask_again_with(&lines);
@@ -168,6 +168,15 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
                     .unwrap_or_default(),
                 s.progress.events
             ));
+        }
+        if let Some(goal) = &s.progress.goal {
+            brief::show_goal(out, goal);
+        }
+        if s.progress.shipped.is_none()
+            && let Some((paths, color)) = brief::touched_color(ctx, &l)?
+        {
+            out.fact("touched", json!(paths));
+            out.fact("touched_color", color);
         }
         if let Some(st) = &s.progress.start {
             out.say(format!(
@@ -239,6 +248,10 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         {
             out.code = 1;
             out.refused = s.next.blocked.clone();
+            if matches!(s.next.blocked.as_deref(), Some("nature-mismatch" | "regression-unjudged")) {
+                out.fact("why", s.next.say.as_str());
+                out.fact("instead", s.next.command.as_str());
+            }
         }
         Ok(())
     })
@@ -427,8 +440,8 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
             if p.events == 0 && s.next.blocked.as_deref() != Some("needs-person") {
                 continue;
             }
-            prefer_run(ctx, bp, &mut s, &e);
-            under_way.push(json!({"id": lid, "next": s.next.step, "command": s.next.command, "blocked": s.next.blocked}));
+            prefer_run(ctx, bp, &mut s);
+            under_way.push(json!({"id": lid, "next": s.next.step, "command": s.next.command, "blocked": s.next.blocked, "goal": s.progress.goal}));
             out.say(match &s.next.blocked {
                 Some(b) => format!("under way: {lid}, stopped ({b}): {}", s.next.command),
                 None => format!("under way: {lid}, next {}: {}", s.next.step, s.next.command),

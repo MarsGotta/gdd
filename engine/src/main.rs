@@ -150,11 +150,30 @@ enum Cmd {
         #[arg(required_unless_present = "void")]
         what: Option<String>,
     },
-    /// The brief step: the planned color from the paths, the base, and the sealed files' hashes.
+    /// Record what a goal is for and how someone will judge it in use.
+    Goal {
+        id: String,
+        what: String,
+        #[arg(long)]
+        know: String,
+        #[arg(long = "where")]
+        place: String,
+    },
+    /// Record a change before work starts, including its goal, nature and any sealed files.
     Brief {
         id: String,
-        #[arg(long, num_args = 1.., required_unless_present = "stop")]
+        /// An optional estimate of what the change may touch.
+        #[arg(long, num_args = 1..)]
         paths: Vec<String>,
+        /// The goal this change serves.
+        #[arg(long, conflicts_with = "stop")]
+        goal: Option<String>,
+        /// The kind of work this change does. Defaults to new.
+        #[arg(long, conflicts_with = "stop", value_parser = ["new", "fix", "tidy", "text", "around", "checks", "undo", "debt"])]
+        nature: Option<String>,
+        /// The change retires something that used to be true.
+        #[arg(long, conflicts_with = "stop")]
+        retires: bool,
         /// Drop the change, saying why: a brief step whose result is stopped.
         #[arg(long)]
         stop: Option<String>,
@@ -555,9 +574,17 @@ fn main() {
             Some(id.clone()),
             c::correct(&ctx, id, *line, what.as_deref(), *void, who.as_deref(), why.as_deref()),
         ),
+        Cmd::Goal { id, what, know, place } => (
+            "goal",
+            Some("blueprint".into()),
+            c::goal(&ctx, id, what, know, place),
+        ),
         Cmd::Brief {
             id,
             paths,
+            goal,
+            nature,
+            retires,
             stop,
             message,
             color,
@@ -582,6 +609,9 @@ fn main() {
                 id,
                 &c::BriefArgs {
                     paths,
+                    goal: goal.as_deref(),
+                    nature: nature.as_deref(),
+                    retires: *retires,
                     color: color.as_deref(),
                     why,
                     files,

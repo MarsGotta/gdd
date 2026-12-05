@@ -327,7 +327,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 9] = [
+pub const EVENTS: [&str; 10] = [
     "approval",
     "waiver",
     "lower",
@@ -337,6 +337,7 @@ pub const EVENTS: [&str; 9] = [
     "correction",
     "seal",
     "close",
+    "goal",
 ];
 pub const STEPS: [&str; 13] = [
     "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
@@ -442,6 +443,9 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("of", Str, Writes),
             ("ask", Int, Writes),
         ],
+        ("goal", _) => vec![
+            ("goal", Obj, Must),
+        ],
         ("seal", _) => vec![
             ("ref", Str, Must),
             ("from", StrOrNull, Writes),
@@ -468,6 +472,10 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("files", Hashes, Must),
             ("seal", StrOrNull, Writes),
             ("request", Str, May),
+            ("goal", Obj, May),
+            ("nature", OneOf(&["new", "fix", "tidy", "text", "around", "checks", "undo", "debt"]), May),
+            ("retires", Bool, May),
+            ("raised_color", OneOf(&crate::COLORS), May),
             ("closing", Obj, May),
             ("alongside", OneOf(&["standing-checks"]), May),
             ("fixes", StrOrNull, May),

@@ -39,6 +39,10 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             "a correction".into(),
             format!("gdd correct {id} --line <n> \"<what was wrong>\""),
         ),
+        ("goal", _) => (
+            "a goal".into(),
+            "gdd goal <goal-id> \"<what for>\" --know \"<how you will know it helped>\" --where \"<where you will look>\"".into(),
+        ),
         ("seal", _) => (
             "a move of the seal".into(),
             format!("gdd seal {id} <file>..., or gdd seal {id} --merge-main"),
@@ -46,7 +50,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
         ("step", "brief") => (
             "a brief step".into(),
             format!(
-                "gdd brief {id} [<files>] --paths <path>..., or to drop the change: gdd brief {id} --stop \"<why>\""
+                "gdd brief {id} [<files>] [--goal <goal-id>] [--nature <nature>], or to drop the change: gdd brief {id} --stop \"<why>\""
             ),
         ),
         ("step", "checks" | "build" | "review" | "reading") => (
@@ -334,7 +338,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
                 "out-of-order",
                 format!("no brief is logged for {id}: run gdd brief first"),
                 format!(
-                    "gdd brief {id} [<brief and scenario files>] --paths <path>... [--request \"<their words>\", or --request-file <a file with them>]; a question before its brief goes with gdd ask {id} --of parts \"<the proposal, in a line>\" when it proposes parts, and with --of decision otherwise"
+                    "gdd brief {id} [<brief and scenario files>] [--goal <goal-id>] [--nature <nature>] [--request \"<their words>\", or --request-file <a file with them>]; a question before its brief goes with gdd ask {id} --of parts \"<the proposal, in a line>\" when it proposes parts, and with --of decision otherwise"
                 ),
             ))
         }

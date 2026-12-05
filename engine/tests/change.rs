@@ -3288,10 +3288,9 @@ fn before_a_blueprint_next_names_the_context_question() {
     assert!(n.has("gdd step blueprint research --none"), "{}", n.out);
 }
 
-/// With `parallel` in the blueprint, a change starts alongside the open ones while there is room
-/// and it shares no planned file with them; without it, nothing is held back.
+/// With `parallel` in the blueprint, a change starts alongside the open ones while there is room.
 #[test]
-fn changes_run_alongside_while_they_share_no_file() {
+fn changes_run_alongside_within_the_parallel_cap() {
     // Without parallel, two changes on the same file both start, as before.
     let r = Repo::new();
     assert_eq!(r.gdd(&["brief", "a1", "--paths", "src/ui/a.txt"]).code, 0);
@@ -3301,14 +3300,11 @@ fn changes_run_alongside_while_they_share_no_file() {
     assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/a.txt"]).code, 0);
     let next = r.gdd(&["next"]);
     assert!(next.has("room for 1 more change at once: 1 open"), "{}", next.out);
-    // A change that would touch a file another open change plans to touch waits for it.
+    // A shared estimate is shown, and the cap still controls admission.
     let preview = r.gdd(&["color", "--paths", "src/ui/a.txt"]);
     assert!(preview.has("it shares src/ui/a.txt with the open change g1"), "{}", preview.out);
     let shared = r.gdd(&["brief", "g2", "--paths", "src/ui/a.txt"]);
-    assert_eq!(shared.facts["refused"], "paths-shared", "{}", shared.out);
-    assert!(shared.has("gdd next g1"), "{}", shared.out);
-    // One that shares nothing starts alongside, and then there is no room for a third.
-    assert_eq!(r.gdd(&["brief", "g3", "--paths", "src/ui/b.txt"]).code, 0);
+    assert_eq!(shared.code, 0, "{}", shared.out);
     let full = r.gdd(&["brief", "g4", "--paths", "src/ui/c.txt"]);
     assert_eq!(full.facts["refused"], "parallel-full", "{}", full.out);
     // Waiting for room, tried again, is no question for the person: the change waits.
@@ -3325,7 +3321,7 @@ fn changes_run_alongside_while_they_share_no_file() {
     assert!(folder.has("it shares src/ui with the open change g1"), "{}", folder.out);
     // A change the person dropped makes room, and what waited for it can start.
     assert_eq!(r.gdd(&["brief", "g1", "--stop", "They dropped it"]).code, 0);
-    let after = r.gdd(&["brief", "g2", "--paths", "src/ui/a.txt"]);
+    let after = r.gdd(&["brief", "g4", "--paths", "src/ui/c.txt"]);
     assert_eq!(after.code, 0, "{}", after.out);
     // Taking the dropped change up again goes through the same hold.
     let again = r.gdd(&["brief", "g1", "--paths", "src/ui/a.txt"]);

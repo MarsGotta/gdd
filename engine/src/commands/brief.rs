@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub struct BriefArgs<'a> {
     pub paths: &'a [String],
+    pub goal: Option<&'a str>,
+    pub nature: Option<&'a str>,
+    pub retires: bool,
     pub color: Option<&'a str>,
     pub why: &'a str,
     pub files: &'a [String],
@@ -226,6 +229,82 @@ fn promised(a: &BriefArgs) -> R<Option<Value>> {
     }
 }
 
+pub fn goal(ctx: &Ctx, id: &str, what: &str, know: &str, place: &str) -> Out {
+    run_change(ctx, "blueprint", "goal", |out| {
+        check_id(id)?;
+        let line = |flag, value| super::closing::one_line(flag, Some(value)).map(Option::unwrap);
+        let goal = json!({
+            "id": id, "what": line("what the goal is for", what)?,
+            "know": line("--know", know)?, "where": line("--where", place)?,
+        });
+        let l = load_attempt(ctx, "blueprint", "goal", out)?;
+        if let Some(kept) = recorded_goal(&l.entries, id) {
+            if kept != &goal {
+                return Err(Fail::refuse(
+                    "goal-exists",
+                    format!("the blueprint log already holds goal {id}: {}", kept["what"]),
+                    "use that goal in gdd brief <change> --goal <goal-id>, or give the new goal its own id",
+                ));
+            }
+        } else {
+            let event = new_event("blueprint", "goal", &time::now_string(), obj(vec![("goal", goal.clone())]));
+            out.fact("line", write(&l, "blueprint", &event)?);
+        }
+        show_goal(out, &goal);
+        Ok(())
+    })
+}
+
+fn recorded_goal<'a>(entries: &'a [Entry], id: &str) -> Option<&'a Value> {
+    log::events(entries).into_iter().find_map(|(_, v)| {
+        (log::kind(v) == "goal" && v["goal"]["id"] == id).then_some(&v["goal"])
+    })
+}
+
+pub(super) fn show_goal(out: &mut Out, goal: &Value) {
+    out.say(format!(
+        "goal {}. {}. Look for {} in {}.",
+        str_of(goal, "id"), str_of(goal, "what"), str_of(goal, "know"), str_of(goal, "where")
+    ));
+    out.fact("goal", goal.clone());
+}
+
+fn goal_for(l: &Loaded, id: &str, a: &BriefArgs, nature: &str, closing: Option<&Value>, retry: &str) -> R<Option<Value>> {
+    if let Some(goal) = a.goal {
+        check_id(goal)?;
+        if a.promise.iter().any(Option::is_some) {
+            return Err(Fail::usage("--goal links an existing goal. --expected, --signal and --where record an implicit goal instead"));
+        }
+        return recorded_goal(&l.project.read_log("blueprint"), goal).cloned().map(Some).ok_or_else(|| {
+            Fail::refuse(
+                "unknown-goal",
+                format!("the blueprint log holds no goal {goal}"),
+                format!("gdd goal {goal} \"<what for>\" --know \"<how you will know it helped>\" --where \"<where you will look>\", then {retry}"),
+            )
+        });
+    }
+    let p = &l.state.progress;
+    let implicit = closing.and_then(|c| {
+        Some(json!({
+            "id": id, "what": c["expected"].as_str()?, "know": c["signal"].as_str()?,
+            "where": c["where"].as_str()?, "implicit": true,
+        }))
+    });
+    let goal = if a.promise[0].is_some() {
+        implicit
+    } else {
+        p.goal.as_ref().filter(|goal| goal["implicit"] != true).cloned().or(implicit).or_else(|| p.goal.clone())
+    };
+    if goal.is_none() && nature == "new" && (p.base.is_none() || p.nature() != "new") {
+        return Err(Fail::refuse(
+            "goal-required",
+            format!("{id} is new and its brief needs to say what the change is for"),
+            format!("gdd goal <goal-id> \"<what for>\" --know \"<how you will know it helped>\" --where \"<where you will look>\", then {retry} --goal <goal-id>"),
+        ));
+    }
+    Ok(goal)
+}
+
 /// A dropped change: a `brief` step whose `result` is `stopped`, with why. It moves nothing: no
 /// color, no seal, no `<start>`. A new brief takes the change up again.
 fn brief_stopped(l: &Loaded, id: &str, why: &str, a: &BriefArgs, out: &mut Out) -> R<()> {
@@ -354,13 +433,13 @@ pub(super) fn dropped_wait(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Nex
 /// without its gate.
 fn without_its_gate(id: &str, red: bool) -> String {
     let way = format!(
-        "the person decides, asked once with what you propose, and a new version of the brief says it: another gate for that risk, as an item of its own (gdd backlog add gates-<zone>-<n> --setup --what \"<the gate>\" --color <color>), then gdd brief {id} <files> --paths <path>... --waits-for <that item>; or stopping the change: gdd brief {id} --stop \"<their words>\""
+        "the person decides, asked once with what you propose, and a new version of the brief says it: another gate for that risk, as an item of its own (gdd backlog add gates-<zone>-<n> --setup --what \"<the gate>\" --color <color>), then gdd brief {id} <files> --waits-for <that item>; or stopping the change: gdd brief {id} --stop \"<their words>\""
     );
     if red {
         return format!("{way}. What is red never goes without its gate");
     }
     format!(
-        "{way}; or, if they'd rather not wait, going on without it: write under \"What it won't do yet\" that no gate covers that risk, and gdd brief {id} <files> --paths <path>... --color <the color that risk asks> --waits-for none"
+        "{way}; or, if they'd rather not wait, going on without it: write under \"What it won't do yet\" that no gate covers that risk, and gdd brief {id} <files> --color <the color that risk asks> --waits-for none"
     )
 }
 
@@ -936,11 +1015,8 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         if let Some(why) = a.stop {
             return brief_stopped(&l, id, why, a, out);
         }
-        if a.paths.is_empty() {
-            return Err(Fail::usage(
-                "--paths lists every path the change will touch",
-            ));
-        }
+        let nature = a.nature.unwrap_or_else(|| l.state.progress.nature());
+        let retires = a.retires || l.state.progress.retires;
         let promised = promised(a)?;
         if let Some(differs) = copy_differs(&l) {
             out.act(differs);
@@ -986,6 +1062,11 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         // While the project's gates are set up, one change of the product goes alongside them, and
         // its first gates wait for them (decision 140). That comes before `parallel`, whose room
         // a person would raise for nothing.
+        let _admission = if starts && l.bp.parallel().is_some() {
+            Some(locked_backlog(&ctx.root)?.0)
+        } else {
+            None
+        };
         let alongside = log_kind(id) == LogKind::Change && standing_pending(ctx)?;
         if alongside
             && starts
@@ -1001,7 +1082,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ));
         }
         if starts {
-            super::alongside::room_for(ctx, &l.bp, id, a.paths)?;
+            super::alongside::room_for(ctx, &l.bp, id)?;
         }
         git_writes(ctx)?;
         let main = git::main_branch(&ctx.root);
@@ -1035,16 +1116,15 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 .map(|p| gates::quote(p))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let paths = if paths.is_empty() {
-                "<path the change will touch>...".into()
-            } else {
-                paths
-                    .iter()
-                    .map(|p| gates::quote(p))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            let mut command = format!("gdd brief {id} {files} --paths {paths}");
+            let mut command = format!("gdd brief {id}");
+            if !files.is_empty() {
+                command.push(' ');
+                command.push_str(&files);
+            }
+            if !paths.is_empty() {
+                let paths = paths.iter().map(|p| gates::quote(p)).collect::<Vec<_>>().join(" ");
+                command.push_str(&format!(" --paths {paths}"));
+            }
             for (flag, value) in [
                 ("--color", a.color),
                 ("--why", Some(a.why)),
@@ -1057,10 +1137,15 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 (PROMISE[0], a.promise[0]),
                 (PROMISE[1], a.promise[1]),
                 (PROMISE[2], a.promise[2]),
+                ("--goal", a.goal),
+                ("--nature", a.nature),
             ] {
                 if let Some(value) = value.filter(|v| !v.is_empty()) {
                     command.push_str(&format!(" {flag} {}", gates::quote(value)));
                 }
+            }
+            if retires {
+                command.push_str(" --retires");
             }
             (files, command)
         };
@@ -1084,8 +1169,16 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         }
         // What its last review found holds through a new brief, as its own color does.
         let logged = l.state.progress.color_now();
-        let c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged, a.why)
+        let mut c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged, a.why)
             .map_err(Fail::usage)?;
+        if retires && !l.state.progress.retires {
+            c.color = retirement_color(&c.color).into();
+            c.why = if c.why.is_empty() {
+                "it retires something that was true".into()
+            } else {
+                format!("{}; it retires something that was true", c.why)
+            };
+        }
         if let Some(asked) = a.color
             && crate::color_rank(asked) < crate::color_rank(&c.color)
         {
@@ -1119,7 +1212,8 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 without_its_gate(id, true),
             ));
         }
-        let parts = parts_of(&l, id, a, &c.color, &retry_base().1, out)?;
+        let parts_color = if matches!(nature, "new" | "debt") && !retires { &c.color } else { "green" };
+        let parts = parts_of(&l, id, a, parts_color, &retry_base().1, out)?;
         // A file the log already holds with this content stays valid: only what is new is checked.
         let logged = |f: &String| {
             let held = &l.state.progress.brief_files;
@@ -1215,10 +1309,10 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             }
         }
         // Above green, a change with no brief has no scenarios, so nobody would write its checks.
-        if c.color != "green" && files.is_empty() && !l.state.progress.has_brief() {
+        if nature == "new" && c.color != "green" && !retires && files.is_empty() && !l.state.progress.has_brief() {
             let named = "<the brief and its scenarios>";
             let retry = retry_commands().1.replacen(
-                &format!("gdd brief {id} "),
+                &format!("gdd brief {id}"),
                 &format!("gdd brief {id} {named}"),
                 1,
             );
@@ -1256,6 +1350,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ));
             }
         };
+        let goal = goal_for(&l, id, a, nature, closing.as_ref(), &retry_commands().1)?;
         // On red the layer reads how the change is undone, or that it can't be, as it reads how
         // it closes: free text said either, and "it can't be undone" read as a way back.
         let undoing = if c.color == "red" {
@@ -1279,7 +1374,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         // With no brief file and no promise, nothing waits for a verdict: the orchestrator is told
         // when that is wrong, since it holds the request and the layer doesn't judge its words.
         let asked = a.request.is_some() || a.request_file.is_some();
-        let promises_nothing = closing.is_none() && a.files.is_empty() && asked;
+        let promises_nothing = goal.is_none() && closing.is_none() && a.files.is_empty() && asked;
         // Where no approval is due, the person hears what will close it all the same.
         let closes = closing
             .as_ref()
@@ -1400,6 +1495,20 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         {
             ev["request"] = json!(r);
         }
+        ev["nature"] = json!(nature);
+        if let Some(raised) = a.color {
+            ev["raised_color"] = json!(if a.retires && !l.state.progress.retires {
+                retirement_color(raised)
+            } else {
+                raised
+            });
+        }
+        if retires {
+            ev["retires"] = json!(true);
+        }
+        if let Some(goal) = &goal {
+            ev["goal"] = goal.clone();
+        }
         if let Some(c) = closing {
             ev["closing"] = c;
         }
@@ -1451,15 +1560,19 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ));
         }
         out.say(format!("wrote the brief step, line {line}"));
+        if let Some(goal) = &goal {
+            show_goal(out, goal);
+        }
+        show_clashes(ctx, &l.project, id, &ev, out);
         if let Some((front, _)) = l.project.brief(id) {
             for said in front_differs(id, &front, &c) {
                 out.act(said);
             }
         }
-        let cited = cited_elsewhere(ctx, &base, a.files, &c.paths);
+        let cited = cited_tests(ctx, &base, a.files);
         if !cited.is_empty() {
             out.act(format!(
-                "tests outside its paths cite scenarios this version changes or takes out, and will expect what they said: {}. Add them to the brief's touches and to --paths, so the builder may change them",
+                "existing tests cite scenarios this version changes or takes out: {}. Ask the checks role to look at them before building",
                 cited.join(", ")
             ));
         }
@@ -1475,10 +1588,85 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         if promises_nothing {
             out.act("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words");
         }
+        out.fact("nature", nature);
+        out.fact("retires", retires);
         out.fact("color", json!(c.color));
         out.fact("line", line);
         Ok(())
     })
+}
+
+fn retirement_color(color: &str) -> &'static str {
+    if color == "green" { "yellow" } else { "red" }
+}
+
+/// Once there is a head, the gates use the actual paths and any explicit raise.
+pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, String)>> {
+    let p = &l.state.progress;
+    let g = &l.state.git;
+    let from = if p.checks_only() || !p.sealed_any {
+        &g.main_tip
+    } else {
+        &p.start
+    };
+    let (Some(from), Some(head)) = (from, &g.head) else { return Ok(None) };
+    if p.nature.is_none() {
+        return Ok(None);
+    }
+    let paths = touched(ctx, from, head)?;
+    let c = color::color_of(&ctx.root, &l.bp, &paths, None, None, "").map_err(Fail::usage)?;
+    let floor = if p.retires { retirement_color(&c.floor) } else { &c.floor };
+    let raised = p.lowered.as_ref().map(|l| l.to.as_str()).or(p.raised_color.as_deref());
+    Ok(Some((paths, crate::higher(floor, raised.unwrap_or(floor)).to_string())))
+}
+
+fn scenario_ids(root: &Path, files: &BTreeMap<String, String>) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for (path, blob) in files {
+        if path.ends_with(".feature") && log::is_hash(blob)
+            && let Ok(text) = git::out(root, &["cat-file", "blob", blob])
+        {
+            for scenario in feature(&text, true).scenarios {
+                ids.extend(scenario.tags().filter_map(|tag| tag.strip_prefix("@id:")).map(str::to_string));
+            }
+        }
+    }
+    ids
+}
+
+fn show_clashes(ctx: &Ctx, project: &Project, id: &str, brief: &Value, out: &mut Out) {
+    let files = state::hashes(&brief["files"]);
+    let ids = scenario_ids(&ctx.root, &files);
+    let mut clashes = vec![];
+    let mut open_goals = vec![];
+    for other in super::alongside::open_changes(ctx, Some(id)) {
+        let p = state::Progress::of(&other.id, &project.read_log(&other.id));
+        let shared_files: Vec<_> = p.brief_files.keys().filter(|f| f.ends_with(".feature")
+            && files.keys().any(|mine| mine.trim_start_matches("./") == f.trim_start_matches("./"))
+        ).collect();
+        let other_ids = scenario_ids(&ctx.root, &p.brief_files);
+        let shared_ids: Vec<_> = ids.intersection(&other_ids).collect();
+        let goal = p.goal.as_ref();
+        if shared_files.is_empty() && shared_ids.is_empty() {
+            if let Some(goal) = goal.filter(|goal| goal["id"] != brief["goal"]["id"]) {
+                out.say(format!("also open: {} serves goal {}. {}", other.id, goal["id"], str_of(goal, "what")));
+                open_goals.push(json!({"id": other.id, "goal": goal}));
+            }
+            continue;
+        }
+        let goal_line = goal.map(|g| format!("goal {}. {}", str_of(g, "id"), str_of(g, "what")))
+            .unwrap_or_else(|| "no recorded goal".into());
+        let overlap = shared_files.iter().chain(&shared_ids).map(|s| s.as_str()).collect::<Vec<_>>();
+        out.say(format!("open change {} overlaps with {id} on {} ({goal_line})", other.id, overlap.join(", ")));
+        clashes.push(json!({"id": other.id, "goal": goal, "features": shared_files, "scenarios": shared_ids}));
+    }
+    if !clashes.is_empty() || !open_goals.is_empty() {
+        out.act("compare the open changes' scenarios and goals. If they contradict, raise them with whoever decides before building");
+    }
+    out.fact("clashes", json!(clashes));
+    if !open_goals.is_empty() {
+        out.fact("open_goals", json!(open_goals));
+    }
 }
 
 /// The scenario ids a feature file had at the base that this version changes or takes out: those
@@ -1498,10 +1686,9 @@ fn ids_it_changes(original: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The files outside a change's paths that cite, as `gdd:<id>`, a scenario the base had and this
-/// version changes or takes out, each with that id: they will expect what it said, and the
-/// builder may not touch them (decision 218). Read at the base, so nothing a role wrote counts.
-fn cited_elsewhere(ctx: &Ctx, base: &str, files: &[String], paths: &[String]) -> Vec<String> {
+/// Tests that cite a scenario the base had and this version changes or takes out (decision 218).
+/// Read at the base, so nothing a role wrote counts.
+fn cited_tests(ctx: &Ctx, base: &str, files: &[String]) -> Vec<String> {
     if !crate::log::is_hash(base) {
         return vec![];
     }
@@ -1511,10 +1698,9 @@ fn cited_elsewhere(ctx: &Ctx, base: &str, files: &[String], paths: &[String]) ->
         let text = std::fs::read_to_string(ctx.root.join(file)).unwrap_or_default();
         ids.extend(ids_it_changes(&original, &text));
     }
-    let inside = |f: &str| paths.iter().any(|p| f == p || f.starts_with(&format!("{p}/")));
     let mut cited = vec![];
     for id in ids {
-        for f in git::citing(&ctx.root, base, &id).into_iter().filter(|f| !inside(f)) {
+        for f in git::citing(&ctx.root, base, &id).into_iter().filter(|f| crate::judged::test_path(f)) {
             let f: String = f.chars().filter(|c| !c.is_control()).collect();
             cited.push(format!("{f} (gdd:{id})"));
         }
@@ -1531,7 +1717,7 @@ fn front_differs(id: &str, front: &Value, c: &color::Colored) -> Vec<String> {
         Some(items.map(|p| color::clean_path(p).unwrap_or_else(|_| p.to_string())).collect())
     };
     let mut said = vec![];
-    if let Some(touches) = listed("touches") {
+    if let Some(touches) = listed("touches").filter(|_| !c.paths.is_empty()) {
         let paths = c.paths.iter().cloned().collect();
         if let Some(more) = only_in(&touches, &paths) {
             said.push(format!("the brief file says touches: {more}, which --paths doesn't name: add it to --paths, or take it out of the file in its next version"));
@@ -1548,7 +1734,7 @@ fn front_differs(id: &str, front: &Value, c: &color::Colored) -> Vec<String> {
             format!("the brief file says color: {color}, lower than the step's {}, and a color never goes down: correct the file in its next version", c.color)
         });
     }
-    if let Some(zones) = listed("zones") {
+    if let Some(zones) = listed("zones").filter(|_| !c.paths.is_empty()) {
         let reached = c.zones.keys().cloned().collect();
         if let Some(more) = only_in(&zones, &reached) {
             said.push(format!("the brief file says zones: {more}, which its paths don't reach: add the path that falls there to --paths, or take the zone out of the file in its next version"));

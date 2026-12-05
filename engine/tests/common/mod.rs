@@ -325,7 +325,8 @@ impl Repo {
 
     /// A first brief here says that its request is one thing, unless it names how its parts
     /// were decided itself or drops the change, and a question of a brief's approval comes with
-    /// its message, unless it names one: `gdd_as_is` runs a command as written.
+    /// its message, unless it names one. The fixture supplies a goal for older tests that
+    /// exercise other parts of the workflow. `gdd_as_is` runs the command as written.
     pub fn gdd(&self, args: &[&str]) -> Run {
         let given = self.as_tests_give(args);
         self.gdd_as_is(&given.iter().map(String::as_str).collect::<Vec<_>>())
@@ -346,12 +347,27 @@ impl Repo {
         if first && !args.iter().any(decided) {
             given.extend(["--one-thing".into(), ONE_THING.into()]);
         }
+        if first && !args.iter().any(|a| matches!(*a, "--goal" | "--nature" | "--expected" | "--stop")) {
+            given.extend(["--goal".into(), self.fixture_goal().into()]);
+        }
         if matches!(args, ["ask", _, "--of", "brief", ..]) && !args.contains(&"--message") {
             let file = self.dir.path().join("approval-message.txt");
             std::fs::write(&file, "Do you approve these rules?").unwrap();
             given.extend(["--message".into(), file.display().to_string()]);
         }
         given
+    }
+
+    pub fn fixture_goal(&self) -> &'static str {
+        let id = "fixture-goal";
+        if !self.read("gdd/log/blueprint.jsonl").contains("\"fixture-goal\"") {
+            let goal = self.gdd_as_is(&[
+                "goal", id, "Deliver the test change",
+                "--know", "The requested behavior works", "--where", "The fixture",
+            ]);
+            assert_eq!(goal.code, 0, "{}", goal.out);
+        }
+        id
     }
 
     /// Follow a command printed by the layer after the caller filled its placeholders.

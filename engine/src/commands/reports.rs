@@ -277,7 +277,16 @@ pub(super) fn write_report(
     }
     match st {
         "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m)?,
-        "build" => report_build(l, id, a, &r, &mut m)?,
+        "build" => {
+            report_build(l, id, a, &r, &mut m)?;
+            if l.state.git.around_judges {
+                m.insert("around_judges".into(), json!(true));
+            }
+            if let Some((paths, color)) = super::brief::touched_color(ctx, l)? {
+                m.insert("touched".into(), json!(paths));
+                m.insert("touched_color".into(), json!(color));
+            }
+        }
         "review" => report_review(ctx, l, id, a, &r, out, &mut m)?,
         "reading" => report_reading(ctx, l, a, &r, out, &mut m)?,
         _ => {}
@@ -375,6 +384,19 @@ fn report_checks(
     m: &mut Map<String, Value>,
 ) -> R<()> {
     let p = &l.state.progress;
+    if p.retires
+        && !p.checks_done
+        && (p.nature() != "new" || !p.has_brief())
+        && !p.checks_only()
+        && p.nature() != "fix"
+        && l.state.git.seal_tip.as_ref() == p.start.as_ref().filter(|_| p.sealed_any)
+    {
+        m.insert("seal".into(), json!({
+            "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [],
+        }));
+        out.say("the checks role reported its retirement sweep with no changes to seal");
+        return Ok(());
+    }
     let tip = l.state.git.seal_tip.clone().ok_or(Fail::refuse(
         "not-sealed",
         format!("gdd-seal/{id} doesn't exist: the checks role seals its checks there"),
@@ -445,6 +467,26 @@ fn report_checks(
             }
         }
     }
+    if p.checks_only() {
+        let written = changes(ctx, &cut().unwrap_or_else(|| start.clone()), &tip)?;
+        if let Some(file) = written.iter().find(|f| !crate::judged::checks_path(f, id)) {
+            return Err(Fail::refuse(
+                "nature-mismatch",
+                format!("a {} change keeps the product as it is, and the seal changes {file}", p.nature()),
+                format!("restore {file} on the seal and report the checks again, or re-brief the product change with gdd brief {id} --nature <nature>"),
+            ));
+        }
+        if p.nature() == "debt"
+            && (!written.iter().any(|f| f.ends_with(".feature"))
+                || !written.iter().any(|f| !f.ends_with(".feature") && crate::judged::test_path(f)))
+        {
+            return Err(Fail::refuse(
+                "debt-incomplete",
+                "a debt change seals scenarios and checks for existing behavior",
+                format!("gdd launch {id} checks"),
+            ));
+        }
+    }
     // What judges every change reaches a seal from the main branch, never from the role: one of
     // those files that the seal holds otherwise than the main branch does is a change to it.
     let on_main = |f: &str| git::blob_at(&ctx.root, &git::branch_ref(&main), f);
@@ -477,6 +519,19 @@ fn report_checks(
         proofs = previous_proofs;
     }
     check_proofs(l, id, &proofs, &tip, &checks)?;
+    if p.nature() == "fix" {
+        let regression = proofs.iter().find(|proof| {
+            proof["check"] == "rejects"
+                && p.base.as_deref().is_some_and(|base| proof["on"] == base)
+                && proof["test"].as_str().is_some_and(|name| !name.trim().is_empty())
+                && failed_assertion(proof)
+                && proof["gate"].as_str().and_then(|id| l.bp.check(id)).is_some_and(|gate| gate.kind == "machine")
+        });
+        let regression = regression.filter(|_| !checks.is_empty()).ok_or_else(|| {
+            missing_proof(id, "a fix seals a regression check with a rejects run on the base commit in `on`, the test name in `test`, and the assertion in `failed` and `tail`")
+        })?;
+        m.insert("regression_gate".into(), regression["gate"].clone());
+    }
     if reused {
         out.say(
             "nothing new on the seal: the checks sealed before stand for this version of the brief",
@@ -552,7 +607,7 @@ pub(super) fn required_proofs(l: &Loaded, id: &str) -> R<BTreeSet<String>> {
     if let Some(check) = id.strip_prefix("standing-checks-") {
         return Ok(BTreeSet::from([check.to_owned()]));
     }
-    if !p.has_brief() {
+    if !p.has_brief() || p.nature() == "fix" {
         return Ok(required);
     }
     let paths: Vec<String> = color::planned_paths(&l.project.root, &p.paths)
@@ -987,8 +1042,8 @@ fn runs_the_change(l: &Loaded, id: &str) -> bool {
 
 /// What each finding of a fix lacks to back it, a line each. A fix holds the change for what its
 /// findings say: each one cites its source and, on red, where the reviewer runs the change, names
-/// the command of its json block that shows it fail. One that isn't goes back to the reviewer who
-/// wrote it, never to a fresh one, which could miss what this one found (decision 107).
+/// the command of its json block that shows it fail. The reviewer who wrote it resumes by default
+/// (decisions 107 and 228).
 fn unbacked(l: &Loaded, id: &str, r: &RoleReport) -> Vec<String> {
     let red = runs_the_change(l, id);
     let ran: Vec<String> = commands_ran(r)
@@ -1153,7 +1208,7 @@ fn report_review(
                 backed(reason)
             ),
             format!(
-                "send these lines to that reviewer, in its own session, for its whole report again: gdd launch {id} review --run, which resumes the session the layer ran it in, or by hand, then gdd report {id} review <file>. Never a fresh reviewer, which would start over"
+                "send these lines to that reviewer, in its own session, for its whole report again: gdd launch {id} review --run, which resumes the session the layer ran it in, or by hand, then gdd report {id} review <file>. To start clean: gdd launch {id} review --fresh --why \"<reason>\""
             ),
         ));
     }

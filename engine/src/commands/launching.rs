@@ -62,7 +62,7 @@ pub(super) fn model_for(
 }
 
 /// A role can run and report in one call where the blueprint's launch is a command.
-pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State, _entries: &[Entry]) {
+pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
     let next = &mut state.next;
     if !next.command.starts_with("gdd launch ") {
         return;
@@ -418,7 +418,25 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
             None => s.push("There is no brief, and the log keeps no request: ask the orchestrator for it, word for word, before you start.".into()),
         }
         if !p.paths.is_empty() {
-            s.push(format!("The paths it touches: {}.", p.paths.join(", ")));
+            s.push(format!("The planned estimate of paths: {}.", p.paths.join(", ")));
+        }
+    }
+    if let Some(goal) = &p.goal {
+        s.push(format!("Goal {}: {}. Evidence: {}. Look in {}.", str_of(goal, "id"),
+            str_of(goal, "what"), str_of(goal, "know"), str_of(goal, "where")));
+    }
+    if let Some(nature) = &p.nature {
+        s.push(format!("Change nature: {nature}."));
+    }
+    if role == "checks" {
+        if p.retires && !p.checks_done {
+            s.push("Look for the old checks the retirement leaves wrong and correct them before building. Report the sweep even if no test had to change.".into());
+        }
+        match p.nature() {
+            "fix" => s.push("Write and seal a regression check without adding scenarios. Run it on the pre-fix product and give a rejects proof naming its machine gate and test, the base commit in on, and the failed assertion in failed and in the output tail. The gates run it on the fix.".into()),
+            "checks" => s.push("Make the change to the checks and seal it. The product stays as it is.".into()),
+            "debt" => s.push("Write and seal both scenarios and checks for what the product already does. The product stays as it is.".into()),
+            _ => {}
         }
     }
     if let Some(b) = &p.base {
@@ -449,10 +467,15 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     // Where a role's worktree goes, which the layer removes once the change ships (decision 222).
     let copy = |round: i64| format!("Use your own worktree, at {}.", root.join(".gdd/copies").join(format!("{id}-{role}-{round}")).display());
     match role {
-        "checks" => s.push(format!(
-            "{} Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal example in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named check on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`). Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
-            copy(1 + p.checks_runs)
-        )),
+        "checks" => {
+            if p.nature() == "new" && p.has_brief() {
+                s.push("Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal example in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named check on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`).".into());
+            }
+            s.push(format!(
+                "{} Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
+                copy(1 + p.checks_runs)
+            ));
+        }
         "build" => {
             // In three runs of three, the first build beside the project's gates stopped on a check
             // whose configuration only they bring (decision 155).

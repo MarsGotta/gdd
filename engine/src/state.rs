@@ -197,6 +197,12 @@ pub struct Progress {
     pub base: Option<String>,
     pub start: Option<String>,
     pub brief_line: Option<usize>,
+    pub goal: Option<Value>,
+    pub nature: Option<String>,
+    pub raised_color: Option<String>,
+    pub retires: bool,
+    /// A report or Git found that an around change touched what judges it.
+    pub around_judges: bool,
     pub brief_stopped: Option<String>,
     pub brief_files: BTreeMap<String, String>,
     pub sealed: BTreeMap<String, String>,
@@ -221,6 +227,8 @@ pub struct Progress {
     /// How the change closed when the brief was last approved.
     approved_closing: Option<Value>,
     pub checks_done: bool,
+    pub regression_gate: Option<String>,
+    pub regression_passed: bool,
     pub checks_stopped: i64,
     pub checks_line: Option<usize>,
     pub builds: i64,
@@ -346,6 +354,32 @@ impl Progress {
             p.apply(line, v);
         }
         p
+    }
+
+    pub fn nature(&self) -> &str {
+        self.nature.as_deref().unwrap_or("new")
+    }
+
+    pub fn brief_approval_applies(&self) -> bool {
+        matches!(self.nature(), "new" | "debt")
+    }
+
+    pub fn needs_first_checks(&self) -> bool {
+        self.retires || matches!(self.nature(), "fix" | "checks" | "debt")
+            || self.nature() == "new" && self.has_brief()
+    }
+
+    pub fn checks_only(&self) -> bool {
+        matches!(self.nature(), "checks" | "debt")
+    }
+
+    pub fn skips_build(&self) -> bool {
+        self.checks_only() || self.nature() == "undo"
+    }
+
+    pub fn ready_without_build(&self) -> bool {
+        self.brief_line.is_some() && self.brief_stopped.is_none() && self.skips_build()
+            && (!self.needs_first_checks() || self.checks_done)
     }
 
     pub fn fix_role(&self, findings: &Value) -> &'static str {
@@ -616,7 +650,8 @@ impl Progress {
         // What a change owed, run once it shipped, answers no question: one about its verdict
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
-        let own_record = k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research");
+        let own_record = k == "goal"
+            || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research");
         if k != "ask"
             && k != "correction"
             && v["owed"] != true
@@ -807,6 +842,15 @@ impl Progress {
                     self.brief_stopped = Some(str_of(&v["stop"], "reason").to_string());
                 } else {
                     self.brief_stopped = None;
+                    if let Some(nature) = v["nature"].as_str() {
+                        self.nature = Some(nature.to_string());
+                    }
+                    if let Some(raised) = v["raised_color"].as_str() {
+                        self.raised_color = Some(raised.to_string());
+                    }
+                    if let Some(retires) = v["retires"].as_bool() {
+                        self.retires = retires;
+                    }
                 }
                 if let Some(c) = color {
                     if self.planned.is_none() {
@@ -846,6 +890,9 @@ impl Progress {
                     self.gaps.clear();
                 }
                 self.brief_files = files;
+                if let Some(goal) = v.get("goal").filter(|g| g.is_object()) {
+                    self.goal = Some(goal.clone());
+                }
                 self.closing = v.get("closing").filter(|c| c.is_object()).cloned();
                 self.undoing = v.get("undoing").filter(|u| u.is_object()).cloned();
                 self.unchecked = v["unchecked"]
@@ -865,6 +912,8 @@ impl Progress {
                 }
                 self.brief_line = Some(line);
                 self.checks_done = false;
+                self.regression_gate = None;
+                self.regression_passed = false;
                 self.checks_stopped = 0;
                 self.built_since_seal = false;
                 self.build_stop = None;
@@ -886,6 +935,8 @@ impl Progress {
                     }
                 } else {
                     self.checks_done = true;
+                    self.regression_gate = v["regression_gate"].as_str().map(str::to_string);
+                    self.regression_passed = false;
                     // The checks role got past what a reading found missing.
                     self.gaps.clear();
                     self.checks_stopped = 0;
@@ -929,6 +980,7 @@ impl Progress {
             }
             "build" => {
                 self.builds += 1;
+                self.around_judges |= v["around_judges"] == true;
                 let stopped = result(v) == "stopped" || v.get("stop").is_some();
                 self.build_stop = stopped.then(|| str_of(&v["stop"], "reason").to_string());
                 self.last_build = Some((line, stopped));
@@ -962,6 +1014,10 @@ impl Progress {
                 self.set_aside = None;
                 self.gates_ever += 1;
                 self.gates_since_wait += 1;
+                self.regression_passed = self.regression_gate.as_ref().is_some_and(|gate| {
+                    v["gates"].as_array().into_iter().flatten()
+                        .any(|ran| ran["gate"] == *gate && ran["result"] == "pass")
+                });
                 self.seal_told = false;
                 self.seal_since_gates = false;
                 let mut failed = vec![];
@@ -1067,6 +1123,9 @@ impl Progress {
                 None => Ok(()),
             },
             "step" => self.allows_step(bp, step(v), v["head"].as_str()),
+            "goal" if self.kind != Some(LogKind::Blueprint) => {
+                Err(("out-of-order", "a goal is recorded in the blueprint log".into()))
+            }
             "close" => self.allows_close(str_of(v, "verdict")),
             "lower" => self.allows_lower(str_of(v, "to")),
             _ => Ok(()),
@@ -1207,7 +1266,7 @@ impl Progress {
                 "the checks agent corrects its sealed tests first".into(),
             ));
         }
-        if st == "gates" && self.merging_checks_fix() {
+        if st == "gates" && self.merging_checks_fix() && !self.skips_build() {
             return Err((
                 "out-of-order",
                 "the builder reports the merge of the corrected seal before its gates".into(),
@@ -1230,7 +1289,7 @@ impl Progress {
                 if self.brief_line.is_none() {
                     return Err(("out-of-order", format!("a {st} step before the brief step")));
                 }
-                if st == "checks" && asks("brief-approval") && !self.approved() {
+                if st == "checks" && self.brief_approval_applies() && asks("brief-approval") && !self.approved() {
                     return Err((
                         "needs-approval",
                         format!(
@@ -1244,7 +1303,13 @@ impl Progress {
                     if self.brief_line.is_none() {
                         return Err(("out-of-order", "a build before the brief step: the color goes to the log before anyone builds".into()));
                     }
-                    if asks("brief-approval") && !self.approved() {
+                    if self.skips_build() {
+                        return Err(("out-of-order", format!("a {} change has no builder round", self.nature())));
+                    }
+                    if self.brief_stopped.is_some() {
+                        return Err(("out-of-order", "a stopped brief must be taken up again before building".into()));
+                    }
+                    if self.brief_approval_applies() && asks("brief-approval") && !self.approved() {
                         return Err((
                             "needs-approval",
                             format!(
@@ -1252,7 +1317,7 @@ impl Progress {
                             ),
                         ));
                     }
-                    if self.has_brief() && !self.checks_done {
+                    if self.needs_first_checks() && !self.checks_done {
                         return Err((
                             "out-of-order",
                             "a build before its checks were sealed".into(),
@@ -1261,8 +1326,10 @@ impl Progress {
                 }
             }
             "gates" => {
-                if kind == LogKind::Change && self.last_build.is_none() {
-                    return Err(("out-of-order", "gates with no build before them".into()));
+                if kind == LogKind::Change
+                    && if self.skips_build() { !self.ready_without_build() } else { self.last_build.is_none() }
+                {
+                    return Err(("out-of-order", "gates before the brief and its required rounds are ready".into()));
                 }
             }
             "review" => {
@@ -1280,6 +1347,9 @@ impl Progress {
                                 "a review before the gates ran on the last build".into(),
                             ));
                         }
+                        Some(g) if g.passed && self.regression_gate.is_some() && !self.regression_passed => {
+                            return Err(("regression-unjudged", "the fix's regression check still needs a passing gates run".into()));
+                        }
                         Some(g) if !g.passed => {
                             return Err((
                                 "out-of-order",
@@ -1293,7 +1363,7 @@ impl Progress {
                     }
                 }
             }
-            "ship" => self.may_ship(kind, asks("person-review"), &color)?,
+            "ship" => self.may_ship(kind, asks("person-review") || self.around_judges, &color)?,
             _ => {}
         }
         Ok(())
@@ -1458,6 +1528,9 @@ impl State {
             "color": p.color,
             "lowered": p.lowered.as_ref().map(|l| l.line),
             "version": p.version,
+            "nature": p.nature,
+            "retires": p.retires,
+            "goal": p.goal,
             "base": p.base,
             "start": p.start,
             "head": self.git.head,
@@ -1506,6 +1579,7 @@ pub fn derive(
             *saw = judged.clone();
         }
     }
+    p.around_judges = p.nature() == "around" && (p.around_judges || git.around_judges);
     let fix = p.fix_adjusted(named);
     let named = named.get(id).map(Vec::as_slice).unwrap_or(&[]);
     // A closed log counts to its last event; an open one to now.

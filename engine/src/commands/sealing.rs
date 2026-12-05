@@ -8,7 +8,7 @@ use super::*;
 /// person's approval, so a seal carries no change to them: they reach it from the main branch.
 /// The debt baseline isn't one: lowering it needs no approval, and a seal is its route. Case
 /// doesn't tell them apart: on a disk that doesn't either, `agents.md` is `AGENTS.md`.
-pub(super) fn judges_every_change(path: &str) -> bool {
+pub(crate) fn judges_every_change(path: &str) -> bool {
     const FILES: [&str; 7] = [
         "gdd/blueprint.md",
         "gdd/constitution.md",
@@ -238,7 +238,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         }
         out.say("the checkout and its index were not touched");
         out.say(format!(
-            "when logging a new brief: gdd brief {id} {} --paths <path>...",
+            "when logging a new brief: gdd brief {id} {} [--goal <goal-id>] [--nature <nature>]",
             files
                 .iter()
                 .map(|p| gates::quote(p))

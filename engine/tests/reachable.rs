@@ -211,7 +211,7 @@ fn walk_change(path: &str, choices: &mut Choices, visited: &mut BTreeSet<String>
         }
         match step {
             "brief" => {
-                assert!(command.starts_with("gdd brief example [<brief and scenario files>] --paths <path the change will touch>..."));
+                assert!(command.starts_with("gdd brief example [<brief and scenario files>] [--goal <goal-id>] [--nature <nature>]"));
                 if path.contains("/ui/") {
                     follow(&r, &format!("gdd brief example --paths {path}"));
                 } else if path.contains("/pay/") {

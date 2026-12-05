@@ -19,7 +19,7 @@ fn product_ids_leave_the_project_and_setup_logs_alone() {
 #[test]
 fn verify_identifies_a_product_brief_already_written_to_the_blueprint_log() {
     let r = Repo::new();
-    let brief = r.gdd_as_is(&["brief", "title", "--paths", "src/ui/page.txt"]);
+    let brief = r.gdd_as_is(&["brief", "title", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     let log = r.read("gdd/log/title.jsonl").replace("\"brief\":\"title\"", "\"brief\":\"blueprint\"");
     r.write("gdd/log/blueprint.jsonl", &log);

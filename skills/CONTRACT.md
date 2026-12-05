@@ -52,7 +52,7 @@ Four things have to be true, however an engine gets there:
 3. Every comparison is made against the commit `<start>` written in the log, never against the name of a ref, which can be moved: the color on what was touched, the `seal` gate and whether anything was built.
 4. The log, the layer's journal and the backlog are the orchestrator's bookkeeping. It keeps them in its own copy, outside every change's branch, so the builder never has the log, and commits what the main branch doesn't have yet on top of a change that is about to ship, before the person's review when its color has one: the layer does it with `gdd ship <id> --bookkeeping`, or within `gdd ship <id> --merge` for a project that ships by a local merge, and a head that differs from what was judged only in `gdd/log/` and `gdd/backlog.md` still counts as judged. That commit carries the logs, the backlog and the journals, all but the blueprint's, which every command without an id writes to: two pull requests would otherwise conflict on its tail (decision 211). What it logs after that commit, the `ship` among it, travels with the next change.
 
-When logging a brief, put its files before `--paths`. A sealed file cannot be a path of the change. Never commit the brief files on main yourself. At ship, restore tracked copies and remove new copies after preserving any correction as a new version.
+When supplying an optional `--paths` estimate, put the sealed files before the flag. The seal still protects what judges the change. Never commit the brief files on main yourself. At ship, restore tracked copies and remove new copies after preserving any correction as a new version.
 
 The seal moves forward with new commits: a new version of a brief, new checks for a color that rose, a corrected check, and the main branch merged into it before the change ships. Its new tip is the new `<start>`. A new version of a brief, or new checks, starts the judging over: the gates and the review of the build before it no longer count, and the change is built again from the new `<start>`. The layer writes each move as a `seal` event, the step that moved it carries it too (`brief`, `checks` and `gates`), and it's merged into the change's branch before anyone goes on. With nothing sealed, the tip of the main branch is the new `<start>`. A conflict in the seal is settled by whoever wrote what conflicts: the orchestrator its briefs and scenarios, `gdd-checks` its checks.
 
@@ -387,7 +387,7 @@ The front matter is what agents read; the diagram and the table are for the pers
 - `zones`: each zone's id, color and pathspecs. `who` names who answers for the zone, the person who can accept what can go wrong there: where a change that touches it waits for a person's approval, the layer names them, and the approval counts once each person its zones name has given it. An approval from someone else is written as it came and covers only the zones that name nobody. The zone's `gates` field names its feature when it has rules of its own. Every change that touches the zone passes them, and `gdd gates` refuses to run without them (`bad-blueprint`) when the file isn't in the change's `<start>`.
 - `context`: each external reference or MCP server, and the zones or gates that get it (`<zone>`, or `<zone>/<Rule>` for one zone rule). MCP servers carry the least access their gate needs.
 - `hidden`: where the hidden examples live, only when a color asks for the `hidden` gate: a place the builder's credentials can't read.
-- `parallel`: how many changes may be open at once, briefed and neither shipped nor stopped. The layer refuses the first brief of another change, or of one taken up again after a stop, when that many are open (`parallel-full`), or when a path it plans is one an open change plans, or a folder that holds it or a file inside it (`paths-shared`): it starts once that one ships. `gdd color <id> --paths` and `gdd next` say so first, and `gdd next <id>` has it wait. Neither refusal counts as a repeated attempt. A blueprint without `parallel` holds no change back for another, as before version 0.21.6.
+- `parallel`: how many changes may be open at once, briefed and neither shipped nor stopped. A first brief or a change taken up again waits when the cap is full (`parallel-full`). Shared paths can go in parallel. The second change takes in the first at merge and runs its gates again.
 - `provisional`: the colors whose `gates`, `level` and `limits` are still the template's proposal, `green` and `yellow` in the template, never `red`. The first yes covers what is costly to get wrong: the red zones with what must never happen there, what an emergency may leave for afterwards and how a change closes. The layer refuses the brief of a change whose color is provisional (`provisional`), counting no attempt, and `gdd color --paths` and `gdd next` say it first: the person decides that color when its first change comes, and the blueprint takes it out of the list, approved and on the main branch, before that change is briefed. The layer reads the list in the main branch's blueprint as well as the copy's, so an edit of the copy alone lifts nothing. A blueprint without it has every color decided.
 - `adjust`: figures that open an adjustment proposal by themselves. When a change ships, the layer counts them over every change's log: `sent_back`, the changes of one color whose tests a review or a gate with `fails_to: checks` sent back to whoever wrote them; `approved_unchanged`, the latest briefs of one color approved in a row with no correction; `silent_runs`, the latest runs in a row of a machine gate that rejected nothing; and `explore_after`, the changes that touched a zone and shipped since an `explore` step last named it. Each counts what came after the last `adjust` step, and `silent_runs` after the last one that named that gate, `explore_after` after the last `explore` of the zone; `approved_unchanged` never counts red, and the item of `silent_runs` proposes keeping the gate, or relaxing or retiring it: only on the colors below red where red asks for it too, and only keeping it where red alone asks for it. The layer never proposes a weaker red. Each one crossed adds an item to the backlog, `adjust-tests-<color>`, `adjust-approval-<color>`, `adjust-silent-<gate>` or `explore-<zone>`, with its numbers and the color a change to the blueprint takes: none while one of the same name is still to do, and `<id>-2` and on once those are done. Nothing changes the blueprint by itself: what the item becomes is the person's to approve. A blueprint without it opens nothing, as before. An older blueprint names this key `harden`: the layer reads it the same, and only `adjust` when it finds both.
 - `quarantine`: the person's rule, approved once, for a gate that passed and failed on the same commit: it keeps blocking for the change whose gates found it, whose builder could have made it change its answer, and reports instead of blocking for the given number of changes started after that run, or until an `adjust` step names it in `expected_gate`, and never on red, the seal or a gate with `checks: each change` that judges the change itself. The gates step that found it has `flaky`, and the layer adds `adjust-flaky-<gate>` to the backlog: to find why its answer changes, or to retire it, which it proposes only on the colors below red where red asks for the gate too, and not at all where red alone asks for it. A gate with `state: reports` that failed and then passed in a change gets `adjust-blocks-<gate>`, the proposal to make it block. Without `quarantine`, a flaky gate keeps blocking, and its item is added all the same.
@@ -512,7 +512,7 @@ zones:
     # gates: gdd/gates/<zone>.feature   # include for the red zone rules approved with the blueprint, or whenever the zone has rules of its own
     # who: <who answers for what can go wrong here, when it isn't each change's author>
 # hidden: <where the hidden examples live, when a color asks for them>
-parallel: 2  # changes open at once; one that plans to touch a file an open change plans to touch waits for it
+parallel: 2  # changes open at once
 provisional: [green, yellow]  # what these colors ask is a proposal until the person decides it, when the first change of each comes
 adjust:  # figures that open an adjustment proposal in the backlog once a change ships and one is crossed; what it becomes is the person's
   sent_back: 3  # changes of one color whose tests a review or a mutation gate sent back to whoever wrote them
@@ -674,7 +674,13 @@ What already failed a gate when GDD arrived, or a gate a person waived. A baseli
 
 ## A brief
 
-Keep status and seals in the log. Keep `scenarios` in the front matter for the layer. The person reads the request, links to the feature files, what waits and how to undo the change, in under 150 words. Paths, color, gates and technical decisions follow for the roles. On yellow, Request, Closing it, Rules, What it won't do yet, Undoing it and What it touches suffice. Red fills every section. Earlier briefs with the previous headings and `gdd/1` still verify.
+Keep status and seals in the log. Keep `scenarios` in the front matter for the layer. The person reads the request, links to the feature files, what waits and how to undo the change, in under 150 words. Color, gates and technical decisions follow for the roles. Any old `touches` list or optional `--paths` is a planning estimate. The layer measures the paths touched in the round.
+
+Record a goal with `gdd goal <id> "<what for>" --know "<how you will know it helped>" --where "<where you will look>"`. The blueprint log stores a `goal` event with a `goal` object containing `id`, `what`, `know` and `where`. A brief links it with `--goal` and keeps the goal object. Several changes can link to the same id. The old `--expected`, `--signal` and `--where` flags still create a goal named after the change, marked `implicit: true`.
+
+A brief records `nature`, with `new` as the default. New work requires a goal. A `fix` needs a regression check from the checks role. `tidy`, `text` and `around` go directly to build and use the existing gates. Touching what judges an `around` change requires the person's review. The checks role handles `checks` and `debt`, and debt keeps the product as it is. `undo` takes its revert straight to gates. `--retires` records `retires: true`, raises the color by one step and asks for a sweep of old checks before building. Older brief events may omit the new fields.
+
+The brief output includes `clashes` with the open change id, goal, shared features and scenario ids. Review those alongside any other open goals the brief shows. Bring contradictions to whoever decides before building. Earlier briefs with the previous headings and `gdd/1` still verify.
 
 `Closing it` says how the change closes once it is in use, before anyone builds it: three lines, `Expected:`, `Signal:` and `Where:`, each filled in, or the single line `Nothing to close: <why>` when the change promises nothing to whoever uses the product, as the blueprint's `Closing` says. It is sealed with the brief, so the builder can't touch it, and the person approves it with the rest. `gdd brief` refuses a new or changed brief file that says neither and keeps what it read in `closing`, in the `brief` step. A change with no brief file promises nothing, unless `gdd brief` was given `--expected`, `--signal` and `--where` for it, all three: then it waits for the person's verdict like any change that promised something. When a request was split into parts, each part says how it closes, since each is of value by itself: only a piece the person had cut apart, which serves nobody by itself, says `Nothing to close: a part of <the request>, which <id> closes`. The last part has a scenario that goes through what the parts deliver together. A first `brief` step with files and no `gdd/briefs/<id>.md` is refused too. How the change closes is part of what the person approves: a new version that changes it needs their approval again, and a `brief` step that names no brief file keeps what the last one said.
 
@@ -686,8 +692,6 @@ id: <id>
 version: 1
 color: <expected color>
 zones: [<zone ids>]
-touches:
-  - '<pathspec>'
 scenarios: [<ids of the scenarios it adds or changes>]
 backlog: <item id>
 ---
@@ -718,19 +722,15 @@ Where: <where it will be looked at>
 Undo: <in one line, how it's undone if it goes wrong, and what its gates can't see>
 <Or, where there is no way back, only this line: No way back: <why>. On red that waits for a person's decision.>
 
-## What it touches
-
-<The pathspecs, including twins, wiring, fixtures and the tests that assert the behavior it changes.>
-
 ## Color
 
-<The expected color: the zones its paths fall in, and anything judgment raised, with the reason.>
+<The estimated color and anything judgment raised, with the reason.>
 
 ## Gates
 
 | Scope | Gates | Context |
 |---|---|---|
-| <zone>/<Rule>, or its own scenarios | <gate ids: those of its color whose `when` it touches, as `gdd brief` lists them> | <files from gdd/context/, or none> |
+| <zone>/<Rule>, or its own scenarios | <gate ids from an optional preview, where useful> | <files from gdd/context/, or none> |
 
 ## Decisions
 

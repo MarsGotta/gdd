@@ -150,7 +150,7 @@ fn the_three_lines_of_a_promise_go_together_and_only_where_no_brief_file_says_th
     assert_eq!(both.code, 2, "{}", both.out);
     assert!(both.has("with a brief file, its `## Closing it` says how the change closes"), "{}", both.out);
     // With a request and none of the three, one line says when to give them.
-    let none = r.gdd(&["brief", "g1", "--paths", PAGE, "--request", "Fix the typo in the footer"]);
+    let none = r.gdd_as_is(&["brief", "g1", "--nature", "text", "--paths", PAGE, "--request", "Fix the typo in the footer"]);
     assert_eq!(none.code, 0, "{}", none.out);
     assert!(
         none.has("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words"),

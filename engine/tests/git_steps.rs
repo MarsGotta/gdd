@@ -426,29 +426,29 @@ fn a_local_gate_clone_shares_unchanged_git_objects() {
 }
 
 #[test]
-fn printed_brief_commands_put_the_files_before_paths() {
+fn printed_brief_commands_show_the_files_and_optional_goal() {
     let r = Repo::new();
     let path = "features/two words.feature";
     r.write(path, "Feature: Captions\n");
     assert!(
         r.gdd(&["next", "order"])
-            .has("[<brief and scenario files>] --paths")
+            .has("[<brief and scenario files>] [--goal <goal-id>]")
     );
     let first = r.gdd(&["seal", "order", path]);
     assert!(
-        first.has("gdd brief order 'features/two words.feature' --paths"),
+        first.has("gdd brief order 'features/two words.feature' [--goal <goal-id>]"),
         "{}",
         first.out
     );
     let again = r.gdd(&["seal", "order", path]);
     assert!(
-        again.has("gdd brief order 'features/two words.feature' --paths"),
+        again.has("gdd brief order 'features/two words.feature' [--goal <goal-id>]"),
         "{}",
         again.out
     );
     let early = r.gdd(&["ask", "order", "--of", "brief", "Approve?"]);
     assert!(
-        early.has("[<brief and scenario files>] --paths"),
+        early.has("[<brief and scenario files>] [--goal <goal-id>]"),
         "{}",
         early.out
     );

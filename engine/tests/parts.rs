@@ -12,7 +12,7 @@ const CORE: &str = "src/core/app.txt";
 const PAY: &str = "src/pay/pay.txt";
 
 fn brief(r: &Repo, id: &str, files: &[String; 2], path: &str, extra: &[&str]) -> Run {
-    let mut args = vec!["brief", id, &files[0], &files[1], "--paths", path];
+    let mut args = vec!["brief", id, &files[0], &files[1], "--paths", path, "--goal", r.fixture_goal()];
     args.extend_from_slice(extra);
     r.gdd_as_is(&args)
 }
@@ -32,8 +32,8 @@ fn a_first_brief_above_green_is_refused_until_its_parts_are_decided() {
         for form in [
             format!("gdd ask {id} --of parts \"<the proposal, in a line>\""),
             format!("gdd answer {id} \"<their words>\""),
-            format!("gdd brief {id} {} {} --paths {path} --one-thing \"<why it is one thing>\"", files[0], files[1]),
-            format!("gdd brief {id} {} {} --paths {path} --part-of <the change whose log holds their answer>", files[0], files[1]),
+            format!("gdd brief {id} {} {} --paths {path} --goal fixture-goal --one-thing \"<why it is one thing>\"", files[0], files[1]),
+            format!("gdd brief {id} {} {} --paths {path} --goal fixture-goal --part-of <the change whose log holds their answer>", files[0], files[1]),
         ] {
             assert!(refused.has(&form), "{form}: {}", refused.out);
         }
@@ -126,7 +126,7 @@ fn part_of_names_a_change_whose_question_of_parts_was_answered() {
 #[test]
 fn green_a_fix_and_a_later_version_need_nothing() {
     let r = Repo::new();
-    let green = r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt"]);
+    let green = r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt", "--goal", r.fixture_goal()]);
     assert_eq!(green.code, 0, "{}", green.out);
     assert!(last_brief(&r, "g1").get("parts").is_none());
 
@@ -173,7 +173,7 @@ fn the_metrics_say_how_each_first_brief_took_its_request() {
         let files = sealed_brief(&r, id);
         assert_eq!(brief(&r, id, &files, CORE, extra).code, 0, "{id}");
     }
-    assert_eq!(r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
+    assert_eq!(r.gdd_as_is(&["brief", "g1", "--paths", "src/ui/page.txt", "--goal", r.fixture_goal()]).code, 0);
     let m = r.gdd(&["metrics", "--all", "--format", "json"]);
     let all: serde_json::Value = serde_json::from_str(&m.out).unwrap();
     let rows = all["tables"]["changes"].as_array().unwrap();

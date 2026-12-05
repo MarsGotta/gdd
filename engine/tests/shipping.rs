@@ -533,11 +533,11 @@ fn an_uncited_fix_goes_back_to_its_reviewer() {
     let sent = r.report("p1", "review", &fix, &[]);
     assert_eq!(sent.facts["refused"], "unbacked-fix", "{}", sent.out);
     assert!(sent.has("- f1: no citation") && sent.has("- f2: no citation"));
-    assert!(!sent.has("- f3") && sent.has("Never a fresh reviewer"));
+    assert!(!sent.has("- f3") && sent.has("review --fresh --why"));
     assert_eq!(r.log_lines("p1"), lines, "nothing is written");
     // The next report is that reviewer's, resumed, and its prompt says why.
     let next = r.gdd(&["next", "p1"]);
-    assert!(next.has("resume that reviewer"), "{}", next.out);
+    assert!(next.has("resume that reviewer by default") && next.has("review --fresh --why"), "{}", next.out);
     let prompt = r.gdd(&["launch", "p1", "review"]);
     assert!(
         prompt.facts["prompt"]
@@ -952,7 +952,7 @@ fn a_report_sent_back_stays_with_its_reviewer_after_another_refusal() {
     ]);
     assert_eq!(bad.facts["refused"], "not-started", "{}", bad.out);
     let next = r.gdd(&["next", "p1"]);
-    assert!(next.has("resume that reviewer"), "{}", next.out);
+    assert!(next.has("resume that reviewer by default") && next.has("review --fresh --why"), "{}", next.out);
     assert_eq!(
         next.facts["state"]["next"]["command"],
         "gdd launch p1 review --run"

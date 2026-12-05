@@ -161,7 +161,7 @@ fn a_version_that_changes_or_takes_out_a_scenario_names_the_tests_that_cite_it()
     assert_eq!(r.gdd(&["seal", "y1", "gdd/briefs/y1.md", "features/ok.feature"]).code, 0);
     let b = r.gdd(&["brief", "y1", "gdd/briefs/y1.md", "features/ok.feature", "--paths", "src/core/app.txt"]);
     assert_eq!(b.code, 0, "{}", b.out);
-    let said: Vec<&str> = b.out.lines().filter(|l| l.starts_with("to do: tests outside its paths cite scenarios this version changes or takes out")).collect();
+    let said: Vec<&str> = b.out.lines().filter(|l| l.starts_with("to do: existing tests cite scenarios this version changes or takes out")).collect();
     assert_eq!(said.len(), 1, "{}", b.out);
     assert!(said[0].contains("tests/ok-test.sh (gdd:ok-1)") && said[0].contains("tests/twice.sh (gdd:ok-2)"), "{}", said[0]);
     assert!(!said[0].contains("tenth") && !said[0].contains("src/core/app.txt ("), "{}", said[0]);

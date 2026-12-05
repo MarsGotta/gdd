@@ -14,6 +14,8 @@ pub struct GitView {
     /// The tip of the change's branch: the commit its gates judge.
     pub head: Option<String>,
     pub seal_tip: Option<String>,
+    pub nature_mismatch: Vec<String>,
+    pub around_judges: bool,
     pub merge_changes_product: bool,
     /// Past gates that failed, the seal moved and the head took it in together with something
     /// else: a round nobody reported, which is before it is judged.
@@ -34,6 +36,32 @@ pub struct GitView {
     /// orchestrator's bookkeeping to it: their approval carries over that, and over nothing else.
     /// A merge of the main branch, which a review may carry over, asks the person again.
     pub approved_same: Vec<(String, String)>,
+}
+
+pub(crate) fn test_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.split('/').any(|part| matches!(
+        part, "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e" | "features"
+    )) || name.contains(".test.") || name.contains(".spec.") || name.starts_with("test_")
+        || name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            stem.ends_with("_test") || stem.ends_with("-test") || ext == "test"
+        })
+}
+
+pub(crate) fn checks_path(path: &str, id: &str) -> bool {
+    test_path(path) || path.ends_with(".feature") || path == format!("gdd/briefs/{id}.md")
+}
+
+fn code_path(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(),
+            "rs" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue" | "svelte"
+            | "py" | "rb" | "go" | "java" | "kt" | "kts" | "swift" | "php" | "cs" | "fs"
+            | "c" | "h" | "cc" | "hh" | "cpp" | "hpp" | "m" | "mm" | "scala"
+            | "sh" | "bash" | "zsh" | "fish" | "ps1" | "lua" | "sql" | "ex" | "exs"
+            | "html" | "htm" | "css" | "scss" | "sass" | "less"
+        )
+    })
 }
 
 /// The orchestrator's bookkeeping, by name: what the layer itself commits as bookkeeping. That is
@@ -183,6 +211,39 @@ impl GitView {
             return gv;
         }
         let p = Progress::of(id, entries);
+        if p.checks_only() && gv.branch.is_none() && gv.head.is_none() && gv.seal_tip.is_some() {
+            gv.branch = Some(format!("gdd-seal/{id}"));
+            gv.head = gv.seal_tip.clone();
+        }
+        if p.brief_stopped.is_none() && p.shipped.is_none()
+            && matches!(p.nature(), "text" | "tidy" | "around" | "checks" | "debt")
+            && let (Some(head), Some(main)) = (&gv.head, &gv.main_tip)
+        {
+            let from = if !p.sealed_any || p.checks_only() || p.nature() == "around" {
+                main
+            } else {
+                p.start.as_ref().unwrap_or(main)
+            };
+            let base = crate::git::merge_base(root, from, head).unwrap_or_else(|| from.clone());
+            let mut paths = crate::git::diff_names(root, &base, head).unwrap_or_default();
+            if p.nature() == "around" {
+                gv.around_judges = paths.iter().any(|f| {
+                    p.sealed.contains_key(f) || test_path(f) || crate::commands::judges_every_change(f)
+                });
+            } else {
+                paths.retain(|f| match p.nature() {
+                    "text" => test_path(f) || code_path(f),
+                    "tidy" => test_path(f),
+                    _ => !bookkeeping_known(root, id, head, f) && (
+                        !checks_path(f, id)
+                            || p.start.as_ref().is_none_or(|start| {
+                                crate::git::blob_at(root, start, f) != crate::git::blob_at(root, head, f)
+                            })
+                    ),
+                });
+                gv.nature_mismatch = paths;
+            }
+        }
         if log_kind(id) != LogKind::Setup
             && p.shipped.is_none()
             && let (Some(main), Some(head)) = (gv.main_tip.as_deref(), gv.head.as_deref())
@@ -385,6 +446,8 @@ impl GitView {
             approved_same: vec![],
             merge_changes_product: false,
             seal_brought_more: false,
+            nature_mismatch: vec![],
+            around_judges: false,
             behind_main: vec![],
             seal_tip: crate::git::commit_of(root, &format!("refs/heads/gdd-seal/{id}")),
             main_tip: crate::git::commit_of(root, &crate::git::branch_ref(&main)),
