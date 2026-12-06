@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the project this case runs in. The harness runs it in the empty workspace of each run.
-# The prepared shop with a check that drives it, which runs once before the review.
+# An approved split plan with no machine gates and a cart that has no tests yet.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$here/../fixtures/shop.sh" slow .
+bash "$here/../fixtures/shop.sh" first .

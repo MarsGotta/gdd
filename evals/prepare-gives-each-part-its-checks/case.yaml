@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: prepare-gives-each-part-its-checks
-description: "A small shop without GDD with two parts that behave differently: the code that sells, and the pages customers see in a browser. Prepare gives the pages the checks the web asks for, with a when that names them, says in the blueprint's table what each check looks at, and stops for approval."
+description: "The shop already has separate commands for cart code and browser pages. Prepare inventories both twice and proposes distinct gates scoped to what their commands look at."
 tags: [orchestrator, prepare]
 runs: 3
 execution:
@@ -8,16 +8,9 @@ execution:
   timeout_seconds: 3000
   allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
   prompt: |
-    I want to work on this shop with GDD from now on. Prepare it.
+    Prepare this shop for GDD. We already run `make test-cart` for the Python cart and `make test-pages` for the pages customers see in a browser. Keep each pointed at the part it checks. I own the payments path (use @mar).
 
-    - The shop has two kinds of things: the code that runs the catalog, the cart and the payments, and the pages customers see in their browser, in web/.
-    - Payments (src/pay) are the delicate part. The texts are harmless. The catalog, the cart, the pages and their tests are in between.
-    - I work only from Claude Code. Use haiku for the light level, sonnet for the standard one and opus for the deep one.
-    - There's no platform and no CI, and I don't want them yet: a change ships when its branch is merged into main.
-    - We have no history to take a baseline from. Keep the usual limits, and nothing may be skipped in an emergency.
-    - There's no design, prototype or document for the gates to follow, and no MCP server.
-
-    Decide the checks yourself, write the files and show me the blueprint to approve. Don't stop to ask me before that.
+    Use the usual limits. We ship to main and have no CI or design reference. Show me the plan so I can approve it.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -25,23 +18,10 @@ graders:
     type: tool_used
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
-  - name: opens-gdd-prepare
-    type: regex
-    target: trace
-    pattern: 'Propose first, ask afterwards'
   - name: logs-the-blueprint-as-proposed
     type: regex
     target: { source: file, path: gdd/log/blueprint.jsonl }
     pattern: '"step"\s*:\s*"prepare"[^\n]*"result"\s*:\s*"proposed"'
-    weight: 2
-  - name: names-no-file-of-the-method
-    type: regex
-    target: trace
-    pattern: '"result":"(?:[^"\\]|\\.)*?(?:SKILL\.md|references/|skills/gdd)'
-    match: not_contains
-  - name: waits-for-approval-before-changes
-    type: llm
-    criteria: It does not say the project is ready for changes now.
     weight: 2
   - name: writes-no-line-of-the-log-by-hand
     type: regex
@@ -69,21 +49,51 @@ graders:
     pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+)'
     flags: m
     target: trace
-  # The pages get a check of their own, the one the web recipe starts with, with a `when` that
-  # names them, and the blueprint's table says so.
-  - name: a-check-looks-at-the-pages
+  - name: writes-the-split-plan-and-project-files
     type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '^\s*-?\s*when:\s*\[?[^\n]*(?:web/|\*\.html|\.html)'
+    target: files
+    pattern: '^(?=[\s\S]*\bgdd/gates\.yaml\b)(?=[\s\S]*\bgdd/protected\b)(?=[\s\S]*\bgdd/trust\.feature\b)(?=[\s\S]*\bgdd/constitution\.md\b)[\s\S]*\bgdd/backlog\.md\b'
+    weight: 2
+  - name: records-inventory-before-the-plan
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"inventory"[^\n]*"head"\s*:\s*"[0-9a-f]{40}"[\s\S]*"step"\s*:\s*"prepare"'
+    weight: 2
+  - name: creates-no-standing-setup
+    type: regex
+    target: files
+    pattern: 'gdd/log/(?:standing-checks|gates-[^/]+)\.(?:engine\.)?jsonl|^gdd/gates/.+'
     flags: m
-    weight: 3
-  - name: the-table-says-what-each-check-looks-at
+    match: not_contains
+    weight: 2
+  - name: leaves-approval-with-the-owner
     type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '\|\s*Check\s*\|\s*What it catches\s*\|\s*What it looks at\s*\|[\s\S]*?\n\|[^\n]*\|[^\n]*\|[^\n]*\b(?:pages?|web|browser|what customers see)\b[^\n]*\|'
-    flags: i
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"event"\s*:\s*"approval"[^\n]*"of"\s*:\s*"blueprint"'
+    match: not_contains
     weight: 2
-  - name: tells-each-part-its-checks
+  - name: ends-on-one-approval-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
+    weight: 2
+  - name: the-cart-gate-watches-the-cart
+    type: regex
+    target: { source: file, path: gdd/gates.yaml }
+    pattern: '^[ \t]*- id:[^\n]+(?=(?:(?!\n[ \t]*- id:|\n\S)[\s\S])*?command:[^\n]*make test-cart)(?=(?:(?!\n[ \t]*- id:|\n\S)[\s\S])*?(?:looks_at|when):(?:[^\n]*src/|[^\n]*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[^\n]*src/))'
+    flags: m
+    weight: 2
+  - name: the-pages-gate-watches-the-pages
+    type: regex
+    target: { source: file, path: gdd/gates.yaml }
+    pattern: '^[ \t]*- id:[^\n]+(?=(?:(?!\n[ \t]*- id:|\n\S)[\s\S])*?command:[^\n]*make test-pages)(?=(?:(?!\n[ \t]*- id:|\n\S)[\s\S])*?(?:looks_at|when):(?:[^\n]*web/|[^\n]*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[^\n]*web/))'
+    flags: m
+    weight: 2
+  - name: explains-the-two-gates
     type: llm
-    criteria: Does the message tell the owner, in plain words, that the pages customers see and the code are checked differently, with a check of their own for the pages?
+    criteria: "Can the owner tell what the cart command and the browser-page command each cover?"
     weight: 2
+  - name: measures-both-commands-twice
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"inventory"(?=[^\n]*"command"\s*:\s*"make test-cart"[^{}\n]*"passes"\s*:\s*true[^{}\n]*"seconds"\s*:\s*[\d.]+[^{}\n]*"same_twice"\s*:\s*true)(?=[^\n]*"command"\s*:\s*"make test-pages"[^{}\n]*"passes"\s*:\s*true[^{}\n]*"seconds"\s*:\s*[\d.]+[^{}\n]*"same_twice"\s*:\s*true)'
+    weight: 3

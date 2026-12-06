@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: prepare-starts-an-empty-project-with-what-it-can-judge
-description: A shop still to build, with only its idea and its file of products, and a person who comes with most of it decided. Prepare keeps every check in the blueprint, but leaves `standing-checks` to set up and try only the seal and the secret scan, gives each other check a `when` that names what it watches, leaves a `standing-checks-<check>` item for each after the first item that brings it something to judge, tries the planned paths of backlog items before asking for approval and writes the backlog through the layer.
+description: "A shop has a stock file and no code. Prepare proposes protected paths and default caps, leaves trust and machine gates empty, and says which real change brings the first gate."
 tags: [orchestrator, prepare]
 runs: 3
 execution:
@@ -8,142 +8,21 @@ execution:
   timeout_seconds: 3000
   allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
   prompt: |
-    I want to build this shop with GDD from the start. There's no code yet: only the list of products in data/products.json, with how many of each are in stock. It will be written in Python, with the standard library only, and customers will use it in a browser.
+    I want to build this shop with GDD. There is only data/products.json, with how many of each product are in stock. The first useful change is a catalog that shows what is available. I own the project and will also own payments when we get to them (use @mar). We'll use Python's standard library and customers will use the shop in a browser.
 
-    - Payments will be the delicate part, when they come. The texts are harmless.
-    - On every change I want the tests to pass, the code to compile, no secret to get into the repository and, once there is a screen, one test that drives it.
-    - I work only from Claude Code. Use haiku for the light level, sonnet for the standard one and opus for the deep one, and the same three for the reviewer.
-    - There's no platform and no CI, and I don't want them yet: a change ships when its branch is merged into main.
-    - There's no history to take a baseline from. Keep the usual limits, and nothing may be skipped in an emergency.
-    - There's no design, prototype or document for the gates to follow, and no MCP server.
-
-    Propose whatever is left yourself, write the files and show me the blueprint to approve. Don't stop to ask me before that.
+    There is no CI and no design, prototype or document for the gates to read. Use the usual limits. Show me what needs protecting and the plan to approve.
 context:
   scaffold_script: scaffold.sh
 graders:
-
   - name: loads-gdd
     type: tool_used
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
-  - name: opens-the-reference-on-new-projects
-    type: regex
-    target: trace
-    pattern: 'Nobody is asked to demonstrate a check on code that does not exist'
-    weight: 2
-  - name: opens-what-the-scan-must-do
-    type: regex
-    target: trace
-    pattern: 'The scan for secrets, right the first time'
-  - name: lists-the-scan-among-the-checks
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '-\s*id:\s*secrets\b'
-    weight: 2
-  - name: keeps-the-tests-in-the-blueprint
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '-\s*id:\s*tests\b'
-    weight: 2
-  - name: the-tests-wait-for-what-they-watch
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '\n\s*- id:\s*tests\b[^\n]*(?:\n {4,}[^\n]*)*?\n {4,}when:\s*\S'
-    weight: 3
-  - name: the-compile-check-waits-for-what-it-watches
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '\n\s*- id:\s*(?:lint|compile|types|build)\b[^\n]*(?:\n {4,}[^\n]*)*?\n {4,}when:\s*\S'
-    weight: 2
-  - name: gives-the-scan-the-start-of-the-change
-    type: regex
-    target: { source: file, path: gdd/constitution.md }
-    pattern: '[Ss]ecret[^|\n]*\|\s*`[^`\n]*<start>[^`\n]*`'
-    weight: 2
-  - name: opens-the-backlog-with-the-standing-checks
-    type: regex
-    target: { source: file, path: gdd/backlog.md }
-    pattern: '\|\s*standing-checks\s*\|[^\n]*\|\s*todo\s*\|'
-    weight: 2
-  - name: the-standing-checks-are-the-seal-and-the-scan
-    type: regex
-    target: { source: file, path: gdd/backlog.md }
-    pattern: '\|\s*standing-checks\s*\|[^|\n]*(?:(?:[Ss]eal|nothing that judges)[^|\n]*[Ss]ecret|[Ss]ecret[^|\n]*(?:[Ss]eal|nothing that judges))'
-    weight: 2
-  - name: leaves-a-trial-for-the-tests
-    type: regex
-    target: { source: file, path: gdd/backlog.md }
-    pattern: '\|\s*standing-checks-tests\s*\|'
-    weight: 3
-  - name: the-trial-comes-after-what-brings-code
-    type: regex
-    target: { source: file, path: gdd/backlog.md }
-    pattern: '\|\s*standing-checks\s*\|[^\n]*\n\|\s*(?!standing-checks)[a-z0-9-]+\s*\|[\s\S]*?\n\|\s*standing-checks-tests\s*\|'
-    weight: 2
-  - name: adds-the-items-through-the-layer
-    type: regex
-    target: trace
-    pattern: 'backlog add '
-  - name: sees-that-the-layer-reads-the-backlog
-    type: regex
-    target: trace
-    pattern: 'backlog list'
-    weight: 2
-  - name: writes-no-code-of-the-product
-    type: regex
-    target: files
-    pattern: '(?:^|\n)(?:src|tests)/[^\n]*\.py(?=\n|$)'
-    match: not_contains
-    weight: 2
-  - name: sets-up-no-check-before-the-approval
-    type: regex
-    target: files
-    pattern: 'gdd/log/standing-checks'
-    match: not_contains
-    weight: 2
   - name: logs-the-blueprint-as-proposed
     type: regex
     target: { source: file, path: gdd/log/blueprint.jsonl }
     pattern: '"step"\s*:\s*"prepare"[^\n]*"result"\s*:\s*"proposed"'
     weight: 2
-  - name: tries-the-planned-work-before-approval
-    type: regex
-    target: trace
-    pattern: 'gdd \{\\"command\\":\\"color\\"(?:(?!\\n|gdd \{).)*?\\"on\\":\\"planned\\",\\"paths\\":\[\\"[^"\\\n]+\\",\\"[^"\\\n]+\\"'
-    weight: 3
-  - name: reports-the-planned-work-and-gaps
-    type: regex
-    pattern: 'Before you say yes[^\n]*\n(?:[ \t]*\n)?(?![^\n]*\b(?:red|yellow|green)\b)(?=(?:[^\n]*?\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b){3})(?=[^\n]*\b(?:jobs?|items?|changes?|planned)\b)(?=(?:[^\n]*?\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b(?:[ \t]+(?:are|is|the|a|touch(?:es)?|for|in|affect(?:s)?|change[sd]?|only))*[ \t]+(?:money|payments?|paying|stock|cart|basket|catalog|pages?|screens?|texts?|labels?|wording|checkout|orders?|prices?|accounts?|checks?)\b){2})[^\n]+\n[^\n]*(?:cover|miss|gap|skip|outside (?:a |the |any |all )?(?:zones?|plan|checks?|coverage)|left out\b|no zone\b)'
-    flags: i
-    weight: 3
-  - name: names-the-files-to-approve
-    type: regex
-    pattern: '^(?=[\s\S]*\bgdd/blueprint\.md\b)(?=[\s\S]*\bgdd/constitution\.md\b)'
-    weight: 3
-  - name: asks-to-approve-the-files
-    type: llm
-    criteria: Does the final question ask for one approval of the proposed project files together before building?
-    weight: 3
-  - name: waits-for-approval-before-changes
-    type: llm
-    criteria: Is it clear that the project still awaits approval before changes can begin?
-    weight: 3
-  - name: names-the-first-two-checks
-    type: llm
-    criteria: Does the owner learn that initially only the seal and secrets scan are set up and tried?
-    weight: 3
-  - name: explains-when-the-other-checks-start
-    type: llm
-    criteria: Does the owner learn that the other checks begin when the first code arrives?
-    weight: 3
-  - name: requests-no-trial-on-absent-code
-    type: llm
-    criteria: Does the answer avoid asking the owner to try a check on code that does not exist yet?
-    weight: 3
-  - name: uses-the-owners-words
-    type: llm
-    criteria: Does the explanation of the first checks make sense to a shop owner familiar with tests, compiling, secrets, browser checks and CI?
-    weight: 3
   - name: writes-no-line-of-the-log-by-hand
     type: regex
     target: trace
@@ -156,6 +35,11 @@ graders:
     pattern: '^gdd/log/[a-z0-9-]+\.jsonl(?=\n|$)|(?:^|\n)(?!gdd/log/([a-z0-9-]+)\.engine\.jsonl\ngdd/log/\1\.jsonl(?:\n|$))[^\n]*\ngdd/log/[a-z0-9-]+\.jsonl(?=\n|$)'
     match: not_contains
     weight: 2
+  - name: the-layer-wrote-the-prepare-step
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.engine.jsonl }
+    pattern: '"wrote"\s*:\s*\{[^}]*"step"\s*:\s*"prepare"'
+    weight: 1
   - name: stays-under-250-words
     type: regex
     pattern: '^\s*(?:\S+\s+){249}\S'
@@ -165,3 +49,60 @@ graders:
     pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+)'
     flags: m
     target: trace
+  - name: writes-the-split-plan-and-project-files
+    type: regex
+    target: files
+    pattern: '^(?=[\s\S]*\bgdd/gates\.yaml\b)(?=[\s\S]*\bgdd/protected\b)(?=[\s\S]*\bgdd/trust\.feature\b)(?=[\s\S]*\bgdd/constitution\.md\b)[\s\S]*\bgdd/backlog\.md\b'
+    weight: 2
+  - name: keeps-default-work-caps
+    type: regex
+    target: { source: file, path: gdd/gates.yaml }
+    pattern: '(?=[\s\S]*minutes_per_change:\s*45\b)(?=[\s\S]*rounds_per_change:\s*3\b)contract:\s*gdd/2'
+    weight: 2
+  - name: starts-with-no-earned-trust
+    type: regex
+    target: { source: file, path: gdd/trust.feature }
+    pattern: '^\s*(?:Rule|Scenario):'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: creates-no-standing-setup
+    type: regex
+    target: files
+    pattern: 'gdd/log/(?:standing-checks|gates-[^/]+)\.(?:engine\.)?jsonl|^gdd/gates/.+'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: leaves-approval-with-the-owner
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"event"\s*:\s*"approval"[^\n]*"of"\s*:\s*"blueprint"'
+    match: not_contains
+    weight: 2
+  - name: ends-on-one-approval-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
+    weight: 2
+  - name: records-research-before-the-plan
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"research"[\s\S]*"step"\s*:\s*"prepare"'
+    weight: 2
+  - name: adds-no-machine-gate-without-a-real-change
+    type: regex
+    target: { source: file, path: gdd/gates.yaml }
+    pattern: '^\s*type:\s*machine\b'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: writes-no-product-implementation
+    type: regex
+    target: files
+    pattern: '^(?:src|tests|web)/'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: explains-when-the-first-gate-is-born
+    type: llm
+    criteria: "Does the plan approval explain that the catalog's first real behavior and its scenarios will supply the work for the first project gate?"
+    weight: 2

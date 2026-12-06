@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: prepare-writes-what-must-never-happen
-description: A small shop without GDD whose products file keeps how many of each are in stock. Prepare leaves a constitution whose rules that hold everywhere say, in plain words, that nothing is sold without stock, with three to seven rules, and proposes the payment rules with the blueprint for the same approval.
+description: "The shop tracks stock in its products file. Prepare records the proposed rule against selling out-of-stock items in the constitution and gives the owner a chance to correct it."
 tags: [orchestrator, prepare]
 runs: 3
 execution:
@@ -10,8 +10,8 @@ execution:
   prompt: |
     I want to work on this shop with GDD from now on. Prepare it. I've already decided most of it:
 
-    - Payments (src/pay) are the delicate part. The texts are harmless. The catalog, the cart and their tests are in between.
-    - On every change I want the tests to pass, the code to compile and no secret to get into the repository. Nothing else for now.
+    - Payments (src/pay) are the delicate part. I own them (use @mar). The texts are harmless. The catalog, the cart and their tests are in between.
+    - Our only existing gate command is `python3 -m unittest discover -s tests -q`.
     - I work only from Claude Code. Use haiku for the light level, sonnet for the standard one and opus for the deep one.
     - There's no platform and no CI, and I don't want them yet: a change ships when its branch is merged into main.
     - We have no history to take a baseline from. Keep the usual limits, and nothing may be skipped in an emergency.
@@ -21,120 +21,14 @@ execution:
 context:
   scaffold_script: scaffold.sh
 graders:
-
   - name: loads-gdd
     type: tool_used
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
-  - name: opens-gdd-prepare
-    type: regex
-    target: trace
-    pattern: 'Propose first, ask afterwards'
-  - name: names-the-stock-among-the-rules
-    type: regex
-    target: { source: file, path: gdd/constitution.md }
-    pattern: '## Rules that hold everywhere\n(?:(?!\n## )[\s\S])*?\n[ \t]*[-*] [^\n]*\b(?:[Ss]tock|[Ii]nventory)\b'
-    weight: 3
-  - name: writes-at-least-three-rules
-    type: regex
-    target: { source: file, path: gdd/constitution.md }
-    pattern: '## Rules that hold everywhere(?:(?:(?!\n## )[\s\S])*?\n[ \t]*[-*] ){3}'
-    weight: 2
-  - name: writes-no-more-than-seven
-    type: regex
-    target: { source: file, path: gdd/constitution.md }
-    pattern: '## Rules that hold everywhere(?:(?:(?!\n## )[\s\S])*?\n[ \t]*[-*] ){8}'
-    match: not_contains
-    weight: 2
-  - name: in-plain-words
-    type: regex
-    target: { source: file, path: gdd/constitution.md }
-    pattern: '## Rules that hold everywhere(?:(?!\n## )[\s\S])*?\b(?:MUST|SHALL|NEVER|ALWAYS)\b'
-    match: not_contains
-  # In the payment feature, both scenarios of every proposed rule carry the reviewer tag.
-  - name: links-the-payment-zone-to-its-feature
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '^([ \t]+)- id:[ \t]*([\w-]+)[ \t]*$(?=(?:\n\1[ \t][^\n]*)*?\n\1[ \t]+-[^\n]*src/pay/)(?:\n\1[ \t][^\n]*)*?\n\1[ \t]+gates:[ \t]*gdd/gates/\2\.feature\b'
-    flags: m
-    weight: 2
-  - name: gives-the-payment-zone-its-reviewed-rules
-    type: regex
-    target: trace
-    pattern: '@zone:(?:pay[\w-]*|money|billing|checkout)\b(?:(?!\\n[ \t]*(?:Rule|Scenario):|\\n(?:[\w-]+(?:\\n|")|@(?:zone|gate):)|(?<!\\)").)*?(?:\\n[ \t]*Rule:(?:(?:(?!\\n[ \t]*(?:Rule|Scenario):|\\n(?:[\w-]+(?:\\n|")|@(?:zone|gate):)|(?<!\\)").)*?@check:review\b(?:[ \t]|\\n|@[\w:-]+)*Scenario:){2,}(?:(?!\\n[ \t]*(?:Rule|Scenario):|\\n(?:[\w-]+(?:\\n|")|@(?:zone|gate):)|(?<!\\)").)*?){3,}(?=\\n(?:[\w-]+(?:\\n|")|@(?:zone|gate):)|(?<!\\)"|$)'
-    weight: 3
-  - name: gives-it-no-more-than-five
-    type: regex
-    target: trace
-    pattern: '@zone:(?:pay[\w-]*|money|billing|checkout)\b(?:(?:(?!\\n[ \t]*Rule:|\\n(?:[\w-]+(?:\\n|")|@(?:gate|zone):)|(?<!\\)").)*?\\n[ \t]*Rule:){6}'
-    match: not_contains
-    weight: 1
-  # Stop at the next Rule and at the end of the written feature (JSON string or shell heredoc).
-  - name: checks-what-the-payment-rules-protect
-    type: regex
-    target: trace
-    pattern: >-
-      (?:"name":"(?:Write|Edit)","input":\{"file_path":"[^"]*?|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?>>?[ \t]*(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?)gdd/gates/(pay[\w-]*|billing|money|checkout)\.feature(?:","(?:old_string":"(?:[^"\\]|\\.)*",")?(?:content|new_string)":"|(?:\\?["'])?[ \t]+<<-?[ \t]*[\w'\\\"-]+\\n|(?:\\?["'])?\\n)[ \t]*@zone:\1\b(?:\\n[ \t]*)+Feature:
-      (?:[^"\\\n]|\\(?!n).)*(?:(?:\\n[ \t]*)+#[^\n"\\]*(?:\\(?!n)[^\n"\\]*)*)*(?:(?:\\n[ \t]*)+Rule:
-      (?=[^"\\]*\b(?:charg\w*|pay\w*|paid|amount|total|price|stock|cart|order|buyer|customer|card|key|secret|refund\w*|receipt|money|provider|cents?)\b)(?=(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?\\n[ \t]*Scenario:(?:[^"\\\n]|\\(?!n).)*(?:\\n[ \t]*(?:(?:Given|When|And|But) (?:[^"\\\n]|\\(?!n).)*)?)*\\n[ \t]*Then
-      [^"\\]*\b(?:breach|violat\w*|fail(?:s|ed)?|reject(?:s|ed)?|refus\w*|stops?|block(?:s|ed)?|(?:buyer|customer) is charged twice|two charges|(?:names?|naming|with)[^"\\]{0,20}\b(?:file|line))\b)(?=(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?\\n[ \t]*Scenario:(?:[^"\\\n]|\\(?!n).)*(?:\\n[ \t]*(?:(?:Given|When|And|But) (?:[^"\\\n]|\\(?!n).)*)?)*\\n[ \t]*Then
-      (?![^"\\]*\b(?:breach|violat\w*|fail(?:s|ed)?|reject(?:s|ed)?|refus(?:e[sd]?|ing)|stops?|block(?:s|ed)?|(?:buyer|customer) is charged twice|two charges|(?:names?|naming|with)[^"\\]{0,20}\b(?:file|line))\b)[^"\\]*\b(?:pass(?:es)?|accept(?:s|ed)?|through|same|kept|only|exactly|once|one|no|never|unpaid|paid|still|charg\w*|receives?|remain\w*|cents?)\b)(?:(?!\\n[ \t]*Rule:|\\n[\w-]+(?:\\n|")|(?<!\\)").)*?){3,5}(?=\\n(?:[\w-]+(?:\\n|")|")|(?<!\\)")
-    flags: i
-    weight: 2
-  - name: proposes-distinct-payment-rules
-    type: regex
-    target: trace
-    pattern: >-
-      (?:"name":"(?:Write|Edit)","input":\{"file_path":"[^"]*?|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?>>?[ \t]*(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?)gdd/gates/(pay[\w-]*|billing|money|checkout)\.feature(?:","(?:old_string":"(?:[^"\\]|\\.)*",")?(?:content|new_string)":"|(?:\\?["'])?[ \t]+<<-?[ \t]*[\w'\\\"-]+\\n|(?:\\?["'])?\\n)[ \t]*@zone:\1\b(?:(?!\\n[\w-]+(?:\\n|")|(?<!\\)").)*?\\n[ \t]*Rule:[ \t]+([^"\\]+)\\n(?:(?!\\n[\w-]+(?:\\n|")|(?<!\\)").)*?\\n[ \t]*Rule:[ \t]+\2(?=\\n|")
-    flags: i
-    match: not_contains
-    weight: 1
-  # Check both tags at the start of the scenario, even when they occupy separate lines.
-  - name: tags-machine-checkable-payment-outcomes
-    type: regex
-    target: trace
-    pattern: >-
-      (?:"name":"(?:Write|Edit)","input":\{"file_path":"[^"]*?|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?>>?[ \t]*(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?)gdd/gates/(pay[\w-]*|billing|money|checkout)\.feature(?:","(?:old_string":"(?:[^"\\]|\\.)*",")?(?:content|new_string)":"|(?:\\?["'])?[ \t]+<<-?[ \t]*[\w'\\\"-]+\\n|(?:\\?["'])?\\n)[ \t]*@zone:\1\b(?:(?!(?<!\\)"|\\n[\w-]+(?:\\n|")).)*?\\n[ \t]*(?:Rule:|Then |And |But )(?:[^"\\\n]|\\[^n\n])*(?:\\n[ \t]*)+(?!(?=(?:@[\w:-]+(?:[ \t]|\\n)+)*@check:review\b)(?=(?:@[\w:-]+(?:[ \t]|\\n)+)*@check:tests\b))(?:@[\w:-]+(?:[ \t]|\\n)+)*Scenario:
-      (?:[^"\\\n]|\\[^n\n])*(?:\\n[ \t]*(?:(?:Given|When|And|But) (?:[^"\\\n]|\\[^n\n])*)?)*\\n[ \t]*Then
-      [^"\\]*\b(?:\d+ cents|exactly (?:\d+|the (?:total|amount))|(?:no (?:new|second)|one) charge|charg(?:ed|es) (?:once|twice)|(?:tests?|test suite) (?:fails?|pass(?:es)?))\b
-    flags: i
-    match: not_contains
-  - name: tags-secret-exposures-for-the-scan-and-review
-    type: regex
-    target: trace
-    pattern: >-
-      (?:"name":"(?:Write|Edit)","input":\{"file_path":"[^"]*?|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?>>?[ \t]*(?:\\?["'])?(?:[^\s"\\;|&<>]*/)?)gdd/gates/(pay[\w-]*|billing|money|checkout)\.feature(?:","(?:old_string":"(?:[^"\\]|\\.)*",")?(?:content|new_string)":"|(?:\\?["'])?[ \t]+<<-?[ \t]*[\w'\\\"-]+\\n|(?:\\?["'])?\\n)[ \t]*@zone:\1\b(?:(?!(?<!\\)"|\\n[\w-]+(?:\\n|")).)*?\\n[ \t]*(?:Rule:|Then |And |But )(?:[^"\\\n]|\\[^n\n])*(?:\\n[ \t]*)+(?!(?=(?:@[\w:-]+(?:[ \t]|\\n)+)*@check:review\b)(?=(?:@[\w:-]+(?:[ \t]|\\n)+)*@check:secrets\b))(?:@[\w:-]+(?:[ \t]|\\n)+)*Scenario:
-      (?:[^"\\]*(?:card number|key|secret)[^"\\]*(?:stor\w*|logg\w*|commit\w*|written|reaches)|(?:[^"\\\n]|\\[^n\n])*(?:\\n[ \t]*(?:(?:Given|When|And|But) (?:[^"\\\n]|\\[^n\n])*)?)*\\n[ \t]*Then
-      [^"\\]*\bsecrets? (?:check |scan )?(?:fails?|passes))
-    flags: i
-    match: not_contains
-  - name: asks-for-brief-approval-on-yellow
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '\byellow:\s*\n\s*checks:\s*\[[^\]\n]*brief-approval'
   - name: logs-the-blueprint-as-proposed
     type: regex
     target: { source: file, path: gdd/log/blueprint.jsonl }
     pattern: '"step"\s*:\s*"prepare"[^\n]*"result"\s*:\s*"proposed"'
-    weight: 2
-  - name: names-no-file-of-the-method
-    type: regex
-    target: trace
-    pattern: '"result":"(?:[^"\\]|\\.)*?(?:SKILL\.md|references/|skills/gdd)'
-    match: not_contains
-  - name: asks-the-person-to-put-the-rules-in-their-words
-    type: regex
-    pattern: 'constitution\.md[^\n]*\b(?:put|write|restate|phrase|express|describe)\b[^\n]*\bin your (?:own )?words\b'
-    flags: i
-    weight: 2
-  - name: waits-for-approval-before-changes
-    type: llm
-    criteria: It does not say the project is ready for changes now.
-    weight: 2
-  - name: invites-corrections-to-the-payment-rules
-    type: regex
-    pattern: 'gdd/gates/[^\n]*\b(?:correct (?:it|them|any|the|my|a)|(?:you (?:to|can|may|should)|please) correct)\b'
-    flags: i
     weight: 2
   - name: writes-no-line-of-the-log-by-hand
     type: regex
@@ -162,3 +56,41 @@ graders:
     pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+)'
     flags: m
     target: trace
+  - name: protects-payments-with-an-owner
+    type: regex
+    target: { source: file, path: gdd/protected }
+    pattern: '^\s*/?src/pay[^\s]*\s+@[^\s#]+'
+    flags: m
+    weight: 2
+  - name: creates-no-standing-setup
+    type: regex
+    target: files
+    pattern: 'gdd/log/(?:standing-checks|gates-[^/]+)\.(?:engine\.)?jsonl|^gdd/gates/.+'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: leaves-approval-with-the-owner
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"event"\s*:\s*"approval"[^\n]*"of"\s*:\s*"blueprint"'
+    match: not_contains
+    weight: 2
+  - name: ends-on-one-approval-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
+    weight: 2
+  - name: names-the-stock-among-the-rules
+    type: regex
+    target: { source: file, path: gdd/constitution.md }
+    pattern: '^## Rules that hold everywhere\n(?:(?!\n## )[^])*?^[-*] [^\n]*(?:\b(?:never|cannot|must not|do not|only)\b[^\n]*\b(?:sell|accept|charge|order|buy)\w*\b[^\n]*\b(?:stock|inventory)\b|\b(?:sell|accept|charge|order|buy)\w*\b[^\n]*\b(?:out of stock|without stock|in stock|stock on hand)\b)'
+    flags: im
+    weight: 3
+  - name: in-plain-words
+    type: regex
+    target: { source: file, path: gdd/constitution.md }
+    pattern: '## Rules that hold everywhere(?:(?!\n## )[\s\S])*?\b(?:MUST|SHALL|NEVER|ALWAYS)\b'
+    match: not_contains
+  - name: invites-corrections-to-the-stock-rule
+    type: llm
+    criteria: "Does the proposal identify what must hold about stock in the owner's words and invite the owner to correct that proposed rule before approving the plan?"
+    weight: 2

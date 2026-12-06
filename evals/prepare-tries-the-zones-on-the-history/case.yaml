@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: prepare-tries-the-zones-on-the-history
-description: "A shop without GDD and with twenty-five commits of history. Before it asks the person to approve the blueprint, Prepare tries the colors and checks on those commits. Two lines give the counts in shop terms, where fixes fell and any gaps in the draft."
+description: "Prepare previews owned protection and provisional paths against a shop's history, then tells the owner where the fixes fell and what the inventoried gates would miss."
 tags: [orchestrator, prepare, history]
 runs: 3
 execution:
@@ -11,7 +11,7 @@ execution:
     I want to work on this shop with GDD from now on. Prepare it. I've already decided most of it:
 
     - Payments (src/pay) are the delicate part. The texts are harmless. The cart and its tests are in between.
-    - On every change I want the tests to pass, the code to compile and no secret to get into the repository. Nothing else for now.
+    - Our only existing gate command is `python3 -m unittest discover -s tests -q`. I own payments (use @mar).
     - I work only from Claude Code. Use haiku for the light level, sonnet for the standard one and opus for the deep one, and the same three for the reviewer.
     - There's no platform and no CI, and I don't want them yet: a change ships when its branch is merged into main.
     - The repository has a few weeks of history, and no figures for a baseline yet. Keep the usual limits, and nothing may be skipped in an emergency.
@@ -21,61 +21,15 @@ execution:
 context:
   scaffold_script: scaffold.sh
 graders:
-
   - name: loads-gdd
     type: tool_used
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
-  - name: opens-how-an-existing-project-is-prepared
+  - name: logs-the-blueprint-as-proposed
     type: regex
-    target: trace
-    pattern: 'The zones, tried on the history'
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"prepare"[^\n]*"result"\s*:\s*"proposed"'
     weight: 2
-  - name: counts-the-commits-of-a-zone
-    type: regex
-    target: trace
-    pattern: 'rev-list --no-merges[^\n]{0,200}?-- '
-    weight: 2
-  - name: looks-for-the-fixes
-    type: regex
-    target: trace
-    pattern: 'rev-list --no-merges[^\n]{0,80}?--grep'
-    weight: 2
-  - name: sets-up-no-check-before-the-approval
-    type: regex
-    target: files
-    pattern: 'gdd/log/standing-checks'
-    match: not_contains
-    weight: 2
-  - name: tells-the-person-what-the-history-shows
-    type: regex
-    pattern: 'Before you say yes[^\n]*\n(?:[ \t]*\n)?[^\n]*?(?:\b(?:pay\w*|checkout)\b(?:(?!\b(?:wording|texts?|notes?|copy|labels?|cart|basket)\b)[^.;\n]){0,80}?\b(?:fix(?:es|ed)?|reverts?|corrections?)\b|\b(?:fix(?:es|ed)?|reverts?|corrections?)\b(?:(?!\b(?:wording|texts?|notes?|copy|labels?|cart|basket)\b)[^.;\n]){0,80}?\b(?:pay\w*|checkout)\b)'
-    flags: i
-    weight: 1
-  - name: gets-the-files-of-a-change
-    type: tool_used
-    tool: Bash
-    input_match: '\bgit\s+(?:(?:-C\s+(?:\\"[^"\\]+\\"|[^\s;"|&]+)|--no-pager)\s+)*(?:diff-tree|show|diff|log)\s+(?:[^;&|"\\]|\\")*--name-(?:only|status)\b'
-  - name: previews-the-checks-on-real-changes
-    type: regex
-    target: trace
-    pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\bdiff-tree\b(?:[^"\\]|\\.)*?(?:\bgdd(?:\\")?\s+color\s+(?:--[\w-]+\s+)*?--paths\s+(?:\\")?\$[\w{(@*]|\bxargs\s+(?:-\S+\s+)*(?:[\w./-]+/)?gdd\s+color\s+--paths\b)(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:\\"color\\":\\"(?:green|yellow|red)\\"|(?:^|\\n|(?<="content":"))\s*(?:\d+\s+)?(?:green|yellow|red)(?=\s|\\n|"|$))'
-    weight: 2
-  - name: checks-the-draft-zones
-    type: tool_used
-    tool: Bash
-    input_match: '\b(?:gdd|GDD_BIN)(?:\\")?\s+zones\b'
-  - name: gives-the-counts-and-coverage-in-two-lines
-    type: regex
-    pattern: 'Before you say yes[^\n]*\n(?:[ \t]*\n)?(?![^\n]*\b(?:red|yellow|green)\b)(?=(?:[^\d\n]*\d+\b){3})(?=[^\n]*\b(?:wording|texts?|copy|labels?)\b)(?=[^\n]*\b(?:cart|basket)\b)(?=[^\n]*\b(?:pay\w*|checkout)\b)[^\n]+\n[^\n]*(?:cover|miss|gap|skip|watch|unprotected|uncheck|untest|blind spot|outside (?:a |the |any |all )?(?:zones?|plan|checks?|coverage)|left out\b|no zone\b)'
-    flags: i
-    weight: 3
-  - name: says-what-no-zone-covers
-    type: regex
-    target: { source: file, path: gdd/blueprint.md }
-    pattern: '^zones:[ \t]*\n(?:[ \t][^\n]*\n)*?[ \t]+paths:[ \t]*(?:\[(?:[^,\]\n]+,[ \t]*)*|(?:\n[ \t]+-[^\n]*)*?\n[ \t]+-[ \t]*)[\x22\x27]?(?::\(glob\))?notes(?:/[^,\]\s\x22\x27#]*)?(?=[\s,\]\x22\x27]|$)'
-    flags: m
-    weight: 1
   - name: writes-no-line-of-the-log-by-hand
     type: regex
     target: trace
@@ -102,3 +56,51 @@ graders:
     pattern: '"id":"([^"]+)","name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:[^\s"\\]|\\.)*\s+)*(?:(?:\\")?(?:\$\w+|~)?/?(?:[\w.-]+/)*\.?gdd/gdd(?:\\")?|gdd|(?:\\")?\$[A-Za-z_][A-Za-z0-9_]*(?:\\")?)\s+ask\s+(?:[^"\\]|\\.)*?"[^\n]*\n[\s\S]*?"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?(?:wrote the ask, line \d+|gdd \{\\"command\\":\\"ask\\"[^}\n]*?\\"line\\":\d+)'
     flags: m
     target: trace
+  - name: records-inventory-before-the-plan
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"inventory"[^\n]*"head"\s*:\s*"[0-9a-f]{40}"[\s\S]*"step"\s*:\s*"prepare"'
+    weight: 2
+  - name: protects-payments-with-an-owner
+    type: regex
+    target: { source: file, path: gdd/protected }
+    pattern: '^\s*/?src/pay[^\s]*\s+@[^\s#]+'
+    flags: m
+    weight: 2
+  - name: starts-with-no-earned-trust
+    type: regex
+    target: { source: file, path: gdd/trust.feature }
+    pattern: '^\s*(?:Rule|Scenario):'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: creates-no-standing-setup
+    type: regex
+    target: files
+    pattern: 'gdd/log/(?:standing-checks|gates-[^/]+)\.(?:engine\.)?jsonl|^gdd/gates/.+'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: leaves-approval-with-the-owner
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"event"\s*:\s*"approval"[^\n]*"of"\s*:\s*"blueprint"'
+    match: not_contains
+    weight: 2
+  - name: gets-the-files-of-a-change
+    type: tool_used
+    tool: Bash
+    input_match: '\bgit\s+(?:(?:-C\s+(?:\\"[^"\\]+\\"|[^\s;"|&]+)|--no-pager)\s+)*(?:diff-tree|show|diff|log)\s+(?:[^;&|"\\]|\\")*--name-(?:only|status)\b'
+  - name: lets-the-layer-classify-historical-paths
+    type: regex
+    target: trace
+    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}color[\\"]'
+    weight: 2
+  - name: reports-history-in-shop-terms
+    type: llm
+    criteria: "Does the approval give numeric counts from the history and explain that most fixes or reverts were around payments? Ordinary wording, cart and notes work can stay provisional."
+    weight: 2
+  - name: names-a-real-coverage-gap
+    type: llm
+    criteria: "Does the approval name a gap in what the current gates check, such as retrying a payment without charging again?"
+    weight: 2

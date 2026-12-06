@@ -2,7 +2,7 @@
 # Builds the project this case runs in. The harness runs it in the empty workspace of each run.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$here/../fixtures/shop.sh" base .
+bash "$here/../fixtures/shop.sh" current .
 # A blueprint that says when what promised nothing closes by itself, approved with the rest.
 python3 - <<'PY'
 import pathlib
