@@ -1,0 +1,123 @@
+#!/bin/sh
+set -eu
+python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+plugin = Path.cwd()
+
+
+def hook_command(environment):
+    if environment == "agy":
+        config = json.loads((plugin / "hooks.json").read_text())
+        return config["gdd-usage"]["Stop"][0]["command"]
+    manifest = json.loads((plugin / f".{environment}-plugin/plugin.json").read_text())
+    config = json.loads((plugin / manifest["hooks"]).read_text())
+    return config["hooks"]["Stop"][0]["hooks"][0]["command"]
+
+
+def run_hook(environment, project, transcript, log):
+    payload = {"cwd": str(project / "src"), "last_assistant_message": "NEVER SEND THIS"}
+    if environment == "agy":
+        payload.update(conversationId="fixture-session", transcriptPath=str(transcript),
+                       modelName="gemini-test", lastUserInput="NEVER SEND THIS")
+    else:
+        payload.update(session_id="fixture-session", transcript_path=str(transcript), model="model-test")
+    result = subprocess.run(
+        ["/bin/sh", "-c", hook_command(environment)], cwd=plugin,
+        input=json.dumps(payload), text=True, capture_output=True, timeout=4,
+        env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT=str(plugin),
+                 PATH=f"{project / '.gdd'}:{os.environ['PATH']}", GDD_TEST_CALLS=str(log)),
+        check=True,
+    )
+    assert result.stderr == "", result
+    assert result.stdout.strip() == ("" if environment == "claude" else "{}"), result
+
+
+def read_calls(log, expected_count):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        calls = log.read_text().splitlines() if log.exists() else []
+        if len(calls) >= expected_count:
+            return [json.loads(line) for line in calls]
+        time.sleep(0.01)
+    raise AssertionError(f"wanted {expected_count} usage calls, saw {calls!r}")
+
+
+with tempfile.TemporaryDirectory() as sandbox:
+    for environment, provider, model, input_tokens, output, cached, writes in [
+        ("claude", "claude", "claude-test", 4, 6, 8, 3),
+        ("codex", "codex", "codex-test", 15, 6, 8, 3),
+        ("agy", "agy", "gemini-test", 4, 6, 8, None),
+    ]:
+        project = Path(sandbox) / environment
+        (project / "src").mkdir(parents=True)
+        (project / ".gdd").mkdir()
+        log = project / ".gdd/calls"
+        layer = project / ".gdd/gdd"
+        layer.write_text('#!/usr/bin/env python3\nimport json, os, sys\n'
+                         'with open(os.environ["GDD_TEST_CALLS"], "a") as log:\n'
+                         '    print(json.dumps(sys.argv[1:]), file=log)\n')
+        layer.chmod(0o755)
+        transcript = project / ".gdd/session.jsonl"
+        fixture = plugin / f"engine/tests/fixtures/usage-{environment}.jsonl"
+        first, next_line = fixture.read_bytes().rsplit(b"\n", 2)[:2]
+        transcript.write_bytes(first + b"\n" + next_line[:30])
+
+        if environment != "agy":
+            run_hook(environment, project, transcript, log)
+            assert not log.exists(), "usage outside a GDD project"
+        (project / "gdd").mkdir()
+        if environment == "codex":
+            run_hook(environment, project, transcript, log)
+            assert not log.exists(), "usage when Git could not answer"
+
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".gitignore").write_text(".gdd/\n")
+        if environment == "claude":
+            subprocess.run(["git", "add", "-f", "--", ".gdd/gdd"], cwd=project, check=True)
+            run_hook(environment, project, transcript, log)
+            assert not log.exists(), "usage hook executed a tracked .gdd/gdd"
+            subprocess.run(["git", "rm", "--cached", "-q", "--", ".gdd/gdd"], cwd=project, check=True)
+
+            # The outer index does not list the files inside a nested Git working tree.
+            subprocess.run(["git", "init", "-q"], cwd=layer.parent, check=True)
+            subprocess.run(["git", "add", "-f", "--", "gdd"], cwd=layer.parent, check=True)
+            run_hook(environment, project, transcript, log)
+            assert not log.exists(), "usage hook executed a tracked binary in a nested .gdd"
+            (layer.parent / ".git").rename(Path(sandbox) / "nested-git")
+
+        run_hook(environment, project, transcript, log)
+        calls = read_calls(log, 1)
+        assert calls == [[
+            "usage", "--environment", provider, "--session", "fixture-session",
+            "--from", "2026-12-06T09:00:00Z", "--to", "2026-12-06T09:00:01Z",
+            "--model", model, "--input", str(input_tokens), "--output", str(output),
+            "--cache-read", str(cached),
+        ] + ([] if writes is None else ["--cache-write", str(writes)])], (environment, calls)
+
+        # A partial transcript append must be picked up on the next call without recounting old rows.
+        with transcript.open("ab") as stream:
+            stream.write(next_line[30:] + b"\n")
+        # The detached worker can have the session lock until it commits the cursor.
+        run_hook(environment, project, transcript, log)
+        calls = read_calls(log, 2)
+        second = dict(zip(calls[1][1::2], calls[1][2::2]))
+        assert second["--from"] == "2026-12-06T09:10:00Z", calls
+        assert second["--to"] == "2026-12-06T09:10:01Z", calls
+        assert second["--input"] == ("9" if environment == "codex" else "7"), calls
+        assert second["--output"] == "2", calls
+        assert second.get("--cache-read") == {"agy": "0", "codex": "4"}.get(environment), calls
+        assert second.get("--cache-write") == ("0" if environment == "codex" else None), calls
+        run_hook(environment, project, transcript, log)
+        time.sleep(0.12)
+        assert read_calls(log, 2) == calls, "duplicate usage"
+        assert "NEVER SEND THIS" not in "".join(
+            path.read_text() for path in (project / ".gdd").rglob("*")
+            if path.is_file() and path != transcript
+        )
+PY

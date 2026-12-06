@@ -46,6 +46,14 @@ Put `minutes_per_change`, `rounds_per_change` and `tokens_per_change` under top-
 
 Under `levels`, give each environment its models for `light`, `standard` and `deep`. A new plan uses light for mechanical work, standard for building and writing checks, and deep for cold readings, reviews and the orchestrator’s judgments. Protected paths raise the level once. Starting clean after a repetition notice raises it once more, up to deep. An older plan's explicit color level still applies.
 
+## Install
+
+Run `sh <plugin>/engine/install.sh <project> [<version>]` to install the release binary for macOS or Linux, including WSL. The installer uses the skills' version by default, checks the release checksum and puts the layer at `.gdd/gdd`. Set `GDD_RELEASE_URL` to the directory holding the binaries and `SHA256SUMS` to use a mirror or a local `file://` fixture. The installer tries the source build if the release can't be used and Rust is available.
+
+The Linux releases link musl statically. A build on an older glibc would still need a compatible glibc on the host. The layer needs Git and a POSIX shell at runtime, so the static build can run on common glibc and musl distributions with those tools.
+
+The Claude Code, Codex and Antigravity plugins can report the assistant's token counts through `gdd usage` on Stop. The hook uses Python 3 and the project’s `.gdd/gdd`. It reads the token fields from the session transcript, and keeps its cursor in Git-ignored `.gdd/usage-hooks/`.
+
 ## Build
 
 ```sh

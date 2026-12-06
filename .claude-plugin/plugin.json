@@ -9,6 +9,7 @@
   "homepage": "https://gate-driven.dev",
   "repository": "https://github.com/MarsGotta/gdd",
   "license": "MIT",
+  "hooks": "./hooks/claude.json",
   "keywords": [
     "gdd",
     "gates",

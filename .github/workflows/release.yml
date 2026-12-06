@@ -1,0 +1,95 @@
+name: Release the layer
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-layer-${{ github.ref }}
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            asset: gdd-darwin-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: gdd-darwin-x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: gdd-linux-arm64
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            asset: gdd-linux-x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the musl linker
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Build and check the release binary
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: ${{ matrix.asset }}
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --target "$TARGET"
+          cargo +1.89.0 build --locked --release --manifest-path engine/Cargo.toml \
+            --target "$TARGET" --target-dir "$RUNNER_TEMP/gdd-build"
+          mkdir dist
+          cp "$RUNNER_TEMP/gdd-build/$TARGET/release/gdd" "dist/$ASSET"
+          if [ "$RUNNER_OS" = Linux ]; then
+            readelf -l -d "dist/$ASSET" > "$RUNNER_TEMP/gdd-elf"
+            if grep -Eq 'INTERP|NEEDED' "$RUNNER_TEMP/gdd-elf"; then
+              echo 'The Linux release must link its C runtime statically.' >&2
+              exit 1
+            fi
+          fi
+          reported=$("dist/$ASSET" --version)
+          test "$reported" = "gdd ${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gdd-*
+          merge-multiple: true
+          path: dist
+      - name: Attach the binaries and their checksums to the tag's release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f gdd-darwin-arm64 && test -f gdd-darwin-x86_64 && \
+            test -f gdd-linux-arm64 && test -f gdd-linux-x86_64 || exit 1
+          sha256sum gdd-* > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" gdd-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" gdd-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag
+          fi

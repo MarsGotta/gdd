@@ -1,0 +1,12 @@
+{
+  "gdd-usage": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh ./hooks/antigravity.sh",
+        "timeout": 3
+      }
+    ]
+  }
+}

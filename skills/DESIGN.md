@@ -1241,6 +1241,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 304. **Name what judges in the gate command.** The seal protects tracked paths written into an approved command. When a machine gate's command names none, Next and Color show the gate and ask for the tool's configuration in the command. The layer can see paths and leaves the choice of tool to the project.
 
+318. **Publish the layer with the skills' tag.** Setting up a project required a Rust toolchain even when the person only wanted to use the skills. A version tag builds `gdd` for Apple Silicon, Intel Macs and both Linux architectures. The Linux binaries link musl statically so the host's C library does not set the minimum distribution version. The release carries the four binaries and `SHA256SUMS`.
+
+319. **Install the checked binary in the project.** The assistant takes the version from the skills, finds the release asset for this machine and checks its SHA-256 before running it. The project keeps the matching binary at `.gdd/gdd` and ignores `.gdd/` in Git. If the asset cannot be used, the assistant can build the matching source with Rust.
+
+320. **Give the project a CI file to approve.** A project had to assemble the layer's checks itself. Prepare now offers a workflow pinned to the layer that comes with the plan. It verifies with the full history, judges the head of `work/<id>` on a pull request, and keeps the night's backlog and blueprint log as an artifact. The person approves the workflow because it judges the work.
+
+321. **Pass session usage to the layer.** The assistant's session used tokens outside the layer's role launches. At Stop, the plugins give the layer the new token counts and their time range. Each project keeps the session's place in the transcript under `.gdd/`. The hook works in the background and passes only the counters and their identifying metadata. A repository can carry its own `.gdd/gdd`, so the hook only runs the local layer when Git confirms the file is untracked.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

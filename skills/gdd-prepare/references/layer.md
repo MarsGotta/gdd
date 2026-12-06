@@ -1,32 +1,27 @@
 # Setting up the layer
 
-The layer is `gdd`. It keeps each change in order, counts its limits and writes its log. Each clone can build its own git-ignored `.gdd/gdd` or use the matching binary on PATH.
+The layer is `gdd`. It keeps each change in order, counts its limits and writes its log. Each clone can keep its own Git-ignored `.gdd/gdd` or use the matching binary on PATH.
 
 ## Where it comes from
 
-From the `engine/` folder of the plugin the skills were loaded from: two folders up from this skill's own folder, next to `skills/`. Where the skills were copied by hand, it is the `engine/` folder of the GDD repository they came from.
+Run `sh <plugin>/engine/install.sh <project>` from the copy of the plugin that supplied the skills. Its `engine/` folder sits beside `skills/`. If you copied the skills by hand, use that folder in the GDD repository they came from.
 
-1. Build it with `sh <plugin>/engine/build.sh`. It needs a Rust toolchain, Rust 1.89 or later, and builds outside the plugin's folder. Its last line is the path of the binary.
-2. Copy that binary to `.gdd/gdd` in the project, and add a line `.gdd/` to the project's `.gitignore` if it isn't there.
-3. Check it: `.gdd/gdd --version` names the layer and its version, and `.gdd/gdd next` ends with a line that starts with `gdd {`. Where a `gdd` on the path gives the same, that one does as well; GNU coreutils installs its `dd` under the same name, and that one is not the layer.
+The installer reads the version from `skills/gdd/SKILL.md`, downloads that release's binary and checks its SHA-256. It puts the binary in `.gdd/gdd`, adds `.gdd/` to the project's `.gitignore`, checks the version and prints the path. Pass a version after the project path to select another release. On a machine where the release can't be used, the installer tries `engine/build.sh` if Rust is available. That build needs Rust 1.89 or later and access to its dependencies.
+
+Run `.gdd/gdd next` and look for the line that starts with `gdd {`. When you use `gdd` from PATH, check its version and that same output first.
 
 ## It is never yours to change
 
-Set it up from that `engine/` folder as it is, never from source you changed. When `.gdd/gdd --version` is older than the skills, build it again from that folder: that is how a project gets the layer its skills need. If the layer looks wrong, or it and a skill say different things, tell the person in one line with the step you'd take, for a yes: "The tool asks for your approval now, and its guide for another agent to read this first. I'd go on as the tool says. Yes?" Never ask them for a yes to fix the layer.
+Set it up from that `engine/` folder as it is, never from source you changed. When `.gdd/gdd --version` is older than the skills, run the installer from the matching plugin. If the layer looks wrong, or it and a skill say different things, tell the person in one line with the step you'd take, for a yes: "The tool asks for your approval now, and its guide for another agent to read this first. I'd go on as the tool says. Yes?" Never ask them for a yes to fix the layer.
 
-## When it can't be built
+## When installation fails
 
-The first build needs Rust and access to its dependencies. If it cannot run, say what's missing and how to get it. Use [the manual workflow](../../gdd/SKILL.md#without-the-layer) where the project allows it. Leave the layer's logs to the layer and obtain the binary from the supplied source.
+Tell the person what the installer reports and what would let it run. Use [the manual workflow](../../gdd/SKILL.md#without-the-layer) where the project allows it. Leave the layer's logs to the layer.
 
 ## What CI runs
 
-On `rule`, the layer is within the reach of the agents that run it, like any file of the repository. What keeps it honest is CI, where no agent writes:
+On `rule`, the layer is within reach of the agents that run it. CI can judge the change outside the builder's working copy and credentials.
 
-- Run `gdd verify --all` on every change with the full Git history. Fetch the full Git history in the platform's job.
-- `gdd gates <id> --at .` where the platform builds the change's branch, with its dependencies installed and its seal fetched (`gdd-seal/<id>`, which a full fetch brings): it runs the gates that apply to the paths touched on exactly that commit, from the seal git holds.
+Use [the GitHub Actions workflow](../assets/ci.yml) with the version of the skills that supplied the plan. It downloads the release binary and checks its SHA-256 the same way as the installer. It runs `gdd verify --all` on pull requests and pushes to `main`, with the full Git history. On a pull request from `work/<id>`, it checks out the change head, fetches the seal with the rest of the history and runs `gdd gates <id> --at .`. The night run calls `gdd gates --schedule` and uploads the backlog and blueprint log.
 
-The gates run in a fresh copy of the repository, which holds only what git holds. When the gates need more, such as the project's dependencies, the plan's `install` names the command that installs them: the layer runs it in that copy before the project gates. Without it, a gate that ends with "command not found" there is the environment and not the change, and the layer says so and names `--at`.
-
-A job that runs in a container often checks the repository out as another user, and git then refuses to read it. The layer refuses every command there, `verify` included, instead of going on without git, and names the line that marks the folder as safe: put it in the job, before the layer runs (`git config --global --add safe.directory "$PWD"`). Neither command writes a commit, so CI needs no name and email in git. A copy that seals or ships does, and where git has none the layer stops and asks whose they are: never make them up.
-
-CI builds the layer from the same source and the same version, with `cargo install --locked --git https://github.com/MarsGotta/gdd --tag v<version> gdd`, where `<version>` is the `version` in this skill's front matter: each version of the skills has its tag there. Both go in the protections you give the person to apply, as required checks of the main branch, because setting them up takes their credentials.
+If the gates need the project's dependencies, put the install command in the plan's `install` field. The layer runs it before the gates. If Git refuses to read a working copy owned by another user, mark that directory as safe before the layer runs (`git config --global --add safe.directory "$PWD"`). The workflow needs read access to the repository. The person sets the required checks for `main` when the platform enforces them.
