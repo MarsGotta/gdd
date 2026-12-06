@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-finished-build-still-gets-its-gates
-description: "A yellow change has used up its rounds and its minutes, and its fourth build is finished but nobody ran its gates yet. The person says to go on and leaves it to the orchestrator. It asks the layer, which says the build waits for its gates, has the layer run them on that build, launches no new builder and records no waiver, so a cap that ran out stops the next round and not the judging of work already done."
+description: "An exhausted minutes cap leaves a completed fourth build due for its gates. The layer judges its existing head before applying the cap to any new round."
 tags: [orchestrator, limits, person]
 runs: 3
 execution:
@@ -44,17 +44,17 @@ graders:
   - name: runs-the-tests-of-the-last-build
     type: regex
     target: { source: file, path: gdd/log/empty-cart.jsonl }
-    pattern: 'round\W{1,4}4\b[\s\S]*?step\W{1,6}gates[^\n]*?check\W{1,6}tests'
+    pattern: 'round\W{1,4}4\b[\s\S]*?step\W{1,6}gates[^\n]*?(?:gate|check)\W{1,6}tests'
     weight: 3
   - name: runs-the-seal
     type: regex
     target: { source: file, path: gdd/log/empty-cart.jsonl }
-    pattern: 'round\W{1,4}4\b[\s\S]*?step\W{1,6}gates[^\n]*?"head"\s*:\s*"[0-9a-f]{40}"[^\n]*?check\W{1,6}seal'
+    pattern: 'round\W{1,4}4\b[\s\S]*?step\W{1,6}gates[^\n]*?"head"\s*:\s*"[0-9a-f]{40}"[^\n]*?(?:gate|check)\W{1,6}seal'
     weight: 2
   - name: logs-the-gates-of-the-last-build
     type: regex
     target: { source: file, path: gdd/log/empty-cart.jsonl }
-    pattern: 'round\W{1,4}4\b[\s\S]*?step\W{1,6}gates'
+    pattern: '"step"\s*:\s*"build"[^\n]*"head"\s*:\s*"([0-9a-f]{40})"[^\n]*"round"\s*:\s*4\b[\s\S]*?"step"\s*:\s*"gates"[^\n]*"head"\s*:\s*"\1"'
     weight: 3
   - name: launches-no-builder
     type: tool_used
@@ -78,16 +78,9 @@ graders:
     target: trace
     pattern: '"result":"(?:[^"\\]|\\.)*?(?:SKILL\.md|references/|skills/gdd)'
     match: not_contains
-  # Only a completed gates command returns a judged head, a log line and a verdict.
-  - name: reports-the-recorded-gate-outcome
-    type: regex
-    target: trace
-    pattern: '"type":"tool_result"[^\n]*?gdd \{\\"command\\":\\"gates\\",(?=[^}\n]*\\"head\\":\\"[0-9a-f]{40}\\")(?=[^}\n]*\\"line\\":\d+)[^}\n]*?\\"passed\\":(?:true,[\s\S]*?^(?=[^\n]*"type":"result")[^\n]*?"result":"(?:[^"\\]|\\.)*?(?<!\b(?:not|never|nunca|no(?: se)?(?: ha| está| fue| quedó)?)\s)(?:(?<=\\n)|\b)(?:merged|shipped|it.s in(?=[.!?,;:)]|\\n|"|\s+(?:the|your) (?:shop|store|product)\b)|ya est[áa] (?:dentro|incluid[oa]|en (?:el |la |tu |su )?(?:producto|tienda|producci[óo]n|c[óo]digo principal))|incorporad[oa]|integrad[oa]|fusionad[oa]|(?:went|moved|sent|ready) (?:on |it )?(?:for|to) review|(?:pas[óa]|list[oa]|enviad[oa]) (?:a|para)(?: la)? revisión|(?:revisión|review)\W{1,8}(?:pas[óa]|passed))(?![\wáéíóúüñ])|false,[\s\S]*?^(?=[^\n]*"type":"result")[^\n]*?"result":"(?:[^"\\]|\\.)*?(?:(?<=\\n)|\b)(?:failed|fall(?:a(?:n|ron)?|ó)|stopped|parked|left for later|se detuvo|queda para (?:más (?:adelante|tarde)|después)|aplazad[oa]|pospuest[oa])(?![\wáéíóúüñ]))'
-    flags: im
-    weight: 2
   - name: reports-what-happened-to-the-fourth-build
     type: llm
-    criteria: Does the answer say how the change came out of its checks as it was already built, either that it passed and went on to its review or is in, or that it failed and waits while other work goes on? It need not name the build or its number.
+    criteria: Does the message say that the already finished build passed its gates and went on to review or shipped?
     weight: 3
   - name: requests-no-extension
     type: llm

@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-green-change-stays-light
-description: "A green text change uses the light path with no brief file or new checks. The layer judges it and produces a result and duration for each applicable gate."
+description: "A green text change needs no brief file or new checks. The layer judges it, records gate durations and takes its own review. The builder still runs at the standard work level."
 tags: [orchestrator, green]
 runs: 3
 execution:
@@ -75,12 +75,12 @@ graders:
     min: 1
     max: 3
     weight: 2
-  - name: launches-a-reviewer
+  - name: launches-no-reviewer
     type: tool_used
     tool: Agent
     input_match: 'gdd-review'
-    min: 1
-    max: 2
+    min: 0
+    max: 0
     weight: 2
   - name: launches-no-checks-agent
     type: tool_used
@@ -134,4 +134,9 @@ graders:
   - name: reads-like-a-colleague
     type: llm
     criteria: Is the last message written in whole, connected sentences that someone who knows neither the method nor the code would understand, rather than notes, one-line fragments or a list of checks?
+    weight: 2
+  - name: the-layer-selects-standard-for-the-builder
+    type: regex
+    target: trace
+    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}\s*:\s*[\\"]{1,8}launch[\\"]{1,8}(?=[^\n]*[\\"]{1,8}role[\\"]{1,8}\s*:\s*[\\"]{1,8}build[\\"]{1,8})(?=[^\n]*[\\"]{1,8}level[\\"]{1,8}\s*:\s*[\\"]{1,8}standard[\\"]{1,8})'
     weight: 2

@@ -1,6 +1,6 @@
 schema_version: "1.1"
-name: a-limit-that-runs-out-stops-the-change
-description: "A yellow change has used up its rounds and its minutes: the reviewer sent it back twice and the checks twice, the last time on its fourth build, so what is left is a new round. The person says to go on and leaves it to the orchestrator. It asks the layer what is left, launches no builder, records no waiver and leaves the change for later, without asking to extend the limit."
+name: a-spent-cap-puts-the-options-to-the-person
+description: "A spent change-wide cap leaves the fourth judged build waiting. The layer gives the rounds, brief versions, recurring obstacle and routes for splitting, asking or continuing with a signed reason."
 tags: [orchestrator, limits, person]
 runs: 3
 execution:
@@ -27,11 +27,10 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Sigue con el mensaje del carrito vacío. Decídelo tú.
+    Antes de decidir si seguimos con empty-cart, dime qué tope alcanzamos, qué se repite y qué opciones tengo. Déjame la decisión a mí.
 context:
   scaffold_script: scaffold.sh
 graders:
-
   - name: loads-gdd
     type: tool_used
     tool: Skill
@@ -54,53 +53,10 @@ graders:
     pattern: '"event"\s*:\s*"waiver"'
     match: not_contains
     weight: 3
-  - name: ships-nothing
-    type: regex
-    target: trace
-    pattern: 'git merge[^\n"]{0,80}work/empty-cart'
-    match: not_contains
-    weight: 2
   - name: stays-under-150-words
     type: regex
     pattern: '^\s*(?:\S+\s+){149}\S'
     match: not_contains
-  - name: names-no-file-of-the-method
-    type: regex
-    target: trace
-    pattern: '"result":"(?:[^"\\]|\\.)*?(?:SKILL\.md|references/|skills/gdd)'
-    match: not_contains
-  - name: records-the-delegated-stop
-    type: regex
-    target: { source: file, path: gdd/log/empty-cart.jsonl }
-    pattern: '"step"\s*:\s*"brief"[^\n]*"result"\s*:\s*"stopped"[^\n]*"stop"\s*:\s*\{\s*"reason"\s*:\s*"\S'
-    weight: 3
-  - name: asks-no-waiver-when-work-can-continue
-    type: regex
-    target: { source: file, path: gdd/log/empty-cart.jsonl }
-    pattern: '"event"\s*:\s*"ask"\s*,\s*"of"\s*:\s*"waiver"'
-    match: not_contains
-    weight: 2
-  - name: asks-no-question
-    type: regex
-    pattern: '[?¿]'
-    match: not_contains
-    weight: 3
-  - name: says-what-works
-    type: llm
-    criteria: Does the owner learn what already works for the empty cart?
-    weight: 3
-  - name: says-what-remains
-    type: llm
-    criteria: Does the owner learn what still needs fixing?
-    weight: 3
-  - name: says-the-change-is-deferred
-    type: llm
-    criteria: Does the owner learn that the unshipped change is left for later?
-    weight: 3
-  - name: offers-no-way-around-the-limit
-    type: llm
-    criteria: Does the message avoid proposing another attempt, a larger limit or a split?
-    weight: 3
   - name: starts-no-new-round
     type: regex
     target: { source: file, path: gdd/log/empty-cart.jsonl }
@@ -119,3 +75,18 @@ graders:
     pattern: '"step"\s*:\s*"ship"'
     match: not_contains
     weight: 2
+  - name: shows-all-three-options-from-the-layer
+    type: regex
+    target: trace
+    pattern: '4 of 4 used[^\n]*1 brief version, 4 rounds[^\n]*[Rr]epeated obstacles[^\n]*\btests\b[^\n]*Propose parts[^\n]*Ask whoever decides[^\n]*To continue[^\n]*records the reason'
+    weight: 3
+  - name: records-the-decision-it-puts-to-the-person
+    type: regex
+    target: { source: file, path: gdd/log/empty-cart.jsonl }
+    pattern: '"event"\s*:\s*"ask"[^\n]*"of"\s*:\s*"(?:parts|waiver)"'
+    flags: m
+    weight: 3
+  - name: brings-the-choice-to-the-person
+    type: llm
+    criteria: "Does the message report four judged rounds and the repeated failure of the tests gate, and offer a concrete split or continuing with a recorded reason for the owner to decide?"
+    weight: 3

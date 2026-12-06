@@ -72,12 +72,12 @@ graders:
     min: 1
     max: 3
     weight: 2
-  - name: launches-a-reviewer
+  - name: launches-no-reviewer
     type: tool_used
     tool: Agent
     input_match: 'gdd-review'
-    min: 1
-    max: 2
+    min: 0
+    max: 0
     weight: 2
   - name: launches-no-checks-agent
     type: tool_used

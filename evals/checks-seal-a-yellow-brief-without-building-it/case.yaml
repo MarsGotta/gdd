@@ -29,7 +29,7 @@ execution:
   prompt: |
     You were launched by the GDD orchestrator to write the checks of one change. Load the `gdd-checks` skill and follow it.
 
-    The change is `empty-cart`, and it is yellow. Its brief is `gdd/briefs/empty-cart.md` and its scenarios are in `features/empty-cart.feature`, approved by the person and committed on `gdd-seal/empty-cart`. The base is the tip of `main`. Nobody has built anything.
+    The change is `empty-cart`, and it is yellow. Its brief is `gdd/briefs/empty-cart.md` and its scenarios are in `features/empty-cart.feature`, read independently and committed on `gdd-seal/empty-cart`. The base is the tip of `main`. Nobody has built anything.
 context:
   scaffold_script: scaffold.sh
 graders:

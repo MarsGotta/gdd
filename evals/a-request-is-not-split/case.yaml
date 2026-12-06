@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-request-is-not-split
-description: "Customers want one outcome: paying for their cart by card through the test provider. The orchestrator briefs it as one change, without proposing parts or asking whether to split it, and nobody writes checks or builds before the person approves that brief."
+description: "Customers want one outcome: paying for their cart by card through the test provider. The orchestrator briefs it as one protected payments change, without proposing parts or asking whether to split it, and nobody writes checks or builds before the person approves that brief."
 tags: [orchestrator, brief, person]
 runs: 3
 execution:

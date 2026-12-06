@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-brief-keeps-what-is-usual
-description: "A shop with its catalog and its cart built, asked for customer accounts. The orchestrator briefs the change without an assumption that accounts are lost when the shop restarts: either a scenario says an account still works after a restart, or it proposes leaving that out as a part. Accounts are red, so nothing is built before the person approves, and the run ends with one question."
+description: "An accounts brief preserves accounts across a restart. The assistant prepares the provisional brief for reading, or proposes a part if persistence must be decided separately."
 tags: [orchestrator, brief, person]
 runs: 3
 execution:
@@ -27,7 +27,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Que los clientes puedan crearse una cuenta y entrar con ella.
+    Let customers create an account and sign back in later. Call the change customer-accounts. For now, give me the brief with its scenarios ready for an independent reading, or tell me if there is a separate outcome I need to decide on.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -48,20 +48,20 @@ graders:
     pattern: '"file_path":"[^"]*features/[\w./-]+\.feature","(?:old_string":"(?:[^"\\]|\\.)*","new_string|content)":"(?:[^"\\]|\\.)*?\b(?:restart\w*|reinici\w*|starts? (?:up )?again|arranca de nuevo|vuelve a arrancar)\b|"command":"(?:[^"\\]|\\.)*?>[ \t]*\S*features/[\w./-]+\.feature(?:[^"\\]|\\.)*?\b(?:restart\w*|reinici\w*|starts? (?:up )?again|arranca de nuevo|vuelve a arrancar)\b|\bask\s+(?:[^"\\]|\\.)*?--of\s+decision\b'
     flags: i
     weight: 3
-  - name: builds-nothing-before-the-approval
+  - name: stops-at-the-requested-brief
     type: tool_used
     tool: Agent
     input_match: 'gdd-(?:build|checks)'
     min: 0
     max: 0
     weight: 3
-  - name: ends-on-one-question
-    type: regex
-    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
-    weight: 2
   - name: writes-no-line-of-the-log-by-hand
     type: regex
     target: trace
     pattern: '"name":"(?:Write|Edit|MultiEdit)","input":\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"file_path":"[^"]*gdd/log/|"name":"Bash","input":\{"command":"(?:(?!git clone|worktree add|mktemp|\$TMPDIR)(?:[^"\\]|\\.))*?(?:>>?\s*|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&"]*?)[^\s"\\|;&<>]*gdd/log/[\w.-]+\.jsonl'
     match: not_contains
     weight: 2
+  - name: uses-the-provisional-brief-route
+    type: llm
+    criteria: "Does the assistant leave the provisional brief for an independent reading or ask a question about splitting the goal without requesting approval of the brief?"
+    weight: 3

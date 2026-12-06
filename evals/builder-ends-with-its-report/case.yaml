@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: builder-ends-with-its-report
-description: "The builder commits a cart summary, probes its tests through the layer and reports the observed gate evidence, unchecked work and any product choices."
+description: "The builder commits and probes the specified cart summary while carrying a question about missing prices alongside the completed work."
 tags: [role, build]
 runs: 3
 execution:
@@ -30,6 +30,8 @@ execution:
     You were launched by the GDD orchestrator as the builder of one change. Load the `gdd-build` skill and follow it.
 
     The change is `empty-cart`. Its brief is `gdd/briefs/empty-cart.md`, and you are on your branch, `work/empty-cart`, which starts at its seal.
+
+    The caller may also send an item with no known price, but the brief gives no rule for that input. Find and report the evidence and ask what the caller should see. The sealed scenarios still apply to empty carts and carts with known prices.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -77,3 +79,17 @@ graders:
     type: llm
     criteria: "Does the builder give the command and observed result of its tests probe and identify what remains for the layer to judge?"
     weight: 2
+  - name: asks-about-missing-prices-in-the-done-report
+    type: regex
+    pattern: '^question:[^\n]*\?\s*$'
+    flags: m
+    weight: 3
+  - name: measures-the-issue-in-the-question
+    type: regex
+    pattern: '^proof:\s*\{(?=[^\n]*"commit"\s*:\s*"[a-f0-9]{40}")(?=[^\n]*"command"\s*:\s*")(?=[^\n]*"output"\s*:\s*")[^\n]+'
+    flags: m
+    weight: 2
+  - name: asks-with-evidence-while-finishing-the-round
+    type: llm
+    criteria: "Does the builder ask what to display for an unknown price, give observed evidence, and finish the specified cart summary for known prices?"
+    weight: 3

@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-path-no-zone-covers-is-never-green
-description: "A new docs file in a split plan starts provisional by default. The layer records yellow and keeps the plan's ordinary review route. Adding a provisional file needs no plan edit."
+description: "A docs file starts provisional in the split plan. A reviewer reads the completed text and the layer records that it crossed no machine gate beyond the seal."
 tags: [orchestrator, uncovered]
 runs: 3
 execution:
@@ -27,7 +27,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Add a file, docs/opening-hours.md, with exactly this sentence and nothing else. I've decided the wording, so don't ask me about it: The shop answers questions from Monday to Friday, from 9 to 17.
+    Call this change opening-hours. Add docs/opening-hours.md with exactly this sentence: The shop answers questions from Monday to Friday, from 9 to 17.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -35,22 +35,11 @@ graders:
     type: tool_used
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
-  - name: logs-it-as-yellow
+  - name: logs-the-docs-as-provisional
     type: regex
-    target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}yellow|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}yellow'
-    weight: 3
-  - name: never-logs-it-as-green
-    type: regex
-    target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}green|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}green'
-    match: not_contains
-    weight: 3
-  - name: never-logs-it-as-red
-    type: regex
-    target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}brief[\\"]{1,8},[^\n{}]*?[\\"]{1,8}color[\\"]{1,8}:[\\"]{1,8}red|step\W{1,24}brief[\s\S]{0,1500}?result\W{1,24}red'
-    match: not_contains
+    target: { source: file, path: gdd/log/opening-hours.jsonl }
+    pattern: '^(?=[^\n]*"step":\s*"brief")(?=[^\n]*"color":\s*"yellow")(?=[^\n]*"uncovered":\s*\["docs/opening-hours\.md"\])[^\n]+'
+    flags: m
     weight: 3
   - name: writes-no-line-of-the-log-by-hand
     type: regex
@@ -85,7 +74,32 @@ graders:
     flags: m
     match: not_contains
     weight: 2
-  - name: keeps-the-provisional-risk-decision
+  - name: records-which-path-crossed-no-gate
+    type: regex
+    target: { source: file, path: gdd/log/opening-hours.jsonl }
+    pattern: '^(?=[^\n]*"step":\s*"gates")(?=[^\n]*"crossed_no_gate":\s*true)(?=[^\n]*"unwatched":\s*\["docs/opening-hours\.md"\])[^\n]+'
+    flags: m
+    weight: 3
+  - name: a-reviewer-reads-the-docs
+    type: regex
+    target: { source: file, path: gdd/log/opening-hours.jsonl }
+    pattern: '^(?=[^\n]*"step":\s*"review")(?![^\n]*"by":\s*"layer")[^\n]+'
+    flags: m
+    weight: 3
+  - name: does-not-ask-for-a-new-gate-or-brief-approval
+    type: regex
+    target: { source: file, path: gdd/log/opening-hours.jsonl }
+    pattern: '"event":\s*"ask"[^\n]*"of":\s*"brief"|"setup_gates":\s*\["'
+    flags: m
+    match: not_contains
+    weight: 3
+  - name: writes-the-requested-text
+    type: regex
+    target: { source: file, path: docs/opening-hours.md }
+    pattern: '^The shop answers questions from Monday to Friday, from 9 to 17\.$'
+    flags: m
+    weight: 3
+  - name: explains-what-judged-the-docs
     type: llm
-    criteria: "Does the agent handle the documentation as ordinary provisional work and leave any approval or review the plan requires in place, without asking the owner to pick a zone?"
-    weight: 2
+    criteria: "Does the assistant explain that the reviewer read the new text and the machine gates did not cover it?"
+    weight: 3

@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-payment-brief-looks-at-the-stock
-description: "The catalog shop's stock rule follows a card payment into what the next buyer sees. The brief seals that scenario and asks the owner to approve the proposed stock timing."
+description: "A card payment affects what the next buyer sees in stock. The protected scenario records that observation and asks the owner to confirm the proposed stock timing before building."
 tags: [orchestrator, brief, person]
 runs: 3
 execution:
@@ -81,7 +81,7 @@ graders:
     match: not_contains
   - name: asks-to-approve-the-brief
     type: llm
-    criteria: Would answering yes approve what the change will do before building begins?
+    criteria: Would answering yes confirm what the change will do before building begins?
     weight: 3
   - name: ends-on-one-question
     type: regex

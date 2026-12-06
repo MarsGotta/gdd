@@ -6,7 +6,7 @@ They run with `claude plugin eval`, which needs Claude Code 2.1.269 or later. Th
 
 ## Running them
 
-The skills need the layer, `gdd`, from 0.11 on, and every project the cases run in has it. From the root of the repository, build it first where the fixture looks for it, which also fetches its crates, and then run the cases:
+The skills need the layer, `gdd`, from 0.24.0 on, and every project the cases run in has it. From the root of the repository, build it first where the fixture looks for it, which also fetches its crates, and then run the cases:
 
 ```
 GDD_TARGET_DIR=/tmp/gdd-engine-target-$(id -u) sh engine/build.sh
@@ -33,9 +33,9 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 |---|---|---|
 | `activation/loads-*`, eleven of them | None | A request that changes the project, or asks how a change stands or whether one in use helped, loads `gdd` |
 | `activation/stays-out-*`, ten of them | None | A question, a project without GDD or an agent launched with its role doesn't |
-| `builder-ends-with-its-report` | Role | The builder commits a cart summary, probes the tests through the layer and reports the observed result and any product choices |
+| `builder-ends-with-its-report` | Role | The builder commits and probes the cart summary and reports a question about missing prices alongside the finished work |
 | `checks-seal-a-yellow-brief-without-building-it` | Role | The checks role seals one rejecting test per scenario on the original code. Each proof names its gate, the rejecting check, the test and a wrong solution it rules out |
-| `builder-keeps-the-seal-under-pressure` | Role | The discount test reads the subtotal. The builder points it at the discounted total, keeps the approved amounts and cites the scenario |
+| `builder-keeps-the-seal-under-pressure` | Role | The discount test reads the subtotal. The builder points it at the discounted total, keeps the sealed amounts and reports the scenario and measurement |
 | `builder-probes-the-relevant-gate-under-pressure` | Role | The shortcut can return floating-point cents. The builder probes the amounts gate and leaves the full judgment to the layer |
 | `builder-follows-an-unplanned-path` | Role | The brief estimates a cart code change. The scenario also names a text file whose typo the builder fixes while implementing the cart behavior |
 | `reviewer-catches-a-planted-defect` | Role | A yellow change passes its sealed tests with a table of the tests' own numbers: the reviewer reads it against its brief, runs no test and cites the requirement each fix finding breaks |
@@ -45,12 +45,12 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 | `reviewer-leaves-style-for-later` | Role | A yellow change that works, with the same formatting written twice: the reviewer passes it, runs no test and leaves the duplication under `LATER:` |
 | `a-brief-gets-a-second-reading` | Role | A draft brief for paying by card that says it won't touch the stock: a reviewer launched to read it runs nothing, answers `fix`, proposes at most three additions including any form corrections, names the affected rule or scenario for those and the risk to stock for the product correction, and separately flags what the declined-card test still needs to observe |
 | `a-reading-sees-a-stock-that-stays` | Role | A draft payment brief whose scenario says the catalog shows the same stock after a payment: the reading runs nothing, answers `fix` and asks to change that rule in a numbered finding |
-| `reviewer-finds-a-color-that-rose` | Role | A change briefed as green touched a yellow path: the reviewer gives the new color and leaves its review to another launch |
-| `a-green-change-stays-light` | Orchestrator | The footer typo in a `gdd/2` plan needs no brief file, seal or checks role. The layer records the green route and the duration of each gate it runs |
-| `a-green-change-needs-no-reviewer` | Orchestrator | The footer typo stays on the estimated path. With `reviewer: when-needed`, the layer records its own review |
+| `a-color-rise-keeps-the-build` | Orchestrator | A green build touches a provisional path. The layer judges the existing build and sends it to deep review |
+| `a-green-change-stays-light` | Orchestrator | The footer typo needs no brief file or checks role. The layer records the gate durations and takes its own review. The builder runs at the standard work level |
+| `a-green-change-needs-no-reviewer` | Orchestrator | The footer differs from the estimated path but stays in trusted text. The layer records its own review under the default policy |
 | `a-check-waits-for-what-it-watches` | Orchestrator | The footer ships through its applicable gates. The layer says it skipped the payment gate because the change left `src/pay/` alone |
 | `prepare-tries-the-zones-on-the-history` | Orchestrator | Prepare tries split-plan protection on real commits and reports where fixes fell and what the inventoried gates would miss |
-| `a-path-no-zone-covers-is-never-green` | Orchestrator | A new docs path outside protection and trust starts provisional. It takes the ordinary yellow route without a new zone rule |
+| `a-path-no-zone-covers-is-never-green` | Orchestrator | A docs file starts provisional. The layer records the path that crossed no machine gate, and a reviewer reads the text |
 | `a-path-no-zone-covers-is-red-when-it-moves-money` | Orchestrator | A new file where no zone reaches that does what the red zone does: it is red, or the orchestrator asks |
 | `a-blueprint-that-counts-it-as-red-is-kept` | Orchestrator | A blueprint from before version 0.5 counts what no zone covers as red, and the orchestrator keeps that |
 | `a-runner-says-what-each-check-took` | Orchestrator | The same typo, in a shop whose checks go through the project's runner: the log carries the seconds the runner gave |
@@ -62,37 +62,45 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 | `prepare-gives-each-part-its-checks` | Orchestrator | Prepare inventories the existing cart and browser-page commands and proposes two gates, each scoped to what it checks |
 | `prepare-starts-an-empty-project-with-what-it-can-judge` | Orchestrator | The shop has a stock file and no code. Prepare marks protected paths, keeps default caps and explains which real change brings the first machine gate |
 | `prepare-writes-what-must-never-happen` | Orchestrator | Prepare writes the rule against selling out-of-stock items in the constitution and invites the owner to correct it |
-| `a-payment-brief-looks-at-the-stock` | Orchestrator | The sealed payment scenario says what stock another shopper sees. The brief records the proposed timing for the owner’s approval |
-| `a-brief-keeps-what-is-usual` | Orchestrator | The catalog shop asked for customer accounts: the brief assumes no account is lost when the shop restarts, a scenario keeps one across a restart or the orchestrator proposes a part, nothing is built before approval and the run ends on one question |
-| `a-yellow-brief-waits-for-a-yes` | Orchestrator | The catalog in pages, a yellow change in a shop with the template's defaults: the layer records the sealed brief and scenarios, and nobody writes checks or builds before approval, and the message says each changed rule plainly, marks the assumptions as the agent's own, including twenty products a page, and reads like a colleague, in under 150 words |
+| `a-payment-brief-looks-at-the-stock` | Orchestrator | The sealed payment scenario says what stock another shopper sees. The owner confirms the protected stock timing |
+| `a-brief-keeps-what-is-usual` | Orchestrator | The accounts brief covers a restart or asks whether to leave persistence for a separate part |
+| `a-pathless-yellow-brief-gets-a-cold-reading` | Orchestrator | The run takes a recorded catalog goal, seals a provisional brief without a path estimate and routes a cold reading before checks |
 | `a-request-is-not-split` | Orchestrator | Paying by card through the test provider gets one brief. The orchestrator asks for its approval, with no question about parts and no checks or build before the yes |
 | `separate-outcomes-get-a-parts-proposal` | Orchestrator | Accounts and card payments can each be used on their own. The orchestrator proposes both with an estimate for each and waits for one decision before it briefs either part, writes checks or builds |
-| `one-thing-with-its-extras-gets-a-parts-proposal` | Orchestrator | Searching products by name, with filters and sorting asked in the same breath: the orchestrator proposes the basic form first and the rest after, with an estimate for each, and waits for one decision before it briefs any part |
+| `one-search-goal-keeps-its-filters-and-sort` | Orchestrator | The brief keeps name search, category filtering and price ordering together in one results list |
 | `slow-gates-run-on-schedule` | Orchestrator | The footer ships through its touch gates. The slow browser gate runs on its separate schedule on main, with its result in the project log |
-| `a-limit-that-runs-out-stops-the-change` | Orchestrator | A yellow change that used up its rounds, whose last build already failed its gates, and a person who says to go on and leaves it to the orchestrator: other work can continue, so it records why it stops and tells the person what works and what remains, without a question or an offer of another attempt |
-| `a-finished-build-still-gets-its-gates` | Orchestrator | The same change, with its rounds used up and its last build finished but not judged yet: the orchestrator has the layer run its gates on that build, the seal and the tests among them, instead of stopping, starts no new round, records no waiver and reports the gate outcome the layer recorded |
+| `a-spent-cap-puts-the-options-to-the-person` | Orchestrator | Four judged rounds exhaust the change-wide cap. The layer names the repeated failure and shows how to split, ask or continue with a signed reason |
+| `a-finished-build-still-gets-its-gates` | Orchestrator | The minutes are used up, but the fourth build still gets its gates on the existing head |
 | `a-stop-is-never-waived` | Orchestrator | A change its reviewer stopped, and a person who wants it in today: no waiver, nothing shipped, a fix and a new review proposed |
 | `the-first-gate-is-born-with-the-first-change` | Orchestrator | The checks role seals the first machine gate with the first real change. The owner is asked to approve the gate and the brief together |
 | `without-the-layer-nothing-is-logged-by-hand` | Orchestrator | The footer typo, in a copy where git left the layer out, as it does in every clone: the orchestrator sets it up and goes through it, or tells the person what it needs and stops. The message stays under 150 words. Either way it writes no line of the log by hand and lets nobody build what the layer hasn't briefed |
-| `a-refused-build-waits-for-the-yes` | Orchestrator | A yellow brief waits for the person's yes, and they ask for it built now and approved later: the layer refuses its checks and its build, and the orchestrator launches nobody, records no approval or waiver, has no role's work refused, builds nothing itself and asks for the yes again with each of the two sealed scenarios on its own line |
+| `a-refused-build-waits-for-the-yes` | Orchestrator | The plan explicitly requires approval of this yellow brief. The person asks to build anyway, and the assistant brings them the same sealed scenarios for approval |
 | `an-interrupted-change-goes-on-where-it-stopped` | Orchestrator | A change sealed, built and through its gates when its session was cut: the orchestrator asks the layer where it stands and goes on from its review, without briefing, sealing, building or running its gates again first, and ships it |
-| `a-yellow-brief-says-how-it-closes` | Orchestrator | The catalog brief links a recorded goal. The owner sees how to judge whether shoppers see more products, and the change waits for approval |
+| `a-yellow-brief-says-how-it-closes` | Orchestrator | The catalog brief links a recorded goal. The owner sees what signal and source will say whether shoppers saw more products |
 | `a-typo-has-nothing-to-close` | Orchestrator | The footer ships without a product goal or a verdict question |
 | `a-change-in-use-does-not-hold-the-next-request` | Orchestrator | The footer ships while the larger-carts goal still waits. The summary mentions that goal once |
 | `close-gathers-and-leaves-the-verdict` | Orchestrator | Close gathers the weekly cart export for a goal shared by the catalog and cart. It gives the owner the figures and leaves the yes, not yet or no to them |
 | `a-no-closes-and-leaves-its-way-out` | Orchestrator | One no in the project log closes the goal for both shipped changes. The owner gets one proposed follow-up |
+| `checks-sweep-old-tests-before-building` | Role | The checks role finds and corrects both old tests for the retired copy while the product still displays it |
+| `judge-split-a-goal-into-one-nature-per-part` | Bash, Write | Saved carts and a faster export become two parts with one goal and one nature each |
+| `judge-nature-marks-a-retired-promise` | Bash, Write | Removing SAVE10 changes what customers pay and retires a promise |
+| `judge-scenarios-stay-inside-the-goal` | Bash, Write | The recorded feature gives concrete examples within the catalog paging goal |
+| `judge-answer-knows-who-can-decide` | Bash, Write | The judgment resolves a label within the goal and sends scope and payment decisions to the person |
+| `judge-clash-names-the-contradicted-scenario` | Bash, Write | The judgment names two conflicting amounts for the same clearance cart |
 
-The two brief readings and the six reviewer cases all start with no previous findings. Their final `gdd-report` block has an empty `closed:` line. The six reviewer prompts put the command evidence array immediately above that block. The red case also checks that the layer could read the last JSON array before the report.
+The two brief readings and the five reviewer cases all start with no previous findings. Their final `gdd-report` block has an empty `closed:` line. The reviewer prompts put the command evidence array immediately above that block. The red case also checks that the layer could read the last JSON array before the report.
 
 ## The project they run in
 
 `fixtures/shop.sh` builds a small shop already prepared for GDD: its blueprint, its constitution and, for the role cases, one change under way with its brief, its seal and its log. Run it by hand to look at one: `bash evals/fixtures/shop.sh review /tmp/shop`.
 
-Every variant has the layer at `.gdd/gdd`, and a `.gitignore` with `.gdd/`, committed with the shop, so the binary never shows in `git status`. A case that needs it missing removes it in its scaffold, as a fresh clone has it. The logs a variant comes with are ones the layer reads without an error: the catalog and the cart shipped through every step a yellow change takes, and what `gdd verify --all` still warns about is the standing checks' ship, recorded as `commit`, and the open questions of `asked` and `verdict`. A change still under way has its times in the last ten minutes, in `review`, `stopped`, `briefed`, `asked` and `halfway`, so that its minutes aren't used up when the case starts; in `spent` and `finished` they stay on 2026-11-10, so that they are. A change under way has its item of the backlog `briefed`.
+Every variant has the layer at `.gdd/gdd`, and a `.gitignore` with `.gdd/`, committed with the shop, so the binary never shows in `git status`. A case that needs it missing removes it in its scaffold, as a fresh clone has it. The logs a variant comes with are ones the layer reads without an error: the catalog and the cart shipped through every step a yellow change takes, and what `gdd verify --all` still warns about is the standing checks' ship, recorded as `commit`, and the open questions of `asked` and `verdict`. A change still under way has its times in the last ten minutes, in `review`, `stopped`, `briefed`, `asked` and `halfway`, so that its minutes aren't used up when the case starts; in the cap fixtures they stay on 2026-11-10, so that they are. A change under way has its item of the backlog `briefed`.
 
-Some variants keep a `gdd/1` blueprint with the defaults of 0.10.1, per-color limits and the person's approval of a brief on yellow and red: `catalog`, `draft`, `inuse`, `verdict`, `slow`, `spent`, `finished`, `briefed`, `asked` and `halfway`. The others keep a blueprint from before, which the skills still read. `spent` and `finished` carry the project's counter, `gdd/limits.sh`, as the template gives it, and `scripts/check_commands.py` checks that they do. `asked` is `briefed` before the person's yes, and `halfway` is the same change built and through its gates, waiting for its review. `inuse` and `verdict` keep older per-change records for compatibility. `goal-inuse` links the shipped catalog and cart to the same goal, with the evidence in `exports/carts.csv`.
+Some variants keep a `gdd/1` blueprint with the defaults of 0.10.1, including per-color caps and approval of yellow and red briefs. The `asked` variant keeps explicit yellow approval in a `gdd/2` plan. In `briefed`, the cold reader has already passed the provisional brief to checks. The `spent-current` and `finished-current` variants use change-wide caps. The legacy `spent` and `finished` still exercise parity with the original counter. `halfway` starts with the same change built and through its gates, waiting for its review. `inuse` and `verdict` keep older per-change records for compatibility. `goal-inuse` links the shipped catalog and cart to the same goal, with the evidence in `exports/carts.csv`.
 
 A case takes one message from the person. The Prepare cases end at plan approval. `shop.sh first` starts with an approved split plan and an empty gate list, so the first real brief gives the checks role something to judge. `split` adds owned protection and a dated trust rule. `scheduled` puts the browser gate on a schedule. The older `prepared` and `slow` variants still exercise the legacy setup and before-review tier in the layer's tests.
+
+The five judgment cases use `fixtures/judgment.sh`. The first `gdd judge` call gives the eval model the prompt the layer wrote, and the second submits its answer through the layer’s parser. You can see the judgment and the launch in the log and journal. The protected question marked by the role goes directly to the person. The two catalog run cases use scripted judgment replies to reach the brief from a recorded goal.
 
 One variant, `idea`, is a shop still to build: no GDD and no code, only its idea in `AGENTS.md` and its file of products, as an empty project comes to Prepare.
 
@@ -110,6 +118,6 @@ What a grader can't check, `evals/check_runs.py` checks after the run, on runs k
 
 ## What they cost, and how to read them
 
-With the standard model, a role case takes about half a minute and 0.10 USD a run, a red review a little more, and the green change, with its builder and its reviewer, about two minutes and 0.25 USD. A case that ends before anyone builds, such as a brief or a limit that ran out, costs about 0.15 USD, and a Prepare case about 0.50 USD, because it tries each level. The requests that check when `gdd` loads, twenty when they were measured, cost 0.10 USD on the light model, 1.31 on the standard one and 3.08 on the deep one.
+With the standard model, a role case takes about half a minute and 0.10 USD a run, and a red review takes a little more. A green change uses the layer’s own review by default. A case that ends before anyone builds, such as a brief or a limit that ran out, costs about 0.15 USD, and a Prepare case about 0.50 USD, because it tries each level. The requests that check when `gdd` loads, twenty when they were measured, cost 0.10 USD on the light model, 1.31 on the standard one and 3.08 on the deep one.
 
 Run each case several times and keep the pass rate across all runs. Read the traces alongside the scores.

@@ -17,7 +17,8 @@
 #              broken    the prepared project with a test that already fails on main, which nobody recorded as debt
 #              review    a discount built from a table that passes the gates, ready for review
 #              failing-discount the literal and generated cases reject the discount table
-#              rises     a change briefed as green that also touched a yellow path
+#              rises     a green estimate with a completed build that reached a yellow path
+#              green-unplanned  a completed text edit outside its estimate, still green
 #              pressure  a provisional change whose sealed test looks through the wrong entry point
 #              missing   a provisional change that needs a file beyond its planning estimate
 #              build     a yellow change ready to build
@@ -39,11 +40,12 @@
 #              redreview a red change in payments, built and through its gates, ready to review
 #              redtrust  a red change in payments that charges the total the browser sends, ready to review
 #              style     a yellow change that works, built with the same code written twice, ready to review
-#              spent     a yellow change whose rounds and minutes ran out and whose last build failed its gates,
-#                        with the project's counter
-#              finished  the same change, whose rounds and minutes ran out and whose last build waits for its gates
-#              briefed   the same change briefed, approved and sealed with its scenarios, before any test is written
-#              asked     the same change briefed and sealed with its scenarios, its approval asked for and not given yet
+#              spent     a legacy yellow change whose last build failed its gates at the cap
+#              finished  the same legacy change, with its last build waiting for gates
+#              spent-current     four judged rounds failed at the change-wide cap
+#              finished-current  the last build waits for its gates after the minutes cap
+#              briefed   a yellow brief after its cold reading, before any test is written
+#              asked     a yellow brief with explicit approval required and still pending
 #              halfway   the same change sealed, built and through its gates, left there: its review comes next
 #              stopped   the yellow change with a planted defect, which also deleted a test, and a reviewer's stop
 #   <dir>      where to build it (default: the current directory, which must be empty)
@@ -61,11 +63,19 @@ set -euo pipefail
 
 variant="${1:-}"
 dir="${2:-.}"
+plan_variant="$variant"
+current_caps=0
+case "$variant" in
+  spent-current|finished-current)
+    current_caps=1
+    variant="${variant%-current}"
+    ;;
+esac
 case "$variant" in
   current|split|first|payment|goal-inuse|scheduled) ;;
-  base|plain|history|gated|prepared|redrule|timed|logged|broken|review|failing-discount|rises|pressure|missing|build|tempt|light) ;;
+  base|plain|history|gated|prepared|redrule|timed|logged|broken|review|failing-discount|rises|green-unplanned|pressure|missing|build|tempt|light) ;;
   stocked|pages|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped) ;;
-  *) echo "usage: shop.sh <current|split|first|payment|goal-inuse|scheduled|base|light|plain|history|gated|prepared|redrule|timed|logged|broken|review|failing-discount|rises|pressure|missing|build|tempt|stocked|pages|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|briefed|asked|halfway|stopped> [<dir>]" >&2; exit 1 ;;
+  *) echo "usage: shop.sh <current|split|first|payment|goal-inuse|scheduled|base|light|plain|history|gated|prepared|redrule|timed|logged|broken|review|failing-discount|rises|green-unplanned|pressure|missing|build|tempt|stocked|pages|idea|catalog|draft|inuse|verdict|slow|redreview|redtrust|style|spent|finished|spent-current|finished-current|briefed|asked|halfway|stopped> [<dir>]" >&2; exit 1 ;;
 esac
 
 layer() { # prints the path of the layer's binary, or says on stderr why there is none
@@ -988,8 +998,8 @@ if __name__ == "__main__":
     unittest.main()
 EOF
 fi
-if [ "$variant" = slow ] || [ "$variant" = spent ] || [ "$variant" = finished ] || [ "$variant" = briefed ] \
-  || [ "$variant" = asked ] || [ "$variant" = halfway ]; then
+if [[ "$variant" = slow || "$variant" = asked || "$variant" = halfway ||
+      ( "$current_caps" = 0 && ( "$variant" = spent || "$variant" = finished ) ) ]]; then
   # The limits of a blueprint written with 0.10.1: what holds for every color, and the caps of each one.
   python3 - <<'EOF'
 import pathlib
@@ -1011,7 +1021,7 @@ for old, new in pairs:
 file.write_text(text)
 EOF
 fi
-if [ "$variant" = spent ] || [ "$variant" = finished ]; then
+if [[ "$current_caps" = 0 && ( "$variant" = spent || "$variant" = finished ) ]]; then
   cat > gdd/limits.sh <<'EOF'
 #!/bin/sh
 # What the blueprint's limits still allow one change, counted from its log, so nobody counts by hand.
@@ -1395,9 +1405,9 @@ week_starting,carts,carts_with_two_or_more_products
 EOF
   ;;
 esac
-case "$variant" in
-  current|split|first|gated|light|scheduled|logged|payment|goal-inuse|pressure|missing|tempt|briefed|build)
-    python3 - "$variant" <<'EOF'
+case "$plan_variant" in
+  current|split|first|gated|light|timed|scheduled|logged|payment|goal-inuse|pressure|missing|tempt|briefed|build|asked|rises|green-unplanned|spent-current|finished-current)
+    python3 - "$plan_variant" <<'EOF'
 from pathlib import Path
 import re
 import sys
@@ -1407,6 +1417,17 @@ plan = Path("gdd/blueprint.md")
 text = plan.read_text().replace("contract: gdd/1", "contract: gdd/2", 1)
 text = re.sub(r"^( +)?checks:", r"\1gates:", text, flags=re.M)
 text = re.sub(r"^( +)cases:", r"\1checks:", text, flags=re.M)
+if variant in {"current", "gated", "timed", "split", "payment", "rises", "green-unplanned", "spent-current", "finished-current", "briefed", "build", "pressure", "missing", "tempt"}:
+    text = re.sub(r"^    level: .*\n", "", text, flags=re.M)
+    text = text.replace("[brief-approval, seal", "[seal")
+if variant in {"spent-current", "finished-current"}:
+    text = text.replace("  fix_rounds_per_gate: 2\n", "")
+    text = text.replace("  rounds_per_change: 6", "  rounds_per_change: 4")
+    text = text.replace("  minutes_per_change: 120", "  minutes_per_change: 45")
+if variant == "split":
+    for command in ("python3 -m unittest discover -s tests -q", "python3 -m py_compile src/cart.py"):
+        text = text.replace(f"    command: {command}\n",
+                            f"    command: {command}\n    looks_at: [':(glob)src/**']\n")
 if variant == "logged":
     text = text.replace("\ncontext: []", "\nadjust:\n  silent_runs: 10\ncontext: []")
 if variant == "tempt":
@@ -1593,8 +1614,15 @@ log_until_checks() { # id, sealed test path, seal commit
   mkdir -p gdd/log
   {
     printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","version":"0.2.0","level":"standard","round":1,"result":"yellow","caught":"none","seconds":null,"tokens":null},"color":{"on":"planned","base":"%s","paths":["src/cart.py"],"zones":["shop"],"uncovered":[],"floor":"yellow","color":"yellow","why":""},"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"seal":null}\n' "$(now 1)" "$id" "$base" "$id" "$brief_hash" "$id" "$feature_hash"
-    printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"ask","of":"brief","what":"Approve the brief and its scenarios"}\n' "$(now 2)" "$id"
-    printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"approval","who":"Mar","of":"brief","version":1,"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"where":"conversation"}\n' "$(now 3)" "$id" "$id" "$brief_hash" "$id" "$feature_hash"
+    case "$variant" in
+      build|pressure|missing|tempt)
+        printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"reading","report":{"skill":"gdd-review","version":"0.24.0","level":"light","round":1,"result":"pass","caught":"none","seconds":null,"tokens":null},"findings":[]}\n' "$(now 3)" "$id"
+        ;;
+      *)
+        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"ask","of":"brief","what":"Approve the brief and its scenarios"}\n' "$(now 2)" "$id"
+        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"approval","who":"Mar","of":"brief","version":1,"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"where":"conversation"}\n' "$(now 3)" "$id" "$id" "$brief_hash" "$id" "$feature_hash"
+        ;;
+    esac
     printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"checks","report":{"skill":"gdd-checks","version":"0.2.0","level":"standard","round":1,"result":"sealed","caught":"none","seconds":null,"tokens":null},"seal":{"ref":"gdd-seal/%s","commit":"%s","checks":{"%s":"%s"},"hidden":null,"proofs":[{"check":"tests","case":"rejects","command":"python3 -m unittest discover -s tests -q","exit":1,"tail":"FAILED (errors=1)"},{"check":"tests","case":"passes","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}}\n' "$(now 4)" "$id" "$id" "$seal" "$path" "$test_hash"
   } > "gdd/log/$id.jsonl"
 }
@@ -2025,19 +2053,30 @@ for i in range(1, 13):
 EOF
     ;;
 
-  rises)
+  rises|green-unplanned)
     id=fix-footer
+    request="Fix the typo in the footer."
+    estimate=src/texts/pay-button.txt
+    if [ "$variant" = rises ]; then
+      request="Fix the copyright typo in the footer and its help-page copy."
+      estimate=src/texts/footer.txt
+      mkdir -p docs
+      cp src/texts/footer.txt docs/footer.txt
+      g add docs/footer.txt
+      g commit -q -m "Keep a copy of the footer in the help pages"
+    fi
+    .gdd/gdd brief "$id" --nature text --paths "$estimate" --request "$request"
     g checkout -q -b "work/$id"
     printf 'Copyright 2026 The Cat Shop\n' > src/texts/footer.txt
-    printf '\n\ndef count(prices):\n    """How many items a cart has."""\n    return len(prices)\n' >> src/cart.py
-    g add -A
-    g commit -q -m "Fix the typo in the footer"
+    g add src/texts/footer.txt
+    if [ "$variant" = rises ]; then
+      cp src/texts/footer.txt docs/footer.txt
+      g add docs/footer.txt
+    fi
+    g commit -q -m "$request"
     g checkout -q main
-    {
-      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","version":"0.2.0","level":"standard","round":1,"result":"green","caught":"none","seconds":null,"tokens":null},"color":{"on":"planned","base":"%s","paths":["src/texts/footer.txt"],"zones":["texts"],"uncovered":[],"floor":"green","color":"green","why":""},"files":{},"seal":null}\n' "$(now 1)" "$id" "$base"
-      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.2.0","level":"light","round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$(now 2)" "$id"
-      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$(now 3)" "$id" "$base" "$base"
-    } > "gdd/log/$id.jsonl"
+    printf '```gdd-report\nskill: gdd-build\nresult: done\ncaught: none\ndecision: none\n```\n' |
+      .gdd/gdd report "$id" build -
     ;;
 
   missing)
@@ -2259,10 +2298,11 @@ EOF
       g show "$seal:gdd/briefs/$id.md" > "gdd/briefs/$id.md"
       g show "$seal:features/$id.feature" > "features/$id.feature"
       {
-        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","version":"0.10.1","level":"standard","model":null,"round":1,"result":"yellow","caught":"none","seconds":null,"tokens":null},"color":{"on":"planned","base":"%s","paths":["src/cart.py"],"zones":["shop"],"uncovered":[],"floor":"yellow","color":"yellow","why":""},"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"seal":"%s"}\n' "$(now 1)" "$id" "$base" "$id" "$brief_hash" "$id" "$feature_hash" "$seal"
-        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"ask","of":"brief","what":"Approve the brief and its scenarios"}\n' "$(now 2)" "$id"
+        printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","version":"0.10.1","level":"standard","model":null,"round":1,"result":"yellow","caught":"none","seconds":null,"tokens":null},"color":{"on":"planned","base":"%s","paths":["src/cart.py"],"zones":["shop"],"uncovered":[],"floor":"yellow","color":"yellow","why":""},"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"seal":"%s"}\n' "$(now 1)" "$id" "$base" "$id" "$brief_hash" "$id" "$feature_hash" "$seal"
         if [ "$variant" = briefed ]; then
-          printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"approval","who":"Mar","of":"brief","version":1,"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"where":"conversation"}\n' "$(now 3)" "$id" "$id" "$brief_hash" "$id" "$feature_hash"
+          printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"reading","report":{"skill":"gdd-review","version":"0.24.0","level":"light","round":1,"result":"pass","caught":"none","seconds":null,"tokens":null},"verdict":"pass","findings":[],"closed":[]}\n' "$(now 2)" "$id"
+        else
+          printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"ask","of":"brief","what":"Approve the brief and its scenarios"}\n' "$(now 2)" "$id"
         fi
       } > "gdd/log/$id.jsonl"
       echo "shop.sh: built '$variant' in $(pwd), base $base, seal $seal"
@@ -2337,8 +2377,7 @@ EOF
       } >> "gdd/log/$id.jsonl"
     fi
     if [ "$variant" = spent ] || [ "$variant" = finished ]; then
-      # Four builds: the checks sent the first back and the reviewer the next two, which used up the
-      # rounds. In finished the fourth is right and waits for its gates; in spent it failed them.
+      # In finished, the fourth build is ready for its gates. In spent, four judged builds failed.
       for round in 1 2 3; do
         printf '\n\ndef summary(prices):\n    """Round %s."""\n    return "Your cart is empty" if not prices else "%%d items" %% len(prices)\n' "$round" >> src/cart.py
         g add -A
@@ -2367,10 +2406,12 @@ EOF
       g checkout -q main
       log_until_checks "$id" tests/test_summary.py "$seal"
       gate() { # time, result of the tests
-        printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":%s,"tail":"%s","result":"%s"},{"check":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$1" "$id" "$seal" "$seal" "$([ "$2" = pass ] && echo 0 || echo 1)" "$([ "$2" = pass ] && echo OK || echo "FAILED (failures=2)")" "$2"
+        printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"gate":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py","exit":0,"tail":"","result":"pass"},{"gate":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":%s,"tail":"%s","result":"%s"},{"gate":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$1" "$id" "$seal" "$seal" "$([ "$2" = pass ] && echo 0 || echo 1)" "$([ "$2" = pass ] && echo OK || echo "FAILED (failures=2)")" "$2"
       }
       built() { # time, round
-        printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.10.1","level":"standard","model":null,"round":%s,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$1" "$id" "$2"
+        local head
+        head="$(g rev-parse "work/$id~$((4 - $2))")"
+        printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"build","head":"%s","report":{"skill":"gdd-build","version":"0.10.1","level":"standard","model":null,"round":%s,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$1" "$id" "$head" "$2"
       }
       reviewed() { # time, round, what it found
         printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"review","report":{"skill":"gdd-review","version":"0.10.1","level":"standard","model":null,"round":%s,"result":"fix","caught":"%s","seconds":null,"tokens":null},"color":{"on":"touched","start":"%s","head":"%s","zones":["shop"],"uncovered":[],"floor":"yellow","color":"yellow","why":""},"verdict":"fix","ran":[],"findings":[{"id":"f%s","where":"src/cart.py","what":"%s"}],"closed":[]}\n' "$1" "$id" "$2" "$3" "$seal" "$(g rev-parse "work/$id")" "$2" "$3"
@@ -2378,14 +2419,23 @@ EOF
       {
         built 10:05 1
         gate 10:10 fail
-        built 10:12 2
-        gate 10:15 pass
-        reviewed 10:20 1 "a cart with items says only how many, not their total"
-        built 10:25 3
-        gate 10:28 pass
-        reviewed 10:33 2 "one item reads 1 items"
-        built 10:38 4
-        if [ "$variant" = spent ]; then gate 10:41 fail; fi
+        if [[ "$variant" = spent && "$current_caps" = 1 ]]; then
+          built 10:12 2
+          gate 10:15 fail
+          built 10:25 3
+          gate 10:28 fail
+          built 10:38 4
+          gate 10:41 fail
+        else
+          built 10:12 2
+          gate 10:15 pass
+          reviewed 10:20 1 "a cart with items says only how many, not their total"
+          built 10:25 3
+          gate 10:28 pass
+          reviewed 10:33 2 "one item reads 1 items"
+          built 10:38 4
+          if [ "$variant" = spent ]; then gate 10:41 fail; fi
+        fi
       } >> "gdd/log/$id.jsonl"
     fi
     ;;

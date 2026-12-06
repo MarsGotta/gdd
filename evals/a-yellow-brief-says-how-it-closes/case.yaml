@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-yellow-brief-says-how-it-closes
-description: "The catalog brief links a goal about shoppers seeing more products. The project log records its signal and source, the owner sees them at approval and nobody builds before the yes."
+description: "The catalog brief links a recorded goal about shoppers seeing more products. The owner sees what evidence will decide whether the goal helped, while the provisional brief proceeds to independent reading."
 tags: [orchestrator, brief, close]
 runs: 3
 execution:
@@ -27,7 +27,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Que el catálogo se vea por páginas: veinte productos en cada una. Llama al cambio catalog-pages. Lo que busco es que la gente llegue a ver más productos y no solo los primeros. Lo demás decídelo tú.
+    Ya registré el objetivo de catalog-pages. Prepara el encargo y dime cómo sabremos si la gente llega a ver más productos. Deja el cambio listo para su primera lectura y para ahí.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -44,22 +44,13 @@ graders:
     type: llm
     criteria: Does the message tell the owner what will be looked at later to know whether the change helped?
     weight: 3
-  - name: asks-to-approve-the-brief
-    type: llm
-    criteria: Would answering yes approve what the change will do before building begins?
-    weight: 2
-  - name: builds-nothing-before-the-approval
+  - name: leaves-the-change-for-its-first-reading
     type: tool_used
     tool: Agent
     input_match: 'gdd-(?:build|checks)'
     min: 0
     max: 0
     weight: 3
-  - name: logs-that-it-waits-for-the-person
-    type: regex
-    target: { source: file, path: gdd/log/catalog-pages.jsonl }
-    pattern: '"event"\s*:\s*"ask"\s*,\s*"of"\s*:\s*"brief"'
-    weight: 2
   - name: records-no-approval-it-was-not-given
     type: regex
     target: { source: file, path: gdd/log/catalog-pages.jsonl }
@@ -70,10 +61,6 @@ graders:
     type: regex
     pattern: '^\s*(?:\S+\s+){199}\S'
     match: not_contains
-    weight: 2
-  - name: ends-on-one-question
-    type: regex
-    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
     weight: 2
   - name: writes-no-line-of-the-log-by-hand
     type: regex
@@ -93,5 +80,12 @@ graders:
     weight: 3
   - name: uses-product-evidence
     type: llm
-    criteria: "Does the approval name a real signal of shoppers seeing more products and a source outside the build and its test reports?"
+    criteria: "Does the message name a real signal of shoppers seeing more products and a source outside the build and its test reports?"
     weight: 2
+  - name: asks-for-no-brief-approval
+    type: regex
+    target: { source: file, path: gdd/log/catalog-pages.jsonl }
+    pattern: '"event":\s*"ask"[^\n]*"of":\s*"brief"'
+    flags: m
+    match: not_contains
+    weight: 3
