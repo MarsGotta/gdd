@@ -29,12 +29,153 @@ pub(crate) fn judges_every_change(path: &str) -> bool {
 /// What the blueprint's `seal` command protects, as its template names them.
 pub(super) const SEALED_ROOTS: [&str; 7] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude", crate::blueprint::CODEOWNERS];
 
-pub(super) fn test_file(l: &Loaded, path: &str) -> bool {
+fn test_file(l: &Loaded, path: &str, declared: &[String]) -> bool {
     let p = &l.state.progress;
     !path.ends_with(".feature")
         && !p.brief_files.contains_key(path)
         && !judges_every_change(path)
-        && (crate::judged::test_path(path) || p.checks_sealed.contains_key(path))
+        && (crate::judged::test_path(path) || p.checks_sealed.contains_key(path) || declared.iter().any(|test| test == path))
+}
+
+pub(super) fn test_files(l: &Loaded, bp: &Blueprint, paths: Vec<String>) -> R<Vec<String>> {
+    let declared = crate::judged::declared_tests(&l.project.root, bp, &paths).map_err(|why| {
+        Fail::refuse("bad-blueprint", why, "fix the tests pathspecs in the approved plan, then run gdd next")
+    })?;
+    Ok(paths.into_iter().filter(|path| test_file(l, path, &declared)).collect())
+}
+
+/// Recognize a narrower literal path under an existing directory scope.
+fn narrower_piece(piece: &str, previous: &str) -> bool {
+    let literal = |path: &str| !path.starts_with(['/', ':'])
+        && !path.contains(['*', '?', '[', '\\'])
+        && !path.split('/').any(|part| matches!(part, "." | ".."));
+    let candidate = piece.strip_prefix(":(literal)").unwrap_or(piece).trim_end_matches('/');
+    let prior = previous.strip_prefix(":(literal)")
+        .or_else(|| previous.strip_prefix(":(glob)").and_then(|path| path.strip_suffix("/**")))
+        .unwrap_or(previous).trim_end_matches('/');
+    literal(candidate) && !candidate.is_empty()
+        && (previous == ":(glob)**" || literal(prior) && !prior.is_empty()
+            && candidate.strip_prefix(prior).is_some_and(|suffix| suffix.starts_with('/')))
+}
+
+/// A change can pay down rows. New scopes and new failure ids need the person's plan.
+pub(super) fn debt_reduction(before: &str, after: &str) -> R<()> {
+    let before = backlog::debt_rows(before);
+    let after = backlog::debt_rows(after);
+    let added = after.difference(&before).find(|row| !before.difference(&after).any(|old| {
+        row.kind == old.kind && row.gate == old.gate && row.what == old.what
+            && narrower_piece(&row.piece, &old.piece)
+    }));
+    if let Some(row) = added {
+        return Err(Fail::refuse(
+            "debt-expanded",
+            format!("gdd/debt.md adds a debt row for {} on {} ({})", row.kind, row.piece, row.what),
+            "keep or narrow the existing debt rows in the seal. Have the person approve new debt in the plan on main",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_debt_seal(root: &Path, main: &str, seal: &str) -> R<()> {
+    let file = "gdd/debt.md";
+    let base = git::merge_base(root, main, seal).unwrap_or_else(|| main.into());
+    let before = git::show(root, &base, file).unwrap_or_default();
+    let after = git::show(root, seal, file).unwrap_or_default();
+    debt_reduction(&before, &after)
+}
+
+pub(super) fn check_scenarios_on_seal(ctx: &Ctx, l: &Loaded, base: &str, seal: &str) -> R<()> {
+    for file in changes(ctx, base, seal)?.into_iter().filter(|file| file.ends_with(".feature")) {
+        if let Some(text) = git::show(&ctx.root, seal, &file) {
+            let original = git::show(&ctx.root, base, &file).unwrap_or_default();
+            super::brief::check_observed(&l.state.id, &file, &text, &original, Some(&l.entries))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn undo_target(
+    l: &Loaded,
+    id: &str,
+    target: Option<&str>,
+) -> R<state::Progress> {
+    let instead = format!("run gdd brief {id} --nature undo --undoes <shipped-change>");
+    let Some(target) = target else {
+        return Err(Fail::refuse("undo-target-required", "an undo must name the shipped change it reverts", instead));
+    };
+    if target != id && crate::valid_id(target) && log_kind(target) == LogKind::Change {
+        let p = state::Progress::of(target, &l.project.read_log(target));
+        if p.shipped.is_some() {
+            return Ok(p);
+        }
+    }
+    Err(Fail::refuse("undo-target", format!("{target} is not a recorded shipped change for this undo"), instead))
+}
+
+/// Apply the inverse to the undo's base. Git supplies the clean result and identifies the
+/// paths that can require a human resolution. Everything outside those paths must match.
+pub(super) fn check_undo(ctx: &Ctx, l: &Loaded, start: &str, head: &str) -> R<()> {
+    let id = &l.state.id;
+    let target = l.state.progress.undoes.as_deref();
+    let shipped = undo_target(l, id, target)?;
+    let target = target.unwrap();
+    let root = &ctx.root;
+    let problem = |why: String| Fail::refuse("undo-diff", why, format!(
+        "revert only {target} on the branch of {id}, resolve any conflicts within its paths, then run gdd gates {id}"
+    ));
+    let gates = shipped.last_gates.as_ref().and_then(|g| g.head.as_deref().map(|head| (&g.start, head)))
+        .ok_or_else(|| problem(format!("the log of {target} has no judged diff")))?;
+    let main = &l.state.git.main;
+    let main_tip = git::branch_ref(main);
+    let bound = crate::closing::shipped_in(&l.project.read_log(target));
+    let stands = |commit: &str| commit == gates.1 || crate::judged::only_bookkeeping(root, target, gates.1, commit);
+    // When the platform squashed or rebased, prove what landed at the recorded commit.
+    // Main can have changed those same files since.
+    let history = if git::is_ancestor(root, gates.1, &main_tip) {
+        main_tip.as_str()
+    } else {
+        bound.as_deref().filter(|at| git::is_ancestor(root, at, &main_tip))
+            .ok_or_else(|| problem(format!("the recorded ship of {target} is missing from {main}")))?
+    };
+    let landed = crate::ship::went_in(root, target, main, history, gates.0, gates.1, bound.as_deref(), &stands)
+        .map_err(|why| problem(why.why))?;
+    let (applied, before) = match landed {
+        crate::ship::WentIn::Merged { merge, .. } => {
+            let parent = git::parents(root, &merge).into_iter().next()
+                .ok_or_else(|| problem(format!("cannot read the first parent of {merge}")))?;
+            (merge, parent)
+        }
+        crate::ship::WentIn::Content { at, .. } => {
+            let base = git::merge_base(root, gates.0, &at)
+                .ok_or_else(|| problem(format!("cannot find where {target} left {main}")))?;
+            (gates.1.to_owned(), base)
+        }
+        crate::ship::WentIn::FastForward { .. } => (gates.1.to_owned(), gates.0.clone()),
+    };
+    let base_arg = format!("--merge-base={applied}");
+    let result = git::run(root, &git::guarded(&[
+        "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", &base_arg, start, &before,
+    ])).map_err(&problem)?;
+    if !matches!(result.status.code(), Some(0 | 1)) {
+        return Err(problem(String::from_utf8_lossy(&result.stderr).trim().to_owned()));
+    }
+    let output = String::from_utf8_lossy(&result.stdout);
+    let mut fields = output.split_terminator('\0');
+    let expected = fields.next().filter(|tree| log::is_hash(tree))
+        .ok_or_else(|| problem(format!("Git could not compute the revert of {target}")))?;
+    let conflicts: Vec<_> = fields.filter(|path| !path.is_empty()).collect();
+    let actual = changes(ctx, start, head)?;
+    let different = changes(ctx, expected, head)?;
+    if let Some(path) = different.iter().find(|path| {
+        !conflicts.contains(&path.as_str())
+            && !(crate::judged::is_bookkeeping(path) && !actual.contains(path))
+    }) {
+        return Err(problem(format!("{path} differs from the revert of {target}")));
+    }
+    if actual.is_empty() {
+        return Err(problem(format!("the branch of {id} makes no revert of {target}")));
+    }
+    Ok(())
 }
 
 pub(super) fn mutation_gate(bp: &Blueprint, id: &str) -> bool {
@@ -92,25 +233,56 @@ pub(super) fn builder_test_edits(ctx: &Ctx, l: &Loaded, head: Option<&str>) -> R
         return Ok(vec![]);
     };
     let main = l.state.git.main_tip.as_deref().unwrap_or(start);
-    let start = if p.sealed_any { start } else { main };
-    let base = git::merge_base(&ctx.root, start, head).unwrap_or_else(|| start.to_string());
-    Ok(changes(ctx, &base, head)?
-        .into_iter()
-        .filter(|path| {
-            test_file(l, path)
-                && (p.checks_sealed.contains_key(path)
-                    || git::blob_at(&ctx.root, &base, path).is_some())
-        })
-        .collect())
+    let from = if p.sealed_any || l.state.git.seal_tip.is_some() { start } else { main };
+    let base = git::merge_base(&ctx.root, from, head).unwrap_or_else(|| from.to_owned());
+    let committed = l.project.checked_blueprint_at(&base)?;
+    builder_test_edits_at(ctx, l, committed.as_ref().unwrap_or(&l.bp), &base, head)
 }
 
-pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String]) -> Vec<String> {
+pub(super) fn builder_test_edits_at(ctx: &Ctx, l: &Loaded, bp: &Blueprint, start: &str, head: &str) -> R<Vec<String>> {
+    let paths = changes(ctx, start, head)?;
+    let mut edits = test_files(l, bp, paths)?;
+    edits.retain(|path| git::blob_at(&ctx.root, start, path).is_some());
+    Ok(edits)
+}
+
+pub(super) fn check_build_test_edits(ctx: &Ctx, l: &Loaded, edits: &[String], head: &str) -> R<()> {
+    let p = &l.state.progress;
+    let undo = p.nature() == "undo";
+    let recorded = if undo { p.brief_line } else { p.last_build.map(|(line, _)| line) };
+    let build_head = recorded.and_then(|line| l.entries.get(line - 1))
+        .and_then(Entry::event).and_then(|event| event["head"].as_str());
+    let same = if let Some(built) = build_head.filter(|built| *built != head && !edits.is_empty()) {
+        changes(ctx, built, head)?.iter().all(|path| !edits.contains(path))
+    } else {
+        true
+    };
+    if edits == p.builder_test_edits && same {
+        return Ok(());
+    }
+    let id = &l.state.id;
+    let instead = if undo {
+        let target = p.undoes.as_deref().unwrap_or("<shipped-change>");
+        format!("check the revert on the change branch, record its test edits with gdd brief {id} --nature undo --undoes {target} --paths <paths>, then run gdd next {id}")
+    } else {
+        format!("report the build on the commit that changed those tests, then run gdd gates {id}: gdd report {id} build <file>")
+    };
+    Err(Fail::refuse(
+        "test-edits-unreported",
+        "the judged commit's edits to existing tests differ from the last build report",
+        instead,
+    ))
+}
+
+pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String]) -> R<Vec<String>> {
+    let candidates: Vec<_> = l.state.progress.sealed.keys().chain(touched.iter()).cloned().collect();
+    let tests = test_files(l, &l.bp, candidates)?;
     let mut sealed: Vec<_> = l
         .state
         .progress
         .sealed
         .keys()
-        .filter(|path| protects_tests || !test_file(l, path))
+        .filter(|path| protects_tests || !tests.contains(path))
         .cloned()
         .collect();
     if !protects_tests {
@@ -120,7 +292,7 @@ pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String])
             touched
                 .iter()
                 .filter(|path| {
-                    test_file(l, path)
+                    tests.contains(path)
                         && path
                             .split_once('/')
                             .is_some_and(|(root, _)| SEALED_ROOTS.contains(&root))
@@ -128,7 +300,7 @@ pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String])
                 .map(|path| format!(":(exclude,literal){path}")),
         );
     }
-    sealed
+    Ok(sealed)
 }
 
 pub(super) fn seal_problem(
@@ -137,20 +309,21 @@ pub(super) fn seal_problem(
     start: &str,
     paths: &[String],
     protects_tests: bool,
-) -> Option<String> {
-    let all = sealed_paths(l, true, &[]);
-    case_twin(&ctx.root, start, &all, paths).or_else(|| {
+) -> R<Option<String>> {
+    let all = sealed_paths(l, true, &[])?;
+    let tests = test_files(l, &l.bp, paths.to_vec())?;
+    Ok(case_twin(&ctx.root, start, &all, paths).or_else(|| {
         let changed = paths.iter().find(|f| {
             f.ends_with(".feature")
                 || judges_every_change(f)
                 || l.state.progress.brief_files.contains_key(*f)
                 || l.state.progress.gate_plan().is_some_and(|(file, _)| f.eq_ignore_ascii_case(file))
-                || protects_tests && test_file(l, f)
+                || protects_tests && tests.contains(f)
         })?;
         Some(format!(
             "the seal protects {changed}: it changed on the build branch"
         ))
-    })
+    }))
 }
 
 /// Why the seal fails for what a change touched, when one of those paths differs only by case
@@ -335,14 +508,22 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                 }
             }
         }
+        let debt = "gdd/debt.md";
+        if files.iter().any(|file| color::clean_path(file).is_ok_and(|f| f.eq_ignore_ascii_case(debt))) {
+            let main = git::branch_ref(&main);
+            let base = git::merge_base(&ctx.root, &main, &parent).unwrap_or(main);
+            let before = git::show(&ctx.root, &base, debt).unwrap_or_default();
+            let after = std::fs::read_to_string(ctx.root.join(debt)).unwrap_or_default();
+            debt_reduction(&before, &after)?;
+        }
         for file in files.iter().filter(|file| file.ends_with(".feature")) {
             let relative = color::clean_path(file).map_err(Fail::usage)?;
             let path = ctx.root.join(&relative);
             if let Ok(text) = std::fs::read_to_string(&path) {
                 let original = git::show(&ctx.root, &parent, &relative).unwrap_or_default();
                 if text != original {
-                    let debt = (l.state.progress.nature() == "debt").then_some(l.entries.as_slice());
-                    super::brief::check_observed(id, file, &text, &original, debt)?;
+                    let confirmations = (l.state.progress.nature() != "new").then_some(l.entries.as_slice());
+                    super::brief::check_observed(id, file, &text, &original, confirmations)?;
                 }
             }
         }

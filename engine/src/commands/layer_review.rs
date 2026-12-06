@@ -51,8 +51,14 @@ fn nothing_left(
     let p = &l.state.progress;
     let (root, start) = (&ctx.root, gates.start.as_str());
     let head = gates.head.as_deref().unwrap_or_default();
-    if !p.builder_test_edits.is_empty() {
+    let edits = super::sealing::builder_test_edits_at(ctx, l, bp, start, head)
+        .map_err(|fail| fail.lines.join(" "))?;
+    if !edits.is_empty() {
         return Err("the builder edited existing tests, and a reviewer must judge each one".into());
+    }
+    if !l.state.git.nature_expands.is_empty() {
+        return Err(format!("a reviewer must check whether {} fits the {} nature",
+            l.state.git.nature_expands.join(", "), p.nature()));
     }
     // Once a reviewer has reviewed it, every later review is a reviewer's: a finding stays open
     // until whoever found it looks again, whatever the fix undid of what brought them in.

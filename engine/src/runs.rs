@@ -74,6 +74,100 @@ fn project_folder(root: &Path) -> String {
     format!("{name}-{:08x}", h as u32)
 }
 
+/// Keep the guard independent of the child's output and temporary-directory settings. Worktrees
+/// of the same repository use the same guard.
+fn automation_project(root: &Path) -> PathBuf {
+    let common = crate::git::out(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .ok()
+        .and_then(|path| PathBuf::from(path).canonicalize().ok());
+    let project = match common {
+        Some(path) if path.ends_with(".git") => path.parent().unwrap_or(&path).to_path_buf(),
+        Some(path) => path,
+        None => root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+    };
+    #[cfg(unix)]
+    let temp = PathBuf::from("/tmp");
+    #[cfg(not(unix))]
+    let temp = std::env::temp_dir();
+    temp.join(format!("gdd-runs-{}", user())).join(project_folder(&project))
+}
+
+pub struct AutomationLock {
+    // Keep the advisory lock on a stable file. The PID file can then be removed without racing
+    // a process that already opened the lock file.
+    _lock: std::fs::File,
+    pid: PathBuf,
+}
+
+impl Drop for AutomationLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.pid);
+    }
+}
+
+fn automation_file(change: &Path, create: bool) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(create);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(change.join("automation.lock"))
+}
+
+pub(crate) fn lock_automation(root: &Path, id: &str) -> io::Result<AutomationLock> {
+    let project = automation_project(root);
+    let change = project.join(id);
+    for dir in [project.parent().expect("runs folder has a base"), &project, &change] {
+        private(dir).map_err(io::Error::other)?;
+    }
+    let lock = automation_file(&change, true)?;
+    lock.try_lock().map_err(io::Error::from)?;
+    // An exited process releases its advisory lock. Replace any PID file it left behind.
+    let pid_path = change.join("automation.pid");
+    match std::fs::remove_file(&pid_path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    write_new(&pid_path, format!("{}\n", std::process::id()).as_bytes())?;
+    Ok(AutomationLock { _lock: lock, pid: pid_path })
+}
+
+pub(crate) fn automation_active(root: &Path, id: Option<&str>) -> io::Result<Option<String>> {
+    let project = automation_project(root);
+    let active = |change: &Path| {
+        match std::fs::symlink_metadata(change.join("automation.pid")) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        }
+        let file = automation_file(change, false)?;
+        match file.try_lock() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        }
+    };
+    if let Some(id) = id {
+        return Ok(active(&project.join(id))?.then(|| id.to_owned()));
+    }
+    let changes = match std::fs::read_dir(project) {
+        Ok(changes) => changes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    for change in changes {
+        let change = change?;
+        if let Some(id) = change.file_name().to_str().filter(|id| crate::valid_id(id))
+            && active(&change.path())?
+        {
+            return Ok(Some(id.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
 /// Create a file that must not exist yet, readable by this user only.
 pub fn create_new(path: &Path) -> io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
@@ -168,6 +262,26 @@ fn private(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_automation_lock_removes_its_pid_and_allows_a_stale_pid_to_be_replaced() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let lock = lock_automation(root, "search").unwrap();
+        let pid = lock.pid.clone();
+        assert_eq!(std::fs::read_to_string(&pid).unwrap().trim(), std::process::id().to_string());
+        assert_eq!(automation_active(root, Some("search")).unwrap().as_deref(), Some("search"));
+        assert!(lock_automation(root, "search").is_err());
+        drop(lock);
+        assert!(!pid.exists());
+        // A killed process leaves its PID file behind and the OS releases its lock.
+        write_new(&pid, b"12345\n").unwrap();
+        assert!(automation_active(root, Some("search")).unwrap().is_none());
+        let next = lock_automation(root, "search").unwrap();
+        assert_eq!(std::fs::read_to_string(&pid).unwrap().trim(), std::process::id().to_string());
+        drop(next);
+        assert!(!pid.exists());
+    }
 
     #[test]
     fn a_file_is_created_new_and_never_through_a_link() {

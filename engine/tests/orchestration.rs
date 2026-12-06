@@ -153,7 +153,7 @@ fn judgment_repo() -> Repo {
         "gdd/blueprint.md",
         &BLUEPRINT.replace(
             "the Agent tool, with its model field",
-            &format!("sh '{}' <model> <prompt file>", script.display()),
+            &format!("sh '{0}' <model> <prompt file>\n    read_only: sh '{0}' <model> <prompt file>", script.display()),
         ),
     );
     r.commit("Configure a fake model");

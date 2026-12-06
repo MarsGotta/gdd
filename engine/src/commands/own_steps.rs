@@ -336,22 +336,23 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
     })
 }
 
-pub fn confirm(ctx: &Ctx, id: &str, scenario: &str) -> Out {
+pub fn confirm(ctx: &Ctx, id: &str, scenario: &str, who: &str) -> Out {
     run_change(ctx, id, "confirm", |out| {
         check_product_id(id)?;
         check_id(scenario)?;
+        let who = super::closing::one_line("--who", Some(who))?.unwrap();
         let l = load(ctx, id)?;
         if l.state.progress.shipped.is_some() {
             return Err(Fail::refuse("out-of-order", format!("{id} has shipped"), "open a debt change to confirm the scenario"));
         }
-        let listing = git::run(&ctx.root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "features/"])
+        let listing = git::run(&ctx.root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(glob)**/*.feature"])
             .map_err(Fail::usage)?;
         if !listing.status.success() {
             return Err(Fail::missing("feature files", String::from_utf8_lossy(&listing.stderr)));
         }
         let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
         let listed = String::from_utf8_lossy(&listing.stdout);
-        let files = listed.split('\0').filter(|file| file.ends_with(".feature"))
+        let files = listed.split('\0').filter(|file| file.ends_with(".feature") && !super::sealing::judges_every_change(file))
             .collect::<std::collections::BTreeSet<_>>();
         let mut found = Vec::new();
         for file in files {
@@ -369,7 +370,7 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str) -> Out {
             return Err(Fail::refuse(
                 "observed",
                 format!("expected one @observed scenario with @id:{scenario} for {id}, found {}", found.len()),
-                format!("give the observed scenario a unique @id in features/, then run gdd confirm {id} {scenario}"),
+                format!("give the observed scenario a unique @id in its feature file, then run gdd confirm {id} {scenario} --who <person>"),
             ));
         };
         use std::io::Write;
@@ -377,12 +378,13 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str) -> Out {
         let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(io)?;
         temp.write_all(confirmed.as_bytes()).map_err(io)?;
         temp.as_file().set_permissions(std::fs::metadata(path).map_err(io)?.permissions()).map_err(io)?;
-        let event = new_event(id, "confirm", &time::now_string(), obj(vec![
-            ("scenario", json!(scenario)), ("file", json!(file)), ("text", json!(snapshot)),
+        let mut event = new_event(id, "confirm", &time::now_string(), obj(vec![
+            ("scenario", json!(scenario)), ("file", json!(file)), ("text", json!(snapshot)), ("who", json!(who)),
         ]));
+        super::thresholds::use_seat(ctx, &l, id, &mut event, "confirm")?;
         if std::fs::read_to_string(path).map_err(io)? != *original {
             return Err(Fail::refuse("file-moved", format!("{file} changed during confirmation"),
-                format!("review its current text and run gdd confirm {id} {scenario}")));
+                format!("review its current text and run gdd confirm {id} {scenario} --who <person>")));
         }
         let line = write(&l, id, &event)?;
         temp.persist(path).map_err(|e| io(e.error))?;

@@ -34,7 +34,7 @@ Choose the nature by what the request changes. The Conventional Commits names be
 | `around` | `build`, `ci`, `chore` | Build and use the existing gates. Bring changes to what judges the project to the person. |
 | `checks` | `test` | The checks role changes and seals the checks for their gates. |
 | `undo` | `revert` | Put the revert on the change branch and go to gates. Ask what let the original problem through. |
-| `debt` | | Have the checks role capture existing behavior as `@observed`. The person confirms each scenario with `gdd confirm <id> <scenario>` before it is sealed. |
+| `debt` | | Have the checks role capture existing behavior as `@observed`. The person confirms each scenario with `gdd confirm <id> <scenario> --who <name>` before it is sealed. |
 
 The Conventional Commits `!` means something that used to hold is being retired. Use `gdd brief <id> --retires` when recording that change. Arrange one sweep by the checks role for obsolete scenarios and checks before building. Tell the person what their work can no longer rely on.
 

@@ -466,7 +466,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("of", Str, Writes),
             ("ask", Int, Writes),
         ],
-        ("confirm", _) => vec![("scenario", Str, Must), ("file", Str, Must), ("text", Str, Must)],
+        ("confirm", _) => vec![("scenario", Str, Must), ("file", Str, Must), ("text", Str, Must), ("who", Str, May)],
         ("role-answer", _) => vec![
             ("what", Str, Must),
             ("question", Int, Must),
@@ -516,6 +516,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("closing", Obj, May),
             ("alongside", OneOf(&["standing-checks"]), May),
             ("fixes", StrOrNull, May),
+            ("undoes", StrOrNull, May),
             ("trust_lost", Arr, May),
             ("orchestrator", Str, May),
             ("waits_for", StrOrNull, May),
@@ -527,7 +528,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
         ],
         ("step", "judgment") => vec![("kind", Str, Must), ("judgment", Obj, Must)],
         ("step", "checks") => vec![("seal", Obj, Must), ("color", Obj, May), ("setup_gates", Arr, May)],
-        ("step", "build") => vec![("claims", Arr, Writes), ("decisions", Arr, May)],
+        ("step", "build") => vec![("claims", Arr, Writes), ("decisions", Arr, May), ("head", Str, May)],
         ("step", "gates") => vec![
             ("start", Str, Must),
             ("where", Str, Writes),

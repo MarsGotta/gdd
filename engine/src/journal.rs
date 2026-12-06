@@ -192,6 +192,16 @@ fn attempts(journal: &str) -> impl Iterator<Item = Value> + '_ {
         })
 }
 
+/// Read past status calls but stop at the first other attempt or recorded decision.
+pub(crate) fn tool_outages(path: &Path, role: &str) -> usize {
+    let Ok(journal) = std::fs::read_to_string(path) else { return 0 };
+    attempts(&journal)
+        .take_while(|j| j["command"] == "launch" && j["launch"]["role"] == role
+            && j["refused"] == "tool-unavailable")
+        .take(3)
+        .count()
+}
+
 /// Why the layer last sent a reviewer's report back, `unbacked-fix` or `unbacked-pass`, and what
 /// it lacked, while nothing was written since: a resume that didn't start, or another refusal
 /// after it, keeps the report out.

@@ -105,7 +105,10 @@ fn decision_reply(id: &str, of: &str) -> String {
 }
 
 fn needs_person(l: &Loaded, q: &Value) -> R<bool> {
-    Ok(q["person_required"] == true || waiting::protected_question(l, str_of(q, "what"))?)
+    let what = str_of(q, "what");
+    Ok(q["person_required"] == true
+        || waiting::cites_seal(l, what, str_of(q, "proof"))
+        || waiting::protected_question(l, what)?)
 }
 
 pub(super) fn pending_question(l: &Loaded, id: &str) -> R<Option<Value>> {

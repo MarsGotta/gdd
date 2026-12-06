@@ -14,7 +14,7 @@ See a check for every scenario fail for the right reason and seal the checks bef
 
 Work from `gdd-seal/<id>` in your own worktree (main for a new setup seal). If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
 
-For `debt`, give scenarios drawn from existing behavior an `@id` and `@observed`. Ask the person to confirm each intended scenario with `gdd confirm <id> <scenario>` before sealing. Seal the confirmed text. Leave the product untouched.
+Outside `new`, give each added or edited scenario an `@id` and `@observed`. Ask the person to confirm each intended scenario with `gdd confirm <id> <scenario> --who <name>` before sealing. Seal the confirmed text. In a debt change, leave the product untouched.
 
 If the change retires behavior, find the old tests it makes obsolete and correct them against the scenarios before the build. Report what you checked even if the sweep found nothing.
 

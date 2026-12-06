@@ -13,8 +13,44 @@ pub fn automation_refusal(command: &str) -> Fail {
     )
 }
 
+pub fn automation_guard(ctx: &Ctx, id: Option<&str>, command: &str) -> R<()> {
+    if id.is_some_and(|id| !crate::valid_id(id)) {
+        return Ok(());
+    }
+    let active = crate::runs::automation_active(&ctx.root, id.filter(|id| *id != "blueprint"))
+        .map_err(|e| Fail::refuse(
+            "automation-guard",
+            format!("cannot check the automated run lock: {e}"),
+            "check access to the private runs folder and retry",
+        ))?;
+    if let Some(id) = active {
+        return Err(Fail::refuse(
+            "automation-guard",
+            format!("gdd {command} needs the person's decision while an automated run holds the lock for {id}"),
+            "wait for the automated run to finish, then have the person record their decision",
+        ));
+    }
+    Ok(())
+}
+
+pub fn begin_automation(ctx: &Ctx, id: &str) -> R<crate::runs::AutomationLock> {
+    check_id(id)?;
+    crate::runs::lock_automation(&ctx.root, id).map_err(|e| Fail::refuse(
+        "automation-guard",
+        format!("cannot take the automated run lock for {id}: {e}"),
+        "wait for any running command for this change to finish, or check access to the private runs folder, then retry",
+    ))
+}
+
 pub(super) fn waiting_event(what: &str, answer: &str) -> Value {
     json!({"event": "waiting", "for": "person", "what": what, "answer": answer})
+}
+
+pub(super) fn tool_waiting(id: &str, role: &str) -> Value {
+    let what = format!("The tool for {role} reported it was unavailable on three consecutive launches. Decide when to retry.");
+    let mut event = waiting_event(&what, &format!("gdd answer {id} \"<their words>\""));
+    event["ask"] = json!(format!("gdd ask {id} --of decision {}", gates::quote(&what)));
+    event
 }
 
 /// The same pending decision is read by the loop and the waiting overview.
@@ -27,7 +63,16 @@ pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
         || n.step == "in-use"
             && matches!(l.state.standing, Some(crate::closing::Standing::Waiting(_)));
     if !person {
-        return Ok(judging::unasked_decision(l, id).or(judging::pending_question(l, id)?));
+        if let Some(event) = judging::unasked_decision(l, id) {
+            return Ok(Some(event));
+        }
+        if let Some(event) = judging::pending_question(l, id)? {
+            return Ok(Some(event));
+        }
+        let role = n.step.as_str();
+        return Ok((matches!(role, "checks" | "build" | "reading" | "review")
+            && crate::journal::tool_outages(&l.project.journal_path(id), role) >= 3)
+            .then(|| tool_waiting(id, role)));
     }
     let version = p.version.unwrap_or(1);
     if n.step == "in-use" {
@@ -166,6 +211,21 @@ fn emit(mut stream: impl Write, event: Value) -> std::io::Result<()> {
     stream.flush()
 }
 
+fn emit_waiting(stream: impl Write, event: Value) -> std::io::Result<i32> {
+    eprintln!(
+        "waiting for the person: {}\nanswer: {}",
+        str_of(&event, "what"),
+        str_of(&event, "answer")
+    );
+    for (key, label) in [("ask", "record the question"), ("decline", "decline")] {
+        if let Some(command) = event[key].as_str() {
+            eprintln!("{label}: {command}");
+        }
+    }
+    emit(stream, event)?;
+    Ok(0)
+}
+
 pub fn run_cmd(
     ctx: &Ctx,
     id: &str,
@@ -192,18 +252,7 @@ pub fn run_cmd(
             }
         };
         if let Some(event) = waiting {
-            eprintln!(
-                "waiting for the person: {}\nanswer: {}",
-                str_of(&event, "what"),
-                str_of(&event, "answer")
-            );
-            for (key, label) in [("ask", "record the question"), ("decline", "decline")] {
-                if let Some(command) = event[key].as_str() {
-                    eprintln!("{label}: {command}");
-                }
-            }
-            emit(&mut stream, event)?;
-            return Ok(0);
+            return emit_waiting(&mut stream, event);
         }
         let words = launch::split(&n.command).unwrap_or_default();
         let action = n
@@ -253,6 +302,9 @@ pub fn run_cmd(
         }
         // An ordinary failing gate wrote its result and named the next round.
         if out.refused.is_some() || line.is_none() {
+            if let Some(event) = out.facts.remove("waiting") {
+                return emit_waiting(&mut stream, event);
+            }
             emit(&mut stream, blocked_step(&out, &n.step, id, line.is_none()))?;
             return Ok(out.code.max(1));
         }

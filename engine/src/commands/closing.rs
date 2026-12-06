@@ -111,6 +111,9 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let l = load(ctx, id)?;
         // A yes says it helped whoever uses it, and until a release holds it nobody does.
         let standing = in_use(&l, id)?;
+        if matches!(standing, Standing::Unadjusted(_)) {
+            return Err(Fail::refuse("out-of-order", "the fix needs an adjustment record before it closes", way_on(&l, id)));
+        }
         if standing == Standing::RolledBack && verdict == "yes" {
             return Err(Fail::refuse(
                 "out-of-order",
@@ -421,6 +424,7 @@ struct GoalMember {
     since: Option<i64>,
     undone: Option<git::Undone>,
     closed: bool,
+    unadjusted: bool,
 }
 
 struct GoalUse {
@@ -438,6 +442,7 @@ impl GoalUse {
 fn goals_in_use(project: &Project, bp: &Blueprint, entries: &[Entry], now: i64) -> std::collections::BTreeMap<String, GoalUse> {
     let mut goals = std::collections::BTreeMap::new();
     let mut reverts = None;
+    let named = closing::named(entries);
     for id in project.log_ids().into_iter().filter(|id| log_kind(id) == LogKind::Change) {
         let change = project.read_log(&id);
         let p = state::Progress::of(&id, &change);
@@ -450,13 +455,14 @@ fn goals_in_use(project: &Project, bp: &Blueprint, entries: &[Entry], now: i64) 
         let withdrawn = r.and_then(|r| closing::withdrawn(r, &change));
         let held = released(&project.root, bp, entries, &change, withdrawn.as_ref());
         let since = closing::since(&p, bp, held.since, now);
-        let closed = closing::maintenance(&p) || goal["implicit"] == true && p.closed_by().is_some()
-            || closing::goal_verdict(entries, goal_id, &id).is_some();
+        let unadjusted = p.fix_adjusted(&named).is_some_and(|(_, adjusted)| !adjusted);
+        let closed = !unadjusted && (p.closed_by().is_some()
+            || closing::goal_verdict(entries, goal_id, &id).is_some());
         let in_use = goals.entry(goal_id.to_owned()).or_insert_with(|| GoalUse {
             goal: super::brief::recorded_goal(entries, goal_id).unwrap_or(goal).clone(),
             members: Vec::new(),
         });
-        in_use.members.push(GoalMember { id, progress: p, held, since, undone: r.and_then(|r| closing::undone(r, &change)), closed });
+        in_use.members.push(GoalMember { id, progress: p, held, since, undone: r.and_then(|r| closing::undone(r, &change)), closed, unadjusted });
     }
     goals
 }
@@ -497,8 +503,7 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let used = all.get(id).ok_or_else(|| Fail::refuse(
             "out-of-order", format!("Goal {id} has no shipped changes"), "run gdd waiting to see the goals in use",
         ))?;
-        let members: Vec<_> = used.members.iter().filter(|m| !m.closed).map(|m| m.id.as_str()).collect();
-        if members.is_empty() {
+        if used.members.iter().all(|m| m.closed) {
             return Err(Fail::refuse("out-of-order", format!("Goal {id} is closed"), "run gdd waiting for the goals that still need a verdict"));
         }
         out.fact("goal_id", id);
@@ -515,6 +520,9 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
             }
             if let Some(places) = m.held.places_said() {
                 out.say(places);
+            }
+            if m.unadjusted {
+                out.say(format!("{} still needs an adjustment record. Run gdd next {}.", m.id, m.id));
             }
             if let Some(owing) = closing::owed_said(&m.id, p) {
                 out.say(owing);
@@ -543,15 +551,16 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
             return Ok(());
         };
         let mut fields = verdict_fields(verdict, a)?;
-        if verdict == "yes" && (
-            used.waiting_since().is_none()
-            || used.members.iter().any(|m| !m.progress.owes().is_empty())
-        ) {
+        let eligible: Vec<_> = used.members.iter()
+            .filter(|m| !m.closed && !m.unadjusted && m.undone.is_none() && m.since.is_some())
+            .collect();
+        if eligible.is_empty() || verdict == "yes" && eligible.iter().any(|m| !m.progress.owes().is_empty()) {
             return Err(Fail::refuse(
-                "out-of-order", "a yes needs a change for the goal in use and all owed gates paid",
-                format!("run gdd close {id} to see what shipped and which gates are owed"),
+                "out-of-order", "a goal verdict needs a change in use with its adjustment recorded, and a yes needs its owed gates paid",
+                format!("run gdd close {id} to see which changes are in use, or gdd next <change> for the work it still needs"),
             ));
         }
+        let members: Vec<_> = eligible.iter().map(|m| m.id.as_str()).collect();
         fields.push(("goal_id", json!(id)));
         fields.push(("changes", json!(members)));
         let event = new_event("blueprint", "close", &time::now_string(), obj(fields));

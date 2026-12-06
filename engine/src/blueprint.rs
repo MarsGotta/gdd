@@ -42,6 +42,7 @@ pub struct Check {
     /// Literal strings that make it fail when its output holds one, whatever its exit: how a
     /// project says that `Ran 0 tests` is no pass. Its `passes` is words for people.
     pub fails_on: Vec<String>,
+    pub custom_failure_ids: bool,
 }
 
 /// The seconds a check may run when it gives no `timeout` of its own: an hour. Nothing is left
@@ -777,6 +778,7 @@ impl Blueprint {
                         .filter(|v| v == "reports")
                         .unwrap_or_else(|| "blocks".into()),
                     timeout: timeout_of(c).unwrap_or(CHECK_TIMEOUT),
+                    custom_failure_ids: c["failure_ids"] == "gdd-failure",
                     fails_on: fails_on_of(c).unwrap_or_default(),
                 })
             })

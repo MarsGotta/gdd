@@ -256,6 +256,28 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
                 format!("restore the approved version on the seal or have the checks role seal the new gate on the updated plan, then gdd next {id}"),
             ));
         }
+        let edits = super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, &head)?;
+        super::sealing::check_build_test_edits(ctx, &l, &edits, &head)?;
+        let touched_color = super::brief::touched_color(ctx, &l)?;
+        if l.state.progress.nature() != "new" && l.bp.color_asks("red", "brief-approval")
+            && touched_color.as_ref().is_some_and(|(_, color)| color == "red")
+            && l.state.progress.color.as_deref() != Some("red")
+        {
+            return Err(Fail::refuse("needs-approval", "the change touched red paths outside its brief's color",
+                format!("log the red brief with the paths Git found, then ask for approval: gdd brief {id} --color red --why 'The change touches protected paths' --paths <paths>")));
+        }
+        if l.state.progress.nature() == "undo" {
+            super::sealing::check_undo(ctx, &l, &start, &head)?;
+        }
+        let main = git::branch_ref(&l.state.git.main);
+        if l.state.progress.sealed_any || l.state.git.seal_tip.is_some() {
+            super::sealing::check_debt_seal(&ctx.root, &main, &start)?;
+            if l.state.progress.nature() != "new"
+                && let Some(base) = git::merge_base(&ctx.root, &main, &start)
+            {
+                super::sealing::check_scenarios_on_seal(ctx, &l, &base, &start)?;
+            }
+        }
         check_triggers(&l.bp)?;
         let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
@@ -541,7 +563,7 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
     let touched = touched(ctx, &start, &head)?;
     let mut seal = gates::Planned::seal(&l.bp);
     let protects_tests = super::sealing::protected(&l, &touched).map_err(Fail::usage)?;
-    seal.fails_for = super::sealing::seal_problem(ctx, &l, &start, &touched, protects_tests);
+    seal.fails_for = super::sealing::seal_problem(ctx, &l, &start, &touched, protects_tests)?;
     let mut plan = vec![seal];
     if check != "seal" {
         let c = l.bp.check(check).filter(|c| c.kind == "machine").ok_or_else(|| {
@@ -990,7 +1012,8 @@ fn plan_for(
     } else {
         vec![]
     };
-    let mut plan = gates::plan(&l.bp, &color, &touched_by, &zone_checks);
+    let color = if l.state.git.nature_expands.is_empty() { &color } else { crate::higher(&color, "yellow") };
+    let mut plan = gates::plan(&l.bp, color, &touched_by, &zone_checks);
     if plan.iter().any(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
         let files = mutation_tests(ctx, l, start)?;
         for gate in plan.iter_mut().filter(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
@@ -1003,7 +1026,7 @@ fn plan_for(
     // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
     if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
         let protects_tests = super::sealing::protected(l, &touched).map_err(Fail::usage)?;
-        seal.fails_for = super::sealing::seal_problem(ctx, l, start, &touched, protects_tests);
+        seal.fails_for = super::sealing::seal_problem(ctx, l, start, &touched, protects_tests)?;
     }
     // A check whose `runs` is neither tier would be left out without a word, and the gates
     // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
@@ -1071,7 +1094,7 @@ fn mutation_tests(ctx: &Ctx, l: &Loaded, start: &str) -> R<Vec<String>> {
         let from = l.state.git.main_tip.as_deref().or(l.state.progress.base.as_deref()).unwrap_or(start);
         touched(ctx, from, head)?
     };
-    Ok(paths.into_iter().filter(|path| super::sealing::test_file(l, path)).collect())
+    super::sealing::test_files(l, &l.bp, paths)
 }
 
 /// Fill each applicable gate's command and reject missing arguments before any gate runs.
@@ -1083,7 +1106,7 @@ fn fill_commands(
     touched: &[String],
     plan: &[gates::Planned],
 ) -> R<std::collections::BTreeMap<String, String>> {
-    let sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched);
+    let sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched)?;
     let base = l
         .state
         .progress
@@ -1247,7 +1270,7 @@ fn comparison_debt(ctx: &Ctx, l: &Loaded, start: &str, head: &str, plan: &[gates
     if compares.is_empty() {
         return Ok(vec![]);
     }
-    let outstanding = backlog::debt(&l.project, start);
+    let outstanding = backlog::debt(&l.project, &git::branch_ref(&l.state.git.main));
     let paths = touched(ctx, start, head)?;
     let mut relevant = Vec::new();
     let problem = |why| Fail::refuse("bad-debt", why, "fix the path patterns in gdd/debt.md on main and bring the seal up to date");
@@ -1262,7 +1285,7 @@ fn comparison_debt(ctx: &Ctx, l: &Loaded, start: &str, head: &str, plan: &[gates
     Ok(relevant)
 }
 
-fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt], paid: &mut Vec<Value>, out: &mut Out) {
+fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt], custom_ids: bool, paid: &mut Vec<Value>, out: &mut Out) {
     let rows: Vec<_> = debt.iter().filter(|row| row.gate == ran.check).collect();
     if rows.is_empty() {
         return;
@@ -1276,8 +1299,11 @@ fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt],
         return;
     }
     let Ok(bytes) = std::fs::read(output) else { return };
-    let failures = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes));
+    let (failures, unknown) = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes), custom_ids);
     if failures.is_empty() {
+        for failure in unknown {
+            out.say(format!("{} found an unrecognized failure. {failure}", ran.check));
+        }
         return;
     }
     let mut new = failures.clone();
@@ -1285,12 +1311,12 @@ fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt],
         if failures.contains(&row.what) {
             new.remove(&row.what);
             out.say(format!("Warning. {} still owes {} on {}.", ran.check, row.what, row.piece));
-        } else {
+        } else if unknown.is_empty() {
             paid.push(row.record());
         }
     }
-    ran.reports |= new.is_empty();
-    for failure in new {
+    ran.reports |= new.is_empty() && unknown.is_empty();
+    for failure in new.into_iter().chain(unknown) {
         out.say(format!("{} found a new failure. {failure}", ran.check));
     }
 }
@@ -1334,7 +1360,7 @@ fn run_checks(
             let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
             let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
             r.reports = reporting.contains(&p.check);
-            compare_failures(&mut r, &output, debt, paid, out);
+            compare_failures(&mut r, &output, debt, p.custom_failure_ids, paid, out);
             let said = format!(
                 "{:<10} {} exit {} in {} s",
                 r.check,

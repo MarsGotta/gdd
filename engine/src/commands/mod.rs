@@ -59,7 +59,7 @@ pub use measuring::*;
 pub use next::*;
 pub use own_steps::*;
 pub use reports::*;
-pub use run::{AUTOMATION, automation_refusal, run_cmd, stopped_event};
+pub use run::{AUTOMATION, automation_guard, automation_refusal, begin_automation, run_cmd, stopped_event};
 pub use sealing::*;
 pub use shipping::*;
 pub use thresholds::seat;

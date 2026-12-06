@@ -286,6 +286,7 @@ pub struct Progress {
     pub alongside_standing: bool,
     /// The shipped change it fixes, when its brief says so (decision 143).
     pub fixes: Option<String>,
+    pub undoes: Option<String>,
     /// The setup item of the backlog its gates wait for (decision 146).
     pub waits_for: Option<String>,
     /// When its first brief was written.
@@ -368,7 +369,7 @@ impl Progress {
     }
 
     pub fn brief_approval_applies(&self) -> bool {
-        !self.builder_raised_to_yellow && matches!(self.nature(), "new" | "debt")
+        self.color_now() == Some("red") || !self.builder_raised_to_yellow && matches!(self.nature(), "new" | "debt")
     }
 
     pub fn needs_first_checks(&self) -> bool {
@@ -514,7 +515,9 @@ impl Progress {
         // Each person the zones name answers for a different harm: one yes is one of theirs.
         let by = |who: Option<&String>| {
             let theirs = |line: &usize| who.is_none_or(|who| self.approved_by.get(line) == Some(who));
-            let mut briefs = self.approvals.iter().filter(|a| a.1 == "brief" && theirs(&a.0));
+            let fresh = self.color.as_deref() == Some("red") && self.nature() != "new";
+            let mut briefs = self.approvals.iter()
+                .filter(|a| a.1 == "brief" && theirs(&a.0) && (!fresh || a.0 > brief_line));
             if self.brief_files.is_empty() {
                 return briefs.any(|a| a.0 > brief_line);
             }
@@ -862,6 +865,12 @@ impl Progress {
                     self.briefed_at = ts(v);
                 }
                 // A brief says it again each version, and `null` takes it back (decision 146).
+                if let Some(target) = v.get("undoes") {
+                    self.undoes = target.as_str().map(str::to_owned);
+                }
+                if self.undoes.is_some() {
+                    self.builder_test_edits = strings(&v["test_edits"]);
+                }
                 match v.get("fixes") {
                     Some(Value::String(f)) => self.fixes = Some(f.to_string()),
                     Some(Value::Null) => self.fixes = None,
@@ -1032,15 +1041,15 @@ impl Progress {
                 self.builds += 1;
                 if let Some(files) = v["test_edits"].as_array() {
                     self.builder_test_edits = files.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-                    if !self.builder_test_edits.is_empty() {
-                        self.builder_raised_to_yellow |= self.color.as_deref() == Some("green");
-                        let yellow = |c: Option<String>| Some(crate::higher(c.as_deref().unwrap_or("yellow"), "yellow").to_string());
-                        self.color = yellow(self.color.take());
-                        self.raised_color = yellow(self.raised_color.take());
-                        self.floor = yellow(self.floor.take());
-                        if self.lowered.as_ref().is_some_and(|lowered| lowered.to == "green") {
-                            self.lowered = None;
-                        }
+                }
+                if !self.builder_test_edits.is_empty() || v["nature_review"].as_array().is_some_and(|files| !files.is_empty()) {
+                    self.builder_raised_to_yellow |= self.color.as_deref() == Some("green");
+                    let yellow = |c: Option<String>| Some(crate::higher(c.as_deref().unwrap_or("yellow"), "yellow").to_string());
+                    self.color = yellow(self.color.take());
+                    self.raised_color = yellow(self.raised_color.take());
+                    self.floor = yellow(self.floor.take());
+                    if self.lowered.as_ref().is_some_and(|lowered| lowered.to == "green") {
+                        self.lowered = None;
                     }
                 }
                 self.around_judges |= v["around_judges"] == true;
@@ -1416,6 +1425,11 @@ impl Progress {
             if !self.gate_plan_approved() {
                 return Err(("needs-approval", "the person approves the new gate with the brief first".into()));
             }
+        }
+        if kind == LogKind::Change && self.nature() != "new" && color == "red" && asks("brief-approval")
+            && matches!(st, "gates" | "review" | "ship") && !self.approved()
+        {
+            return Err(("needs-approval", "the person must approve the red brief before the change is judged or shipped".into()));
         }
         match st {
             "checks" | "reading" if kind == LogKind::Change => {

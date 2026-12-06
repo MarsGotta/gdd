@@ -875,13 +875,9 @@ impl Debt {
     }
 }
 
-/// The committed list, less the rows a subsequent comparison recorded as paid.
-pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
-    let Some(text) = crate::git::show(&project.root, at, "gdd/debt.md") else {
-        return vec![];
-    };
+pub(crate) fn debt_rows(text: &str) -> std::collections::BTreeSet<Debt> {
     let mut in_table = false;
-    let mut outstanding = std::collections::BTreeSet::new();
+    let mut rows = std::collections::BTreeSet::new();
     for line in text.lines() {
         let Some(row) = cells(line) else {
             in_table = false;
@@ -897,10 +893,19 @@ pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
             let gate = clean(gate);
             let what = clean(what).replace("&#124;", "|");
             if !piece.is_empty() && !what.is_empty() && (kind != "failures" || crate::valid_id(&gate)) {
-                outstanding.insert(Debt { piece, kind: kind.clone(), gate, what });
+                rows.insert(Debt { piece, kind: kind.clone(), gate, what });
             }
         }
     }
+    rows
+}
+
+/// The committed list, less the rows a subsequent comparison recorded as paid.
+pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
+    let Some(text) = crate::git::show(&project.root, at, "gdd/debt.md") else {
+        return vec![];
+    };
+    let mut outstanding = debt_rows(&text);
     if !outstanding.is_empty() {
         for id in project.log_ids() {
             for (_, event) in crate::log::events(&project.read_log(&id)) {

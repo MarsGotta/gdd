@@ -512,10 +512,10 @@ pub fn run(
     start_wait: Duration,
     timeout: Duration,
 ) -> Result<Seen, String> {
-    run_in(argv, cwd, out, err, start_wait, timeout, None)
+    run_in(argv, cwd, out, err, start_wait, timeout, Some("role"))
 }
 
-/// Use the same launch transport with a process guard for a judgment.
+/// Use the same launch transport with each subprocess's process guard.
 pub(crate) fn run_in(
     argv: &[String],
     cwd: &Path,

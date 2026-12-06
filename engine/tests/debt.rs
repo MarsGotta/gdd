@@ -78,7 +78,7 @@ fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
         unconfirmed.out
     );
     r.write(path, observed);
-    let confirm = r.gdd_as_is(&["confirm", "a1", "valid-coupon"]);
+    let confirm = r.gdd_as_is(&["confirm", "a1", "valid-coupon", "--who", "Person"]);
     assert_eq!(confirm.code, 0, "{}", confirm.out);
     assert!(r.read(path).contains("@id:valid-coupon @brief:a1"));
     assert!(!r.read(path).contains("@observed"));

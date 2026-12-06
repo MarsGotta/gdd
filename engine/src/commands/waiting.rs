@@ -48,6 +48,26 @@ pub(super) fn protected_question(l: &Loaded, words: &str) -> R<bool> {
     super::sealing::protected(l, &paths).map_err(Fail::usage)
 }
 
+pub(super) fn cites_seal(l: &Loaded, what: &str, proof: &str) -> bool {
+    let files = &l.state.progress.brief_files;
+    if files.is_empty() {
+        return false;
+    }
+    let words = || report::blocker_words(what).chain(report::blocker_words(proof));
+    if words().any(|word| {
+        let path = report::blocker_file(word).unwrap_or(word);
+        path.ends_with(".feature")
+            && color::clean_path(path).is_ok_and(|path| files.contains_key(&path))
+    }) {
+        return true;
+    }
+    let ids = brief::scenario_ids(&l.project.root, files);
+    words().any(|word| {
+        let id = word.strip_prefix("@id:").or_else(|| word.strip_prefix("gdd:")).unwrap_or(word);
+        ids.contains(id)
+    })
+}
+
 pub(super) fn record_question(
     l: &Loaded,
     id: &str,
@@ -79,7 +99,7 @@ pub(super) fn record_question(
             )
         })?;
     let person = match r.question_scope.as_deref() {
-        None => protected_question(l, what)?,
+        None => cites_seal(l, what, proof) || protected_question(l, what)?,
         Some("goal" | "protected") => true,
         Some(_) => {
             return Err(Fail::refuse(
@@ -190,12 +210,13 @@ pub fn answer_role(
         if by == "orchestrator"
             && (changes_goal
                 || question["person_required"] == true
+                || cites_seal(&l, str_of(question, "what"), str_of(question, "proof"))
                 || super::judging::answer_escalation(&l.entries, line).is_some()
                 || protected_question(&l, words)?)
         {
             return Err(Fail::refuse(
                 "question-needs-person",
-                "an answer that changes the goal or touches a protected zone needs the person",
+                "an answer about the goal, a sealed scenario or a protected zone needs the person",
                 command("person"),
             ));
         }
@@ -251,21 +272,33 @@ pub fn waiting(ctx: &Ctx) -> Out {
         let goals = project.blueprint().ok().or_else(|| project.blueprint_at(&git::branch_ref(&git::main_branch(&ctx.root))))
             .map_or(0, |bp| super::closing::say_open_goals(&project, &bp, now, out));
         let mut pending = Vec::new();
+        let mut errors = Vec::new();
         for id in project.log_ids() {
-            if let Ok(l) = super::next::load_next(ctx, &id)
-                && let Ok(Some(mut event)) = super::run::pending(&l, &id)
-            {
-                event["id"] = json!(id);
-                if !open.iter().any(|(_, logged, _, _, _)| logged == &id) {
-                    out.say(format!("{id}: {}", str_of(&event, "what")));
+            match super::next::load_next(ctx, &id).and_then(|l| super::run::pending(&l, &id)) {
+                Ok(Some(mut event)) => {
+                    event["id"] = json!(id);
+                    if !open.iter().any(|(_, logged, _, _, _)| logged == &id) {
+                        out.say(format!("{id}: {}", str_of(&event, "what")));
+                        if let Some(ask) = event["ask"].as_str() {
+                            out.say(format!("Record the question with {ask}"));
+                        }
+                    }
+                    out.say(format!("Answer with {}", str_of(&event, "answer")));
+                    pending.push(event);
                 }
-                out.say(format!("Answer with {}", str_of(&event, "answer")));
-                pending.push(event);
+                Ok(None) => {}
+                Err(fail) => {
+                    let instead = fail.instead.map(String::from)
+                        .unwrap_or_else(|| format!("fix the error and retry gdd next {id}"));
+                    out.say(format!("{id}: {}\ninstead: {instead}", fail.why));
+                    errors.push(json!({"id": id, "reason": fail.reason, "why": &*fail.why, "instead": instead}));
+                }
             }
         }
-        if open.is_empty() && goals == 0 && pending.is_empty() {
+        if open.is_empty() && goals == 0 && pending.is_empty() && errors.is_empty() {
             out.say("nothing waits for the person");
         }
+        out.fact("errors", json!(errors));
         out.fact("pending", json!(pending));
         out.fact(
             "waiting",

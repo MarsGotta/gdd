@@ -22,6 +22,7 @@ pub struct BriefArgs<'a> {
     pub stop: Option<&'a str>,
     /// The shipped change it fixes (decision 143).
     pub fixes: Option<&'a str>,
+    pub undoes: Option<&'a str>,
     /// The setup item of the backlog its gates wait for: the gate a risk it brings needs
     /// (decision 146).
     pub waits_for: Option<&'a str>,
@@ -726,18 +727,18 @@ fn confirmation(scenario: &Scenario<'_>) -> String {
         .collect::<Vec<_>>().join("\n")
 }
 
-pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, debt: Option<&[Entry]>) -> R<()> {
+pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, confirmations: Option<&[Entry]>) -> R<()> {
     for s in feature(text, true).scenarios {
         if s.tags().any(|tag| tag == "@observed") {
             let scenario = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
             let instead = scenario.map_or_else(
-                || format!("give the scenario an @id, then have the person run gdd confirm {id} <scenario>"),
-                |case| format!("have the person run gdd confirm {id} {case}, then seal the confirmed scenario"),
+                || format!("give the scenario an @id, then have the person run gdd confirm {id} <scenario> --who <person>"),
+                |case| format!("have the person run gdd confirm {id} {case} --who <person>, then seal the confirmed scenario"),
             );
             return Err(Fail::refuse("observed", format!("{file}:{} still has an observed scenario", s.line), instead));
         }
     }
-    if let Some(entries) = debt {
+    if let Some(entries) = confirmations {
         let events = log::events(entries);
         for s in changed_feature(text, original).scenarios {
             let case = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
@@ -748,7 +749,7 @@ pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, d
             });
             if !confirmed {
                 return Err(Fail::refuse("observed", format!("{file}:{} needs the person's confirmation of the scenario as written", s.line),
-                    format!("tag the scenario @observed with its @id, then have the person run gdd confirm {id} {}", case.unwrap_or("<scenario>"))));
+                    format!("tag the scenario @observed with its @id, then have the person run gdd confirm {id} {} --who <person>", case.unwrap_or("<scenario>"))));
             }
         }
     }
@@ -910,11 +911,37 @@ pub(super) fn approval_lines(l: &Loaded, id: &str) -> Option<Vec<String>> {
 fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     let p = &l.state.progress;
     let brief = p.brief_line.and_then(|n| l.entries[n - 1].event())?;
-    let (seal, files) = (brief["seal"].as_str()?, brief["files"].as_object()?);
+    let files = brief["files"].as_object()?;
+    let seal = brief["seal"].as_str().unwrap_or_default();
+    let red_maintenance = p.color_now() == Some("red") && p.nature() != "new";
+    if seal.is_empty() && !red_maintenance {
+        return None;
+    }
     let root = &l.project.root;
     let base = p.base.as_deref();
     let mut lines = Vec::new();
-    let mut found = false;
+    if red_maintenance {
+        let request = p.request.clone().or_else(|| {
+            git::show(root, seal, &format!("gdd/briefs/{id}.md"))
+                .and_then(|text| crate::project::section(&text, "Request").map(|request| request.trim().to_owned()))
+        });
+        lines.push(request.map_or_else(
+            || "request: include the person's request in the approval message".into(),
+            |request| format!("request: {request}"),
+        ));
+        lines.push(format!("nature: {}", p.nature()));
+        let mut paths = p.paths.clone();
+        if let (Some(start), Some(head)) = (p.start.as_deref(), l.state.git.head.as_deref())
+            && let Some(base) = git::merge_base(root, start, head)
+            && let Ok(touched) = git::diff_names(root, &base, head)
+        {
+            paths.extend(touched);
+            paths.sort();
+            paths.dedup();
+        }
+        lines.push(if paths.is_empty() { "paths: none recorded yet".into() } else { format!("paths: {}", paths.join(", ")) });
+    }
+    let mut found = red_maintenance;
     let mut from_ticket = false;
     for file in files.keys().filter(|f| f.ends_with(".feature")) {
         let Some(text) = git::show(root, seal, file) else {
@@ -1101,7 +1128,47 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         if let Some(why) = a.stop {
             return brief_stopped(&l, id, why, a, out);
         }
+        let from_file = a.request_file
+            .map(|file| std::fs::read_to_string(file).map_err(|e| crate::out::io(Path::new(file), e)))
+            .transpose()?;
+        let request = a.request.or(from_file.as_deref()).map(str::trim);
+        if let Some(request) = request {
+            let p = &l.state.progress;
+            let logged = p.request.as_deref().or_else(|| {
+                l.entries.iter().rev().filter_map(Entry::event).filter(|v| log::is_step(v, "brief"))
+                    .find_map(|v| v["request"].as_str().filter(|s| !s.trim().is_empty()))
+            });
+            let changed = logged.map_or_else(|| {
+                let Some(blob) = p.brief_files.get(&format!("gdd/briefs/{id}.md")) else { return false };
+                let Some(text) = git::blob_text(&ctx.root, blob) else { return false };
+                crate::project::section(&text, "Request").is_some_and(|words| {
+                    // Brief templates quote the person's request.
+                    let words = words.trim();
+                    let words = words.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(words);
+                    words != request
+                })
+            }, |words| words != request);
+            if changed {
+                return Err(Fail::refuse(
+                    "request-recorded",
+                    format!("{id} already holds the person's request word for word"),
+                    "record a new goal with gdd goal and ask the person to decide, or start a new change",
+                ));
+            }
+        }
         let nature = a.nature.unwrap_or_else(|| l.state.progress.nature());
+        let undoes = if nature == "undo" {
+            let target = a.undoes.or(l.state.progress.undoes.as_deref());
+            super::sealing::undo_target(&l, id, target)?;
+            target
+        } else {
+            if a.undoes.is_some() {
+                return Err(Fail::refuse("undo-target", "--undoes belongs to an undo",
+                    format!("run gdd brief {id} --nature undo --undoes <shipped-change>")));
+            }
+            None
+        };
+
         let retires = a.retires || l.state.progress.retires;
         let promised = promised(a)?;
         if let Some(differs) = copy_differs(&l) {
@@ -1214,6 +1281,14 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ))?
             }
         };
+        let undo_edits = if let Some(head) = l.state.git.head.as_deref().filter(|_| undoes.is_some()) {
+            let from = seal_tip.as_deref().or(l.state.git.main_tip.as_deref()).unwrap_or(&base);
+            let start = git::merge_base(&ctx.root, from, head).unwrap_or_else(|| from.to_owned());
+            let edits = super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, head)?;
+            Some((head.to_owned(), edits))
+        } else {
+            None
+        };
         let (sealed, paths): (Vec<_>, Vec<_>) = a.paths.iter().partition(|f| {
             l.state
                 .progress
@@ -1247,6 +1322,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ("--request-file", a.request_file),
                 ("--fixes", a.fixes),
                 ("--waits-for", a.waits_for),
+                ("--undoes", undoes),
                 (PROMISE[0], a.promise[0]),
                 (PROMISE[1], a.promise[1]),
                 (PROMISE[2], a.promise[2]),
@@ -1302,6 +1378,10 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 format!("{}; it retires something that was true", c.why)
             };
         }
+        if undo_edits.as_ref().is_some_and(|(_, edits)| !edits.is_empty()) {
+            c.color = crate::higher(&c.color, "yellow").to_owned();
+            c.floor = crate::higher(&c.floor, "yellow").to_owned();
+        }
         if let Some(asked) = a.color
             && crate::color_rank(asked) < crate::color_rank(&c.color)
         {
@@ -1353,7 +1433,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             if let Ok(text) = std::fs::read_to_string(ctx.root.join(file)) {
                 let original = git::show(&ctx.root, &base, file.trim_start_matches("./")).unwrap_or_default();
                 if text != original {
-                    check_observed(id, file, &text, &original, (nature == "debt").then_some(&l.entries))?;
+                    check_observed(id, file, &text, &original, (nature != "new").then_some(&l.entries))?;
                 }
             }
             check_form(ctx, &base, file, out, &mut faults)?;
@@ -1590,13 +1670,6 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ("seal", seal_field),
             ]),
         );
-        let from_file = match a.request_file {
-            Some(f) => Some(
-                std::fs::read_to_string(f)
-                    .map_err(|_| Fail::missing(f.to_string(), format!("{f} is missing")))?,
-            ),
-            None => None,
-        };
         if alongside {
             ev["alongside"] = json!("standing-checks");
         }
@@ -1623,15 +1696,17 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             }
             None => {}
         }
-        if let Some(r) = a
-            .request
-            .or(from_file.as_deref())
-            .map(str::trim)
-            .filter(|r| !r.is_empty())
-        {
+        if let Some(r) = request.filter(|r| !r.is_empty()) {
             ev["request"] = json!(r);
         }
         ev["nature"] = json!(nature);
+        if undoes.is_some() || l.state.progress.undoes.is_some() {
+            ev["undoes"] = json!(undoes);
+        }
+        if let Some((head, edits)) = undo_edits {
+            ev["head"] = json!(head);
+            ev["test_edits"] = json!(edits);
+        }
         if let Some(raised) = a.color {
             ev["raised_color"] = json!(if a.retires && !l.state.progress.retires {
                 retirement_color(raised)
@@ -1757,6 +1832,7 @@ pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, Str
     let paths = touched(ctx, from, head)?;
     let c = color::color_of(&ctx.root, &l.bp, &paths, None, None, "").map_err(Fail::usage)?;
     let floor = if p.retires { retirement_color(&c.floor) } else { &c.floor };
+    let floor = if g.nature_mismatch.is_empty() && g.nature_expands.is_empty() { floor } else { crate::higher(floor, "yellow") };
     let raised = p.lowered.as_ref().map(|l| l.to.as_str()).or(p.raised_color.as_deref());
     Ok(Some((paths, crate::higher(floor, raised.unwrap_or(floor)).to_string())))
 }
@@ -1801,7 +1877,7 @@ pub(super) fn uncovered_by_gates(root: &std::path::Path, bp: &Blueprint, mut pat
     Ok(paths)
 }
 
-fn scenario_ids(root: &Path, files: &BTreeMap<String, String>) -> BTreeSet<String> {
+pub(super) fn scenario_ids(root: &Path, files: &BTreeMap<String, String>) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     for (path, blob) in files {
         if path.ends_with(".feature") && log::is_hash(blob)

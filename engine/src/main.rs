@@ -57,7 +57,13 @@ enum Cmd {
         split: bool,
     },
     /// Confirm an observed scenario for a change.
-    Confirm { id: String, scenario: String },
+    Confirm {
+        id: String,
+        scenario: String,
+        /// The person who confirmed the scenario, or their independent seat.
+        #[arg(long)]
+        who: String,
+    },
     /// Show gate and zone numbers, adjustment proposals and goals awaiting a verdict.
     Sitting,
     /// Measure candidate gates on the current commit and print proposed YAML.
@@ -249,6 +255,9 @@ enum Cmd {
         /// The shipped change this one fixes: it closes once an adjustment record names that one.
         #[arg(long)]
         fixes: Option<String>,
+        /// The shipped change this undo reverts.
+        #[arg(long, conflicts_with = "stop")]
+        undoes: Option<String>,
         /// The setup item of the backlog its gates wait for, such as the gate a new risk needs.
         #[arg(long)]
         waits_for: Option<String>,
@@ -522,15 +531,34 @@ impl Cmd {
         if mode == "judge" {
             return !matches!(self, Self::Next { .. } | Self::Waiting | Self::Limits { .. });
         }
-        matches!(
-            self,
-            Self::Run { .. } | Self::Judge { .. } | Self::Approve { .. } | Self::Waiver { .. }
-            | Self::Seat { .. } | Self::Lower { .. } | Self::UpgradeBlueprint { .. }
-            | Self::Confirm { .. } | Self::Correct { void: true, .. } | Self::Goal { .. }
-            | Self::Close { verdict: Some(_), .. } | Self::Release { .. } | Self::Answer { .. }
-            | Self::Backlog { action: BacklogCmd::Drop { .. } } | Self::Step { .. }
-            | Self::Ship { describe: false, .. }
-        )
+        self.person_decision().is_some()
+            || matches!(self, Self::Run { .. } | Self::Judge { .. })
+            || mode == "role"
+                && matches!(
+                    self,
+                    Self::Launch { .. } | Self::Seal { .. } | Self::Brief { .. }
+                    | Self::Report { .. } | Self::Ship { .. } | Self::Close { .. }
+                    | Self::Ask { .. } | Self::Correct { .. } | Self::Inventory { .. }
+                    | Self::Gates { only: None, list: false, .. }
+                    | Self::Backlog { action: BacklogCmd::Add { .. } | BacklogCmd::Done { .. }
+                        | BacklogCmd::Briefed { .. } | BacklogCmd::Drop { .. } }
+                )
+    }
+
+    // The inner None means the decision belongs to the project or a goal shared by changes.
+    fn person_decision(&self) -> Option<Option<&str>> {
+        match self {
+            Self::Approve { id, .. } | Self::Waiver { id, .. } | Self::Seat { id, .. }
+            | Self::Lower { id, .. } | Self::Confirm { id, .. } | Self::Correct { id, void: true, .. }
+            | Self::Answer { id, .. } | Self::Step { id, .. } | Self::Ship { id, describe: false, .. }
+            | Self::Brief { id, request: Some(_), .. }
+            | Self::Brief { id, request_file: Some(_), .. }
+            | Self::Backlog { action: BacklogCmd::Drop { id, .. } | BacklogCmd::Done { id, who: Some(_), .. } }
+                => Some(Some(id)),
+            Self::UpgradeBlueprint { .. } | Self::Goal { .. } | Self::Release { .. }
+            | Self::Close { verdict: Some(_), .. } => Some(None),
+            _ => None,
+        }
     }
 }
 
@@ -541,21 +569,25 @@ fn run_failure(out: gdd::Out) -> ! {
     std::process::exit(out.code)
 }
 
+fn automation_failure(name: &str, fail: gdd::Fail) -> ! {
+    let out = gdd::Out::new(name).with_fail(fail);
+    if name == "run" {
+        run_failure(out);
+    }
+    print!("{}", out.render());
+    std::process::exit(out.code)
+}
+
 fn main() {
     let started = std::time::Instant::now();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let matches = Cli::command().try_get_matches().unwrap_or_else(|e| refused_by_clap(e, &raw));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| refused_by_clap(e, &raw));
+    let name = matches.subcommand_name().unwrap_or("gdd");
     if let Ok(mode) = std::env::var(c::AUTOMATION)
         && cli.command.guarded(&mode)
     {
-        let name = matches.subcommand_name().unwrap_or("gdd");
-        let out = gdd::Out::new(name).with_fail(c::automation_refusal(name));
-        if name == "run" {
-            run_failure(out);
-        }
-        print!("{}", out.render());
-        std::process::exit(out.code);
+        automation_failure(name, c::automation_refusal(name));
     }
     if cli.no_journal {
         // SAFETY: set before any thread starts; the journal reads it once at the end.
@@ -567,6 +599,11 @@ fn main() {
         branch: cli.branch.clone(),
         head: cli.head.clone(),
     };
+    if let Some(id) = cli.command.person_decision()
+        && let Err(fail) = c::automation_guard(&ctx, id, name)
+    {
+        automation_failure(name, fail);
+    }
     // A repository git refuses to read is said at once, whatever the command: only a verify that
     // asked for no git goes on without it.
     let without_git = matches!(&cli.command, Cmd::Verify { no_git: true, .. });
@@ -578,6 +615,12 @@ fn main() {
         print!("{}", out.render());
         std::process::exit(out.code);
     }
+    let automation = match &cli.command {
+        Cmd::Run { id, .. } | Cmd::Launch { id, run: true, .. } | Cmd::Judge { id, .. } => {
+            Some(c::begin_automation(&ctx, id).unwrap_or_else(|fail| automation_failure(name, fail)))
+        }
+        _ => None,
+    };
     if let Cmd::Run { id, max_steps } = &cli.command {
         // SAFETY: this binary has not started any threads. Child commands inherit the guard.
         unsafe { std::env::set_var(c::AUTOMATION, "run") };
@@ -588,6 +631,7 @@ fn main() {
         let mut out = gdd::Out::new("run");
         out.code = code;
         gdd::journal::record(&ctx.root, Some(id), "run", &gdd::journal::sanitize(&raw, &[]), started.elapsed().as_millis(), &out);
+        drop(automation);
         std::process::exit(code);
     }
     let (name, id, out) = match &cli.command {
@@ -721,6 +765,7 @@ fn main() {
             request,
             request_file,
             fixes,
+            undoes,
             waits_for,
             expected,
             signal,
@@ -749,6 +794,7 @@ fn main() {
                     request_file: request_file.as_deref(),
                     stop: stop.as_deref(),
                     fixes: fixes.as_deref(),
+                    undoes: undoes.as_deref(),
                     waits_for: waits_for.as_deref(),
                     promise: [expected.as_deref(), signal.as_deref(), place.as_deref()],
                     one_thing: one_thing.as_deref(),
@@ -938,7 +984,7 @@ fn main() {
                 c::backlog_drop(&ctx, id, who, why, what.as_deref()),
             ),
         },
-        Cmd::Confirm { id, scenario } => ("confirm", Some(id.clone()), c::confirm(&ctx, id, scenario)),
+        Cmd::Confirm { id, scenario, who } => ("confirm", Some(id.clone()), c::confirm(&ctx, id, scenario, who)),
         Cmd::Sitting => ("sitting", None, c::sitting(&ctx)),
         Cmd::Inventory { commands } => ("inventory", None, c::inventory(&ctx, commands)),
         Cmd::Waiting => ("waiting", None, c::waiting(&ctx)),
@@ -1015,5 +1061,6 @@ fn main() {
         }
         None => print!("{}", out.render()),
     }
+    drop(automation);
     std::process::exit(out.code);
 }

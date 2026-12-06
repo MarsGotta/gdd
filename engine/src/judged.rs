@@ -15,6 +15,7 @@ pub struct GitView {
     pub head: Option<String>,
     pub seal_tip: Option<String>,
     pub nature_mismatch: Vec<String>,
+    pub nature_expands: Vec<String>,
     pub around_judges: bool,
     pub merge_changes_product: bool,
     /// Past gates that failed, the seal moved and the head took it in together with something
@@ -40,16 +41,26 @@ pub struct GitView {
 
 pub(crate) fn test_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    path.split('/').any(|part| matches!(
-        part, "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e" | "features"
-    )) || name.contains(".test.") || name.contains(".spec.") || name.starts_with("test_")
-        || name.rsplit_once('.').is_some_and(|(stem, ext)| {
+    path.rsplit_once('/').is_some_and(|(dirs, _)| dirs.split('/').any(|part| {
+        matches!(part, "test" | "tests" | "__tests__" | "testdata" | "spec" | "specs" | "e2e" | "features")
+            || name.ends_with(".swift") && part.ends_with("Tests")
+    })) || name == "tests.py" || name.contains(".test.") || name.contains(".spec.")
+        || name.starts_with("test_") || name.rsplit_once('.').is_some_and(|(stem, ext)| {
             stem.ends_with("_test") || stem.ends_with("-test") || ext == "test"
         })
 }
 
-pub(crate) fn checks_path(path: &str, id: &str) -> bool {
-    test_path(path) || path.ends_with(".feature") || path == format!("gdd/briefs/{id}.md")
+pub(crate) fn declared_tests(
+    root: &std::path::Path,
+    bp: &crate::blueprint::Blueprint,
+    paths: &[String],
+) -> Result<Vec<String>, String> {
+    let Some(tests) = bp.front.get("tests") else { return Ok(vec![]) };
+    let tests = tests.as_array().ok_or("tests must list Git pathspecs")?
+        .iter().map(|test| test.as_str().filter(|s| !s.trim().is_empty())
+            .map(str::to_owned).ok_or("tests must list nonempty Git pathspecs"))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::git::match_paths(root, paths, &tests)
 }
 
 fn code_path(path: &str) -> bool {
@@ -62,6 +73,13 @@ fn code_path(path: &str) -> bool {
             | "html" | "htm" | "css" | "scss" | "sass" | "less"
         )
     })
+}
+
+fn surrounding_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    path.split('/').any(|part| matches!(part, "doc" | "docs" | "documentation" | ".github" | ".gitlab" | "ci"))
+        || name.starts_with("readme") || name.starts_with("changelog") || name.starts_with("license")
+        || name.ends_with(".md") || name.ends_with(".rst") || name.ends_with(".feature")
 }
 
 /// The orchestrator's bookkeeping, by name: what the layer itself commits as bookkeeping. That is
@@ -216,7 +234,7 @@ impl GitView {
             gv.head = gv.seal_tip.clone();
         }
         if p.brief_stopped.is_none() && p.shipped.is_none()
-            && matches!(p.nature(), "text" | "tidy" | "around" | "checks" | "debt")
+            && !matches!(p.nature(), "new" | "undo")
             && let (Some(head), Some(main)) = (&gv.head, &gv.main_tip)
         {
             let from = if !p.sealed_any || p.checks_only() || p.nature() == "around" {
@@ -226,16 +244,30 @@ impl GitView {
             };
             let base = crate::git::merge_base(root, from, head).unwrap_or_else(|| from.clone());
             let mut paths = crate::git::diff_names(root, &base, head).unwrap_or_default();
+            let declared = crate::project::Project::open(root).blueprint_at(&base)
+                .and_then(|bp| declared_tests(root, &bp, &paths).ok()).unwrap_or_default();
+            let tests = |file: &String| test_path(file) || declared.contains(file);
+            gv.nature_expands = paths.iter().filter(|file| {
+                !tests(file) && !surrounding_path(file) && !is_bookkeeping(file)
+                    && crate::git::blob_at(root, &base, file).is_none()
+                    && crate::git::blob_at(root, head, file).is_some()
+            }).cloned().collect();
             if p.nature() == "around" {
                 gv.around_judges = paths.iter().any(|f| {
-                    p.sealed.contains_key(f) || test_path(f) || crate::commands::judges_every_change(f)
+                    p.sealed.contains_key(f) || tests(f) || crate::commands::judges_every_change(f)
                 });
+                gv.nature_expands.extend(paths.iter().filter(|f| {
+                    code_path(f) && !tests(f) && !surrounding_path(f)
+                }).cloned());
+                gv.nature_expands.sort();
+                gv.nature_expands.dedup();
             } else {
                 paths.retain(|f| match p.nature() {
-                    "text" => test_path(f) || code_path(f),
-                    "tidy" => test_path(f),
+                    "text" => tests(f) || code_path(f),
+                    "tidy" => tests(f),
+                    "fix" => false,
                     _ => !bookkeeping_known(root, id, head, f) && (
-                        !checks_path(f, id)
+                        !(tests(f) || f.ends_with(".feature") || f == "gdd/debt.md" || *f == format!("gdd/briefs/{id}.md"))
                             || p.start.as_ref().is_none_or(|start| {
                                 crate::git::blob_at(root, start, f) != crate::git::blob_at(root, head, f)
                             })
@@ -450,6 +482,7 @@ impl GitView {
             merge_changes_product: false,
             seal_brought_more: false,
             nature_mismatch: vec![],
+            nature_expands: vec![],
             around_judges: false,
             behind_main: vec![],
             seal_tip: crate::git::commit_of(root, &format!("refs/heads/gdd-seal/{id}")),

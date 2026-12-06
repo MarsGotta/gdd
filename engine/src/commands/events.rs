@@ -51,7 +51,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             "a goal".into(),
             "gdd goal <goal-id> \"<what for>\" --know \"<how you will know it helped>\" --where \"<where you will look>\"".into(),
         ),
-        ("confirm", _) => ("an observed scenario confirmation".into(), format!("gdd confirm {id} <scenario>")),
+        ("confirm", _) => ("an observed scenario confirmation".into(), format!("gdd confirm {id} <scenario> --who <person>")),
         ("step", "judgment") => ("a judgment".into(), format!("gdd judge {id} <kind>")),
         ("step", "inventory") => ("an inventory step".into(), "gdd inventory [--command '<id>=<cmd>']".into()),
         ("seal", _) => (
@@ -692,6 +692,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             check_product_id(id)?;
         }
         let l = load(ctx, id)?;
+        super::thresholds::check_own_decision(&l, id, a.who)?;
         let gate_plan = (a.of == "brief").then(|| l.state.progress.gate_plan()).flatten();
         if let Some((file, _)) = gate_plan
             && !a.files.iter().any(|path| path == file)
@@ -1141,6 +1142,7 @@ pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
         let theirs = |flag: &str, value: &str| theirs(flag, value, "lowering a color", &again);
         let (who, why) = (theirs("--who", who)?, theirs("--why", why)?);
         let l = load(ctx, id)?;
+        super::thresholds::check_own_decision(&l, id, &who)?;
         if l.state.progress.seat.as_ref().is_some_and(|(_, agent, _)| log::same_name(agent, &who)) {
             return Err(Fail::refuse("seat-scope", "only the person can lower a change's color", again));
         }
@@ -1288,6 +1290,7 @@ pub fn correct(
             let again = format!("gdd correct {id} --line {line} --void --who \"<name>\" --why \"<their words>\"");
             let who = theirs("--who", who.unwrap_or_default(), "voiding a line", &again)?;
             let why = theirs("--why", why.unwrap_or_default(), "voiding a line", &again)?;
+            super::thresholds::check_own_decision(&l, id, &who)?;
             if what.is_none() {
                 m.insert("what".into(), json!(why));
             }

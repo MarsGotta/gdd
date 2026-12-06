@@ -201,6 +201,11 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if !questions.is_empty() {
             out.fact("questions", json!(questions));
         }
+        if !s.git.nature_expands.is_empty() {
+            out.say(format!("Review whether these paths fit the {} nature: {}.",
+                s.progress.nature(), s.git.nature_expands.join(", ")));
+            out.fact("nature_review", json!(s.git.nature_expands));
+        }
         if !s.progress.builder_test_edits.is_empty() {
             out.say(format!("Tests edited by the builder: {}", s.progress.builder_test_edits.join(", ")));
             out.fact("test_edits", json!(s.progress.builder_test_edits));

@@ -296,6 +296,9 @@ pub(super) fn write_report(
             if l.state.git.around_judges {
                 m.insert("around_judges".into(), json!(true));
             }
+            if !l.state.git.nature_expands.is_empty() {
+                m.insert("nature_review".into(), json!(l.state.git.nature_expands));
+            }
             if let Some((paths, mut color)) = super::brief::touched_color(ctx, l)? {
                 if m["test_edits"].as_array().is_some_and(|files| !files.is_empty()) {
                     color = crate::higher(&color, "yellow").into();
@@ -500,13 +503,19 @@ fn report_checks(
             }
         }
     }
+    if changed.iter().any(|file| file.eq_ignore_ascii_case("gdd/debt.md")) {
+        super::sealing::check_debt_seal(&ctx.root, &git::branch_ref(&main), &tip)?;
+    }
     let new_gates = gate_additions(l, id, &tip, &changed)?;
     if p.checks_only() {
         let written = changes(ctx, &cut().unwrap_or_else(|| start.clone()), &tip)?;
         let own_plan = |f: &str| f == l.bp.config_path() && (!new_gates.is_empty()
             || p.gate_plan().is_some_and(|(file, hash)| file == f
                 && git::blob_at(&ctx.root, &tip, file).as_deref() == Some(hash)));
-        if let Some(file) = written.iter().find(|f| !crate::judged::checks_path(f, id) && !own_plan(f))
+        let tests = super::sealing::test_files(l, &l.bp, written.clone())?;
+        let brief = format!("gdd/briefs/{id}.md");
+        if let Some(file) = written.iter().find(|f| !tests.contains(f) && !f.ends_with(".feature")
+            && **f != brief && f.as_str() != "gdd/debt.md" && !own_plan(f))
         {
             return Err(Fail::refuse(
                 "nature-mismatch",
@@ -516,7 +525,7 @@ fn report_checks(
         }
         if p.nature() == "debt"
             && (!written.iter().any(|f| f.ends_with(".feature"))
-                || !written.iter().any(|f| !f.ends_with(".feature") && crate::judged::test_path(f)))
+                || tests.is_empty())
         {
             return Err(Fail::refuse(
                 "debt-incomplete",
@@ -543,8 +552,8 @@ fn report_checks(
     for file in changed.iter().filter(|file| file.ends_with(".feature")) {
         if let Some(text) = git::show(&ctx.root, &tip, file) {
             let original = git::show(&ctx.root, &from, file).unwrap_or_default();
-            let debt = (p.nature() == "debt").then_some(l.entries.as_slice());
-            super::brief::check_observed(id, file, &text, &original, debt)?;
+            let confirmations = (p.nature() != "new").then_some(l.entries.as_slice());
+            super::brief::check_observed(id, file, &text, &original, confirmations)?;
         }
     }
     let mut checks = Map::new();
@@ -1145,13 +1154,17 @@ fn report_build(
     if !r.contested.is_empty() {
         m.insert("contested".into(), Value::Array(contests(l, r)?));
     }
-    let edits = super::sealing::builder_test_edits(ctx, l, l.state.git.head.as_deref())?;
+    let head = l.state.git.head.as_deref();
+    let edits = super::sealing::builder_test_edits(ctx, l, head)?;
+    if let Some(head) = head {
+        m.insert("head".into(), json!(head));
+    }
     if proposal {
         let paths = super::brief::touched_color(ctx, l)?.map(|(paths, _)| paths).unwrap_or_default();
         let protected = super::sealing::protected(l, &paths).map_err(Fail::usage)?
             || super::sealing::protected(l, &p.paths).map_err(Fail::usage)?;
         let diff = r.proposes.as_deref().filter(|diff| diff.starts_with("diff --git ") || diff.starts_with("--- "));
-        if !protected || diff.is_none() || paths.iter().any(|path| super::sealing::test_file(l, path)) {
+        if !protected || diff.is_none() || !super::sealing::test_files(l, &l.bp, paths)?.is_empty() {
             return Err(Fail::refuse(
                 "test-proposal",
                 "a proposal needs a fenced diff for a protected change, with its test edits kept off the build branch",
@@ -1310,28 +1323,26 @@ fn report_review(
         ));
     }
     let head = review_head(l).map(str::to_owned);
-    if p.last_build.and_then(|(line, _)| l.entries.get(line - 1)).and_then(Entry::event)
-        .is_some_and(|build| build["test_edits"].is_array())
-        && super::sealing::builder_test_edits(ctx, l, head.as_deref())? != p.builder_test_edits
-    {
-        return Err(Fail::refuse(
-            "test-edits-unreported",
-            "the tested commit's list of edits to existing tests differs from the last build report",
-            format!("report the build that changed those tests, then run its gates: gdd report {id} build <file>, then gdd gates {id}"),
-        ));
-    }
+    let required = if let Some((gates, head)) = p.last_gates.as_ref().zip(head.as_deref()) {
+        let bp = l.project.checked_blueprint_at(&gates.start)?.unwrap_or_else(|| l.bp.clone());
+        let edits = super::sealing::builder_test_edits_at(ctx, l, &bp, &gates.start, head)?;
+        super::sealing::check_build_test_edits(ctx, l, &edits, head)?;
+        edits
+    } else {
+        Vec::new()
+    };
     let mut edits = BTreeMap::new();
     for edit in &r.test_edits {
         let parsed = edit.rsplit_once('|').map(|(path, answer)| (path.trim(), answer.trim()));
         if let Some((path, answer @ ("kept" | "loosened"))) = parsed
-            && p.builder_test_edits.iter().any(|file| file == path)
+            && required.iter().any(|file| file == path)
             && edits.insert(path, answer).is_none()
         {
             continue;
         }
         return Err(unreviewed_tests(id, &format!("invalid or repeated test-edit entry {edit:?}")));
     }
-    let missing: Vec<_> = p.builder_test_edits.iter().filter(|file| !edits.contains_key(file.as_str())).cloned().collect();
+    let missing: Vec<_> = required.iter().filter(|file| !edits.contains_key(file.as_str())).cloned().collect();
     if !missing.is_empty() {
         return Err(unreviewed_tests(id, &format!("no answer for {}", missing.join(", "))));
     }
@@ -1350,7 +1361,11 @@ fn report_review(
         p.start.clone().unwrap_or_default()
     };
     let raise = r.color.as_ref().map(|c| c.0.as_str());
-    let raise = if edits.is_empty() { raise } else { Some(crate::higher(raise.unwrap_or("yellow"), "yellow")) };
+    let raise = if required.is_empty() && l.state.git.nature_expands.is_empty() {
+        raise
+    } else {
+        Some(crate::higher(raise.unwrap_or("yellow"), "yellow"))
+    };
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
             let touched = touched(ctx, &start, h)?;

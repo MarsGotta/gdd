@@ -82,7 +82,7 @@ fn a_protected_change_fails_its_seal_if_the_builder_edits_tests() {
     );
     let run = r.gdd(&["gates", "private-widget"]);
     assert_ne!(run.code, 0, "{}", run.out);
-    assert_eq!(run.facts["gates"][0]["gate"], "seal");
+    assert_eq!(run.facts["gates"][0]["gate"], "seal", "{}", run.out);
     assert_eq!(run.facts["gates"][0]["result"], "fail");
 }
 
@@ -230,6 +230,8 @@ fn a_protected_test_patch_goes_to_the_checks_role() {
         "--paths",
         "src/ui/private/widget.js",
     ]));
+    assert_ok(r.gdd(&["approve", "proposal", "--of", "brief", "--version", "1",
+        "--who", "@owner", "--where", "conversation"]));
     let patch = "proposes:\n```diff\ndiff --git a/src/ui/widget.test.js b/src/ui/widget.test.js\n--- a/src/ui/widget.test.js\n+++ b/src/ui/widget.test.js\n@@ -1 +1 @@\n-// existing check\n+// corrected check\n```";
     r.commit_on(
         "work/proposal",

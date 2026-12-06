@@ -184,7 +184,7 @@ fn ready_to_ship(l: &Loaded, id: &str) -> R<()> {
 fn judged_for(ctx: &Ctx, l: &Loaded, id: &str, head: &str) -> R<String> {
     let gv = &l.state.git;
     let unjudged = |why: String| Fail::refuse("unjudged", why, format!("gdd next {id}"));
-    let Some((_, judged)) = judged_commit(l) else {
+    let Some((start, judged)) = judged_commit(l) else {
         return Err(unjudged(
             "no step the layer wrote names the commit that was judged".into(),
         ));
@@ -212,6 +212,9 @@ fn judged_for(ctx: &Ctx, l: &Loaded, id: &str, head: &str) -> R<String> {
                 git::short(&judged)
             )));
         }
+    }
+    if l.state.progress.nature() == "undo" {
+        super::sealing::check_undo(ctx, l, &start, &judged)?;
     }
     Ok(judged)
 }

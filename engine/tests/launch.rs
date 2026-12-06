@@ -107,6 +107,51 @@ fn run_review(r: &Repo, body: &str) -> Run {
 }
 
 #[test]
+fn a_launched_role_can_probe_a_gate_but_cannot_approve_or_judge() {
+    let r = ready_for_review();
+    let before = r.log_lines("l1");
+    let used = || r.gdd(&["limits", "l1"]).facts["caps"]["runs before the review"]["used"].clone();
+    let passes = used();
+    let probe = r.dir.path().join("probe.txt");
+    let approval = r.dir.path().join("approval.txt");
+    let judgment = r.dir.path().join("judgment.txt");
+    let review = run_review(&r, &format!(
+        r#"
+'{BIN}' --root '{root}' gates l1 --only slow > '{probe}' 2>&1 || exit 7
+'{BIN}' --root '{root}' approve l1 --of brief --who Pat --where here > '{approval}' 2>&1
+'{BIN}' --root '{root}' gates l1 > '{judgment}' 2>&1
+{PASS}
+"#,
+        root = r.root.display(),
+        probe = probe.display(),
+        approval = approval.display(),
+        judgment = judgment.display(),
+    ));
+    let output = std::fs::read_to_string(probe).unwrap();
+    assert!(output.contains("probe of slow"), "{output}");
+    for path in [approval, judgment] {
+        let output = std::fs::read_to_string(path).unwrap();
+        let facts: serde_json::Value =
+            serde_json::from_str(output.lines().last().unwrap().strip_prefix("gdd ").unwrap())
+                .unwrap();
+        assert_eq!(facts["refused"], "automation-guard", "{output}");
+    }
+    assert_eq!(review.code, 0, "{}", review.out);
+    let after = r.log_lines("l1");
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(&after[..before.len()], before.as_slice());
+    assert_eq!(after.last().unwrap()["step"], "review");
+    assert_eq!(used(), passes);
+
+    let judgment = run_gdd(
+        &r.root,
+        &["gates", "l1", "--only", "slow"],
+        &[("GDD_AUTOMATION", "judge")],
+    );
+    assert_eq!(judgment.facts["refused"], "automation-guard", "{}", judgment.out);
+}
+
+#[test]
 fn a_run_with_no_reviewed_line_checks_only_a_pass_against_its_launch() {
     for verdict in ["pass", "fix", "stop"] {
         let r = ready_for_review();
@@ -148,16 +193,42 @@ fn a_run_with_no_reviewed_line_checks_only_a_pass_against_its_launch() {
 }
 
 #[test]
-fn a_run_pass_is_stale_when_the_gates_pass_again_while_it_runs() {
+fn a_run_pass_is_stale_when_another_process_runs_the_gates_again() {
     let r = ready_for_review();
     let text = review_text("pass", "green", "");
-    let result = run_review(
-        &r,
-        &format!(
-            "'{BIN}' --root '{}' gates l1 >/dev/null 2>&1 || exit 7\ncat <<'END'\n{text}\nEND",
-            r.root.display()
-        ),
-    );
+    let started = r.dir.path().join("review-started");
+    let resume = r.dir.path().join("review-resume");
+    let result = std::thread::scope(|scope| {
+        let review = scope.spawn(|| {
+            run_review(&r, &format!(
+                r#"
+'{BIN}' --root '{root}' gates l1 --only slow >/dev/null 2>&1 || exit 7
+touch '{started}'
+i=0
+while [ ! -f '{resume}' ] && [ "$i" -lt 600 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
+cat <<'END'
+{text}
+END"#,
+                root = r.root.display(),
+                started = started.display(),
+                resume = resume.display(),
+            ))
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !started.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Only a new full pass changes the review stamp. The role already ran its probe.
+        let gates = started.exists().then(|| r.gdd(&["gates", "l1"]));
+        std::fs::write(&resume, "").unwrap();
+        let result = review.join().unwrap();
+        let gates = gates.expect("the review started");
+        assert_eq!(gates.code, 0, "{}", gates.out);
+        result
+    });
     assert_eq!(result.facts["refused"], "stale-review", "{}", result.out);
     assert!(r.log_lines("l1").iter().all(|e| e["step"] != "review"));
 }

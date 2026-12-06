@@ -296,7 +296,7 @@ impl Standing {
 
 /// Maintenance finishes at ship. A later adjustment, owed failure or revert brings it back.
 pub(crate) fn maintenance(p: &Progress) -> bool {
-    p.nature() != "new"
+    p.nature() != "new" && p.goal.is_none() && p.fixes.is_none()
 }
 
 fn covers(v: &Value, goal: &str, change: &str) -> bool {
@@ -338,7 +338,8 @@ pub(crate) fn apply_goal_verdict(state: &mut crate::state::State, entries: &[Ent
         p.verdicts.push(crate::state::Verdict {
             line, verdict: verdict.into(), who: who.into(), ts: log::ts(v), before_use: false,
         });
-        if matches!(verdict, "yes" | "no") && p.owes().is_empty() {
+        if matches!(verdict, "yes" | "no") && p.owes().is_empty()
+            && !matches!(state.standing, Some(Standing::Unadjusted(_))) {
             state.standing = Some(Standing::Closed(format!("{who} said {verdict} for goal {goal}, blueprint log line {line}")));
         }
     }
@@ -372,6 +373,10 @@ pub fn standing(
     if !owes.is_empty() {
         return Some(Standing::Owing(p.left_said(&owes)));
     }
+    // A fix of what shipped closes once Adjust has looked at what let it through.
+    if let Some((fixed, false)) = fix {
+        return Some(Standing::Unadjusted(fixed));
+    }
     if let Some(v) = p.closed_by() {
         return Some(Standing::Closed(format!(
             "{} said {}, line {}",
@@ -396,11 +401,7 @@ pub fn standing(
             (false, None) => Standing::Unreleased,
         });
     };
-    // A fix of what shipped closes once Adjust has looked at what let it through.
-    if let Some((fixed, false)) = fix {
-        return Some(Standing::Unadjusted(fixed));
-    }
-    if bp.gate_key() == "gates"
+    if (bp.gate_key() == "gates" || p.nature() != "new")
         && let Some(goal) = p.goal.as_ref().filter(|goal| goal["implicit"] != true)
     {
         return Some(Standing::Waiting(format!("goal {}. {}", goal["id"], str_of(goal, "what"))));

@@ -65,10 +65,21 @@ fn a_new_change_without_a_goal_is_refused() {
     }
 }
 
+fn confirmed_brief(r: &Repo, id: &str) -> [String; 2] {
+    let docs = brief_md(r, id);
+    let feature = format!("features/{id}.feature");
+    r.write(&feature, &ok_feature(id).replace(&format!("@id:{id}-1"), &format!("@id:{id}-1 @observed")));
+    let confirm = r.gdd(&["confirm", id, &format!("{id}-1"), "--who", "Person"]);
+    assert_eq!(confirm.code, 0, "{}", confirm.out);
+    let seal = r.gdd(&["seal", id, &docs, &feature]);
+    assert_eq!(seal.code, 0, "{}", seal.out);
+    [docs, feature]
+}
+
 #[test]
 fn tidy_goes_straight_to_build_even_with_a_sealed_brief() {
     let r = Repo::new();
-    let files = sealed_brief(&r, "a1");
+    let files = confirmed_brief(&r, "a1");
     let brief = r.gdd_as_is(&["brief", "a1", &files[0], &files[1], "--nature", "tidy"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     assert_eq!(brief.facts["next"], "build", "{}", brief.out);
@@ -214,15 +225,21 @@ fn debt_cannot_seal_a_product_edit() {
 #[test]
 fn undo_runs_the_gates_on_the_revert_without_a_build_report() {
     let r = Repo::new();
-    let brief = r.gdd_as_is(&["brief", "a1", "--nature", "undo"]);
+    let path = "src/ui/page.txt";
+    let original = r.read(path);
+    assert_eq!(r.gdd(&["brief", "shipped", "--paths", path]).code, 0);
+    r.commit_on("work/shipped", Some("main"), &[(path, "Changed\n")], "Change page");
+    assert_eq!(r.report("shipped", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "shipped"]).code, 0);
+    let pass = r.review_pass("shipped", "green", "");
+    assert_eq!(r.report("shipped", "review", &pass, &[]).code, 0);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge change", "work/shipped"]);
+    assert_eq!(r.gdd(&["ship", "shipped", "--done", "main"]).code, 0);
+
+    let brief = r.gdd_as_is(&["brief", "a1", "--nature", "undo", "--undoes", "shipped", "--paths", path]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     assert_eq!(brief.facts["next"], "gates", "{}", brief.out);
-    r.commit_on(
-        "work/a1",
-        Some("main"),
-        &[("src/ui/page.txt", "Reverted\n")],
-        "Revert the change",
-    );
+    r.commit_on("work/a1", Some("main"), &[(path, &original)], "Revert the change");
     let gates = r.gdd_as_is(&["gates", "a1"]);
     assert_eq!(gates.code, 0, "{}", gates.out);
     assert_eq!(gates.facts["next"], "review", "{}", gates.out);
@@ -280,7 +297,9 @@ fn a_fix_requires_a_failing_regression_check_before_building() {
 #[test]
 fn around_requires_a_person_when_its_seal_has_judging_files() {
     let r = Repo::new();
-    let files = sealed_brief(&r, "a1");
+    r.write("src/ui/config.txt", "disabled\n");
+    r.commit("Track the existing configuration");
+    let files = confirmed_brief(&r, "a1");
     let brief = r.gdd_as_is(&["brief", "a1", &files[0], &files[1], "--nature", "around"]);
     assert_eq!(brief.facts["next"], "build", "{}", brief.out);
     r.commit_on(

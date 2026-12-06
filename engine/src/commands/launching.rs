@@ -55,9 +55,11 @@ pub(super) fn model_for(
     let read_only = matches!(role, "reading" | "judgment")
         .then(|| models.read_only.clone())
         .flatten();
-    let launch = read_only
-        .or(models.launch.clone())
-        .or(e.models.launch.clone());
+    let launch = if role == "judgment" {
+        read_only
+    } else {
+        read_only.or(models.launch.clone()).or(e.models.launch.clone())
+    };
     Ok((e.name.clone(), model.to_string(), launch))
 }
 
@@ -1400,10 +1402,19 @@ fn run_role(
     out.fact("seconds", seen.seconds);
     out.fact("timed_out", seen.timed_out);
     out.fact("tokens", json!(tokens));
-    if let Some(line) = launch::limit_line(&stdout, &stderr)
+    let diagnostics = if adapter == Adapter::Plain { "" } else { &stdout };
+    if let Some(line) = launch::limit_line(diagnostics, &stderr)
         && report::parse(&said.text).is_err()
     {
-        return Err(unavailable(out, "tool-unavailable", format!("the tool is unavailable. It reported {line:?}")));
+        let why = format!("the tool is unavailable. It reported {line:?}");
+        if crate::journal::tool_outages(&l.project.journal_path(id), role) >= 2 {
+            let waiting = run::tool_waiting(id, role);
+            out.act(format!("Ask the person when to retry. {}", str_of(&waiting, "ask")));
+            out.fact("waiting", waiting.clone());
+            out.attempt = None;
+            return Err(Fail::refuse("tool-unavailable", why, str_of(&waiting, "ask")));
+        }
+        return Err(unavailable(out, "tool-unavailable", why));
     }
     if !seen.started {
         let detail = match seen.exit {
@@ -1563,6 +1574,7 @@ fn merged_tests_only(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
         ("claims", json!([])),
     ]);
     m.insert("seal_only".into(), json!(true));
+    m.insert("head".into(), json!(merged));
     m.insert("test_edits".into(), json!(super::sealing::builder_test_edits(ctx, l, Some(&merged))?));
     m.insert("by".into(), json!("layer"));
     let line = write(l, id, &new_event(id, "step", &time::now_string(), m))?;
@@ -1779,9 +1791,9 @@ pub(super) fn launch_judgment(
     ctx: &Ctx, l: &Loaded, id: &str, level: &str, prompt: &str, out: &mut Out,
 ) -> R<(String, launch::Said, f64)> {
     let (env, model, template) = model_for(&l.bp, &ctx.env, "judgment", level)?;
-    let retry = format!("configure a blueprint launch command with <model> and <prompt>, then run gdd next {id}");
+    let retry = format!("ask the person to add a read_only command under levels.{env} in the blueprint, with <model> and <prompt> or <prompt file>, then run gdd next {id}");
     let template = template.as_deref().filter(|t| launch::is_command(t))
-        .ok_or_else(|| Fail::refuse("not-a-command", "the blueprint has no runnable judgment launch", &retry))?;
+        .ok_or_else(|| Fail::refuse("judgment-read-only", "a judgment requires a runnable read_only launch in the blueprint", &retry))?;
     let runs = runs_dir(&ctx.root, id, "judgment", out)?;
     let prompt_file = runs.join("prompt.txt");
     crate::runs::write_new(&prompt_file, prompt.as_bytes()).map_err(|e| crate::out::io(&prompt_file, e))?;
@@ -1816,7 +1828,8 @@ pub(super) fn launch_judgment(
         "seconds": seen.seconds, "exit": seen.exit, "timed_out": seen.timed_out, "tokens": said.tokens(),
     }}));
     if seen.timed_out || !seen.started || seen.exit != Some(0) || said.error.is_some() {
-        let why = launch::limit_line(&stdout, &stderr).or_else(|| said.error.clone())
+        let diagnostics = if adapter == Adapter::Plain { "" } else { &stdout };
+        let why = launch::limit_line(diagnostics, &stderr).or_else(|| said.error.clone())
             .unwrap_or_else(|| format!("judgment launch did not finish successfully (exit {:?}, timed out {})", seen.exit, seen.timed_out));
         return Err(Fail::refuse("tool-unavailable", why, format!("check the launch output in {}, then retry the judgment", runs.display())));
     }

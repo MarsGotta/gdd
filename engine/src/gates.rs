@@ -32,6 +32,7 @@ pub struct Planned {
     pub timeout: u64,
     /// What in its output makes it fail whatever its exit, from its `fails_on` in the blueprint.
     pub fails_on: Vec<String>,
+    pub custom_failure_ids: bool,
     /// Why it fails whatever its command gives, when the layer saw what the command can't: for
     /// the seal, a path that differs only by case from one it protects.
     pub fails_for: Option<String>,
@@ -54,6 +55,7 @@ impl Planned {
             skipped,
             timeout: check.timeout,
             fails_on: check.fails_on,
+            custom_failure_ids: check.custom_failure_ids,
             fails_for: None,
         }
     }
@@ -70,6 +72,7 @@ impl Planned {
             skipped: None,
             timeout: crate::blueprint::CHECK_TIMEOUT,
             fails_on: vec![],
+            custom_failure_ids: false,
             fails_for: None,
         }
     }
@@ -326,6 +329,7 @@ pub fn plan(
                 skipped: Some("the blueprint does not list this gate".into()),
                 timeout: crate::blueprint::CHECK_TIMEOUT,
                 fails_on: vec![],
+                custom_failure_ids: false,
                 fails_for: None,
             });
             continue;

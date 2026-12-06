@@ -1017,6 +1017,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 240. **The nature of a change decides who goes next.** Changing one preload setting in Sapphik went through a brief, seal, reading and new checks. A fix gets a regression check. Tidying, text and surrounding changes can use existing checks. Checks and debt go to the checks role, and an undo goes to gates. A retirement raises the color and sends the old checks for a sweep before the build.
 
+    The adversarial review sent a red tidy straight to build and passed new code as an undo. Red briefs need the person's yes for every nature. A diff that adds product files or no longer fits its nature goes to a reviewer at yellow or above. An undo names the shipped change and is checked against its revert.
+
 241. **Show overlapping scenarios at Brief.** Two changes can pass on their own and still disagree about what a scenario promises. When a brief seals a feature file or scenario ID another open change seals, show both and their goals. The orchestrator brings any disagreement to whoever decides.
 
 242. **Protection, trust and configuration each have one source.** Sapphik's hand-painted blueprint called 192 of 240 changes red. In a split plan, owners protect paths, dated rules earn trust, and everything else is provisional. The layer reads the three files together and still reads existing Markdown blueprints.
@@ -1029,6 +1031,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 245. **Seal what the scenario demands.** At Sapphik, a check looked for the focus ring on an input while the product drew it on the container. A builder can correct where a test looks outside protected zones. Git lists the tests the builder changed that already belonged to the project or the checks role, the change rises to at least yellow, and the reviewer says whether each test still demands what its scenario says. In a protected zone the builder sends the proposed patch to the checks role. A retirement gets a sweep of old tests before the build.
 
+    A commit after the build report hid a test edit from the layer's review. Builds record their head and gates compare the reported paths with Git at the head they judge, undo included. The layer's own review checks Git too. The plan can name test paths the built-in layouts miss.
+
 246. **Run mutation when tests change.** A passing test alone could miss a weakened assertion. A gate marked `mutates: touched-tests` takes the test paths from the whole change, including the checks role's work. The reviewer gets the output, and a scheduled gate can run the full mutation suite.
 
 247. **Ask for hidden examples where the plan needs them.** A test built to the visible examples can pass without satisfying the rule. Where the plan supports hidden examples, the checks role adds them for provisional and protected zones. A trusted zone keeps its existing examples.
@@ -1039,7 +1043,11 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 250. **Compare against the failures a piece already owes.** In Sapphik, one suite pass took 2,777 seconds and comparing with the base ran it twice. Keep the missing scenarios, missing checks and known failures beside each piece. A comparison gate uses the recorded failures for the paths the change touched. It warns about old failures, blocks on new ones and records the failures it paid down. A scenario copied from existing behavior stays observed until a person confirms it.
 
+    A seal could excuse a new failure by adding debt, and a line printed by the product could hide a runner error. Comparison reads main's debt and accounts for runner failures and errors, with explicit opt-in for custom failure IDs. A seal can remove debt rows. Inventory offers the path it can identify, and new or changed scenarios outside a new brief need a person's named confirmation.
+
 251. **Close the goal once for the changes that serve it.** Sapphik let Close go first when the work piled up. Show which goals are in use, oldest first, and warn when the open-goal cap is over. Keep the person's verdict once, with the shipped changes it covered. Maintenance ends at ship and returns if someone reports a failure or it is undone.
+
+    A surrounding change with a goal disappeared at ship, and a tidy that fixed a regression skipped Adjust. Goal-linked changes and fixes stay out of automatic maintenance close. A goal verdict covers only the changes in use that have not been undone.
 
 252. **Bring the gate numbers to one sitting.** Sapphik's log could tell us that a run failed, but the project's owner had to piece together what the gate caught and how much it cost. Show the run counts, failure causes and times beside what reviews and hidden examples found in each zone. Use that record to propose where to extend trust, where to reconsider a gate and which goals to close.
 
@@ -1050,6 +1058,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 255. **Give each judgment its own short call.** The Sapphik session rewrote the brief 16 times. Each judgment gets the words and evidence it needs for that call. The layer records the result and cost. A draft for a protected zone or an answer that changes what is asked goes to the person.
 
 256. **Keep the person's commands out of automated runs.** On Sapphik the orchestrator raised its caps seven times. The layer refuses attempts to raise a cap, give an approval, lower a color, void a line or edit the plan from an automated run. When a judgment asks for one of those decisions, it waits for the person.
+
+     The adversarial review reached the person's commands by dropping the environment marker. A PID lock now covers the run and standalone launches, and judgments require `read_only`. Participants cannot approve, lower or void. The recorded request keeps the person's words, and questions that cite the seal go to the person. `gdd waiting` shows read failures and a third consecutive role outage, which could otherwise repeat without spending a round. Approvals need a path no agent can use.
 
 257. **Let the skill guide the person.** Once the layer carries the work from one step to the next, `gdd` can start the loop, explain what waits and record the person's answer with the command the tool gives it. The assistant is optional. Where the layer is unavailable, the person or assistant can coordinate by hand.
 

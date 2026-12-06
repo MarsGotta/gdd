@@ -134,7 +134,7 @@ fn review_sent_back(id: &str, p: &Progress, lim: &Limits, verdict: &str) -> Next
         return checks_step(id, p, lim);
     }
     if p.skips_build() {
-        return n("brief", "review the failed undo before judging another attempt", format!("gdd brief {id} --nature undo"));
+        return n("brief", "review the failed undo before judging another attempt", format!("gdd brief {id} --nature undo --undoes {}", p.undoes.as_deref().unwrap_or("<shipped-change>")));
     }
     let say = if verdict == "stop" {
         "a fix round after the reviewer's stop, for the agent that built it"
@@ -796,7 +796,7 @@ fn from_the_build_on(
             return checks_step(id, p, lim);
         }
         if p.skips_build() {
-            return n("brief", "the undo failed its gates. Review the revert before another attempt", format!("gdd brief {id} --nature undo"));
+            return n("brief", "the undo failed its gates. Review the revert before another attempt", format!("gdd brief {id} --nature undo --undoes {}", p.undoes.as_deref().unwrap_or("<shipped-change>")));
         }
         return round_needs_room(
             id,

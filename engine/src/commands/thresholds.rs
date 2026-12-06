@@ -22,13 +22,26 @@ fn seat_command(id: &str) -> String {
     format!("gdd seat {id} --agent \"<independent agent>\" --who \"<person>\" --why \"<their words>\"")
 }
 
-fn check_independent(l: &Loaded, id: &str, agent: &str) -> R<()> {
-    if coordinates(l, agent) || l.entries.iter().filter_map(Entry::event)
+fn participated(l: &Loaded, agent: &str) -> bool {
+    coordinates(l, agent) || l.entries.iter().filter_map(Entry::event)
         .any(|event| log::kind(event) == "step" && named_agent(event, agent))
-    {
+}
+
+fn check_independent(l: &Loaded, id: &str, agent: &str) -> R<()> {
+    if participated(l, agent) {
         return Err(Fail::refuse(
             "seat-participant", format!("{agent} took part in {id}"),
             format!("ask the person to decide, or seat an agent who has taken no part: {}", seat_command(id)),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_own_decision(l: &Loaded, id: &str, who: &str) -> R<()> {
+    if !who.trim().is_empty() && participated(l, who) {
+        return Err(Fail::refuse(
+            "own-decision", format!("{who} took part in {id} and cannot make this decision"),
+            "ask the person to decide and record it in their name",
         ));
     }
     Ok(())
@@ -106,8 +119,10 @@ pub(super) fn use_seat(ctx: &Ctx, l: &Loaded, id: &str, event: &mut Value, actio
             "ask the person to give the waiver in their own name",
         ));
     }
-    event["event"] = json!("seat");
-    event["action"] = json!(action);
+    if action != "confirm" {
+        event["event"] = json!("seat");
+        event["action"] = json!(action);
+    }
     event["agent"] = json!(agent);
     event["who"] = json!(who);
     event["seat"] = json!(line);
