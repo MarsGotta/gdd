@@ -4,10 +4,15 @@
 # Cargo hard-links what it builds, and a plugin's files can't have two names: with a target/ folder
 # in here, the eval harness refuses every case of the plugin.
 set -eu
-here="$(cd "$(dirname "$0")" && pwd)"
-dir="${GDD_TARGET_DIR:-${TMPDIR:-/tmp}/gdd-engine-target}"
+here="$(CDPATH='' cd -- "$(dirname "$0")" && pwd -P)"
+dir="${GDD_TARGET_DIR:-${TMPDIR:-/tmp}/gdd-engine-target-$(id -u)}"
+case "$dir" in
+  /*) ;;
+  *) dir="$(pwd -P)/$dir" ;;
+esac
+cd "$here"
 if [ "${1:-}" = "test" ]; then
   exec cargo test --manifest-path "$here/Cargo.toml" --target-dir "$dir"
 fi
-cargo build --release --manifest-path "$here/Cargo.toml" --target-dir "$dir"
+cargo build --locked --release --manifest-path "$here/Cargo.toml" --target-dir "$dir"
 echo "$dir/release/gdd"

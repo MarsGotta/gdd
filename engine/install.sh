@@ -85,7 +85,7 @@ if ! fetch_layer 2>/dev/null; then
     fail "$reason. Install Rust 1.89 or later with Cargo to build from source."
   fi
   printf 'gdd: %s. Building from source with Rust.\n' "$reason" >&2
-  build_output=$(sh "$here/build.sh" 2>/dev/null) || fail 'the build failed. Run engine/build.sh with Rust 1.89 or later and access to its dependencies.'
+  build_output=$(GDD_TARGET_DIR="$stage/target" sh "$here/build.sh" 2>/dev/null) || fail 'the build failed. Run engine/build.sh with Rust 1.89 or later and access to its dependencies.'
   built=$(printf '%s\n' "$build_output" | tail -n 1)
   cp "$built" "$stage/gdd"
   chmod 755 "$stage/gdd"

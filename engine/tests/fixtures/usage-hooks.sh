@@ -20,7 +20,7 @@ def hook_command(environment):
     return config["hooks"]["Stop"][0]["hooks"][0]["command"]
 
 
-def run_hook(environment, project, transcript, log):
+def run_hook(environment, project, transcript, log, **git_settings):
     payload = {"cwd": str(project / "src"), "last_assistant_message": "NEVER SEND THIS"}
     if environment == "agy":
         payload.update(conversationId="fixture-session", transcriptPath=str(transcript),
@@ -31,7 +31,8 @@ def run_hook(environment, project, transcript, log):
         ["/bin/sh", "-c", hook_command(environment)], cwd=plugin,
         input=json.dumps(payload), text=True, capture_output=True, timeout=4,
         env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT=str(plugin),
-                 PATH=f"{project / '.gdd'}:{os.environ['PATH']}", GDD_TEST_CALLS=str(log)),
+                 PATH=f"{project / '.gdd'}:{os.environ['PATH']}", GDD_TEST_CALLS=str(log),
+                 **git_settings),
         check=True,
     )
     assert result.stderr == "", result
@@ -54,7 +55,7 @@ with tempfile.TemporaryDirectory() as sandbox:
         ("codex", "codex", "codex-test", 15, 6, 8, 3),
         ("agy", "agy", "gemini-test", 4, 6, 8, None),
     ]:
-        project = Path(sandbox) / environment
+        project = Path(sandbox) / environment / "project"
         (project / "src").mkdir(parents=True)
         (project / ".gdd").mkdir()
         log = project / ".gdd/calls"
@@ -75,6 +76,9 @@ with tempfile.TemporaryDirectory() as sandbox:
         if environment == "codex":
             run_hook(environment, project, transcript, log)
             assert not log.exists(), "usage when Git could not answer"
+            subprocess.run(["git", "init", "-q"], cwd=project.parent, check=True)
+            run_hook(environment, project, transcript, log)
+            assert not log.exists(), "usage when Git answered for the parent repository"
 
         subprocess.run(["git", "init", "-q"], cwd=project, check=True)
         (project / ".gitignore").write_text(".gdd/\n")
@@ -82,7 +86,20 @@ with tempfile.TemporaryDirectory() as sandbox:
             subprocess.run(["git", "add", "-f", "--", ".gdd/gdd"], cwd=project, check=True)
             run_hook(environment, project, transcript, log)
             assert not log.exists(), "usage hook executed a tracked .gdd/gdd"
+            run_hook(environment, project, transcript, log, GIT_INDEX_FILE=str(project / "empty-index"))
+            assert not log.exists(), "usage hook let an alternate index hide a tracked .gdd/gdd"
+            run_hook(environment, project, transcript, log, GIT_LITERAL_PATHSPECS="1")
+            assert not log.exists(), "usage hook let Git treat the case-insensitive pathspec literally"
             subprocess.run(["git", "rm", "--cached", "-q", "--", ".gdd/gdd"], cwd=project, check=True)
+
+            # Populate the index directly so this also exercises the aliases on case-sensitive disks.
+            blob = subprocess.check_output(["git", "hash-object", "-w", ".gdd/gdd"], cwd=project, text=True).strip()
+            for alias in (".GDD/gdd", ".gdd/GDD", ".GdD/other"):
+                subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100755,{blob},{alias}"],
+                               cwd=project, check=True)
+                run_hook(environment, project, transcript, log)
+                assert not log.exists(), f"usage when Git tracked {alias}"
+                subprocess.run(["git", "update-index", "--force-remove", "--", alias], cwd=project, check=True)
 
             # The outer index does not list the files inside a nested Git working tree.
             subprocess.run(["git", "init", "-q"], cwd=layer.parent, check=True)
@@ -91,7 +108,20 @@ with tempfile.TemporaryDirectory() as sandbox:
             assert not log.exists(), "usage hook executed a tracked binary in a nested .gdd"
             (layer.parent / ".git").rename(Path(sandbox) / "nested-git")
 
-        run_hook(environment, project, transcript, log)
+            for path, alternate in ((layer, "GDD"), (layer.parent, ".GDD")):
+                intermediate = path.with_name("case-temp")
+                renamed = path.with_name(alternate)
+                path.rename(intermediate)
+                intermediate.rename(renamed)
+                try:
+                    run_hook(environment, project, transcript, log)
+                    assert not log.exists(), f"usage with the on-disk spelling {alternate}"
+                finally:
+                    renamed.rename(intermediate)
+                    intermediate.rename(path)
+
+        run_hook(environment, project, transcript, log,
+                 GIT_DIR=str(project / "missing-repository"), GIT_WORK_TREE=str(project.parent))
         calls = read_calls(log, 1)
         assert calls == [[
             "usage", "--environment", provider, "--session", "fixture-session",

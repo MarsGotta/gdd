@@ -134,6 +134,23 @@ def project_root(cwd):
     return None
 
 
+def has_exact_name(directory, expected):
+    with os.scandir(directory) as entries:
+        return any(entry.name == expected for entry in entries)
+
+
+def git_output(root, deadline, *args):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", *args],
+        cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        timeout=min(remaining, 1), check=True,
+    ).stdout
+
+
 def collect(environment, transcript, state, fallback_model, deadline):
     # A writer can be appending the last line while Stop runs. Leave it for the next call.
     flags = os.O_RDONLY | os.O_NONBLOCK
@@ -192,16 +209,11 @@ def record(environment, event, deadline):
     # A submodule's files are absent from the outer index.
     if root is None or (root / ".gdd/.git").exists():
         return
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+    if not has_exact_name(root, ".gdd") or not has_exact_name(root / ".gdd", "gdd"):
         return
-    tracked = subprocess.run(
-        ["git", "ls-files", "--error-unmatch", "--", ".gdd/gdd"], cwd=root,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        timeout=min(remaining, 1),
-    )
-    # Exit 1 means the path is absent from the index. Git failures leave the hook idle.
-    if tracked.returncode != 1:
+    if git_output(root, deadline, "rev-parse", "--show-toplevel") != os.fsencode(root) + b"\n":
+        return
+    if git_output(root, deadline, "ls-files", "-z", "--", ":(icase).gdd"):
         return
     directory = root / ".gdd/usage-hooks"
     if directory.is_symlink():
