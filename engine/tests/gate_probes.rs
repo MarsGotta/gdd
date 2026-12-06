@@ -98,3 +98,94 @@ fn an_unknown_probe_names_the_available_machine_checks() {
     assert!(probe.facts["why"].as_str().unwrap().contains("absent"), "{}", probe.out);
     assert!(probe.facts["instead"].as_str().unwrap().contains("seal, tests, slow"), "{}", probe.out);
 }
+
+fn with_hidden(location: Option<&str>) -> String {
+    let hidden = location.map_or(String::new(), |location| format!("hidden: {location}\n"));
+    BLUEPRINT.replace("guarantee: rule\n", &format!("guarantee: rule\n{hidden}"))
+        .replace("  - id: review\n", "  - id: hidden\n    type: machine\n    command: 'echo hidden ran'\n    on: [touch, schedule, after-ship]\n  - id: review\n")
+        .replace("tests, slow, review", "tests, slow, hidden, review")
+}
+
+#[test]
+fn a_launched_role_probes_the_row_without_spending_a_pass_or_running_hidden() {
+    let bp = with_hidden(None).replace("the Agent tool, with its model field", "sh probe-row.sh <model>");
+    let r = Repo::with(&bp);
+    let captured = r.dir.path().join("probe.json");
+    let report = report_block("gdd-build", "done");
+    r.write("probe-row.sh", &format!(
+        "set -eu\ncp {LOG} '{captured}.before'\n'{BIN}' gates {ID} --only > '{captured}'\ncmp {LOG} '{captured}.before'\ncat <<'REPORT'\n{report}\nREPORT\n",
+        captured = captured.display(),
+    ));
+    r.commit("Install the fake build role");
+    brief_and_commit(&r, &[(PAGE, "new page\n")]);
+    let before = r.read(LOG);
+    let used = passes_used(&r);
+
+    let denied = r.gdd_env(&["gates", ID, "--only", "hidden"], &[("GDD_AUTOMATION", "role")]);
+    assert_eq!(denied.facts["refused"], "hidden-gate", "{}", denied.out);
+    assert!(denied.facts["why"].as_str().unwrap().contains("judgment"), "{}", denied.out);
+    assert!(denied.facts["instead"].as_str().unwrap().contains("gdd gates probe"), "{}", denied.out);
+
+    assert_eq!(r.read(LOG), before);
+    let build = r.gdd(&["launch", ID, "build", "--run"]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let output = std::fs::read_to_string(captured).unwrap();
+    let row: Value = serde_json::from_str(output.lines().last().unwrap().strip_prefix("gdd ").unwrap()).unwrap();
+    let ids: Vec<_> = row["gates"].as_array().unwrap().iter().map(|gate| &gate["gate"]).collect();
+    assert_eq!(ids, ["seal", "tests", "slow"], "{output}");
+    assert_eq!(passes_used(&r), used);
+
+    let list = r.gdd(&["gates", ID, "--list"]);
+    assert_eq!(list.code, 0, "{}", list.out);
+    assert!(!list.out.contains("hidden"), "{}", list.out);
+    for flag in ["--schedule", "--whole", "--after-ship"] {
+        let run = r.gdd(&["gates", flag]);
+        assert!(!run.facts["gates"].as_array().unwrap().iter().any(|gate| gate["gate"] == "hidden"), "{}", run.out);
+    }
+    let judge = r.gdd(&["gates", ID]);
+    assert_eq!(judge.code, 0, "{}", judge.out);
+    assert!(judge.facts["gates"].as_array().unwrap().iter().any(|gate| gate["gate"] == "hidden"), "{}", judge.out);
+}
+
+#[test]
+fn a_trusted_change_can_be_judged_without_hidden_examples() {
+    let r = Repo::with(&with_hidden(Some("judge-only")).replace("guarantee: rule", "guarantee: platform"));
+    brief_and_commit(&r, &[(PAGE, "new page\n")]);
+    let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(!run.facts["gates"].as_array().unwrap().iter().any(|gate| gate["gate"] == "hidden"), "{}", run.out);
+}
+
+#[test]
+fn a_judgment_requires_an_existing_hidden_commit_with_paths_absent_from_the_head() {
+    let examples = Repo::new();
+    let location = format!("{:?}", examples.root.to_string_lossy());
+    examples.git(&["rm", "-rf", "."]);
+    examples.write("hidden.txt", "a private example\n");
+    examples.commit("Keep only the hidden examples");
+    let hash = examples.git(&["rev-parse", "HEAD"]);
+    for (hidden, visible, expected) in [
+        (hash.clone(), true, "hidden-examples-visible"),
+        ("d".repeat(40), false, "hidden-examples-missing"),
+        (hash, false, ""),
+    ] {
+        let r = Repo::with(&with_hidden(Some(&location)));
+        let visible_file = if visible { "hidden.txt" } else { "another.txt" };
+        brief_and_commit(&r, &[(PAGE, "new page\n"), (visible_file, "even different content is visible\n")]);
+        let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(build.code, 0, "{}", build.out);
+        let mut lines = r.log_lines(ID);
+        lines.insert(1, json!({"contract": "gdd/2", "brief": ID, "ts": lines[0]["ts"], "event": "step",
+            "step": "checks", "seal": {"hidden": hidden}}));
+        r.write(LOG, &lines.iter().map(|line| format!("{line}\n")).collect::<String>());
+        let run = r.gdd(&["gates", ID]);
+        if expected.is_empty() {
+            assert_eq!(run.code, 0, "{}", run.out);
+        } else {
+            assert_eq!(run.facts["refused"], expected, "{}", run.out);
+            assert!(run.facts["instead"].is_string(), "{}", run.out);
+        }
+    }
+}

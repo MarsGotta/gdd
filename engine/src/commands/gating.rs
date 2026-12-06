@@ -13,7 +13,7 @@ enum Place {
 #[derive(Clone, Copy)]
 enum Pass<'a> {
     Change(&'a [backlog::Debt]),
-    Probe(&'a str),
+    Probe(Option<&'a str>),
     Project(&'a str),
 }
 
@@ -194,10 +194,12 @@ fn judged_from_start(l: Loaded, start: &str, out: &mut Out) -> R<Loaded> {
 
 pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, list: bool) -> Out {
     run_change(ctx, id, "gates", |out| {
-        if let Some(check) = only {
-            out.say(format!("probe of {check}, with no pass spent. To judge the change, run gdd gates {id}"));
-            out.fact("probe", check);
-            out.journal = Some(json!({"probe": check}));
+        if only == Some("hidden") {
+            return Err(Fail::refuse(
+                "hidden-gate",
+                "the hidden examples run only at judgment so the builder cannot probe them",
+                format!("probe with gdd gates {id} --only, or have the judge run gdd gates {id}"),
+            ));
         }
         let l = if only.is_some() {
             let l = load(ctx, id)?;
@@ -211,7 +213,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             git_writes(ctx)?;
         }
         if let Some(check) = only {
-            return probe(ctx, l, id, at, check, out);
+            return probe(ctx, l, id, at, Some(check).filter(|check| !check.is_empty()), out);
         }
         // Once it shipped, its gates run only what an emergency left for afterwards.
         if !l.state.progress.owes().is_empty() {
@@ -274,9 +276,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
                 super::sealing::check_scenarios_on_seal(ctx, &l, &base, &start)?;
             }
         }
-        check_triggers(&l.bp)?;
         let paths = touched(ctx, &start, &head)?;
-        let (mut plan, commands) = plan_for(ctx, &l, id, &start, &paths)?;
+        l.project.check_gate_coverage(&l.bp, || Ok(paths.clone()))?;
+        let hidden_required = !list && super::sealing::hidden_examples(&l).map_err(Fail::usage)?;
+        let hidden_commit = if list { None } else { sealed_hidden_commit(&l) };
+        let include_hidden = !list && (hidden_required || hidden_commit.is_some()
+            || !matches!(l.bp.front["guarantee"].as_str(), Some("platform" | "engine")));
+        let mut plan = plan_for(ctx, &l, id, &start, &paths, include_hidden)?;
+        let commands = fill_commands(ctx, &l, id, &start, &paths, &plan)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
         // A check that only reports runs and is written, and its failure stops nothing, except on
         // red: the blueprint's `state: reports`, or a quarantine by the person's rule (decision 145).
@@ -315,6 +322,8 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             list_gates(&plan, &commands, out);
             return Ok(());
         }
+        let runs_hidden = plan.iter().any(|gate| gate.check == "hidden" && gate.skipped.is_none());
+        check_hidden_examples(ctx, id, &l.bp, &head, hidden_commit, hidden_required || runs_hidden && !l.bp.front["hidden"].is_null())?;
         out.say(format!("order: {order}"));
         out.fact("order", order);
         let debt = comparison_debt(&l, &paths, &plan)?;
@@ -456,20 +465,46 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
 }
 
 fn list_gates(plan: &[gates::Planned], commands: &std::collections::BTreeMap<String, String>, out: &mut Out) {
-    let rows: Vec<_> = plan.iter().filter(|p| p.skipped.is_none()).map(|p| {
+    let rows: Vec<_> = plan.iter().filter(|p| p.check != "hidden" && p.skipped.is_none()).map(|p| {
         json!({"id": p.check, "command": commands[&p.check]})
     }).collect();
     out.data = Some(format!("{}\n", json!(rows)));
 }
 
-fn check_triggers(bp: &Blueprint) -> R<()> {
-    if let Some(gate) = bp.checks().into_iter().find(|c| {
-        c.kind == "machine" && !matches!(c.on.as_str(), "touch" | "schedule" | "after-ship")
-    }) {
+fn sealed_hidden_commit(l: &Loaded) -> Option<&str> {
+    log::events(&l.entries).into_iter().rev()
+        .take_while(|(line, _)| Some(*line) != l.state.progress.brief_line)
+        .find(|(_, event)| log::step(event) == "checks" && event["seal"].is_object())
+        .and_then(|(_, event)| event["seal"]["hidden"].as_str())
+}
+
+fn check_hidden_examples(
+    ctx: &Ctx, id: &str, bp: &Blueprint, head: &str, commit: Option<&str>, required: bool,
+) -> R<()> {
+    if commit.is_none() && !required {
+        return Ok(());
+    }
+    let missing = || Fail::refuse(
+        "hidden-examples-missing",
+        "the judge needs the recorded commit holding the hidden examples",
+        format!("make its Git repository available to the judge and have the checks role record hidden: <commit> for {id}"),
+    );
+    let commit = commit.filter(|commit| log::is_hash(commit)).ok_or_else(missing)?;
+    let tree = |root: &Path| git::commit_of(root, commit)
+        .and_then(|commit| git::blobs_at(root, &commit).ok());
+    let hidden = tree(&ctx.root).or_else(|| bp.front["hidden"].as_str().and_then(|path| tree(&ctx.root.join(path))))
+        .ok_or_else(missing)?;
+    let builder = git::blobs_at(&ctx.root, head).map_err(|why| Fail::refuse(
+        "cannot",
+        format!("the judge could not read the builder's tree to check for hidden examples: {why}"),
+        "fetch the change head and run the judgment again",
+    ))?;
+    let blobs: std::collections::BTreeSet<_> = builder.values().collect();
+    if hidden.iter().any(|(path, blob)| builder.contains_key(path) || blobs.contains(blob)) {
         return Err(Fail::refuse(
-            "bad-blueprint",
-            format!("gate {} has an unknown trigger {:?}", gate.id, gate.on),
-            format!("write touch, schedule or after-ship under on in {} and have the person approve it", bp.config_path()),
+            "hidden-examples-visible",
+            "the builder could read the hidden examples because their paths or contents are in the head being judged",
+            "have the checks role record fresh hidden examples in a judge-only repository with paths absent from the builder's branch",
         ));
     }
     Ok(())
@@ -496,13 +531,14 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
             format!("{main} at {} holds no readable GDD plan", git::short(&head)),
             format!("bring the approved blueprint to {main}, then run {command}"),
         ))?;
-        check_triggers(&bp)?;
         let entries = project.read_log(id);
         let state = state::derive(id, &bp, &entries, GitView::default(), &Default::default(), None, Default::default(), time::now());
         let l = Loaded { project, bp, entries, state, fresh_launch: None };
         let mut plan = vec![];
-        for mut gate in l.bp.checks().into_iter().filter(|c| c.kind == "machine" && (trigger == "whole" || c.on == trigger)) {
-            if trigger == "whole" && gate.run_whole.is_some() {
+        for mut gate in l.bp.checks().into_iter().filter(|c| {
+            c.kind == "machine" && c.id != "hidden" && (trigger == "whole" || c.triggered_by(trigger))
+        }) {
+            if matches!(trigger, "whole" | "schedule") && gate.run_whole.is_some() {
                 gate.command = gate.run_whole.take();
             }
             if gate.command.is_none() && gate.id != "seal" {
@@ -515,7 +551,18 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
             gate.runs = "each round".into();
             plan.push(gates::Planned::machine(gate, &|_| true));
         }
-        plan.sort_by_key(|gate| gate.check != "seal");
+        out.fact("head", head.as_str());
+        out.fact("trigger", trigger);
+        if plan.is_empty() {
+            out.fact("gates", json!([]));
+            out.fact("passed", false);
+            return Err(Fail::refuse(
+                "no-gates",
+                format!("no gate ran for the {trigger} pass on {main}"),
+                format!("check the machine gates and their triggers in {}, then run {command}", l.bp.config_path()),
+            ));
+        }
+        gates::order(&mut plan, &l.entries);
         let commands = fill_commands(ctx, &l, &format!("--{trigger}"), &head, &[], &plan)?;
         let Judged { installed, ran, place, outputs, .. } = judge(
             ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Pass::Project(trigger), out,
@@ -534,8 +581,6 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         let line = write(&l, id, &new_event(id, "step", &time::now_string(), fields))?;
         out.say(format!("ran {trigger} gates on {main} at {}; wrote the blueprint log, line {line}; outputs in {}", git::short(&head), outputs.display()));
         out.fact("line", line);
-        out.fact("head", head.as_str());
-        out.fact("trigger", trigger);
         out.fact("gates", check_facts(&ran));
         let failures: Vec<_> = ran.iter().filter(|r| !r.passed).collect();
         out.fact("passed", failures.is_empty());
@@ -545,11 +590,19 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         let mut opened = vec![];
         change_backlog(&ctx.root, |text| {
             let mut board = text.to_owned();
-            for (n, gate) in failures.iter().enumerate() {
+            let existing = backlog::items(text);
+            for gate in &failures {
+                let id = format!("gate-failure-{head}-{}", gate.check);
+                let failure = format!("Gate {} failed on {head} during the ", gate.check);
+                if existing.iter().any(|item| item.id == id
+                    || item.id.starts_with("gate-failure-") && item.what.starts_with(&failure))
+                {
+                    continue;
+                }
                 let tail = crate::report::bounded_lines(gate.tail.lines()).join(" / ").replace('|', "&#124;");
                 let item = backlog::Item {
-                    id: format!("gate-failure-{line}-{}", n + 1),
-                    what: format!("Gate {} failed on {head} during the {trigger} pass. {tail}", gate.check),
+                    id,
+                    what: format!("{failure}{trigger} pass. {tail}"),
                     color: "yellow".into(),
                     state: "todo".into(),
                     ..backlog::Item::default()
@@ -557,13 +610,17 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
                 board = backlog::add(&board, &item).map_err(Fail::usage)?;
                 opened.push(item.id);
             }
-            Ok(Some(board))
+            Ok((!opened.is_empty()).then_some(board))
         }).map_err(|fail| Fail::refuse(
             "backlog",
             format!("the failures are recorded in the blueprint log at line {line}, but the backlog couldn't be updated. {}", fail.why),
             "repair gdd/backlog.md, then use gdd backlog add to open the work from that log line",
         ))?;
-        out.say(format!("opened {}. Run gdd backlog list to see the work", opened.join(", ")));
+        if opened.is_empty() {
+            out.say("the backlog already has these gate failures at this commit");
+        } else {
+            out.say(format!("opened {}. Run gdd backlog list to see the work", opened.join(", ")));
+        }
         out.fact("opened", json!(opened));
         out.code = 1;
         Ok(())
@@ -595,20 +652,48 @@ fn check_facts(ran: &[gates::Ran]) -> Value {
     })).collect::<Vec<_>>())
 }
 
-fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &mut Out) -> R<()> {
+fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: Option<&str>, out: &mut Out) -> R<()> {
+    let label = check.unwrap_or("the row");
+    out.say(format!("probe of {label}, with no pass spent. To judge the change, run gdd gates {id}"));
+    out.fact("probe", label);
+    out.journal = Some(json!({"probe": label}));
     let head = gate_head(&l, id)?.to_owned();
     let start = gate_start(ctx, &l, &head, out)?;
     let l = judged_from_start(l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
-    let mut seal = gates::Planned::seal(&l.bp);
-    let protects_tests = super::sealing::protected(&l, &touched).map_err(Fail::usage)?;
-    seal.fails_for = super::sealing::seal_problem(ctx, &l, &start, &touched, protects_tests)?;
-    let mut plan = vec![seal];
+    let plan = if let Some(check) = check {
+        single_probe_plan(ctx, &l, id, check, &start, &touched, out)?
+    } else {
+        let mut plan = plan_for(ctx, &l, id, &start, &touched, false)?;
+        if !plan.iter().any(|gate| gate.check == "seal") {
+            plan.insert(0, planned_seal(ctx, &l, &start, &touched)?);
+        }
+        gates::order(&mut plan, &l.entries);
+        plan
+    };
+    let commands = fill_commands(ctx, &l, id, &start, &touched, &plan)?;
+    out.journal = Some(json!({"probe": label, "head": head, "start": start}));
+    out.fact("head", head.as_str());
+    out.fact("start", start.as_str());
+    let Judged { ran, skipped, place, outputs, .. } =
+        judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Pass::Probe(check), out)?;
+    let passed = ran.iter().all(|r| r.passed);
+    out.say(format!("probed {} in {place}. Outputs in {}", git::short(&head), outputs.display()));
+    out.fact("skipped", skipped);
+    out.fact("passed", passed);
+    out.code = i32::from(!passed);
+    Ok(())
+}
+
+fn single_probe_plan(
+    ctx: &Ctx, l: &Loaded, id: &str, check: &str, start: &str, touched: &[String], out: &mut Out,
+) -> R<Vec<gates::Planned>> {
+    let mut plan = vec![planned_seal(ctx, l, start, touched)?];
     if check != "seal" {
         let c = l.bp.check(check).filter(|c| c.kind == "machine").ok_or_else(|| {
             let mut ids = vec!["seal".to_string()];
             ids.extend(l.bp.checks().into_iter()
-                .filter(|c| c.id != "seal" && c.kind == "machine" && c.command.is_some())
+                .filter(|c| !matches!(c.id.as_str(), "seal" | "hidden") && c.kind == "machine" && c.command.is_some())
                 .map(|c| c.id));
             Fail::refuse(
                 "unknown-gate",
@@ -624,7 +709,7 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
             ));
         }
         let mut selected = gates::Planned::machine(c, &|specs| {
-            git::match_paths(&ctx.root, &touched, specs).map(|m| !m.is_empty()).unwrap_or(true)
+            git::match_paths(&ctx.root, touched, specs).map(|m| !m.is_empty()).unwrap_or(true)
         });
         if let Some(why) = selected.skipped.take() {
             out.say(format!("the path filter would skip {check} ({why}). The probe runs it anyway"));
@@ -632,18 +717,7 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
         selected.tier = "each round".into();
         plan.push(selected);
     }
-    let commands = fill_commands(ctx, &l, id, &start, &touched, &plan)?;
-    out.journal = Some(json!({"probe": check, "head": head, "start": start}));
-    out.fact("head", head.as_str());
-    out.fact("start", start.as_str());
-    let Judged { ran, skipped, place, outputs, .. } =
-        judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Pass::Probe(check), out)?;
-    let passed = ran.iter().all(|r| r.passed);
-    out.say(format!("probed {} in {place}. Outputs in {}", git::short(&head), outputs.display()));
-    out.fact("skipped", skipped);
-    out.fact("passed", passed);
-    out.code = i32::from(!passed);
-    Ok(())
+    Ok(plan)
 }
 
 /// What one run of the gates gave: what the blueprint's install said, what ran, what was left out
@@ -679,14 +753,15 @@ fn judge(
     let fresh = at.is_none();
     let install = install.filter(|_| fresh);
     let command = match pass {
-        Pass::Probe(check) => format!("gdd gates {id} --only {}", gates::quote(check)),
+        Pass::Probe(Some(check)) => format!("gdd gates {id} --only {}", gates::quote(check)),
+        Pass::Probe(None) => format!("gdd gates {id} --only"),
         Pass::Project(trigger) => format!("gdd gates --{trigger}"),
         Pass::Change(_) => format!("gdd gates {id}"),
     };
     let probe = matches!(pass, Pass::Probe(_));
     let project = matches!(pass, Pass::Project(_));
     // A probe consults the seal before spending time preparing the selected check.
-    let (seal, checks) = plan.split_at(usize::from(probe));
+    let (seal, checks) = plan.split_at(usize::from(probe && plan.first().is_some_and(|gate| gate.check == "seal")));
     let debt = match pass {
         Pass::Change(debt) => debt,
         _ => &[],
@@ -905,6 +980,9 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, ou
     let mut from_main = Map::new();
     for (n, check) in owes.iter().enumerate() {
         let (bp, fallback) = owed_from(ctx, l, id, check)?;
+        if !list && check == "hidden" {
+            check_hidden_examples(ctx, id, &bp, &head, sealed_hidden_commit(l), !bp.front["hidden"].is_null())?;
+        }
         if let Some(blob) = fallback {
             from_main.insert(check.clone(), json!(blob));
         }
@@ -928,6 +1006,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, ou
         plan.push(gates::Planned::machine(gate, &|_| true));
     }
     let start = p.last_gates.as_ref().map_or(String::new(), |g| g.start.clone());
+    gates::order(&mut plan, &[]);
     let paths = if plan.iter().any(|p| p.command.contains("<touched>")) {
         touched(ctx, &start, &head)?
     } else {
@@ -1028,10 +1107,8 @@ fn plan_for(
     id: &str,
     start: &str,
     touched: &[String],
-) -> R<(
-    Vec<gates::Planned>,
-    std::collections::BTreeMap<String, String>,
-)> {
+    include_hidden: bool,
+) -> R<Vec<gates::Planned>> {
     let color = l
         .state
         .progress
@@ -1050,6 +1127,9 @@ fn plan_for(
     };
     let color = if l.state.git.nature_expands.is_empty() { &color } else { crate::higher(&color, "yellow") };
     let mut plan = gates::plan(&l.bp, color, &touched_by, &zone_checks);
+    if !include_hidden {
+        plan.retain(|gate| gate.check != "hidden");
+    }
     if plan.iter().any(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
         let files = mutation_tests(ctx, l, start)?;
         for gate in plan.iter_mut().filter(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
@@ -1081,8 +1161,14 @@ fn plan_for(
             ),
         ));
     }
-    let commands = fill_commands(ctx, l, id, start, touched, &plan)?;
-    Ok((plan, commands))
+    Ok(plan)
+}
+
+fn planned_seal(ctx: &Ctx, l: &Loaded, start: &str, touched: &[String]) -> R<gates::Planned> {
+    let mut seal = gates::Planned::seal(&l.bp);
+    let protects_tests = super::sealing::protected(l, touched).map_err(Fail::usage)?;
+    seal.fails_for = super::sealing::seal_problem(ctx, l, start, touched, protects_tests)?;
+    Ok(seal)
 }
 
 fn legacy_zone_gates(ctx: &Ctx, l: &Loaded, id: &str, start: &str, touched: &[String]) -> R<Vec<String>> {
@@ -1357,9 +1443,8 @@ fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt],
     }
 }
 
-/// Run the planned checks in their order: the seal, then each round's, then the ones before the
-/// review, which wait for the rest to pass. A seal that fails stops everything: what judges the
-/// change was touched.
+/// Run the computed order. A seal failure stops the pass, and the before-review tier waits for a
+/// clean result from the gates already run.
 fn run_checks(
     (dir, outputs): (&Path, &Path),
     (plan, commands): (&[gates::Planned], &std::collections::BTreeMap<String, String>),
@@ -1370,52 +1455,47 @@ fn run_checks(
     out: &mut Out,
 ) -> Vec<gates::Ran> {
     let mut ran: Vec<gates::Ran> = vec![];
-    for tier in ["seal", "each round", "before review"] {
-        for p in plan.iter().filter(|p| p.skipped.is_none()).filter(|p| {
-            if tier == "seal" {
-                p.check == "seal"
-            } else {
-                p.check != "seal" && p.tier == tier
-            }
-        }) {
-            // A check that only reports never stops the tiers after it (decision 145).
-            if tier == "before review" && ran.iter().any(gates::Ran::blocks) {
-                break;
-            }
-            let command = commands.get(&p.check).cloned().unwrap_or_default();
-            let lines = if maps.contains(&p.check) { gates::MAP_LINES } else { 5 };
-            let output = outputs.join(format!("{}.out", p.check));
-            started(&p.check, &output);
-            let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
-            let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
-            r.reports = reporting.contains(&p.check);
-            compare_failures(&mut r, &output, debt, p.custom_failure_ids, paid, out);
-            let said = format!(
-                "{:<10} {} exit {} in {} s",
-                r.check,
-                if r.blocks() { "FAIL" } else { r.result() },
-                r.exit
-                    .map(|e| e.to_string())
-                    .unwrap_or_else(|| "none".into()),
-                r.seconds.unwrap_or(0.0),
-            );
-            eprintln!("{said}, output in {}", output.display());
-            if r.passed || r.tail.is_empty() {
-                out.say(said);
-            } else {
-                out.say(format!("{said}: {}", r.tail.lines().last().unwrap_or("")));
-            }
-            let failed_seal = r.check == "seal" && !r.passed && !project;
-            ran.push(r);
-            if failed_seal {
-                out.say(
-                    "the seal failed: what judges the change was touched, so nothing else counts",
-                );
-                return ran;
-            }
+    for p in plan.iter().filter(|p| p.skipped.is_none()) {
+        // A check that only reports never stops the tiers after it (decision 145).
+        if p.check != "seal" && p.tier == "before review" && ran.iter().any(gates::Ran::blocks) {
+            continue;
         }
-        if tier == "each round" && ran.iter().any(gates::Ran::blocks) {
-            break;
+        if p.after.iter().any(|id| {
+            plan.iter().any(|gate| gate.check == *id && gate.skipped.is_none())
+                && !ran.iter().any(|gate| gate.check == *id)
+        }) {
+            continue;
+        }
+        let command = commands.get(&p.check).cloned().unwrap_or_default();
+        let lines = if maps.contains(&p.check) { gates::MAP_LINES } else { 5 };
+        let output = outputs.join(format!("{}.out", p.check));
+        started(&p.check, &output);
+        let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
+        let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
+        r.reports = reporting.contains(&p.check);
+        compare_failures(&mut r, &output, debt, p.custom_failure_ids, paid, out);
+        let said = format!(
+            "{:<10} {} exit {} in {} s",
+            r.check,
+            if r.blocks() { "FAIL" } else { r.result() },
+            r.exit
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "none".into()),
+            r.seconds.unwrap_or(0.0),
+        );
+        eprintln!("{said}, output in {}", output.display());
+        if r.passed || r.tail.is_empty() {
+            out.say(said);
+        } else {
+            out.say(format!("{said}: {}", r.tail.lines().last().unwrap_or("")));
+        }
+        let failed_seal = r.check == "seal" && !r.passed && !project;
+        ran.push(r);
+        if failed_seal {
+            out.say(
+                "the seal failed: what judges the change was touched, so nothing else counts",
+            );
+            return ran;
         }
     }
     ran

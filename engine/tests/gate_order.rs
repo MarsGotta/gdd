@@ -121,6 +121,11 @@ fn next_prices_the_last_full_pass_and_offers_the_failed_check() {
     assert_eq!(next.facts["state"]["next"]["command"], "gdd gates ordered");
     assert!(next.has("The last full gates pass took 396 s. diseno failed."), "{}", next.out);
     assert!(next.has("gdd gates ordered --only diseno (68 s last time, spends no pass)"), "{}", next.out);
+
+    r.write(LOG, &r.read(LOG).replace("\"check\":\"diseno\"", "\"check\":\"hidden\""));
+    let next = r.gdd(&["next", ID]);
+    assert!(next.has("Hidden examples failed and run again at judgment."), "{}", next.out);
+    assert!(!next.has("--only hidden"), "{}", next.out);
 }
 
 #[test]
@@ -137,4 +142,58 @@ fn next_keeps_quiet_about_an_untimed_legacy_pass() {
     let next = r.gdd(&["next", ID]);
     assert_eq!(next.facts["state"]["next"]["command"], "gdd gates ordered");
     assert!(!next.has("last full gates pass") && !next.has("--only"), "{}", next.out);
+}
+
+#[test]
+fn the_previous_failure_waits_for_its_dependency_even_when_the_dependency_costs_more() {
+    let bp = BLUEPRINT
+        .replace("  - id: tests\n", "  - id: tests\n    after: [slow]\n")
+        .replace("runs_before_review: 1", "runs_before_review: 2")
+        .replace("command: sh tests/run.sh", "command: test -f prepared")
+        .replace("command: sh -c 'echo the slow check ran'", "command: touch prepared");
+    let r = Repo::with(&bp);
+    assert_eq!(r.gdd(&["brief", ID, "--paths", PAGE]).code, 0);
+    let head = report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    log_pass(&r, &head, &[check("tests", 1, "fail"), check("slow", 100, "pass")]);
+    report_build(&r, &[(PAGE, "second try\n")], None);
+    let pass = r.gdd(&["gates", ID]);
+    assert_eq!(pass.code, 0, "{}", pass.out);
+    let ran: Vec<_> = pass.facts["gates"].as_array().unwrap().iter().map(|gate| &gate["gate"]).collect();
+    assert_eq!(ran, ["seal", "slow", "tests"], "{}", pass.out);
+}
+
+#[test]
+fn unknown_dependencies_and_cycles_are_refused_when_the_plan_is_read() {
+    for (extra, why) in [("", "unknown gate"), ("    after: [tests]\n", "cycle")] {
+        let predecessor = if extra.is_empty() { "typo" } else { "slow" };
+        let bp = BLUEPRINT
+            .replace("  - id: tests\n", &format!("  - id: tests\n    after: [{predecessor}]\n"))
+            .replace("  - id: slow\n", &format!("  - id: slow\n{extra}"));
+        let r = Repo::with(&bp);
+        let run = r.gdd(&["color", "--paths", PAGE]);
+        assert_eq!(run.code, 1, "{}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().contains(why), "{}", run.out);
+        assert!(run.facts["instead"].as_str().unwrap().contains("after"), "{}", run.out);
+    }
+}
+
+#[test]
+fn an_irreversible_path_with_only_after_ship_coverage_needs_an_earlier_gate() {
+    let bp = BLUEPRINT
+        .replace("  - id: pay\n", "  - id: pay\n    irreversible: true\n")
+        .replace("  - id: tests\n", "  - id: tests\n    on: after-ship\n    looks_at: [':(glob)src/pay/**']\n")
+        .replace("[brief-approval, seal, tests, review, person-review]", "[seal, tests]");
+    let r = Repo::with(&bp);
+    let run = r.gdd(&["color", "--paths", "src/pay/pay.txt"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert!(run.facts["why"].as_str().unwrap().contains("cannot be undone"), "{}", run.out);
+    assert!(run.facts["instead"].as_str().unwrap().contains("touch gate or a person"), "{}", run.out);
+    for fix in [
+        bp.replace("on: after-ship", "on: [touch, after-ship]"),
+        bp.replace("[seal, tests]", "[seal, tests, person-review]"),
+    ] {
+        r.write("gdd/blueprint.md", &fix);
+        let run = r.gdd(&["color", "--paths", "src/pay/pay.txt"]);
+        assert_eq!(run.code, 0, "{}", run.out);
+    }
 }

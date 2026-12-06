@@ -80,7 +80,9 @@ impl Project {
             Fail::missing(MARKDOWN, "gdd/blueprint.md and gdd/gates.yaml are missing: the next moment is Prepare")
         })?;
         let source = bp.config_path();
-        Self::checked_blueprint(bp, source).map(|bp| self.with_current_trust(bp))
+        let bp = Self::checked_blueprint(bp, source)?;
+        self.check_gate_coverage(&bp, || crate::git::ls_files(&self.root, &[]))?;
+        Ok(self.with_current_trust(bp))
     }
 
     fn plan_error(why: String) -> Fail {
@@ -125,7 +127,23 @@ impl Project {
         };
         let Some(bp) = bp else { return Ok(None) };
         let source = format!("{} at {commit}", bp.config_path());
-        Self::checked_blueprint(self.with_current_trust(bp), &source).map(Some)
+        let bp = Self::checked_blueprint(self.with_current_trust(bp), &source)?;
+        self.check_gate_coverage(&bp, || crate::git::blobs_at(&self.root, &at).map(|files| files.into_keys().collect()))?;
+        Ok(Some(bp))
+    }
+
+    pub(crate) fn check_gate_coverage(
+        &self, bp: &Blueprint, files: impl FnOnce() -> Result<Vec<String>, String>,
+    ) -> R<()> {
+        let problem = bp.irreversible_gate_problem(&self.root, files).map_err(|why| Fail::refuse(
+            "bad-blueprint",
+            format!("could not check irreversible paths in {}: {why}", bp.config_path()),
+            "check the protection patterns and gate pathspecs, then read the plan again",
+        ))?;
+        if let Some(why) = problem {
+            return Err(Fail::refuse("bad-blueprint", why, "add a touch gate or a person for that path and have the person approve the plan"));
+        }
+        Ok(())
     }
 
     fn with_current_trust(&self, mut bp: Blueprint) -> Blueprint {
@@ -295,6 +313,13 @@ impl Project {
                 "bad-blueprint",
                 format!("{source} mixes contract keys. {}", problems.join(". ")),
                 "make the keys agree with the declared contract. To migrate a gdd/1 blueprint, restore its gdd/1 keys and run gdd upgrade-blueprint",
+            ));
+        }
+        if let Some((why, instead)) = bp.gate_problem() {
+            return Err(Fail::refuse(
+                "bad-blueprint",
+                format!("{source}: {why}"),
+                format!("{instead} in {} and have the person approve it", bp.config_path()),
             ));
         }
         Ok(bp)

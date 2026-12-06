@@ -163,7 +163,7 @@ fn every_check_ran(l: &Loaded, bp: &Blueprint, color: &str, gates: &state::Gates
         out.is_some_and(|s| str_of(s, "why").starts_with(gates::NOT_TOUCHED))
     };
     let mut asked = if bp.gate_key() == "gates" {
-        bp.checks().into_iter().filter(|c| c.kind == "machine" && c.on == "touch").map(|c| c.id).collect()
+        bp.checks().into_iter().filter(|c| c.kind == "machine" && c.triggered_by("touch")).map(|c| c.id).collect()
     } else {
         bp.color_checks(color)
     };

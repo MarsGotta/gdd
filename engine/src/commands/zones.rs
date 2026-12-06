@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, out: &mut Out) -> Result<(), String> {
+pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, before: &Blueprint, out: &mut Out) -> Result<(), String> {
     use crate::blueprint::{PLAN_FILES, split_files};
     use std::io::Write;
 
@@ -13,10 +13,9 @@ pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, out: &mut Out) 
             return Err(format!("{} already exists. Move it out of the way before splitting", path.display()));
         }
     }
-    let date = git::out(&ctx.root, &["log", "-1", "--format=%cs", "--", crate::blueprint::MARKDOWN])
-        .ok().filter(|date| !date.is_empty())
-        .unwrap_or_else(|| time::now_string()[..10].to_string());
-    let files = split_files(text, &date)?;
+    let files = split_files(text)?;
+    let after = Blueprint::from_files(|path| Ok(PLAN_FILES.iter().position(|file| *file == path)
+        .map(|index| files[index].clone())))?.ok_or("the split plan has no configuration")?;
     let mut staged = Vec::new();
     for content in &files {
         let mut file = tempfile::NamedTempFile::new_in(old.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -44,6 +43,10 @@ pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, out: &mut Out) 
         let _ = std::fs::create_dir_all(ctx.root.join("gdd/log"));
     }
     out.say(format!("replaced gdd/blueprint.md with {}", PLAN_FILES.join(", ")));
+    show_upgrade_gates(ctx, before, &after, out);
+    if files[2].contains("# Rule:") {
+        out.say("The old green zones are provisional. A person can activate a candidate in gdd/trust.feature by uncommenting it and adding a date and a reason.");
+    }
     let approve = APPROVE_BLUEPRINT.replace("gdd/blueprint.md", &PLAN_FILES.join(" "));
     out.act(format!("the split plan needs the person's approval like any edit. {approve}"));
     out.fact("upgraded", true);

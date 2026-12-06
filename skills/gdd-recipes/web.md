@@ -22,7 +22,7 @@ The minimum of `../gdd-prepare/references/gates.md`, and:
 
 ### Pick the affected tests
 
-For source changes, use `vitest run --changed <since>` or `vitest related --run <touched>` with a `looks_at` for the gate's source files. A Playwright gate can take touched specs from `<touched>` and pass their paths to `playwright test`. Escape them as regular expressions in the runner, since that's how Playwright reads its file arguments. When a shared component changes, let the runner map it to the specs that exercise it. Give the gate `run_whole: playwright test` for a full pass. [Vitest CLI](https://vitest.dev/guide/cli.html) and [Playwright CLI](https://playwright.dev/docs/test-cli)
+For source changes, use `vitest run --changed <since>` or `vitest related --run <touched>` with a `looks_at` for the gate's source files. A Playwright gate can take touched specs from `<touched>` and pass their paths to `playwright test`. Escape them as regular expressions in the runner, since that's how Playwright reads its file arguments. When a shared component changes, let the runner map it to the specs that exercise it. Give the gate `on: [touch, schedule]` and `run_whole: playwright test` to run the full suite at night. [Vitest CLI](https://vitest.dev/guide/cli.html) and [Playwright CLI](https://playwright.dev/docs/test-cli)
 
 Use `eslint -- <touched>` for changed lintable files and skip paths that were deleted. A type checker can work on `<touched>` if it takes a file list with the project's configuration. Keep a project-wide check for shared types and config changes. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface)
 
@@ -36,6 +36,10 @@ On the web, besides software's: the first form that sends something, the first p
 - Mutation testing on the unit tests of the files a change touches, when a test passed without its behavior.
 - The browser tests on more engines, when something worked in one and not in another.
 - A scan of the dependencies, when one with a known hole got in.
+
+## Run the gates in CI
+
+Use one judging job for the change. Add the probe matrix if you want early results from separate gates. Run the full scheduled checks on `main` and the checks of the live site after a successful deployment. Writing these workflows touches what judges the project, so have a person review them the day you write them. [CI workflows for the three triggers](software.md#run-the-gates-in-ci)
 
 ## The traps of setting it up
 

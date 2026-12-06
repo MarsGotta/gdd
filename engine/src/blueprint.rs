@@ -26,7 +26,8 @@ pub struct Check {
     pub command: Option<String>,
     pub run_whole: Option<String>,
     /// `touch`, `schedule` or `after-ship`.
-    pub on: String,
+    pub on: Vec<String>,
+    pub after: Vec<String>,
     /// `each round` or `before review`; a check without `runs` runs each round.
     pub runs: String,
     /// What the gate looks at, read from `looks_at` or the older `when`.
@@ -65,6 +66,10 @@ fn timeout_of(check: &Value) -> Option<u64> {
 }
 
 impl Check {
+    pub(crate) fn triggered_by(&self, trigger: &str) -> bool {
+        self.on.iter().any(|on| on == trigger)
+    }
+
     pub fn before_review(&self) -> bool {
         self.runs == "before review"
     }
@@ -352,10 +357,10 @@ fn protected_pattern(path: &str) -> Result<String, String> {
     Ok(format!("/{pattern}"))
 }
 
-pub(crate) fn split_files(text: &str, fallback_date: &str) -> Result<[String; 3], String> {
+pub(crate) fn split_files(text: &str) -> Result<[String; 3], String> {
+    let original = Blueprint::parse(text)?.contract().unwrap_or_else(|| "Markdown".into());
     let upgraded = upgrade(text)?;
     let mut bp = Blueprint::parse(upgraded.as_deref().unwrap_or(text))?;
-    let date = bp.front["date"].as_str().and_then(date_in).unwrap_or(fallback_date);
     let mut protected = String::new();
     let mut red_patterns: Vec<(String, String)> = Vec::new();
     let mut trust = String::from("Feature: Trusted zones\n");
@@ -390,10 +395,13 @@ pub(crate) fn split_files(text: &str, fallback_date: &str) -> Result<[String; 3]
                 }
             }
             "green" => {
-                trust.push_str(&format!("\n  Rule: {}\n    Reason: carried over from the blueprint of {date}\n", zone.id));
+                let title = zone.id.replace(['\n', '\r'], " ");
+                trust.push_str(&format!(
+                    "\n  # Rule: {title}\n  #   painted green by hand in the {original} blueprint; no gate facts yet\n",
+                ));
                 for (i, path) in zone.paths.iter().enumerate() {
                     let path = serde_json::to_string(path).unwrap();
-                    trust.push_str(&format!("    Scenario: Path {}\n      Given a change that touches {path}\n      Then its color is green\n", i + 1));
+                    trust.push_str(&format!("  #   Scenario: Path {}\n  #     Given a change that touches {path}\n  #     Then its color is green\n", i + 1));
                 }
             }
             _ => {}
@@ -777,7 +785,8 @@ impl Blueprint {
                     kind: s(&c["type"]).unwrap_or_default(),
                     command: s(&c["command"]),
                     run_whole: s(&c["run_whole"]),
-                    on: s(&c["on"]).unwrap_or_else(|| "touch".into()),
+                    on: c.get("on").map(list).unwrap_or_else(|| vec!["touch".into()]),
+                    after: list(&c["after"]),
                     runs: s(&c["runs"])
                         .map(|r| r.trim().to_string())
                         .unwrap_or_else(|| "each round".into()),
@@ -799,6 +808,125 @@ impl Blueprint {
 
     pub fn check(&self, id: &str) -> Option<Check> {
         self.checks().into_iter().find(|c| c.id == id)
+    }
+
+    pub(crate) fn gate_problem(&self) -> Option<(String, &'static str)> {
+        if !self.front["hidden"].is_null()
+            && self.front["hidden"].as_str().is_none_or(|path| path.trim().is_empty())
+        {
+            return Some((
+                "hidden must name the Git repository holding the hidden examples".into(),
+                "give hidden a repository path that only the judge can read",
+            ));
+        }
+        for gate in self.front[self.gate_key()].as_array().into_iter().flatten() {
+            let Some(on) = gate.get("on") else { continue };
+            let triggers = list(on);
+            let values = ["touch", "schedule", "after-ship"];
+            if triggers.is_empty()
+                || on.as_array().is_some_and(|items| items.len() != triggers.len())
+                || triggers.iter().any(|trigger| !values.contains(&trigger.as_str()))
+            {
+                let id = gate["id"].as_str().unwrap_or("(unnamed)");
+                return Some((
+                    format!("gate {id} has an invalid trigger value for on: {on}"),
+                    "give the gate one trigger or a list under on, using touch, schedule or after-ship",
+                ));
+            }
+        }
+        self.dependency_problem()
+    }
+
+    fn dependency_problem(&self) -> Option<(String, &'static str)> {
+        let gates = self.checks();
+        let instead = "correct the after lists so machine gates follow known prerequisites without a cycle";
+        for gate in self.front[self.gate_key()].as_array().into_iter().flatten() {
+            let Some(after) = gate.get("after") else { continue };
+            let id = gate["id"].as_str().unwrap_or("(unnamed)");
+            let Some(ids) = list_of_ids(after) else {
+                return Some((format!("gate {id} needs a list of gate ids under after"), instead));
+            };
+            if id == "seal" && !ids.is_empty() {
+                return Some(("the seal must run first, so it cannot depend on another gate".into(), instead));
+            }
+            if let Some(unknown) = ids.iter().find(|id| {
+                !(id.as_str() == "seal" && self.gate_key() == "gates"
+                    || gates.iter().any(|gate| gate.id == **id && gate.kind == "machine"))
+            }) {
+                return Some((format!("gate {id} depends on an unknown gate or a non-machine gate {unknown:?}"), instead));
+            }
+        }
+        let mut pending: Vec<_> = gates.iter().filter(|gate| !gate.after.is_empty()).collect();
+        while !pending.is_empty() {
+            let Some(ready) = pending.iter().position(|gate| {
+                gate.after.iter().all(|id| pending.iter().all(|other| other.id != *id))
+            }) else {
+                let ids = pending.iter().map(|gate| gate.id.as_str()).collect::<Vec<_>>().join(", ");
+                return Some((format!("the after lists contain a dependency cycle among {ids}"), instead));
+            };
+            pending.swap_remove(ready);
+        }
+        None
+    }
+
+    pub(crate) fn irreversible_gate_problem(
+        &self,
+        root: &std::path::Path,
+        files: impl FnOnce() -> Result<Vec<String>, String>,
+    ) -> Result<Option<String>, String> {
+        if self.color_asks("red", "brief-approval") || self.color_asks("red", "person-review") {
+            return Ok(None);
+        }
+        let gates = self.checks();
+        let machine = || gates.iter().filter(|gate| gate.kind == "machine" && gate.id != "seal");
+        let late: Vec<_> = machine().filter(|gate| gate.id != "hidden" && gate.triggered_by("after-ship")).collect();
+        let zones: Vec<_> = self.zones().into_iter()
+            .filter(|zone| zone.color == "red" && zone.irreversible && !zone.paths.is_empty()).collect();
+        if late.is_empty() || zones.is_empty() {
+            return Ok(None);
+        }
+        let early: Vec<_> = machine().filter(|gate| gate.command.is_some() && gate.triggered_by("touch")
+            && (self.gate_key() == "gates" || self.color_asks("red", &gate.id))).collect();
+        if early.iter().any(|gate| gate.when.is_empty()) {
+            return Ok(None);
+        }
+        let mut files = files()?;
+        // Check the tracked files and representative paths for protected patterns that are new.
+        // Git still decides whether any given path matches the rule and its exclusions.
+        let zone_specs: Vec<_> = zones.iter().map(|zone| {
+            if self.split() { crate::color::codeowners_pathspecs(&zone.paths[0]) } else { zone.paths.clone() }
+        }).collect();
+        for spec in zone_specs.iter().flatten().chain(late.iter().flat_map(|gate| &gate.when)) {
+            let path = spec.strip_prefix(":(").and_then(|spec| spec.split_once(')'))
+                .map_or(spec.as_str(), |(_, path)| path)
+                .trim_start_matches("./").trim_end_matches('/')
+                .replace("**/", "").replace('*', "gdd-path").replace('?', "x");
+            if !path.is_empty() && path.split('/').all(|part| !matches!(part, "" | "." | ".." | ".git"))
+                && !files.iter().any(|file| file == &path
+                    || file.strip_prefix(&path).is_some_and(|suffix| suffix.starts_with('/'))
+                    || path.strip_prefix(file).is_some_and(|suffix| suffix.starts_with('/')))
+            {
+                files.push(path);
+            }
+        }
+        for specs in zone_specs {
+            let protected = crate::git::match_paths(root, &files, &specs)?;
+            let mut watched = std::collections::BTreeSet::new();
+            for gate in &late {
+                watched.extend(crate::gates::paths_for(root, &protected, &gate.when)?.iter().cloned());
+            }
+            for gate in &early {
+                for path in crate::git::match_paths(root, &protected, &gate.when)? {
+                    watched.remove(&path);
+                }
+            }
+            if let Some(path) = watched.first() {
+                return Ok(Some(format!(
+                    "the irreversible path {path:?} has an after-ship gate and no gate that can stop it before shipping. A gate after shipping cannot stop what cannot be undone"
+                )));
+            }
+        }
+        Ok(None)
     }
 
     pub fn zones(&self) -> Vec<Zone> {
@@ -1038,6 +1166,9 @@ impl Blueprint {
     /// What in the front matter the layer can't use as the contract says, a line each.
     pub fn problems(&self) -> Vec<String> {
         let mut p = self.mixed_gate_keys();
+        if let Some((why, _)) = self.gate_problem() {
+            p.push(why);
+        }
         match self.contract().as_deref() {
             Some(crate::CONTRACT | crate::OLD_CONTRACT) => {}
             Some(other) => p.push(format!("its contract is {other}. The layer reads gdd/1 and gdd/2")),
@@ -1216,8 +1347,8 @@ mod tests {
         assert_eq!(b.cap("green", "seconds_each_round"), Some(120));
         assert_eq!(b.cap("", "minutes_per_change"), None);
         let seal = b.check("seal").unwrap();
-        assert!(seal.command.unwrap().contains("':(exclude)gdd/log'"));
-        assert_eq!(seal.on, "touch");
+        assert!(seal.command.as_deref().unwrap().contains("':(exclude)gdd/log'"));
+        assert!(seal.triggered_by("touch"));
         assert_eq!(
             b.color_checks("red"),
             vec!["brief-approval", "review", "person-review"]

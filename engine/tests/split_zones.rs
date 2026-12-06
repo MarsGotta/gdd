@@ -150,7 +150,7 @@ fn the_seal_protects_the_codeowners_fallback() {
 }
 
 #[test]
-fn split_carries_red_owners_and_green_trust_out_of_the_blueprint() {
+fn split_carries_red_owners_and_leaves_green_zones_provisional() {
     let blueprint = BLUEPRINT.replace("  - id: pay\n", "  - id: pay\n    who: '@payments'\n")
         .replacen("checks:\n", "gates:\n  - id: each-round\n    checks: [tests]\nchecks:\n", 1);
     let r = Repo::with(&blueprint);
@@ -158,11 +158,11 @@ fn split_carries_red_owners_and_green_trust_out_of_the_blueprint() {
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(r.read("gdd/protected").contains("/src/pay/** @payments"));
     assert!(r.read("gdd/gates.yaml").contains("# gdd/1 stop each-round"));
-    assert!(r.read("gdd/trust.feature").contains("carried over from the blueprint of"));
+    assert!(r.read("gdd/trust.feature").contains("# Rule: ui"));
     assert!(!r.read("gdd/trust.feature").contains("core"));
     assert!(!r.path("gdd/blueprint.md").exists());
     color_is(&r, &["src/pay/pay.txt"], "red");
-    color_is(&r, &["src/ui/page.txt"], "green");
+    color_is(&r, &["src/ui/page.txt"], "yellow");
 }
 
 #[test]
@@ -170,6 +170,7 @@ fn a_fix_revokes_trust_until_the_person_dates_the_rule_again() {
     let r = Repo::new();
     let split = r.gdd(&["upgrade-blueprint", "--split"]);
     assert_eq!(split.code, 0, "{}", split.out);
+    r.write("gdd/trust.feature", TRUST);
     r.commit("Adopt the split plan");
     for run in [
         r.gdd(&["brief", "first", "--nature", "tidy", "--paths", "src/ui/page.txt"]),
@@ -318,6 +319,7 @@ fn a_touch_outside_the_brief_can_make_the_change_undelegatable() {
     assert_eq!(split.code, 0, "{}", split.out);
     let protection = r.read("gdd/protected").replace("/src/pay/** @owner", "/src/pay/** @owner # irreversible");
     r.write("gdd/protected", &protection);
+    r.write("gdd/trust.feature", TRUST);
     r.commit("Adopt the split plan");
     assert_eq!(r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]).code, 0);
     let assigned = r.gdd(&["seat", "page", "--agent", "Reader", "--who", "Person", "--why", "Independent review"]);
@@ -341,6 +343,7 @@ fn emergency_plan() -> Repo {
     let r = Repo::with(&BLUEPRINT.replace("context: []", "emergency:\n  who: Person\n  may_leave: [slow]\ncontext: []"));
     let split = r.gdd(&["upgrade-blueprint", "--split"]);
     assert_eq!(split.code, 0, "{}", split.out);
+    r.write("gdd/trust.feature", TRUST);
     r.commit("Adopt the split plan");
     approve_plan(&r, "gdd/protected");
     let brief = r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]);

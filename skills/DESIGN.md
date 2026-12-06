@@ -1085,6 +1085,16 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 268. **Choose the model level by the work.** A green reviewer and the model making judgments both ran light. Use light for mechanical work, standard for building and writing checks and deep for reviews and judgments. Move up one level for protected paths and one for the clean attempt after a repetition notice, up to deep. Keep explicit color levels in existing plans.
 
+269. **Give each gate every trigger it needs.** Mutation could run on touched tests or at night, but the list of both triggers was read as touch alone. A gate can name several triggers. A schedule uses the whole command when supplied. An empty pass says it ran nothing, and failures of the same gate at the same commit share a backlog item.
+
+270. **Probe the row while building.** A builder could probe one gate, including hidden examples, and needed a judgment to run the row. A probe can run the applicable row without spending a pass. Hidden examples run at judgment. The layer checks that their commit is available to the judge and that its files are absent from the head being judged.
+
+271. **Put producers before their consumers.** The fastest gate could run before a gate whose output it needed. Order by declared dependencies before applying the existing priorities. A path marked irreversible cannot rely exclusively on gates that run after shipping.
+
+272. **Show what a conversion will run and leave trust to the person.** An old green change could gain lint on conversion without a word, and splitting gave its green paths a date with no gate evidence. Print the machine gates for every color on both plans. Leave old green rules commented out until a person dates them and gives a reason.
+
+273. **Give each trigger its own CI entry point.** The matrix ran probes before judgment, and the recipes gave neither scheduled nor deployed gates a workflow. Show the single judging job first, explain the optional matrix's repeated work, and give the scheduler and deployment their own calls. A person reviews these workflow files the day they are written.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

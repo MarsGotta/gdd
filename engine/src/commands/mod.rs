@@ -104,21 +104,26 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
             return Err(repair("use a regular file inside the project".into()));
         }
         let old = std::fs::read_to_string(&path).map_err(|e| crate::out::io(&path, e))?;
+        let before = Blueprint::parse(&old).map_err(&repair)?;
+        if let Some((why, instead)) = before.gate_problem() {
+            return Err(repair(format!("{why}. {instead}")));
+        }
         if split {
-            if Blueprint::parse(&old).map_err(&repair)?.uncovered_is_red() {
+            if before.uncovered_is_red() {
                 return Err(Fail::refuse(
                     "bad-blueprint",
                     "gdd/blueprint.md counts paths no zone covers as red. The split format defaults to yellow",
                     "keep gdd/blueprint.md, or have the person write a protected catch-all line and its owner when preparing a split plan by hand",
                 ));
             }
-            return zones::split_blueprint(ctx, &path, &old, out).map_err(repair);
+            return zones::split_blueprint(ctx, &path, &old, &before, out).map_err(repair);
         }
         let Some(new) = crate::blueprint::upgrade(&old).map_err(repair)? else {
             out.say(format!("{FILE} already uses gdd/2"));
             out.fact("upgraded", false);
             return Ok(());
         };
+        let after = Blueprint::parse(&new).map_err(&repair)?;
         let temp = tempfile::tempdir().map_err(|e| crate::out::io(&path, e))?;
         for (dir, text) in [("before", &old), ("after", &new)] {
             let copy = temp.path().join(dir).join(FILE);
@@ -153,10 +158,41 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
         }
         let diff = String::from_utf8_lossy(&diff.stdout);
         out.say(diff.strip_suffix('\n').unwrap_or(&diff));
+        show_upgrade_gates(ctx, &before, &after, out);
         out.act(format!("the upgraded blueprint needs the person's approval like any edit. {APPROVE_BLUEPRINT}"));
         out.fact("upgraded", true);
         Ok(())
     })
+}
+
+fn show_upgrade_gates(ctx: &Ctx, before: &Blueprint, after: &Blueprint, out: &mut Out) {
+    let gate_ids = |bp: &Blueprint, color: &str, zone_gates: &[String]| {
+        let mut plan = crate::gates::plan(bp, color, &|_| true, zone_gates);
+        crate::gates::order(&mut plan, &[]);
+        plan.into_iter().filter(|gate| gate.skipped.is_none()).map(|gate| gate.check).collect::<Vec<_>>()
+    };
+    out.say("Machine gates before and after conversion, with all path filters matched");
+    let mut comparison = Map::new();
+    for color in ["green", "yellow", "red"] {
+        let old = gate_ids(before, color, &[]);
+        let new = gate_ids(after, color, &[]);
+        out.say(format!("{color}: [{}] -> [{}]", old.join(", "), new.join(", ")));
+        comparison.insert(color.into(), json!({"before": old, "after": new}));
+    }
+    out.fact("machine_gates", comparison);
+    if before.gate_key() == "checks" {
+        for zone in before.zones() {
+            let Some(file) = zone.gates else { continue };
+            if let Some(text) = git::show(&ctx.root, "HEAD", &file) {
+                let tags = crate::gates::zone_gate_checks(&text);
+                let old = gate_ids(before, &zone.color, &tags);
+                let new = gate_ids(after, &zone.color, &[]);
+                out.say(format!("{} when touching {}: [{}] -> [{}]", zone.color, zone.id, old.join(", "), new.join(", ")));
+            } else {
+                out.say(format!("{} when touching {}: before conversion its zone gates require {file} at the change's start", zone.color, zone.id));
+            }
+        }
+    }
 }
 
 fn check_id(id: &str) -> R<()> {

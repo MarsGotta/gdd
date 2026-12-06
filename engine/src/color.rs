@@ -143,7 +143,7 @@ fn zone_hits(
 }
 
 /// Match CODEOWNERS' root anchoring, basename patterns and directory descendants with Git.
-fn codeowners_pathspecs(pattern: &str) -> Vec<String> {
+pub(crate) fn codeowners_pathspecs(pattern: &str) -> Vec<String> {
     let anchored = pattern.starts_with('/') || pattern.trim_end_matches('/').contains('/');
     let file = pattern.trim_matches('/');
     let prefix = if anchored { "" } else { "**/" };

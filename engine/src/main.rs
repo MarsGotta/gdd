@@ -50,7 +50,7 @@ enum Cmd {
         #[arg(long)]
         with: Option<String>,
     },
-    /// Upgrade gdd/blueprint.md from gdd/1 to gdd/2 and print the diff.
+    /// Upgrade gdd/blueprint.md from gdd/1 to gdd/2 and show the diff and gate changes by color.
     UpgradeBlueprint {
         /// Move the blueprint into gdd/gates.yaml, gdd/protected and gdd/trust.feature.
         #[arg(long)]
@@ -286,16 +286,16 @@ enum Cmd {
         /// A directory already at that commit with a clean tree, such as a CI checkout.
         #[arg(long)]
         at: Option<PathBuf>,
-        /// Probe one machine gate after the seal, without writing a gates step.
-        #[arg(long, value_name = "GATE")]
+        /// Probe the applicable row, or name one gate. Uses no pass. Hidden examples are judgment only.
+        #[arg(long, value_name = "GATE", num_args = 0..=1, default_missing_value = "")]
         only: Option<String>,
-        /// Print the applicable gates and their commands as a JSON array.
+        /// Print the applicable gates available to probe and their commands as a JSON array.
         #[arg(long, conflicts_with = "only")]
         list: bool,
-        /// Run all machine gates whole on main and open work for failures.
+        /// Run machine gates whole on main, except hidden examples, and open work for failures.
         #[arg(long)]
         whole: bool,
-        /// Run the scheduled gates on main.
+        /// Run the scheduled gates whole on main.
         #[arg(long)]
         schedule: bool,
         /// Run the after-ship gates on main.

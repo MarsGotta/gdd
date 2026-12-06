@@ -32,18 +32,16 @@ A change that brings one of these when no gate of its zone covers it waits for t
 
 ## Planted faults when tests change
 
-Mutation testing changes production code a little at a time and measures which faults the tests catch. Set `mutates: touched-tests` so the layer passes the changed test paths as separate arguments. The reviewer gets the output, including any mutants that survived. A second gate with `on: schedule` can run the full suite.
+Mutation testing changes production code a little at a time and measures which faults the tests catch. Set `mutates: touched-tests` so the layer passes the changed test paths as separate arguments. The reviewer gets the output, including any mutants that survived. Give the same gate `on: [touch, schedule]` and a `run_whole` command to run the full suite at night.
 
 ```yaml
 - id: mutation-changed-tests
   type: machine
   mutates: touched-tests
   looks_at: [':(glob)tests/**/*.test.js']
+  on: [touch, schedule]
   command: sh tools/mutate-tests.sh <touched>
-- id: mutation-full
-  type: machine
-  on: schedule
-  command: npx stryker run
+  run_whole: npx stryker run
 ```
 
 With StrykerJS, have the wrapper take the test paths, leave out deleted files, and join the remaining paths into the comma-separated argument to `--testFiles`. For example, `npx stryker run --testFiles 'tests/cart.test.js,tests/coupons.test.js'` runs just those tests against mutants. If the list is empty, explain why and exit before starting Stryker. Keep production mutation targets in the project's `mutate` configuration. Use the configuration's `testFiles` array directly if you need to pass patterns containing commas. End the report with each survivor's file, line and mutation. [StrykerJS configuration](https://stryker-mutator.io/docs/stryker-js/configuration/#testfiles)
@@ -56,7 +54,18 @@ A lint gate can run `eslint -- <touched>` with a `looks_at` for the file types i
 
 ## Run the gates in CI
 
-Use the same change head, main and seal refs, change log and `gdd` binary in all three jobs. This GitHub Actions excerpt assumes `CHANGE_ID` and those checkout and setup steps are supplied by your workflow. The probes give separate results. The judge runs the gates again and writes the change's result. [GitHub Actions expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#example-returning-a-json-object)
+Start with one job that judges the change. Give it the change head, main and seal refs, the change log, and the `gdd` binary. The excerpt assumes your workflow supplies those and `CHANGE_ID`.
+
+```yaml
+jobs:
+  judge:
+    runs-on: ubuntu-latest
+    steps:
+      # Checkout and setup
+      - run: gdd gates "$CHANGE_ID"
+```
+
+If you want per-gate feedback, give each probe its own job in a matrix. Set up the same inputs in all jobs. The matrix runs probes in parallel and gives you their results as they finish. Gates that need files from another gate get them in the judging job, where the gates share a checkout. The final job judges the change and records the result, even if a probe failed. It runs the applicable gates again in order, and it alone runs the hidden examples. [GitHub Actions expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#example-returning-a-json-object)
 
 ```yaml
 jobs:
@@ -73,6 +82,7 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     needs: list
+    if: needs.list.outputs.gates != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -90,6 +100,45 @@ jobs:
       # Checkout and setup
       - run: gdd gates "$CHANGE_ID"
 ```
+
+Use a separate workflow for a nightly run on `main`. It runs gates with `schedule` in `on` and uses their `run_whole` command when set. [Scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+```yaml
+on:
+  schedule:
+    - cron: '17 3 * * *'
+jobs:
+  scheduled-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      # Install gdd
+      - run: gdd gates --schedule
+```
+
+When your deployment reports success to GitHub, run the `after-ship` gates. This example checks that the deployed commit is still the head of `main` before running them. [Deployment status events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#deployment_status)
+
+```yaml
+on: deployment_status
+jobs:
+  deployed-gates:
+    if: github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      # Install gdd
+      - env:
+          DEPLOYED_SHA: ${{ github.event.deployment.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$DEPLOYED_SHA"
+          gdd gates --after-ship
+```
+
+Keep the project log and backlog updates from the scheduled and after-deploy jobs so the failures turn into work. Writing any of these workflows touches what judges the project. Have a person review the files the day you write them.
 
 ## Failures the change inherited
 

@@ -150,7 +150,7 @@ fn a_whole_pass_on_main_opens_one_item_per_failed_gate() {
     assert_eq!(gates[2]["exit"], 2);
     assert_eq!(gates[2]["tail"], format!("{PAGE}\nscheduled failure"));
     let board = r.read("gdd/backlog.md");
-    assert_eq!(board.matches(&head).count(), 2, "{board}");
+    assert_eq!(board.lines().filter(|line| line.contains(&head)).count(), 2, "{board}");
     assert!(
         board
             .lines()
@@ -248,4 +248,50 @@ fn sealed_paths_with_leading_dashes_stay_paths() {
     }).unwrap();
     assert_eq!(filled, "tool ./-x './-two words' ':(exclude,literal)tests/example'");
     assert!(seal_command(&bp, "abc", &paths).contains(" ./-x './-two words' "));
+}
+
+#[test]
+fn one_gate_runs_on_touch_and_on_schedule_with_its_whole_command() {
+    let bp = gates_blueprint().replace(
+        "    command: sh tests/run.sh",
+        "    on: [touch, schedule]\n    command: sh tests/run.sh\n    run_whole: 'echo whole suite; exit 4'",
+    );
+    let r = Repo::with(&bp);
+    build_page(&r);
+    let touch = r.gdd(&["gates", ID]);
+    assert_eq!(touch.code, 0, "{}", touch.out);
+    assert_eq!(touch.facts["gates"][1]["gate"], "tests");
+    for flag in ["--schedule", "--whole", "--schedule"] {
+        let run = r.gdd(&["gates", flag]);
+        assert_eq!(run.code, 1, "{}", run.out);
+        assert!(run.has("whole suite"), "{}", run.out);
+    }
+    assert_eq!(r.read("gdd/backlog.md").matches("Gate tests failed on").count(), 1);
+}
+
+#[test]
+fn invalid_triggers_are_refused_when_the_plan_is_read() {
+    for value in ["[touch, deploy]", "[touch, 7]", "[]"] {
+        let bp = gates_blueprint().replace("  - id: tests\n", &format!("  - id: tests\n    on: {value}\n"));
+        let r = Repo::with(&bp);
+        let run = r.gdd(&["color", "--paths", PAGE]);
+        assert_eq!(run.code, 1, "{}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().contains("tests"), "{}", run.out);
+        assert!(run.facts["instead"].as_str().unwrap().contains("after-ship"), "{}", run.out);
+    }
+}
+
+#[test]
+fn empty_project_passes_report_that_no_gate_ran() {
+    for (bp, flag) in [
+        (gates_blueprint(), "--schedule"),
+        ("---\ncontract: gdd/2\ngates: []\n---\n".into(), "--whole"),
+    ] {
+        let r = Repo::with(&bp);
+        let run = r.gdd(&["gates", flag]);
+        assert_eq!(run.code, 1, "{}", run.out);
+        assert_eq!(run.facts["passed"], false);
+        assert_eq!(run.facts["gates"], serde_json::json!([]));
+        assert!(run.has("no gate ran"), "{}", run.out);
+    }
 }

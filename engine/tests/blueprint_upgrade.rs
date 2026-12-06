@@ -178,3 +178,42 @@ fn old_and_new_gate_records_can_share_one_project() {
     assert_eq!(probe["gates"][0]["gate"], "tests");
     assert!(probe.get("checks").is_none());
 }
+
+#[test]
+fn conversion_shows_every_colors_machine_gates_and_leaves_trust_to_the_person() {
+    let old = BLUEPRINT.replace("  - id: review\n", "  - id: lint\n    type: machine\n    command: 'true'\n    runs: before review\n  - id: review\n")
+        .replace("checks: [seal, tests, slow, review]", "checks: [seal, tests]")
+        .replace("checks: [brief-approval, seal, tests, slow, review]", "checks: [seal, tests, lint, review]")
+        .replace("checks: [brief-approval, seal, tests, review, person-review]", "checks: [seal, tests, slow, lint, person-review]");
+    for flags in [&["upgrade-blueprint"][..], &["upgrade-blueprint", "--split"]] {
+        let r = Repo::with(&old);
+        let run = r.gdd(flags);
+        assert_eq!(run.code, 0, "{}", run.out);
+        for line in [
+            "green: [seal, tests] -> [seal, tests, slow, lint]",
+            "yellow: [seal, tests, lint] -> [seal, tests, slow, lint]",
+            "red: [seal, tests, slow, lint] -> [seal, tests, slow, lint]",
+        ] {
+            assert!(run.has(line), "{}", run.out);
+        }
+        if flags.len() == 2 {
+            let trust = r.read("gdd/trust.feature");
+            assert!(trust.contains("painted green by hand in the gdd/1 blueprint; no gate facts yet"), "{trust}");
+            assert!(trust.contains("src/ui/**"), "{trust}");
+            assert!(run.has("provisional"), "{}", run.out);
+            let color = r.gdd(&["color", "--paths", "src/ui/page.txt"]);
+            assert_eq!(color.facts["color"], "yellow", "{}", color.out);
+        }
+    }
+}
+
+#[test]
+fn split_keeps_all_of_a_multiline_green_zone_title_in_the_comment() {
+    let old = BLUEPRINT.replace("  - id: ui\n", "  - id: |-\n      ui\n      Layout and copy\n");
+    let r = Repo::with(&old);
+    let run = r.gdd(&["upgrade-blueprint", "--split"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let trust = r.read("gdd/trust.feature");
+    assert!(trust.contains("# Rule: ui Layout and copy"), "{trust}");
+    assert!(trust.lines().skip(1).all(|line| line.trim().is_empty() || line.trim_start().starts_with('#')), "{trust}");
+}

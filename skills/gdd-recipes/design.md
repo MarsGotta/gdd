@@ -27,7 +27,11 @@ When the person wants the design followed, write the rule in their words. "What 
 - A gate that the code takes its colors, sizes and fonts from the design's tokens, when values by hand got in.
 - A gate that the product uses the design system's components where they exist, when a copy of one got in.
 
-For an automated comparison, include shared components in `looks_at`. Give the runner `<touched>` and let it trace a changed button to the screens that use it. A whole pass can take fresh screenshots for every reference with `run_whole`.
+For an automated comparison, include shared components in `looks_at`. Give the runner `<touched>` and let it trace a changed button to the screens that use it. With `on: [touch, schedule]`, give `run_whole` the command that captures every reference screen at night.
+
+## Run the gates in CI
+
+Use one judging job for the change. Add the probe matrix if you want early results from separate gates. Run the full scheduled checks on `main` and any checks of the deployed interface after a successful deployment. Writing these workflows touches what judges the project, so have a person review them the day you write them. [CI workflows for the three triggers](software.md#run-the-gates-in-ci)
 
 ## The traps of setting it up
 

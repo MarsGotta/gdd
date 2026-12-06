@@ -28,6 +28,9 @@ pub(crate) fn gates_price(id: &str, entries: &[Entry]) -> Option<String> {
         return Some(format!("The last full gates pass took {total} s and passed."));
     };
     let check = failed["gate"].as_str()?;
+    if check == "hidden" {
+        return Some(format!("The last full gates pass took {total} s. Hidden examples failed and run again at judgment."));
+    }
     let seconds = gates::recorded_seconds(failed).or_else(|| {
         runs.rev().flat_map(gates::checks_in).filter(|c| c["gate"] == check)
             .find_map(gates::recorded_seconds)

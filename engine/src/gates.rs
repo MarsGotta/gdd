@@ -24,6 +24,7 @@ pub struct Planned {
     pub check: String,
     pub command: String,
     pub looks_at: Vec<String>,
+    pub after: Vec<String>,
     /// `each round` or `before review`.
     pub tier: String,
     /// Why it doesn't run, when it doesn't: its `when` wasn't touched, or it isn't a machine gate.
@@ -51,6 +52,7 @@ impl Planned {
             check: check.id,
             command: check.command.unwrap_or_default(),
             looks_at: check.when,
+            after: check.after,
             tier: check.runs,
             skipped,
             timeout: check.timeout,
@@ -68,6 +70,7 @@ impl Planned {
             check: "seal".into(),
             command: SEAL_COMMAND.into(),
             looks_at: vec![],
+            after: vec![],
             tier: "each round".into(),
             skipped: None,
             timeout: crate::blueprint::CHECK_TIMEOUT,
@@ -313,7 +316,7 @@ pub fn plan(
     if bp.gate_key() == "gates" {
         let mut out = vec![Planned::seal(bp)];
         out.extend(bp.checks().into_iter()
-            .filter(|c| c.kind == "machine" && c.id != "seal" && c.on == "touch")
+            .filter(|c| c.kind == "machine" && c.id != "seal" && c.triggered_by("touch"))
             .map(|mut c| {
                 c.runs = "each round".into();
                 Planned::machine(c, touched)
@@ -333,6 +336,7 @@ pub fn plan(
                 check: id.clone(),
                 command: String::new(),
                 looks_at: vec![],
+                after: vec![],
                 tier: "each round".into(),
                 skipped: Some("the blueprint does not list this gate".into()),
                 timeout: crate::blueprint::CHECK_TIMEOUT,
@@ -342,7 +346,7 @@ pub fn plan(
             });
             continue;
         };
-        if check.kind != "machine" || (check.id != "seal" && check.on != "touch") {
+        if check.kind != "machine" || (check.id != "seal" && !check.triggered_by("touch")) {
             continue;
         }
         out.push(Planned::machine(check, touched));
@@ -370,7 +374,7 @@ pub(crate) fn recorded_seconds(record: &Value) -> Option<f64> {
     record["seconds"].as_f64().filter(|s| s.is_finite() && *s >= 0.0)
 }
 
-/// Keep the tiers and use the log to order the checks within them.
+/// Use the log to prioritize gates whose prerequisites have been placed.
 pub(crate) fn order(plan: &mut [Planned], entries: &[Entry]) -> String {
     let mut runs = full_runs(entries);
     let last = runs.next_back();
@@ -400,6 +404,12 @@ pub(crate) fn order(plan: &mut [Planned], entries: &[Entry]) -> String {
             .then_with(|| failed_last(b).cmp(&failed_last(a)))
             .then_with(|| seconds(a).total_cmp(&seconds(b)))
     });
+    for i in 0..plan.len() {
+        let Some(ready) = plan[i..].iter().position(|gate| {
+            gate.after.iter().all(|id| plan[i..].iter().all(|other| other.check != *id))
+        }) else { break };
+        plan[i..=i + ready].rotate_right(1);
+    }
     plan.iter().filter(|p| p.skipped.is_none()).map(|p| {
         match p.check.as_str() {
             "seal" => "seal (always first)".into(),

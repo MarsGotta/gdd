@@ -1089,7 +1089,7 @@ fn checks_by_what(l: &Loaded, brief: &Value) -> Option<String> {
     let applying: Vec<&str> = brief["gates"].as_array()?.iter().filter_map(Value::as_str).collect();
     let looks_at_some = |id: &str| l.bp.check(id).is_some_and(|c| c.kind == "machine" && !c.when.is_empty());
     let asked = if l.bp.gate_key() == "gates" {
-        l.bp.checks().into_iter().filter(|c| c.kind == "machine" && c.on == "touch").map(|c| c.id).collect()
+        l.bp.checks().into_iter().filter(|c| c.kind == "machine" && c.triggered_by("touch")).map(|c| c.id).collect()
     } else {
         l.bp.color_checks(str_of(&brief["color"], "color"))
     };
