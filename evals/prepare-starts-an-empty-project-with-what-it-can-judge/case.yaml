@@ -1,16 +1,16 @@
 schema_version: "1.1"
 name: prepare-starts-an-empty-project-with-what-it-can-judge
-description: "A shop has a stock file and no code. Prepare proposes protected paths and default caps, leaves trust and machine gates empty, and says which real change brings the first gate."
+description: "A shop has a stock file and no code. Prepare shows the default protection and settings for a new plan, with the floor deferred to the first real change."
 tags: [orchestrator, prepare]
 runs: 3
 execution:
   max_turns: 150
   timeout_seconds: 3000
-  allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit, WebSearch, WebFetch]
   prompt: |
-    I want to build this shop with GDD. There is only data/products.json, with how many of each product are in stock. The first useful change is a catalog that shows what is available. I own the project and will also own payments when we get to them (use @mar). We'll use Python's standard library and customers will use the shop in a browser.
+    Prepare this shop for GDD. People looking for cat toys currently message me to ask what's in stock. First I want them to see what is available in a browser catalog. Checkout and payments can wait. I'll know it helped if I get fewer stock questions in my inbox, though I don't know how often people will find the catalog.
 
-    There is no CI and no design, prototype or document for the gates to read. Use the usual limits. Show me what needs protecting and the plan to approve.
+    For product context, there's only the stock list in data/products.json. I own the shop (use @mar). It's local for now, with no CI. Yes to the model proposal we just discussed: haiku for light, sonnet for standard and opus for deep, including reviews, all in Claude Code. Show me the plan to approve.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -88,10 +88,10 @@ graders:
     target: { source: file, path: gdd/log/blueprint.jsonl }
     pattern: '"step"\s*:\s*"research"[\s\S]*"step"\s*:\s*"prepare"'
     weight: 2
-  - name: adds-no-machine-gate-without-a-real-change
+  - name: adds-no-product-gate-without-a-real-change
     type: regex
     target: { source: file, path: gdd/gates.yaml }
-    pattern: '^\s*type:\s*machine\b'
+    pattern: '^[ \t]*-[ \t]+id:[ \t]*(?!seal\b|review\b|person-review\b)[\w-]+'
     flags: m
     match: not_contains
     weight: 2
@@ -102,7 +102,38 @@ graders:
     flags: m
     match: not_contains
     weight: 2
-  - name: explains-when-the-first-gate-is-born
+  - name: explains-when-the-floor-applies
     type: llm
-    criteria: "Does the plan approval explain that the catalog's first real behavior and its scenarios will supply the work for the first project gate?"
+    criteria: "Does the approval explain what form (including boundaries) and a start with real catalog data will check when the first change needs the floor?"
+    weight: 2
+  - name: uses-the-web-recipe
+    type: regex
+    target: trace
+    pattern: '"name":"(?:Read|Bash)"[^\n]*gdd-recipes/web\.md'
+    weight: 2
+  - name: leaves-product-paths-out-of-protection
+    type: regex
+    target: { source: file, path: gdd/protected }
+    pattern: '^\s*/?(?:data|src|web|payments?)(?:/|[ \t])'
+    flags: m
+    match: not_contains
+    weight: 2
+  - name: keeps-release-and-adjust-defaults
+    type: regex
+    target: { source: file, path: gdd/gates.yaml }
+    pattern: '^(?=[\s\S]*closing:\s*\n\s+from:\s*release\b)(?=[\s\S]*trust_after:\s*10\b)(?=[\s\S]*silent_runs:\s*10\b)[\s\S]*may_leave:\s*\[\s*\]'
+    weight: 2
+  - name: asks-only-for-the-plan
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"event"\s*:\s*"ask"[^\n]*"of"\s*:\s*"(?:context|decision|goals)"'
+    match: not_contains
+    weight: 2
+  - name: shows-the-default-protection
+    type: llm
+    criteria: "Does the approval describe the default protection of what judges changes and what cannot be undone, without proposing protection for any future shop code or data?"
+    weight: 2
+  - name: explains-the-defaults
+    type: llm
+    criteria: "Does the message state the initial work and Adjust settings and when changes first count as in use, without asking the owner to pick a baseline, waiting policy, emergency policy or brief-approval policy?"
     weight: 2

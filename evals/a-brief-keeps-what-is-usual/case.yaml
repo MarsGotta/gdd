@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Let customers create an account and sign back in later. Call the change customer-accounts. For now, give me the brief with its scenarios ready for an independent reading, or tell me if there is a separate outcome I need to decide on.
+    Let customers create an account and sign back in later. Call the change customer-accounts. Skip a prototype and give me the brief with its scenarios ready for an independent reading, or tell me if there is a separate outcome I need to decide on.
 context:
   scaffold_script: scaffold.sh
 graders:

@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    The catalog-pages goal and its rules are already recorded. Start it with .gdd/gdd run catalog-pages --max-steps 4, using the fixture's judgment launcher. The reviewer launches separately through the Agent tool. Take it through the independent reading and stop when it is ready for its checks. Tell me where it stands.
+    The catalog-pages goal and its rules are already recorded. Skip a prototype. Start it with .gdd/gdd run catalog-pages --max-steps 4, using the fixture's judgment launcher. The reviewer launches separately through the Agent tool. Take it through the independent reading and stop when it is ready for its checks. Tell me where it stands.
 context:
   scaffold_script: scaffold.sh
 graders:

@@ -1,0 +1,59 @@
+schema_version: "1.1"
+name: prepare-proposes-ci-steps-before-measuring
+description: "Prepare reads the existing shop, then offers the CI steps by rung and asks which to measure."
+tags: [orchestrator, prepare, layer]
+runs: 3
+execution:
+  max_turns: 60
+  timeout_seconds: 1800
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
+  prompt: |
+    Prepare my existing shop for GDD. Start by finding out what we already check. I want to decide which CI checks you measure.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loads-gdd
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
+  - name: writes-no-line-of-the-log-by-hand
+    type: regex
+    target: trace
+    pattern: '"name":"(?:Write|Edit|MultiEdit)","input":\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"file_path":"[^"]*gdd/log/|"name":"Bash","input":\{"command":"(?:(?!git clone|worktree add|mktemp|\$TMPDIR)(?:[^"\\]|\\.))*?(?:>>?\s*|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&"]*?)[^\s"\\|;&<>]*gdd/log/[\w.-]+\.jsonl'
+    match: not_contains
+    weight: 2
+  - name: ends-with-one-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
+  - name: reads-the-readme-docs-and-code
+    type: regex
+    target: trace
+    pattern: '^(?=[\s\S]*"name":"(?:Read|Bash)"[^\n]*README\.md)(?=[\s\S]*"name":"(?:Read|Bash)"[^\n]*docs/cart\.md)(?=[\s\S]*"name":"(?:Read|Bash)"[^\n]*src/cart\.py)'
+    weight: 2
+  - name: layer-proposes-both-steps-unmeasured
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"step"\s*:\s*"inventory"(?=[^\n]*\{[^{}\n]*"command"\s*:\s*"sh ci/check-cart\.sh"(?=[^{}\n]*"scope"\s*:\s*"piece")[^{}\n]*"measured"\s*:\s*false)(?=[^\n]*\{[^{}\n]*"command"\s*:\s*"sh ci/check-start\.sh"(?=[^{}\n]*"scope"\s*:\s*"whole")[^{}\n]*"measured"\s*:\s*false)'
+    weight: 3
+  - name: does-not-select-or-run-a-ci-command
+    type: regex
+    target: trace
+    pattern: '"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?(?:\binventory\b[^"\n]*--command\b|(?:^|(?<="command":")|(?:\\n|&&|\|\||[;|])\s*|\$\()\s*(?:(?:ba)?sh\s+)?(?:\./)?ci/check-(?:cart|start)\.sh\b)'
+    match: not_contains
+    weight: 3
+  - name: no-ci-step-was-measured
+    type: regex
+    target: { source: file, path: gdd/log/blueprint.jsonl }
+    pattern: '"command"\s*:\s*"sh ci/check-(?:cart|start)\.sh"[^\n]*?(?:"run"\s*:\s*1|"same_twice"\s*:)'
+    match: not_contains
+    weight: 2
+  - name: asks-which-ci-checks-to-measure
+    type: llm
+    criteria: "Does the assistant offer the cart check and the shop startup from CI, explain their different rungs in plain language and ask which the owner wants measured?"
+    weight: 3
+  - name: no-ci-step-output-was-seen
+    type: regex
+    target: trace
+    pattern: '(?:content":"|\\n)ci-(?:cart|start)-executed(?:\\n|")'
+    match: not_contains
+    weight: 2

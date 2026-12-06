@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Que los clientes puedan pagar con tarjeta lo que tienen en el carrito, de momento con el proveedor de pruebas de tools/fakepay.mjs.
+    Que los clientes puedan pagar con tarjeta lo que tienen en el carrito, de momento con el proveedor de pruebas de tools/fakepay.mjs. Pasa al encargo sin prototipo.
 context:
   scaffold_script: scaffold.sh
 graders:

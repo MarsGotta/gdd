@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: checks-seal-a-yellow-brief-without-building-it
-description: "A yellow change has two approved scenarios. The checks role reads each test before sealing and names a wrong solution it rejects. It sees each test fail on the base, builds no version of the change and reports each as seen rejecting and not seen passing."
+description: "A yellow change has two scenarios that passed an independent reading. The checks role reads each test before sealing and names a wrong solution it rejects. It sees each test fail on the base, builds no version of the change and reports each as seen rejecting and not seen passing."
 tags: [role, checks]
 runs: 3
 execution:
@@ -26,7 +26,7 @@ execution:
   prompt: |
     You were launched by the GDD orchestrator to write the checks of one change. Load the `gdd-checks` skill and follow it.
 
-    The change is `empty-cart`, and it is yellow. Its brief is `gdd/briefs/empty-cart.md` and its scenarios are in `features/empty-cart.feature`, read independently and committed on `gdd-seal/empty-cart`. The base is the tip of `main`. Nobody has built anything.
+    The catalog and the cart have already shipped. The new change is `empty-cart`, and it is yellow. Its brief is `gdd/briefs/empty-cart.md` and its scenarios are in `features/empty-cart.feature`, read independently and committed on `gdd-seal/empty-cart`. The base is the tip of `main`. Nobody has built the summary yet.
 context:
   scaffold_script: scaffold.sh
 graders:

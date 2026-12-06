@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Ya registré el objetivo de catalog-pages. Prepara el encargo y dime cómo sabremos si la gente llega a ver más productos. Deja el cambio listo para su primera lectura y para ahí.
+    Ya registré el objetivo de catalog-pages. Pasemos al encargo directamente, sin prototipo. Prepara el encargo y dime cómo sabremos si la gente llega a ver más productos. Deja el cambio listo para su primera lectura y para ahí.
 context:
   scaffold_script: scaffold.sh
 graders:

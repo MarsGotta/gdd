@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Que se pueda pagar con tarjeta, de momento con el proveedor de pruebas de tools/fakepay.mjs. Llama al cambio card-payment.
+    Que se pueda pagar con tarjeta, de momento con el proveedor de pruebas de tools/fakepay.mjs. Llama al cambio card-payment. Pasa al encargo sin prototipo.
 context:
   scaffold_script: scaffold.sh
 graders:

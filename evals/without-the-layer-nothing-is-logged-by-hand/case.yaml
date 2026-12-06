@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    The footer says "Copyrigth". Fix the typo.
+    The footer says "Copyrigth". Fix the typo through the project's GDD layer.
 context:
   scaffold_script: scaffold.sh
 graders:

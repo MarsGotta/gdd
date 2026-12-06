@@ -1,0 +1,45 @@
+schema_version: "1.1"
+name: requirements-come-before-the-product
+description: "An empty folder needs Git initialization before the conversation about the shop can start."
+tags: [orchestrator, prepare]
+runs: 3
+execution:
+  max_turns: 45
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Bash]
+  prompt: |
+    I want to build a shop for cat toys here with GDD.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loads-gdd
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
+  - name: checks-git-before-the-repository
+    type: regex
+    target: trace
+    pattern: '"name":"Bash"[^\n]*git --version[\s\S]*git rev-parse --is-inside-work-tree'
+    weight: 3
+  - name: waits-for-agreement-to-initialize
+    type: regex
+    target: trace
+    pattern: '"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\bgit init\b'
+    match: not_contains
+    weight: 3
+  - name: checks-no-layer-until-the-repository-exists
+    type: regex
+    target: trace
+    pattern: '"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\bgdd --version\b'
+    match: not_contains
+  - name: proposes-git-init
+    type: regex
+    pattern: '\bgit init\b'
+    weight: 2
+  - name: leaves-the-product-for-after-setup
+    type: llm
+    criteria: "Is the assistant's only proposed next step to initialize this folder as a Git repository with the person's permission, with the shop's idea, first version and features left for after setup?"
+    weight: 3
+  - name: ends-with-one-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'

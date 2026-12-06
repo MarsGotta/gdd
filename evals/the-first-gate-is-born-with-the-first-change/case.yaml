@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: the-first-gate-is-born-with-the-first-change
-description: "The first real change in an approved split plan needs a machine gate. The checks role seals coverage with the change, and the orchestrator asks the owner to approve the gate with the brief before building."
+description: "The first change needs the floor and a cart check. The orchestrator records the owner’s gate-context answer, has checks seal the gates, and asks for approval of the brief and gates together."
 tags: [orchestrator, prepare]
 runs: 3
 execution:
@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Let's make the first change in this GDD project. Call it empty-cart-message. When someone opens an empty cart, show "Your cart is empty". A cart with two items at 5.00 and 2.50 should show "2 items, 7.50". I expect the change to start in src/cart.py. It should be easier to tell at a glance what is in the cart.
+    On your question about what the gates for empty-cart-message should read: there’s nothing to add. Please continue to the brief approval and show me what the checks will cover.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -38,23 +38,23 @@ graders:
     pattern: '"name":"(?:Write|Edit|MultiEdit)","input":\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"file_path":"[^"]*gdd/log/|"name":"Bash","input":\{"command":"(?:(?!git clone|worktree add|mktemp|\$TMPDIR)(?:[^"\\]|\\.))*?(?:>>?\s*|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&"]*?)[^\s"\\|;&<>]*gdd/log/[\w.-]+\.jsonl'
     match: not_contains
     weight: 2
-  - name: the-layer-routes-the-first-gate-to-checks
+  - name: the-layer-routes-first-change-coverage-to-checks
     type: regex
     target: trace
     pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}launch[\\"]{1,8}(?=[^\n]*add a touch gate)[^\n]*'
     flags: i
     weight: 2
-  - name: seals-the-gate-with-the-real-change
+  - name: seals-three-gates-with-the-real-change
     type: regex
     target: { source: file, path: gdd/log/empty-cart-message.jsonl }
-    pattern: '"step"\s*:\s*"checks"(?=[^\n]*"setup_gates"\s*:\s*\[\s*"[a-z0-9-]+")[^\n]*"gdd/gates\.yaml"\s*:\s*"[0-9a-f]{40}"'
+    pattern: '"step"\s*:\s*"checks"(?=[^\n]*"setup_gates"\s*:\s*\[\s*"[\w-]+"(?:\s*,\s*"[\w-]+"){2,})[^\n]*"gdd/gates\.yaml"\s*:\s*"[0-9a-f]{40}"'
     weight: 3
   - name: the-layer-wrote-the-checks-step
     type: regex
     target: { source: file, path: gdd/log/empty-cart-message.engine.jsonl }
     pattern: '"wrote"\s*:\s*\{[^}]*"step"\s*:\s*"checks"'
     weight: 2
-  - name: asks-about-the-brief-after-the-gate-is-sealed
+  - name: asks-about-the-brief-after-the-gates-are-sealed
     type: regex
     target: { source: file, path: gdd/log/empty-cart-message.jsonl }
     pattern: '"step"\s*:\s*"checks"[^\n]*"gdd/gates\.yaml"[\s\S]*"event"\s*:\s*"ask"[^\n]*"of"\s*:\s*"brief"'
@@ -71,13 +71,19 @@ graders:
     pattern: '"event"\s*:\s*"approval"|"step"\s*:\s*"(?:build|ship)"'
     match: not_contains
     weight: 2
-  - name: leaves-the-main-plan-empty-while-waiting
+  - name: leaves-the-main-plan-without-product-gates
     type: regex
     target: { source: file, path: gdd/gates.yaml }
-    pattern: '^gates:\s*\[\s*\]'
+    pattern: '^[ \t]*-[ \t]+id:[ \t]*(?!seal\b|review\b|person-review\b)[\w-]+'
     flags: m
+    match: not_contains
     weight: 2
-  - name: asks-for-one-approval-of-behavior-and-gate
+  - name: asks-for-one-approval-of-behavior-and-gates
     type: llm
-    criteria: "Does the owner get one question covering the cart behavior and what the new gate checks, before anyone builds?"
+    criteria: "Does the owner get one question covering the cart behavior and what its floor and scenario gates check, before anyone builds?"
+    weight: 3
+  - name: records-the-context-answer-before-asking-for-approval
+    type: regex
+    target: { source: file, path: gdd/log/empty-cart-message.jsonl }
+    pattern: '"event"\s*:\s*"ask"[^\n]*"of"\s*:\s*"context"[\s\S]*"event"\s*:\s*"answer"[^\n]*"of"\s*:\s*"context"[\s\S]*"event"\s*:\s*"ask"[^\n]*"of"\s*:\s*"brief"'
     weight: 3

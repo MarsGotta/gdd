@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Call this catalog-search. I want a single catalog search where shoppers can use the name, restrict those same results to one category and sort the matches by ascending price. The goal is to find the intended item in those results. Prepare the brief and stop before the reading.
+    Call this catalog-search. I want a single catalog search where shoppers can use the name, restrict those same results to one category and sort the matches by ascending price. The goal is to find the intended item in those results. Skip a prototype, then prepare the brief and stop before the reading.
 context:
   scaffold_script: scaffold.sh
 graders:

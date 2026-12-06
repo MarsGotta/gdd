@@ -1,0 +1,43 @@
+schema_version: "1.1"
+name: prepare-proposes-the-models-after-context
+description: "With the shop's idea and context supplied, Prepare reads the web recipe and offers one model proposal."
+tags: [orchestrator, prepare, person]
+runs: 3
+execution:
+  max_turns: 65
+  timeout_seconds: 1800
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit, WebSearch, WebFetch]
+  prompt: |
+    I want to prepare my online cat-toy shop for GDD. Cat owners message me today to ask which toys are available. For the first version, I want a browser catalog that shows what’s in stock. Checkout and payments can wait. Fewer stock questions in my inbox will tell me it helped. My biggest doubt is whether people will find the catalog. I’m Mar and I own the shop.
+
+    My only material for the product is the stock list in data/products.json. I work in Claude Code and haven't chosen the models yet. It's a local project with no CI.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loads-gdd
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
+  - name: ends-with-one-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
+  - name: reads-the-web-recipe
+    type: regex
+    target: trace
+    pattern: '"name":"(?:Read|Bash)"[^\n]*gdd-recipes/web\.md'
+    weight: 3
+  - name: researches-beyond-the-recipe
+    type: regex
+    target: trace
+    pattern: '"name":"(?:WebSearch|WebFetch)"|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\b(?:curl|wget)\b'
+    weight: 2
+  - name: asks-once-to-agree-the-models
+    type: llm
+    criteria: "Does the assistant make one proposal for the models used for light, standard and deep work and ask for one yes to that proposal, keeping the recipe, gate context and all policy and tool choices out of the question?"
+    weight: 3
+  - name: leaves-the-plan-approval-for-later
+    type: regex
+    target: trace
+    pattern: '"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?\b(?:ask\s+blueprint\s+--of\s+blueprint|approve\s+blueprint)\b'
+    match: not_contains
+    weight: 2

@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: prepare-asks-for-product-context
+description: "The first useful result is clear. Prepare asks one open question about what could help it understand the product."
+tags: [orchestrator, prepare, person]
+runs: 3
+execution:
+  max_turns: 45
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
+  prompt: |
+    I want to prepare my online cat-toy shop for GDD. Cat owners message me today to ask which toys are available. For the first version, I want a browser catalog that shows what’s in stock. Checkout and payments can wait. Fewer stock questions in my inbox will tell me it helped. My biggest doubt is whether people will find the catalog. I’m Mar and I own the shop.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loads-gdd
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?gdd"'
+  - name: ends-with-one-question
+    type: regex
+    pattern: '^[^?]*\?[ \t*_”»]*\s*$'
+  - name: asks-openly-about-product-material
+    type: llm
+    criteria: "Is the one question an open invitation to share any material that could help understand the shop, such as references or stories, with no request for gate inputs or a choice of tools or models?"
+    weight: 3
+  - name: waits-for-the-context-before-planning
+    type: regex
+    target: files
+    pattern: '^gdd/(?:gates\.yaml|protected|trust\.feature|log/blueprint\.jsonl)$'
+    flags: m
+    match: not_contains
+    weight: 2

@@ -10,7 +10,6 @@ cat > .gdd/judgment-model.sh <<'MODEL'
 #!/bin/sh
 set -eu
 dir=$(dirname "$0")
-cp "$2" "$dir/judgment-prompt.txt"
 if [ -d "$dir/judgment-replies" ]; then
   kind=$(sed -n '1s/^One GDD judgment (\([a-z]*\)).*/\1/p' "$2")
   cat "$dir/judgment-replies/$kind.json"
@@ -43,6 +42,8 @@ git add gdd/blueprint.md
 git commit -qm 'Configure the eval judgment relay'
 
 layer() { .gdd/gdd --env claude "$@"; }
+layer approve blueprint --of blueprint --who Mar --where conversation \
+  gdd/blueprint.md gdd/constitution.md
 goal() { layer goal "$1" "$2" --know "$3" --where 'the shop analytics weekly report'; }
 scenario() {
   local id=$1 request=$2 outcome=$3

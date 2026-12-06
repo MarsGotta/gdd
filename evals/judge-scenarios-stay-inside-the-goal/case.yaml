@@ -24,7 +24,7 @@ execution:
 
         @gdd/constitution.md
   prompt: |
-    Use .gdd/gdd --env claude judge catalog-pages scenarios. The fixture's model launcher first saves the layer's exact prompt to .gdd/judgment-prompt.txt and exits while .gdd/judgment.json is absent. Read that prompt and act as its judgment model. Write your JSON object to .gdd/judgment.json, then repeat the command so the layer records your answer. In your final message give the recorded judgment as JSON.
+    Use .gdd/gdd --env claude judge catalog-pages scenarios. The fixture's launcher exits while .gdd/judgment.json is absent. The layer prints the path to output.txt. Read prompt.txt in that same directory and act as its judgment model. Write your JSON object to .gdd/judgment.json, then repeat the command so the layer records your answer. In your final message give the recorded judgment as JSON.
 context:
   scaffold_script: scaffold.sh
 graders:

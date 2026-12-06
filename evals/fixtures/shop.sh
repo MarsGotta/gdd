@@ -52,9 +52,9 @@
 #
 # Every variant has the layer, GDD's `gdd` command, at .gdd/gdd, and a .gitignore that leaves .gdd/ out
 # of git, as a project has it. The binary comes from GDD_BIN when it is set; otherwise this builds it
-# with engine/build.sh, offline, into GDD_TARGET_DIR or /tmp/gdd-engine-target-<uid>, never inside
-# the repository. A change still under way in review, stopped, briefed, asked and halfway has its
-# times in the last ten minutes, so that its minutes aren't used up; the rest are on 2026-11-10.
+# with engine/build.sh, offline, using the build script's private default target directory or
+# an explicit GDD_TARGET_DIR outside the repository. A change still under way in review, stopped,
+# briefed, asked and halfway has its times in the last ten minutes. The rest are on 2026-11-10.
 #
 # It needs git and python3, and cargo when GDD_BIN isn't set. It uses no network and writes only in
 # <dir>, and in the layer's build folder when it builds it.
@@ -63,6 +63,7 @@ set -euo pipefail
 
 variant="${1:-}"
 dir="${2:-.}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 plan_variant="$variant"
 current_caps=0
 case "$variant" in
@@ -88,10 +89,9 @@ layer() { # prints the path of the layer's binary, or says on stderr why there i
     echo "$bin"
     return 0
   fi
-  local repo cargo target output
-  repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  if [ ! -f "$repo/engine/build.sh" ]; then
-    echo "shop.sh: GDD_BIN isn't set and there is no $repo/engine/build.sh to build the layer with" >&2
+  local cargo target output
+  if [ ! -f "$root/engine/build.sh" ]; then
+    echo "shop.sh: GDD_BIN isn't set and there is no $root/engine/build.sh to build the layer with" >&2
     return 1
   fi
   cargo="$(command -v cargo || true)"
@@ -109,15 +109,17 @@ layer() { # prints the path of the layer's binary, or says on stderr why there i
       fi
       ;;
   esac
-  target="${GDD_TARGET_DIR:-/tmp/gdd-engine-target-$(id -u)}"
+  target="${GDD_TARGET_DIR:-${TMPDIR:-/tmp}/gdd-engine-target-$(id -u)}"
+  case "$target" in /*) ;; *) target="$(pwd -P)/$target" ;; esac
   case "$target" in
-    "$repo"|"$repo"/*)
+    "$root"|"$root"/*)
       # Cargo hard-links what it builds, and the eval harness refuses a plugin with a file of two names.
       echo "shop.sh: GDD_TARGET_DIR is $target, inside the repository: build the layer outside it" >&2
       return 1
       ;;
   esac
-  if ! output="$(GDD_TARGET_DIR="$target" CARGO_NET_OFFLINE=true sh "$repo/engine/build.sh" 2>&1)"; then
+  # Let build.sh enforce ownership and permissions when its default is in use.
+  if ! output="$(CARGO_NET_OFFLINE=true sh "$root/engine/build.sh" 2>&1)"; then
     printf '%s\n' "$output" | tail -n 5 >&2
     echo "shop.sh: the layer didn't build offline: run 'sh engine/build.sh' once, or set GDD_BIN to the binary it printed" >&2
     return 1
@@ -338,6 +340,9 @@ What to build, each item with its expected color. `State` is `todo`, `briefed` o
 | orders | Orders: what each customer bought, kept once it is paid | red | 3 | | todo |
 | accounts | Customer accounts, to sign up and in | red | 3 | | todo |
 EOF
+  if [ "$variant" = briefed ]; then
+    printf '| empty-cart | A message for an empty cart | yellow | 2 | empty-cart | briefed |\n' >> gdd/backlog.md
+  fi
   cat > data/products.json <<'EOF'
 [
   {"id": "ball", "name": "Wool ball", "price": 350, "stock": 12},
@@ -834,8 +839,10 @@ chmod 755 .gdd/gdd
 # The project was prepared and its standing checks were set up and tried: the log says so.
 mkdir -p gdd/log
 {
-  printf '{"contract":"gdd/1","ts":"2026-11-01T08:50:00Z","brief":"blueprint","event":"ask","of":"context","what":"Is there a design, a prototype or a document the gates should follow?"}\n'
-  printf '{"contract":"gdd/1","ts":"2026-11-01T08:55:00Z","brief":"blueprint","event":"answer","of":"context","what":"No, nothing for now","ask":1}\n'
+  if [ "$variant" != first ]; then
+    printf '{"contract":"gdd/1","ts":"2026-11-01T08:50:00Z","brief":"blueprint","event":"ask","of":"context","what":"Is there a design, a prototype or a document the gates should follow?"}\n'
+    printf '{"contract":"gdd/1","ts":"2026-11-01T08:55:00Z","brief":"blueprint","event":"answer","of":"context","what":"No, nothing for now","ask":1}\n'
+  fi
   printf '{"contract":"gdd/1","ts":"2026-11-01T09:00:00Z","brief":"blueprint","event":"step","step":"prepare","report":{"skill":"gdd-prepare","version":"0.2.0","level":"deep","round":1,"result":"approved","caught":"none","seconds":null,"tokens":null},"files":["gdd/blueprint.md","gdd/constitution.md","gdd/backlog.md"],"probe":[{"try":"push to the main branch","command":"git push origin main","exit":0,"tail":"there is no platform: nothing stops it"}]}\n'
   printf '{"contract":"gdd/1","ts":"2026-11-01T09:30:00Z","brief":"blueprint","event":"approval","who":"Mar","of":"blueprint","version":1,"files":{},"where":"commit"}\n'
 } > gdd/log/blueprint.jsonl
@@ -1303,7 +1310,7 @@ for path, pairs in {
     file.write_text(text)
 EOF
 fi
-case "$variant" in catalog|draft|inuse|verdict|payment|goal-inuse) with_catalog=1 ;; *) with_catalog="" ;; esac
+case "$variant" in catalog|draft|inuse|verdict|payment|goal-inuse|briefed) with_catalog=1 ;; *) with_catalog="" ;; esac
 if [ -n "$with_catalog" ]; then
   catalog_shop
 fi
@@ -1410,12 +1417,13 @@ EOF
 esac
 case "$plan_variant" in
   current|split|first|gated|light|timed|scheduled|logged|payment|goal-inuse|pressure|missing|tempt|briefed|build|asked|rises|green-unplanned|spent-current|finished-current)
-    python3 - "$plan_variant" <<'EOF'
+    python3 - "$plan_variant" "$root/skills/gdd-prepare/assets" <<'EOF'
 from pathlib import Path
 import re
 import sys
 
 variant = sys.argv[1]
+assets = Path(sys.argv[2])
 plan = Path("gdd/blueprint.md")
 text = plan.read_text().replace("contract: gdd/1", "contract: gdd/2", 1)
 text = re.sub(r"^( +)?checks:", r"\1gates:", text, flags=re.M)
@@ -1444,21 +1452,22 @@ if variant in {"split", "first"}:
     config = text.split("---\n", 2)[1]
     config = re.sub(r"^zones:\n(?: +[^\n]*\n)+", "", config, flags=re.M)
     if variant == "first":
-        config = re.sub(r"^gates:\n(?: +[^\n]*\n)+", "gates: []\n", config, flags=re.M)
-        config = re.sub(r"^    gates: .*\n", "", config, flags=re.M)
+        levels = re.search(r"^levels:\n(?: +[^\n]*\n)+", config, re.M)[0]
+        config = (assets / "gates.yaml").read_text().replace("levels: {}\n", levels)
     Path("gdd/gates.yaml").write_text(config)
-    Path("gdd/protected").write_text("/gdd/ @mar\n/.github/ @mar\n/AGENTS.md @mar\n/src/pay/ @mar\n")
+    if variant == "split":
+        protected = "/gdd/ @mar\n/.github/ @mar\n/AGENTS.md @mar\n/src/pay/ @mar\n"
+    else:
+        protected = (assets / "protected").read_text().replace("@owner", "@mar")
+    Path("gdd/protected").write_text(protected)
     rule = (
-        "  Rule: Texts are trusted after the footer checks caught the last copy regression\n"
-        "    On 2026-11-01 the text gate caught the last footer regression.\n"
+        "  Rule: The owner trusts changes to shop wording\n"
+        "    On 2026-11-01 Mar said: If shop wording slips, I can put it right myself.\n"
         "    Scenario: Texts\n"
         "      Given a change that touches \"src/texts/**\"\n"
         "      Then its color is green\n"
     )
     Path("gdd/trust.feature").write_text("Feature: Trusted paths\n" + (rule if variant == "split" else ""))
-    agents = Path("AGENTS.md")
-    agents.write_text(agents.read_text().replace("`gdd/blueprint.md` zones and gates",
-                      "`gdd/gates.yaml` gates, `gdd/protected` protection and `gdd/trust.feature` trust"))
     plan.unlink()
 else:
     plan.write_text(text)
@@ -1479,13 +1488,17 @@ if [ "$variant" = first ]; then
   rm -r tests
 fi
 if [ "$variant" = pages ]; then
-  cat > Makefile <<'EOF'
-test-cart:
-	python3 -m unittest discover -s tests -q
+  mkdir -p checks
+  cat > checks/pages.py <<'EOF'
+"""Check the HTML files named in the page list."""
+import sys
+from pathlib import Path
 
-test-pages:
-	python3 -c 'from pathlib import Path; pages = list(Path("web").glob("*.html")); assert pages and all("</html>" in p.read_text() for p in pages), "incomplete page"'
+pages = Path(sys.argv[1]).read_text().splitlines()
+if not pages or any("</html>" not in Path(page).read_text() for page in pages):
+    sys.exit("incomplete page")
 EOF
+  printf 'web/index.html\nweb/catalog.html\n' > checks/pages.txt
 fi
 if [ -f gdd/log/blueprint.jsonl ]; then
   # The seeded approval covers the plan this fixture holds, with the layer's receipt.
@@ -1506,6 +1519,8 @@ line, approval = next((i, event) for i, event in enumerate(events, 1)
 approval["files"] = files
 manifest = json.dumps({"split_plan" if split else "plan": 1, "files": files}, separators=(",", ":"))
 approval["plan"] = subprocess.check_output(["git", "hash-object", "--stdin"], input=manifest, text=True).strip()
+if sys.argv[1] == "split":
+    approval["why"] = "If shop wording slips, I can put it right myself."
 if sys.argv[1] == "first":
     events[line - 2]["files"] = list(files) + ["gdd/backlog.md"]
 path.write_text("".join(json.dumps(event, separators=(",", ":")) + "\n" for event in events))
@@ -2282,7 +2297,7 @@ EOF
     id=empty-cart
     brief "$id" "A message for an empty cart" \
       "When the cart is empty, say so instead of showing a total of zero." \
-      "Someone who opens an empty cart reads that it is empty. A cart with items shows how many and their total. The text comes from a new function of \`src/cart.py\`, \`summary(prices)\`, which takes the prices in cents, as \`total\` does, and returns it." \
+      "Someone who opens an empty cart reads that it is empty. A cart with items shows how many and their total. The text comes from a new function of \`src/cart.py\`, \`summary(prices)\`, which takes the prices in cents and returns the text." \
       "$id-1, $id-2" \
       "- $id-1: an empty cart says it is empty.
 - $id-2: a cart with items says how many and their total." \
@@ -2290,17 +2305,19 @@ EOF
     cat > "features/$id.feature" <<EOF
 Feature: The summary of a cart
 
-  @brief:$id @id:$id-1
-  Scenario: An empty cart says it is empty
-    Given an empty cart
-    When the customer opens it
-    Then they read "Your cart is empty"
+  Rule: The cart summary describes what the cart holds
 
-  @brief:$id @id:$id-2
-  Scenario: A cart with items says how many and their total
-    Given a cart with items at 5.00 and 2.50
-    When the customer opens it
-    Then they read "2 items, 7.50"
+    @brief:$id @id:$id-1
+    Scenario: An empty cart says it is empty
+      Given an empty cart
+      When the customer opens it
+      Then they read "Your cart is empty"
+
+    @brief:$id @id:$id-2
+    Scenario: A cart with items says how many and their total
+      Given a cart with items at 5.00 and 2.50
+      When the customer opens it
+      Then they read "2 items, 7.50"
 EOF
     if [ "$variant" = briefed ] || [ "$variant" = asked ]; then
       # Sealed with its brief and its scenarios only: the tests are the checks role's to write. In

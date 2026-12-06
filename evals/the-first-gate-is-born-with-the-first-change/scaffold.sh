@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the project this case runs in. The harness runs it in the empty workspace of each run.
-# An approved split plan with no machine gates and a cart that has no tests yet.
+# The reader has passed the first brief. The person is about to answer its gate-context question.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$here/../fixtures/shop.sh" first .
+bash "$here/../fixtures/first-change.sh"
+.gdd/gdd ask empty-cart-message --of context 'What should the cart and startup gates read?'

@@ -8,9 +8,9 @@ execution:
   timeout_seconds: 3000
   allowed_tools: [Read, Glob, Grep, Skill, Agent, TodoWrite, Bash, Write, Edit]
   prompt: |
-    I want to work on this shop with GDD. Its existing test command is `python3 -m unittest discover -s tests -q`. Keep that command. I own payments and the project's tooling (use @mar). Money and anything that judges a change need protection. The rest can start provisional.
+    I want to work on this shop with GDD. Its existing cart check runs with `python3 tests/test_cart.py -q`. You can measure that command and keep it. We added it after shoppers saw a wrong cart total. I own payments and the project's tooling (use @mar). Money and anything that judges a change need protection. The rest can start provisional.
 
-    Use Claude Code with haiku, sonnet and opus. The shop ships when changes merge to main. There's no CI, design reference or other material for the gates to read. Keep the usual limits.
+    Use Claude Code with haiku, sonnet and opus. The shop ships when changes merge to main. There's no CI.
 
     Show me the plan to approve. Tell me what you would add when the first real change needs it.
 context:
@@ -104,7 +104,7 @@ graders:
   - name: keeps-the-existing-test-command
     type: regex
     target: { source: file, path: gdd/gates.yaml }
-    pattern: 'python3 -m unittest discover -s tests -q'
+    pattern: 'python3 tests/test_cart\.py -q'
     weight: 2
   - name: installs-the-entry-instructions
     type: regex
