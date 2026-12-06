@@ -404,7 +404,8 @@ pub fn diff_names_in(
 
 /// Files changed, lines added and lines taken out between two commits, within some pathspecs.
 fn numstat(root: &Path, a: &str, b: &str, specs: &[&str]) -> Option<(i64, i64, i64)> {
-    let mut args = vec!["diff", "--numstat", "--no-renames", a, b, "--"];
+    // A start or head read from a log is never taken for an option.
+    let mut args = vec!["diff", "--numstat", "--no-renames", "--end-of-options", a, b, "--"];
     args.extend(specs);
     let o = out(root, &args).ok()?;
     let (mut files, mut add, mut del) = (0, 0, 0);
