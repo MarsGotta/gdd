@@ -21,7 +21,15 @@ pub fn without_stdin(launch: &str) -> String {
 }
 
 pub fn split(line: &str) -> Result<Vec<String>, String> {
-    let line = &without_stdin(line);
+    split_words(&without_stdin(line), false)
+}
+
+/// Read literal words in a gate command, including across shell operators.
+pub(crate) fn shell_words(line: &str) -> Result<Vec<String>, String> {
+    split_words(line, true)
+}
+
+fn split_words(line: &str, shell: bool) -> Result<Vec<String>, String> {
     let mut words = vec![];
     let mut cur = String::new();
     let mut has = false;
@@ -63,7 +71,14 @@ pub fn split(line: &str) -> Result<Vec<String>, String> {
                 }
                 None => return Err("a backslash at the end".into()),
             },
-            c if c.is_whitespace() => {
+            '#' if shell && !has => {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            c if c.is_whitespace() || shell && ";&|<>()".contains(c) => {
                 if has {
                     words.push(std::mem::take(&mut cur));
                     has = false;

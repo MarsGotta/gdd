@@ -899,11 +899,7 @@ impl Progress {
                     }
                     self.brief_files.insert(file.into(), blob.into());
                     self.sealed.insert(file.into(), blob.into());
-                    for (_, of, hashes) in &mut self.approvals {
-                        if of == "brief" && hashes.get(file).is_some_and(|hash| hash == before) {
-                            hashes.insert(file.into(), blob.into());
-                        }
-                    }
+                    self.scenarios_confirmed = false;
                     self.start = Some(commit.into());
                     self.seal_line = Some(line);
                     self.built_since_seal = false;

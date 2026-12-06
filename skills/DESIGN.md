@@ -1087,7 +1087,7 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 269. **Give each gate every trigger it needs.** Mutation could run on touched tests or at night, but the list of both triggers was read as touch alone. A gate can name several triggers. A schedule uses the whole command when supplied. An empty pass says it ran nothing, and failures of the same gate at the same commit share a backlog item.
 
-270. **Probe the row while building.** A builder could probe one gate, including hidden examples, and needed a judgment to run the row. A probe can run the applicable row without spending a pass. Hidden examples run at judgment. The layer checks that their commit is available to the judge and that its files are absent from the head being judged.
+270. **Probe the row while building.** A builder could probe one gate, including hidden examples, and needed a judgment to run the row. A probe can run the applicable row without spending a pass. Hidden examples run at judgment. The layer takes their commit from a journaled checks event, requires a nonempty tree whose paths and contents are absent from the head being judged, and checks that neither the commit nor its blobs are readable from the builder's repository when the plan names a judge-only repository.
 
 271. **Put producers before their consumers.** The fastest gate could run before a gate whose output it needed. Order by declared dependencies before applying the existing priorities. A path marked irreversible cannot rely exclusively on gates that run after shipping.
 
@@ -1097,9 +1097,9 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 274. **Carry a recorded goal through the change.** In 0.24.0, the green run started after someone had written the brief and sealed the checks. The layer now asks separate judgments for the parts, nature, scenarios and competing goals, then records and seals the brief. An independent reader sees unprotected scenarios before the checks role. The person confirms protected scenarios and decides what to do when goals conflict. The loop can ship locally once the gates and review pass.
 
-275. **Check the product after each judgment.** A model launched outside the checkout wrote to it by an absolute path and the layer recorded the result. The layer now compares the checkout, HEAD and refs before and after the call. If anything changed, restore it before retrying the judgment.
+275. **Check the product after each judgment.** A model launched outside the checkout wrote to it by an absolute path and the layer recorded the result. The layer requires a `read_only` launch and compares the checkout, index, HEAD, refs, Git config, hooks, info files and ignored files before and after the call. If anything changed, restore it before retrying the judgment.
 
-276. **Keep the round and correct the scenario.** A question in a completed build report used to replace the build step, and changing a value used to reopen the entire brief. The layer keeps the question beside the round. An answer that fits the goal can replace one value in one scenario. The scenario gets a new seal and proof, and the rest of the brief keeps its approval.
+276. **Keep the round and correct the scenario.** A question in a completed build report used to replace the build step, and changing a value used to reopen the entire brief. The layer keeps the question beside the round. An answer within the goal can replace one value in a scenario that is unprotected and has neither the person's approval nor their confirmation. A changed scenario needs a new seal and proof, and the person's earlier approval covers only the text they saw.
 
 277. **Return a merge conflict to the builder and guard the project during a run.** After one of two changes to the same file shipped, the second builder could not launch to fix the conflict and could receive its own log through main. The layer keeps the change's accounting out of the incoming tree and sends the conflict back to the builder before running the gates again. While a run holds its lock, a role cannot start another change through a different id.
 

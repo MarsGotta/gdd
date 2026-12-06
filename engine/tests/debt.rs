@@ -17,6 +17,16 @@ fn build(r: &Repo, id: &str, page: &str) {
     assert_eq!(report.code, 0, "{}", report.out);
 }
 
+// Read product data through the gate's checked-in runner.
+fn comparison(script: &str) -> Repo {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    r.write("tests/run.sh", script);
+    r.commit("Install the comparison gate");
+    r
+}
+
 fn approve_debt(r: &Repo) {
     r.context_answered();
     let approval = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person",
@@ -26,11 +36,7 @@ fn approve_debt(r: &Repo) {
 
 #[test]
 fn comparison_warns_about_old_failures_and_blocks_a_new_one() {
-    let bp = BLUEPRINT.replace(
-        "    command: sh tests/run.sh",
-        "    debt: compare\n    command: 'cat src/ui/page.txt; exit 1'",
-    );
-    let r = Repo::with(&bp);
+    let r = comparison("cat src/ui/page.txt; exit 1");
     r.write("gdd/debt.md", DEBT);
     r.commit("Record approved debt");
     approve_debt(&r);
@@ -48,11 +54,7 @@ fn comparison_warns_about_old_failures_and_blocks_a_new_one() {
 
 #[test]
 fn a_failure_that_disappeared_blocks_if_it_comes_back() {
-    let bp = BLUEPRINT.replace(
-        "    command: sh tests/run.sh",
-        "    debt: compare\n    command: 'if grep -qx fixed src/ui/page.txt; then exit 0; fi; cat src/ui/page.txt; exit 1'",
-    );
-    let r = Repo::with(&bp);
+    let r = comparison("if grep -qx fixed src/ui/page.txt; then exit 0; fi; cat src/ui/page.txt; exit 1");
     r.write("gdd/debt.md", DEBT);
     r.commit("Record approved debt");
     approve_debt(&r);
@@ -97,9 +99,7 @@ fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
 
 #[test]
 fn unittest_failure_seen_on_base_is_recorded_and_shown_once() {
-    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
-        "    debt: compare\n    command: 'cat src/ui/page.txt; exit 1'");
-    let r = Repo::with(&bp);
+    let r = comparison("cat src/ui/page.txt; exit 1");
     let failure = "test_label (test_widget.WidgetTests.test_label) ... FAIL\nFAIL: test_label (test_widget.WidgetTests.test_label)\nFAILED (failures=1)\n";
     r.write(PAGE, failure);
     let base = r.commit("The baseline already fails");
@@ -119,15 +119,88 @@ fn unittest_failure_seen_on_base_is_recorded_and_shown_once() {
 
 #[test]
 fn an_unapproved_row_cannot_excuse_a_new_failure() {
-    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
-        "    debt: compare\n    command: 'cat src/ui/page.txt; exit 1'");
-    let r = Repo::with(&bp);
+    let r = comparison("cat src/ui/page.txt; exit 1");
     r.write(PAGE, "different output on base\n");
     r.write("gdd/debt.md", DEBT);
     r.commit("Add an unapproved debt row");
     build(&r, "regression", "old assertion\n");
     let gates = r.gdd(&["gates", "regression"]);
     assert_eq!(gates.code, 1, "{}", gates.out);
+}
+
+#[test]
+fn a_handwritten_debt_record_cannot_excuse_a_new_failure() {
+    let r = comparison("cat src/ui/page.txt; exit 1");
+    build(&r, "regression", "new assertion\n");
+    let event = serde_json::json!({
+        "contract": "gdd/2", "ts": "2026-12-06T09:00:00Z", "brief": "other",
+        "event": "step", "step": "gates",
+        "debt_found": [{"piece": "src/ui", "kind": "failures", "gate": "tests", "what": "new assertion"}],
+    });
+    r.write("gdd/log/other.jsonl", &format!("{event}\n"));
+
+    let gates = r.gdd(&["gates", "regression"]);
+    assert_eq!(gates.facts["gates"][1]["result"], "fail", "{}", gates.out);
+    assert!(gates.has("found a new or unrecognized failure. new assertion"), "{}", gates.out);
+}
+
+#[test]
+fn a_handwritten_debt_payment_cannot_remove_a_known_failure() {
+    let r = comparison("cat src/ui/page.txt; exit 1");
+    r.write("gdd/debt.md", DEBT);
+    r.commit("Record approved debt");
+    approve_debt(&r);
+    build(&r, "known", "old assertion\n");
+    let event = serde_json::json!({
+        "contract": "gdd/2", "ts": "2026-12-06T09:00:00Z", "brief": "other",
+        "event": "step", "step": "gates",
+        "debt_paid": [{"piece": "src/ui", "kind": "failures", "gate": "tests", "what": "old assertion"}],
+    });
+    r.write("gdd/log/other.jsonl", &format!("{event}\n"));
+
+    let gates = r.gdd(&["gates", "known"]);
+    assert_eq!(gates.facts["gates"][1]["result"], "reported", "{}", gates.out);
+}
+
+#[test]
+fn comparison_uses_the_recorded_start_when_the_builder_branches_from_an_old_failure() {
+    let r = comparison("if grep -qx fixed src/ui/page.txt; then exit 0; fi; cat src/ui/page.txt; exit 1");
+    r.write(PAGE, "fixed\n");
+    r.commit("Start with a passing gate");
+    let brief = r.gdd(&["brief", "regression", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.write(PAGE, "old assertion\n");
+    let old_failure = r.commit("A failure on main after the brief");
+    r.write(PAGE, "fixed\n");
+    r.commit("Fix the failure on main");
+
+    r.commit_on("work/regression", Some(&old_failure), &[(PAGE, "old assertion\n\n")], "Edit the old page");
+    let build = r.report("regression", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", "regression"]);
+    assert_eq!(gates.facts["gates"][1]["result"], "fail", "{}", gates.out);
+    assert!(gates.has("found a new or unrecognized failure. old assertion"), "{}", gates.out);
+}
+
+#[test]
+fn comparison_moves_to_the_layers_recorded_merge_of_main() {
+    let r = comparison("if grep -qx fixed src/ui/page.txt; then exit 0; fi; cat src/ui/page.txt; exit 1");
+    r.write(PAGE, "fixed\n");
+    r.commit("Start with a passing gate");
+    let brief = r.gdd(&["brief", "merge-debt", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.write(PAGE, "old assertion\n");
+    r.commit("A failure on main after the brief");
+    let seal = r.gdd(&["seal", "merge-debt", "--merge-main"]);
+    assert_eq!(seal.code, 0, "{}", seal.out);
+    let baseline = seal.facts["commit"].as_str().unwrap();
+
+    r.commit_on("work/merge-debt", Some(baseline), &[(PAGE, "old assertion\n\n")], "Edit the page");
+    let build = r.report("merge-debt", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", "merge-debt"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert_eq!(gates.facts["debt_found"][0]["base"], baseline, "{}", gates.out);
 }
 
 #[test]
@@ -152,8 +225,9 @@ fn base_reproduction_runs_the_gates_that_produce_its_inputs() {
         .replace("    cases: each change\n", "")
         .replace("  - id: tests\n", "  - id: prepare-input\n    type: machine\n    command: touch .ready\n  - id: tests\n    after: [prepare-input]\n")
         .replace("    command: sh tests/run.sh",
-            "    debt: compare\n    command: 'test -f .ready || exit 2; cat src/ui/page.txt; exit 1'");
+            "    debt: compare\n    command: sh tests/run.sh");
     let r = Repo::with(&bp);
+    r.write("tests/run.sh", "test -f .ready || exit 2; cat src/ui/page.txt; exit 1");
     r.write(PAGE, "old assertion\n");
     let base = r.commit("The gate fails when its input is ready");
     let brief = r.gdd(&["brief", "base-input", "--nature", "tidy", "--paths", PAGE]);

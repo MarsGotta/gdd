@@ -1279,7 +1279,7 @@ pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
             }
             _ => (p.paths.clone(), "the paths of its brief"),
         };
-        let zones = color::color_of(&ctx.root, &l.bp, &paths, None, None, "")
+        let zones = color::color_of_at(&ctx.root, &l.bp, &paths, None, None, "", p.start.as_deref())
             .map_err(|e| Fail::missing("the zones of its paths", e))?;
         if crate::color_rank(to) < crate::color_rank(&zones.floor) {
             let mut there: Vec<String> = zones.zones.keys().map(|z| format!("zone {z}")).collect();

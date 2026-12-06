@@ -449,9 +449,10 @@ struct BriefCommand {
     /// Where it will be looked at.
     #[arg(long = "where")]
     place: Option<String>,
-    /// At a change's first brief, why its request is one thing, in a line of three words or
-    /// more. Above green, a first brief that fixes nothing says this, or --part-of, unless the
-    /// person answered a question of parts in its log (gdd ask <id> --of parts).
+    /// At a change's first brief, why its request is one thing. Give one line with at least
+    /// three words and no placeholders. A first yellow or red brief of nature new or debt
+    /// needs this, --part-of or a recorded answer about parts, unless it retires an outcome
+    /// or fixes a shipped change.
     #[arg(long, conflicts_with = "part_of")]
     one_thing: Option<String>,
     /// At a change's first brief, the change whose log holds the person's answer to the

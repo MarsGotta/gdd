@@ -177,11 +177,12 @@ pub(super) fn mutation_gate(bp: &Blueprint, id: &str) -> bool {
 }
 
 pub(super) fn protected(l: &Loaded, paths: &[String]) -> Result<bool, String> {
-    let (zones, uncovered) = color::sort_paths(&l.project.root, &l.bp, paths)?;
+    let start = l.state.progress.start.as_deref().or(l.state.git.main_tip.as_deref());
+    let (zones, uncovered) = color::sort_paths_at(&l.project.root, &l.bp, paths, start)?;
     if l.bp.gate_key() == "gates" {
         return Ok(color::floor(&l.bp, &zones, &uncovered) == "red");
     }
-    Ok(l.bp
+    Ok(zones.contains_key(color::GATE_JUDGES) || l.bp
         .zones()
         .iter()
         .any(|zone| zone.color == "red" && zones.contains_key(&zone.id)))
@@ -208,11 +209,11 @@ pub(super) fn hidden_examples(l: &Loaded) -> Result<bool, String> {
         .unwrap_or_else(|| base.to_owned());
         paths.extend(git::diff_names(&l.project.root, &from, head)?);
     }
-    let (zones, uncovered) = color::sort_paths(&l.project.root, &l.bp, &paths)?;
+    let (zones, uncovered) = color::sort_paths_at(&l.project.root, &l.bp, &paths, p.start.as_deref())?;
     if l.bp.gate_key() == "gates" {
         return Ok(paths.is_empty() || color::floor(&l.bp, &zones, &uncovered) != "green");
     }
-    Ok(l.bp
+    Ok(zones.contains_key(color::GATE_JUDGES) || l.bp
             .zones()
             .iter()
             .any(|zone| zone.color != "green" && zones.contains_key(&zone.id))
@@ -236,7 +237,10 @@ pub(super) fn builder_test_edits(ctx: &Ctx, l: &Loaded, head: Option<&str>) -> R
 pub(super) fn builder_test_edits_at(ctx: &Ctx, l: &Loaded, bp: &Blueprint, start: &str, head: &str) -> R<Vec<String>> {
     let paths = changes(ctx, start, head)?;
     let mut edits = test_files(l, bp, paths)?;
-    edits.retain(|path| git::blob_at(&ctx.root, start, path).is_some());
+    if !edits.is_empty() {
+        let judges = gates::judge_paths(&ctx.root, bp, Some(start)).map_err(Fail::usage)?;
+        edits.retain(|path| !judges.contains(path) && git::blob_at(&ctx.root, start, path).is_some());
+    }
     Ok(edits)
 }
 
@@ -344,12 +348,15 @@ pub(super) fn seal_problem(
     paths: &[String],
     protects_tests: bool,
 ) -> R<Option<String>> {
-    let all = sealed_paths(l, true, &[])?;
+    let mut all = sealed_paths(l, true, &[])?;
+    let judges = gates::judge_paths(&ctx.root, &l.bp, Some(start)).map_err(Fail::usage)?;
+    all.extend(judges.iter().cloned());
     let tests = test_files(l, &l.bp, paths.to_vec())?;
     Ok(case_twin(&ctx.root, start, &all, paths).or_else(|| {
         let changed = paths.iter().find(|f| {
             f.ends_with(".feature")
                 || judges_every_change(f)
+                || judges.contains(*f)
                 || l.state.progress.brief_files.contains_key(*f)
                 || l.state.progress.gate_plan().is_some_and(|(file, _)| f.eq_ignore_ascii_case(file))
                 || protects_tests && tests.contains(f)
@@ -484,6 +491,20 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
             ));
         }
         need_repo(ctx, "sealing needs git")?;
+        if !merge_main && !files.is_empty() {
+            let start = l.state.git.seal_tip.as_deref()
+                .or(l.state.progress.start.as_deref()).or(l.state.git.main_tip.as_deref());
+            let tools = gates::judge_paths(&ctx.root, &l.bp, start).map_err(Fail::usage)?;
+            if let Some(file) = files.iter().find(|file| color::clean_path(file).is_ok_and(|path| {
+                tools.iter().any(|tool| path.eq_ignore_ascii_case(tool))
+            })) {
+                return Err(Fail::refuse(
+                    "needs-approval",
+                    format!("{file} judges a gate and ordinary sealing cannot change it"),
+                    format!("have the checks role report its sealed change with gdd report {id} checks <file>, or have the person approve it on main and run gdd seal {id} --merge-main"),
+                ));
+            }
+        }
         git_writes(ctx)?;
         git_commits(ctx)?;
         seal_not_checked_out(ctx, id)?;

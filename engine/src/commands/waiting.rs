@@ -54,6 +54,72 @@ pub(super) fn protected_question(l: &Loaded, words: &str) -> R<bool> {
     super::sealing::protected(l, &paths).map_err(Fail::usage)
 }
 
+fn person_owns_scenario(l: &Loaded, file: &str, blob: &str, case: Option<&str>) -> R<bool> {
+    let p = &l.state.progress;
+    if p.scenarios_confirmed || p.protected_scenarios() {
+        return Ok(true);
+    }
+    let mut versions = std::collections::BTreeSet::from([blob]);
+    for (_, event) in log::events(&l.entries).into_iter().rev() {
+        match log::kind(event) {
+            "approval" if event["of"] == "brief" => {
+                if event["files"].as_object().and_then(|files| crate::project::approved_file(files, file))
+                    .is_some_and(|approved| versions.contains(approved))
+                {
+                    return Ok(true);
+                }
+            }
+            "confirm" if case.map_or_else(|| event["file"] == file, |case| event["scenario"] == case) => {
+                return Ok(true);
+            }
+            "answer" if event["scenario"].is_object() => {
+                let revision = &event["scenario"];
+                if event["by"] == "person"
+                    && case.map_or_else(|| revision["file"] == file, |case| revision["id"] == case)
+                {
+                    return Ok(true);
+                }
+                if revision["file"] == file && revision["blob"].as_str().is_some_and(|blob| versions.contains(blob))
+                    && let Some(previous) = revision["before"].as_str()
+                {
+                    versions.insert(previous);
+                }
+            }
+            _ => {}
+        }
+    }
+    super::sealing::protected(l, &[file.into()]).map_err(Fail::usage)
+}
+
+pub(super) fn question_needs_person(l: &Loaded, q: &Value) -> R<bool> {
+    let (what, proof) = (str_of(q, "what"), str_of(q, "proof"));
+    // The command used to measure a result can name a gate tool without asking to change it.
+    let evidence = serde_json::from_str::<Value>(proof).ok().filter(Value::is_object)
+        .map(|value| format!("{} {}", str_of(&value, "what"), str_of(&value, "result")));
+    let proof = evidence.as_deref().unwrap_or(proof);
+    if q["person_required"] == true || protected_question(l, what)? || protected_question(l, proof)? {
+        return Ok(true);
+    }
+    let words: Vec<_> = report::blocker_words(what).chain(report::blocker_words(proof)).collect();
+    for (file, blob) in l.state.progress.brief_files.iter().filter(|(file, _)| file.ends_with(".feature")) {
+        let cites_file = words.iter().any(|word| {
+            let path = report::blocker_file(word).unwrap_or(word);
+            path.trim_start_matches("./") == file
+        });
+        if cites_file && person_owns_scenario(l, file, blob, None)? {
+            return Ok(true);
+        }
+        let ids = brief::scenario_ids(&l.project.root, &[(file.clone(), blob.clone())].into());
+        for word in &words {
+            let case = word.strip_prefix("@id:").or_else(|| word.strip_prefix("gdd:")).unwrap_or(word);
+            if ids.contains(case) && person_owns_scenario(l, file, blob, Some(case))? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn question_fields(
     l: &Loaded,
     id: &str,
@@ -86,7 +152,7 @@ pub(super) fn question_fields(
         })?;
     let measurement = super::measuring::proof(Some(proof), &again)?;
     let person = match r.question_scope.as_deref() {
-        None => protected_question(l, what)? || protected_question(l, proof)?,
+        None => question_needs_person(l, &json!({"what": what, "proof": proof}))?,
         Some("goal" | "protected") => true,
         Some(_) => {
             return Err(Fail::refuse(
@@ -199,13 +265,14 @@ pub(super) fn answer_with_correction(
         }
         if by == "orchestrator"
             && (changes_goal
-                || question["person_required"] == true
+                || question_needs_person(&l, question)?
                 || super::judging::answer_escalation(&l.entries, line).is_some()
-                || protected_question(&l, words)?)
+                || protected_question(&l, words)?
+                || correction_needs_person(&l, correction.unwrap_or(&Value::Null))?)
         {
             return Err(Fail::refuse(
                 "question-needs-person",
-                "an answer that changes the goal or touches a protected zone needs the person",
+                "an answer about the goal, a protected zone or a scenario the person approved or confirmed needs the person",
                 command("person"),
             ));
         }
@@ -253,15 +320,14 @@ pub(super) fn answer_with_correction(
     })
 }
 
-pub(super) fn protected_correction(l: &Loaded, change: &Value) -> R<bool> {
+pub(super) fn correction_needs_person(l: &Loaded, change: &Value) -> R<bool> {
     let name = str_of(change, "scenario");
     if name.is_empty() {
         return Ok(false);
     }
-    for (file, blob) in &l.state.progress.brief_files {
-        if file.starts_with("features/") && git::blob_text(&l.project.root, blob)
-            .is_some_and(|text| text.split_whitespace().any(|tag| tag.strip_prefix("@id:") == Some(name)))
-            && super::sealing::protected(l, std::slice::from_ref(file)).map_err(Fail::usage)?
+    for (file, blob) in l.state.progress.brief_files.iter().filter(|(file, _)| file.starts_with("features/")) {
+        let ids = brief::scenario_ids(&l.project.root, &[(file.clone(), blob.clone())].into());
+        if ids.contains(name) && person_owns_scenario(l, file, blob, Some(name))?
         {
             return Ok(true);
         }
@@ -288,10 +354,6 @@ pub(super) fn scenario_edit<'a>(l: &'a Loaded, id: &str, change: &Value) -> R<(&
         return Err(retry(format!("expected one sealed scenario named {scenario}")));
     }
     let (file, before, text) = matched.pop().expect("one scenario");
-    if protected_correction(l, change)? {
-        return Err(Fail::refuse("question-needs-person", "the scenario correction touches a protected zone",
-            format!("gdd waiting and have the person settle the question")));
-    }
     let parent = l.state.git.seal_tip.as_deref().ok_or_else(|| retry("the change has no seal".into()))?;
     if git::blob_at(root, parent, file).as_deref() != Some(before) || p.start.as_deref() != Some(parent) {
         return Err(retry(format!("the seal moved since {file} was recorded")));

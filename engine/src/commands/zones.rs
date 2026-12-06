@@ -397,7 +397,13 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
         };
         let c = match actual {
             Some(color) => color,
-            None => color::color_of(&ctx.root, bp, &list, None, held, "").map_err(Fail::usage)?,
+            None => {
+                let at = start.or_else(|| progress.and_then(|p| p.start.as_deref()))
+                    .or_else(|| change.as_ref().and_then(|l| l.state.git.main_tip.as_deref()));
+                let preview = if at.is_none() { git::commit_of(&ctx.root, "HEAD") } else { None };
+                color::color_of_at(&ctx.root, bp, &list, None, held, "", at.or(preview.as_deref()))
+                    .map_err(Fail::usage)?
+            }
         };
         let rose = logged
             .as_deref()
@@ -428,7 +434,13 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             ));
         }
         for (z, ps) in &c.zones {
-            out.say(format!("  zone {z}: {}", ps.join(", ")));
+            if z == color::GATE_JUDGES {
+                for path in ps {
+                    out.say(format!("  {path} judges a gate"));
+                }
+            } else {
+                out.say(format!("  zone {z}: {}", ps.join(", ")));
+            }
         }
         if !c.uncovered.is_empty() {
             let paths = c.uncovered.join(", ");
@@ -514,9 +526,10 @@ pub fn zones_cmd(ctx: &Ctx) -> Out {
         for (z, spec) in &r.empty {
             out.say(format!("the zone {z}'s {spec} matches no tracked file: a path that doesn't exist, or a pattern written wrong"));
         }
+        let uncovered_color = if bp.uncovered_is_red() { "red" } else { "provisional (yellow)" };
         if !r.uncovered.is_empty() {
             out.say(format!(
-                "{} tracked files no zone covers, never green:",
+                "{} tracked files are {uncovered_color}:",
                 r.uncovered.len()
             ));
             for f in r.uncovered.iter().take(30) {
@@ -537,7 +550,7 @@ pub fn zones_cmd(ctx: &Ctx) -> Out {
         );
         out.fact("uncovered", json!(r.uncovered));
         out.say(format!(
-            "{} pathspecs match nothing and {} tracked files no zone covers: a zone that names a folder that doesn't exist yet covers nothing",
+            "{} pathspecs match no tracked files and {} tracked files are {uncovered_color}",
             r.empty.len(),
             r.uncovered.len()
         ));

@@ -87,7 +87,7 @@ fn nothing_left(
         return Err("it has a seal of its own, with a brief, scenarios or checks to read".into());
     }
     let touched = touched(ctx, start, head).map_err(|fail| fail.lines.join(" "))?;
-    let found = color::color_of(root, bp, &touched, None, None, "")?;
+    let found = color::color_of_at(root, bp, &touched, None, None, "", Some(start))?;
     if !found.uncovered.is_empty() {
         return Err(format!("no zone covers {}", found.uncovered.join(", ")));
     }

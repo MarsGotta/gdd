@@ -105,19 +105,12 @@ fn decision_waiting(id: &str, of: &str, what: &str, ask: Option<String>) -> Valu
     event
 }
 
-fn needs_person(l: &Loaded, q: &Value) -> R<bool> {
-    let what = str_of(q, "what");
-    Ok(q["person_required"] == true
-        || waiting::protected_question(l, str_of(q, "proof"))?
-        || waiting::protected_question(l, what)?)
-}
-
 pub(super) fn pending_question(l: &Loaded, id: &str) -> R<Option<Value>> {
     let Some((line, q)) = question(l) else {
         return Ok(None);
     };
     let escalation = answer_escalation(&l.entries, line);
-    if !needs_person(l, q)? && escalation.is_none() {
+    if !waiting::question_needs_person(l, q)? && escalation.is_none() {
         return Ok(None);
     }
     Ok(Some(role_waiting(id, line, q, escalation)))
@@ -449,7 +442,7 @@ fn prompt(
         "answer" => {
             let q = q.expect("an answer has a question");
             (
-                "Use decision answer only if the goal and its scenarios settle the question. Put the one-line answer in text. Otherwise use decision person. Use person if the answer changes the goal or touches a protected zone. To change one value in a sealed scenario within the existing goal, add correction with scenario (its @id without the tag), from (the exact old value on a step) and to (the replacement).",
+                "Use decision answer only if the goal and its scenarios settle the question. Put the one-line answer in text. Otherwise use decision person. Use person if the answer changes the goal, touches a protected zone or corrects a scenario the person approved or confirmed. To propose changing one value within the existing goal, add correction with scenario (its @id without the tag), from (the exact old value on a step) and to (the replacement).",
                 json!({"goal": goal, "scenarios": scenario_words(l, id, p), "question": q["what"], "proof": q["proof"]}),
             )
         }
@@ -587,15 +580,20 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
             "Confirm these drafted scenarios before they go into the brief: {text}"
         )));
     }
-    if kind == "answer"
-        && (q.is_some_and(|q| q["person_required"] == true)
+    if kind == "answer" {
+        let correction = &result["correction"];
+        if waiting::correction_needs_person(l, correction)? {
+            return Ok(Some(format!(
+                "The person needs to settle this correction to @id:{} from {} to {}. {text}",
+                str_of(correction, "scenario"), correction["from"], correction["to"],
+            )));
+        }
+        if q.is_some_and(|q| q["person_required"] == true)
             || goal_words(l, &l.state.id, p).is_none()
             || waiting::protected_question(l, text)?
-            || waiting::protected_correction(l, &result["correction"])? )
-    {
-        return Ok(Some(format!(
-            "The person needs to settle this answer: {text}"
-        )));
+        {
+            return Ok(Some(format!("The person needs to settle this answer: {text}")));
+        }
     }
     Ok(match decision {
         "split" => Some(format!(
@@ -608,34 +606,129 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
 }
 
 #[derive(PartialEq)]
+enum LocalFile {
+    Directory,
+    Link(PathBuf),
+    Regular,
+}
+
+type LocalFiles = std::collections::BTreeMap<PathBuf, (std::fs::Permissions, LocalFile)>;
+
+fn snapshot_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut command = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+    command.extend_from_slice(args);
+    let result = git::run_env(root, &command, &[("GIT_CONFIG_NOSYSTEM", "1")])?;
+    if result.status.success() {
+        Ok(result.stdout)
+    } else {
+        Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&result.stderr).trim()))
+    }
+}
+
+fn snapshot_text(root: &Path, args: &[&str]) -> Result<String, String> {
+    snapshot_git(root, args).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+}
+
+struct GitSettings {
+    git_dir: PathBuf,
+    common_dir: PathBuf,
+}
+
+impl GitSettings {
+    fn locate(root: &Path) -> Result<Self, String> {
+        Ok(Self {
+            git_dir: snapshot_text(root, &["rev-parse", "--absolute-git-dir"])?.into(),
+            common_dir: snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.into(),
+        })
+    }
+
+    fn read(&self, root: &Path) -> Result<(LocalFiles, Vec<Vec<u8>>), String> {
+        let mut files = LocalFiles::new();
+        for (path, recurse) in [
+            (root.join(".git"), false),
+            (self.git_dir.join("commondir"), false),
+            (self.git_dir.join("config.worktree"), false),
+            (self.common_dir.join("config"), false),
+            (self.common_dir.join("hooks"), true),
+            (self.common_dir.join("info"), true),
+        ] {
+            match std::fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                _ => Checkout::read_local(&path, recurse, &mut files)?,
+            }
+            if recurse && path.is_symlink() && path.is_dir() {
+                let target = path.canonicalize().map_err(|error| error.to_string())?;
+                Checkout::read_local(&target, true, &mut files)?;
+            }
+        }
+        let contents = files.iter().filter(|(path, (_, kind))| {
+            *kind == LocalFile::Regular || matches!(kind, LocalFile::Link(_)) && path.is_file()
+        }).map(|(path, _)| std::fs::read(path).map_err(|error| format!("{}: {error}", path.display())))
+            .collect::<Result<_, _>>()?;
+        Ok((files, contents))
+    }
+}
+
+#[derive(PartialEq)]
 struct Checkout {
     head: String,
     refs: String,
     status: String,
     changes: String,
     index: String,
-    untracked: Vec<String>,
+    local_files: LocalFiles,
+    local_hashes: Vec<String>,
 }
 
 impl Checkout {
     fn read(root: &Path) -> Result<Self, String> {
-        let status = git::out(root, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])?;
-        let untracked = status.split('\0').filter_map(|row| row.strip_prefix("?? "))
-            .map(|path| {
-                let file = root.join(path);
-                if file.is_symlink() {
-                    return std::fs::read_link(&file).map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string());
-                }
-                git::out(root, &["hash-object", "--no-filters", "--", path])
-            }).collect::<Result<_, _>>()?;
+        let mut local_files = LocalFiles::new();
+        // Without excludes, this lists all untracked files, including ignored ones.
+        let others = snapshot_git(root, &["ls-files", "--others", "-z"])?;
+        let others = String::from_utf8(others).map_err(|e| e.to_string())?;
+        for path in others.split_terminator('\0') {
+            Self::read_local(&root.join(path), true, &mut local_files)?;
+        }
+        let paths = local_files.iter()
+            .filter(|(_, (_, kind))| *kind == LocalFile::Regular)
+            .map(|(path, _)| path.to_str().ok_or_else(|| format!("{path:?} is not UTF-8")))
+            .collect::<Result<Vec<_>, _>>()?;
+        // An ignored dependency tree can have thousands of files.
+        let local_hashes = paths.chunks(64).map(|paths| {
+            let mut args = vec!["hash-object", "--no-filters", "--"];
+            args.extend_from_slice(paths);
+            snapshot_text(root, &args)
+        }).collect::<Result<_, _>>()?;
         Ok(Self {
-            head: git::out(root, &["rev-parse", "HEAD"])?,
-            refs: git::out(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"])?,
-            index: git::out(root, &["ls-files", "--stage", "-z"] )?,
-            changes: git::out(root, &["diff", "--binary", "--no-ext-diff", "HEAD", "--"])?,
-            status: format!("{}\n{status}", git::out(root, &["status", "--porcelain=v1", "--branch", "--untracked-files=no"])?),
-            untracked,
+            head: snapshot_text(root, &["rev-parse", "HEAD"])?,
+            refs: snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"])?,
+            index: snapshot_text(root, &["ls-files", "--stage", "-z"])?,
+            changes: snapshot_text(root, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"])?,
+            status: snapshot_text(root, &["--no-optional-locks", "status", "--porcelain=v1", "--branch", "--no-renames", "--untracked-files=no"])?,
+            local_files,
+            local_hashes,
         })
+    }
+
+    fn read_local(path: &Path, recurse: bool, files: &mut LocalFiles) -> Result<(), String> {
+        let io = |error| format!("{}: {error}", path.display());
+        let meta = std::fs::symlink_metadata(path).map_err(io)?;
+        let kind = if meta.is_dir() {
+            if recurse {
+                for entry in std::fs::read_dir(path).map_err(io)? {
+                    Self::read_local(&entry.map_err(io)?.path(), true, files)?;
+                }
+            }
+            LocalFile::Directory
+        } else if meta.is_symlink() {
+            LocalFile::Link(std::fs::read_link(path).map_err(io)?)
+        } else if meta.is_file() {
+            LocalFile::Regular
+        } else {
+            return Err(format!("{} is not a regular file, directory or symbolic link", path.display()));
+        };
+        files.insert(path.to_owned(), (meta.permissions(), kind));
+        Ok(())
     }
 }
 
@@ -699,19 +792,28 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
         let prompt = prompt(&l, ctx, id, kind, with, q.map(|(_, q)| q))?;
         let protected = protected_work(ctx, &l.bp, &l.state)?;
         let level = level_of(&l.bp, &l.state.progress, "judgment", protected, false, None);
-        let before = Checkout::read(&ctx.root).map_err(|why| Fail::refuse(
+        let before_error = |why| Fail::refuse(
             "judgment-checkout", format!("cannot read the project before the judgment: {why}"),
             format!("check git status and HEAD, then rerun the judgment for {id}"),
-        ))?;
+        );
+        let settings = GitSettings::locate(&ctx.root).map_err(&before_error)?;
+        let settings_before = settings.read(&ctx.root).map_err(&before_error)?;
+        let before = Checkout::read(&ctx.root).map_err(before_error)?;
         let launched = launching::launch_judgment(ctx, &l, id, &level, &prompt, out);
-        let after = Checkout::read(&ctx.root);
+        // Inspect Git's settings by reading the filesystem before asking Git anything.
+        let after = settings.read(&ctx.root).and_then(|current| {
+            if current != settings_before {
+                return Err("Git config, hooks or info files changed during the judgment".into());
+            }
+            Checkout::read(&ctx.root)
+        });
         if after.as_ref() != Ok(&before) {
             let why = match after {
-                Ok(_) => "the project working tree, HEAD or refs changed during the judgment".into(),
+                Ok(_) => "the project files, index, HEAD or refs changed during the judgment".into(),
                 Err(error) => format!("cannot verify the project after the judgment: {error}"),
             };
             return Err(Fail::refuse("judgment-wrote-product", why,
-                format!("inspect git status, HEAD and refs, restore what changed, then rerun the judgment for {id}")));
+                format!("inspect the working tree, Git settings and refs, restore what changed, then rerun the judgment for {id}")));
         }
         let (model, said, seconds) = launched?;
         let result = parse(kind, &said.text).map_err(|why| {

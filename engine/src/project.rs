@@ -198,7 +198,7 @@ impl Project {
             self.read_approved_plan(entry)?;
             return event["plan"].as_str().map(str::to_string);
         }
-        approved_file(files, MARKDOWN).map(str::to_string)
+        approved_file(files, MARKDOWN).filter(|hash| log::is_hash(hash)).map(str::to_string)
     }
 
     fn plan_identity(&self, files: &PlanFiles) -> R<String> {
@@ -279,8 +279,20 @@ impl Project {
     /// Once the person has approved a plan by content, a draft in the copy or on main blocks work.
     pub(crate) fn require_current_approval(&self) -> R<()> {
         let entries = self.read_log("blueprint");
-        let Some(last) = entries.iter().rfind(|entry| is_blueprint_approval(entry)) else { return Ok(()) };
-        let Some(approved) = self.approved_identity(last) else { return Ok(()) };
+        if !entries.iter().any(is_blueprint_approval) {
+            return Ok(());
+        }
+        let journal = crate::journal::read(&self.journal_path("blueprint"));
+        let written = crate::journal::lines_written(&journal, &entries);
+        let Some((last, approved)) = entries.iter()
+            .rfind(|entry| is_blueprint_approval(entry) && written.contains(&entry.line))
+            .and_then(|entry| Some((entry, self.approved_identity(entry)?)))
+        else {
+            return Err(Fail::refuse(
+                "needs-approval", "the plan has no readable approval recorded by the layer",
+                format!("show the person the current plan files and record their approval: {}", self.approval_command()),
+            ));
+        };
         if log::voided(&entries).contains(&last.line) {
             return Err(Fail::refuse(
                 "needs-approval", "the person voided the last approval of the plan",
@@ -416,7 +428,10 @@ impl Project {
                         && !journal.iter().any(|call| {
                             call["command"] == "waiver" && call["brief"] == id && call["exit"] == 0
                                 && crate::journal::wrote(call, entry.line, event)
-                                && call.get("cap_waiver").is_none_or(|written| written == event)
+                                && call.get("cap_waiver").map_or_else(
+                                    || crate::journal::cap_waiver_args_match(call, event),
+                                    |written| written == event,
+                                )
                         })
                 });
                 entry.unconfirmed_cap = unconfirmed;

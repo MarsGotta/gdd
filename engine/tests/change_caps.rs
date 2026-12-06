@@ -200,6 +200,55 @@ fn approve_plan(r: &Repo, extra: &[&str]) {
 }
 
 #[test]
+fn an_old_cap_receipt_confirms_only_the_limit_and_value_in_its_arguments() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let waiver = waive(&r, "Person");
+    assert_eq!(waiver.code, 0, "{}", waiver.out);
+    let journal = "gdd/log/page.engine.jsonl";
+    let mut calls: Vec<serde_json::Value> = r.read(journal).lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    let receipt = calls.iter_mut().find(|call| call["command"] == "waiver").unwrap();
+    receipt.as_object_mut().unwrap().remove("cap_waiver").unwrap();
+    r.write(journal, &calls.iter().map(|call| format!("{call}\n")).collect::<String>());
+    assert_eq!(r.gdd(&["limits", "page"]).facts["caps"]["rounds"]["cap"], 9);
+
+    let mut events = r.log_lines("page");
+    let last = events.last_mut().unwrap();
+    assert_eq!(last["event"], "waiver");
+    last["to"] = 500.into();
+    r.write("gdd/log/page.jsonl", &events.iter().map(|event| format!("{event}\n")).collect::<String>());
+    let limits = r.gdd(&["limits", "page"]);
+    assert_eq!(limits.facts["caps"]["rounds"]["cap"], 3, "{}", limits.out);
+}
+
+#[test]
+fn an_unreadable_plan_approval_does_not_turn_off_the_plan_guard() {
+    for journaled in [false, true] {
+        let r = project(PLAN);
+        approve_plan(&r, &[]);
+        let log = "gdd/log/blueprint.jsonl";
+        let mut events = r.log_lines("blueprint");
+        let mut malformed = events.last().unwrap().clone();
+        assert_eq!(malformed["event"], "approval");
+        malformed["files"] = serde_json::Value::Null;
+        if journaled {
+            events.pop();
+        }
+        events.push(malformed);
+        r.write(log, &events.iter().map(|event| format!("{event}\n")).collect::<String>());
+        if !journaled {
+            brief(&r, "page", "src/ui/page.txt");
+        }
+        r.write("gdd/gates.yaml", &PLAN.replace("rounds_per_change: 3", "rounds_per_change: 99"));
+        r.commit("Change the plan without approval");
+        let out = r.gdd(&["brief", "other", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
+        assert_eq!(out.facts["reason"], "needs-approval", "{}", out.out);
+        assert!(out.facts["instead"].as_str().unwrap().contains("gdd approve blueprint"));
+    }
+}
+
+#[test]
 fn gates_committed_without_approval_are_refused() {
     let r = project(PLAN);
     approve_plan(&r, &[]);

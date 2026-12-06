@@ -280,6 +280,37 @@ fn placeholders(command: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
+/// Files explicitly named by a machine gate. The approved command can use shell operators and
+/// quoted paths. Only literal words are considered, and only tracked files at the given start.
+pub(crate) fn judge_paths(
+    root: &std::path::Path, bp: &Blueprint, start: Option<&str>,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut candidates = std::collections::BTreeSet::new();
+    for gate in bp.checks().into_iter().filter(|gate| gate.kind == "machine") {
+        for mut command in [gate.command, gate.run_whole].into_iter().flatten() {
+            let markers: Vec<_> = placeholders(&command).map(|(at, marker)| (at, marker.len())).collect();
+            for (at, len) in markers.into_iter().rev() {
+                command.replace_range(at..at + len, " ");
+            }
+            if let Ok(words) = crate::launch::shell_words(&command) {
+                candidates.extend(words.into_iter()
+                    .filter(|word| !word.starts_with('-'))
+                    .filter_map(|word| crate::color::clean_path(&word).ok()));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let tracked = if let Some(start) = start.filter(|commit| crate::log::is_hash(commit)) {
+        crate::git::tree_paths(root, start, &candidates)?
+    } else {
+        let paths = candidates.iter().map(|path| format!(":(literal){path}")).collect::<Vec<_>>();
+        crate::git::ls_files(root, &paths)?
+    };
+    Ok(tracked.into_iter().filter(|path| candidates.contains(path)).collect())
+}
+
 /// The placeholder a line of the person's still holds, read as a check's command is: what
 /// `placeholder` finds, or a line that is nothing but one `<...>`, as the templates' shortest are
 /// (`<why>`, `<how>`). The flags that take their words, a brief's `## Closing it` and its

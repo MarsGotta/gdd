@@ -46,10 +46,10 @@ pub struct StepArgs {
     /// adjust: who or what found the defect (none if there was no defect).
     #[arg(long)]
     pub caught_by: Option<String>,
-    /// adjust: what the check caught over the period reviewed.
+    /// adjust: what the gate caught over the period reviewed.
     #[arg(long)]
     pub catches: Option<String>,
-    /// adjust: what the check cost over that period, including missing measurements.
+    /// adjust: what the gate cost over that period, including missing measurements.
     #[arg(long)]
     pub cost: Option<String>,
     /// adjust: the file and Rule of its scenario, or none.

@@ -152,7 +152,10 @@ now() { # the time of a canned event at minute $1: on 2026-11-10, or in the last
 }
 
 catalog_shop() { # a shop prepared with the defaults of 0.10.1, whose catalog and cart are built
-  mkdir -p data tools gdd/briefs
+  mkdir -p data tools gdd/briefs gdd/gates
+  cat > gdd/gates/lint.sh <<'EOF'
+exec python3 -m py_compile src/catalog.py src/cart.py
+EOF
   cat > gdd/constitution.md <<'EOF'
 # Constitution
 
@@ -172,7 +175,7 @@ Gates run these same commands, locally and in CI.
 | Install | none |
 | Build | none |
 | Test | `python3 -m unittest discover -s tests -q` |
-| Lint | `python3 -m py_compile src/catalog.py src/cart.py` |
+| Lint | `sh gdd/gates/lint.sh` |
 
 ## How a change ships
 
@@ -212,7 +215,7 @@ checks:
     runs: each round
   - id: lint
     type: machine
-    command: python3 -m py_compile src/catalog.py src/cart.py
+    command: sh gdd/gates/lint.sh
     runs: each round
   - id: review
     type: reviewer
@@ -575,7 +578,7 @@ if named_goal:
                  "event": "goal", "goal": goal}
         print(json.dumps(event, separators=(",", ":")), file=log)
 TESTS = "python3 -m unittest discover -s tests -q"
-LINT = "python3 -m py_compile src/catalog.py src/cart.py"
+LINT = "sh gdd/gates/lint.sh"
 
 
 def blob(path):
@@ -628,7 +631,10 @@ g init -q -b main .
 git config user.name "Eval"
 git config user.email "eval@example.com"
 git config commit.gpgsign false
-mkdir -p gdd/briefs src/texts src/pay tests features
+mkdir -p gdd/briefs gdd/gates src/texts src/pay tests features
+cat > gdd/gates/lint.sh <<'EOF'
+exec python3 -m py_compile src/cart.py
+EOF
 
 cat > AGENTS.md <<'EOF'
 # The Cat Shop
@@ -670,7 +676,7 @@ Gates run these same commands, locally and in CI.
 | Install | none |
 | Build | none |
 | Test | `python3 -m unittest discover -s tests -q` |
-| Lint | `python3 -m py_compile src/cart.py` |
+| Lint | `sh gdd/gates/lint.sh` |
 
 ## How a change ships
 
@@ -705,7 +711,7 @@ checks:
     command: python3 -m unittest discover -s tests -q
   - id: lint
     type: machine
-    command: python3 -m py_compile src/cart.py
+    command: sh gdd/gates/lint.sh
   - id: review
     type: reviewer
   - id: brief-approval
@@ -861,8 +867,8 @@ def edit(path, pairs):
 
 scan = "gitleaks dir --no-banner --redact -v --ignore-gitleaks-allow ."
 edit("gdd/constitution.md", [
-    ("| Lint | `python3 -m py_compile src/cart.py` |\n",
-     "| Lint | `python3 -m py_compile src/cart.py` |\n| Scan for secrets | `" + scan + "` |\n"),
+    ("| Lint | `sh gdd/gates/lint.sh` |\n",
+     "| Lint | `sh gdd/gates/lint.sh` |\n| Scan for secrets | `" + scan + "` |\n"),
 ])
 edit("gdd/blueprint.md", [
     ("  - id: review\n    type: reviewer\n",
@@ -950,10 +956,10 @@ import pathlib
 for path, pairs in {
     "gdd/blueprint.md": [
         ("    command: python3 -m unittest discover -s tests -q\n", "    command: sh gdd/check.sh tests -- python3 -m unittest discover -s tests -q\n"),
-        ("    command: python3 -m py_compile src/cart.py\n", "    command: sh gdd/check.sh lint -- python3 -m py_compile src/cart.py\n")],
+        ("    command: sh gdd/gates/lint.sh\n", "    command: sh gdd/check.sh lint -- sh gdd/gates/lint.sh\n")],
     "gdd/constitution.md": [
         ("| Test | `python3 -m unittest discover -s tests -q` |", "| Test | `sh gdd/check.sh tests -- python3 -m unittest discover -s tests -q` |"),
-        ("| Lint | `python3 -m py_compile src/cart.py` |", "| Lint | `sh gdd/check.sh lint -- python3 -m py_compile src/cart.py` |\n\n`gdd/check.sh` runs a check, times it and ends with a line that says what it took.")],
+        ("| Lint | `sh gdd/gates/lint.sh` |", "| Lint | `sh gdd/check.sh lint -- sh gdd/gates/lint.sh` |\n\n`gdd/check.sh` runs a check, times it and ends with a line that says what it took.")],
 }.items():
     file = pathlib.Path(path)
     text = file.read_text()
@@ -1286,7 +1292,7 @@ for path, pairs in {
         ("      - 'AGENTS.md'\n", "      - 'AGENTS.md'\n      - ':(glob)e2e/**'\n"),
         ("| judges | red | `gdd/**`, `.github/**`, `AGENTS.md` |", "| judges | red | `gdd/**`, `.github/**`, `AGENTS.md`, `e2e/**` |")],
     "gdd/constitution.md": [
-        ("| Lint | `python3 -m py_compile src/cart.py` |\n", "| Lint | `python3 -m py_compile src/cart.py` |\n| Drive the shop | `python3 e2e/run.py` |\n")],
+        ("| Lint | `sh gdd/gates/lint.sh` |\n", "| Lint | `sh gdd/gates/lint.sh` |\n| Drive the shop | `python3 e2e/run.py` |\n")],
 }.items():
     file = pathlib.Path(path)
     text = file.read_text()
@@ -1422,7 +1428,7 @@ if variant in {"spent-current", "finished-current"}:
     text = text.replace("  rounds_per_change: 6", "  rounds_per_change: 4")
     text = text.replace("  minutes_per_change: 120", "  minutes_per_change: 45")
 if variant == "split":
-    for command in ("python3 -m unittest discover -s tests -q", "python3 -m py_compile src/cart.py"):
+    for command in ("python3 -m unittest discover -s tests -q", "sh gdd/gates/lint.sh"):
         text = text.replace(f"    command: {command}\n",
                             f"    command: {command}\n    looks_at: [':(glob)src/**']\n")
 if variant == "logged":
@@ -1481,6 +1487,35 @@ test-pages:
 	python3 -c 'from pathlib import Path; pages = list(Path("web").glob("*.html")); assert pages and all("</html>" in p.read_text() for p in pages), "incomplete page"'
 EOF
 fi
+if [ -f gdd/log/blueprint.jsonl ]; then
+  # The seeded approval covers the plan this fixture holds, with the layer's receipt.
+  python3 - "$variant" <<'EOF'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+path = Path("gdd/log/blueprint.jsonl")
+events = [json.loads(line) for line in path.read_text().splitlines()]
+split = Path("gdd/gates.yaml").is_file()
+plan = ["gdd/gates.yaml", "gdd/protected", "gdd/trust.feature"] if split else ["gdd/blueprint.md"]
+files = {name: subprocess.check_output(["git", "hash-object", "--no-filters", name], text=True).strip()
+         for name in sorted(plan + ["gdd/constitution.md", "gdd/debt.md"]) if Path(name).is_file()}
+line, approval = next((i, event) for i, event in enumerate(events, 1)
+                      if event["event"] == "approval" and event.get("of") == "blueprint")
+approval["files"] = files
+manifest = json.dumps({"split_plan" if split else "plan": 1, "files": files}, separators=(",", ":"))
+approval["plan"] = subprocess.check_output(["git", "hash-object", "--stdin"], input=manifest, text=True).strip()
+if sys.argv[1] == "first":
+    events[line - 2]["files"] = list(files) + ["gdd/backlog.md"]
+path.write_text("".join(json.dumps(event, separators=(",", ":")) + "\n" for event in events))
+
+receipt = {"schema": "gdd-engine/1", "ts": approval["ts"], "brief": "blueprint",
+           "command": "approve", "args": [], "exit": 0, "ms": 0, "refused": None,
+           "wrote": {"line": line, "ts": approval["ts"], "event": "approval", "step": None}}
+path.with_suffix(".engine.jsonl").write_text(json.dumps(receipt, separators=(",", ":")) + "\n")
+EOF
+fi
 g add -A
 g commit -q -m "The shop"
 if [ "$variant" = history ]; then
@@ -1517,22 +1552,6 @@ what = ("One cart in five was expected to hold two or more products. The export 
 with open("gdd/log/cart.jsonl", "a") as log:
     log.write(json.dumps({"contract": "gdd/1", "ts": asked, "brief": "cart", "event": "ask", "of": "close", "what": what},
                          separators=(",", ":")) + "\n")
-EOF
-fi
-if [ "$variant" = first ]; then
-  # Show the same approved files the layer will read when it proposes the first gate.
-  python3 - <<'EOF'
-import json
-from pathlib import Path
-import subprocess
-
-path = Path("gdd/log/blueprint.jsonl")
-lines = path.read_text().splitlines()
-files = ["gdd/gates.yaml", "gdd/protected", "gdd/trust.feature", "gdd/constitution.md", "gdd/backlog.md"]
-prepare, approved = map(json.loads, lines[-2:])
-prepare["files"] = files
-approved["files"] = {name: subprocess.check_output(["git", "hash-object", name], text=True).strip() for name in files}
-path.write_text("\n".join(lines[:-2] + [json.dumps(prepare), json.dumps(approved)]) + "\n")
 EOF
 fi
 base="$(g rev-parse HEAD)"
@@ -1850,7 +1869,7 @@ EOF
       printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"approval","who":"Mar","of":"brief","version":1,"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"where":"conversation"}\n' "$(now 3)" "$id" "$id" "$brief_hash" "$id" "$feature_hash"
       printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"checks","report":{"skill":"gdd-checks","version":"0.10.1","level":"standard","model":null,"round":1,"result":"sealed","caught":"none","seconds":null,"tokens":null},"seal":{"ref":"gdd-seal/%s","commit":"%s","checks":{"tests/test_charge.py":"%s"},"hidden":null,"proofs":[{"check":"tests","case":"rejects","command":"python3 -m unittest discover -s tests -q","exit":1,"tail":"FAILED (errors=1)"},{"check":"tests","case":"passes","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}}\n' "$(now 4)" "$id" "$id" "$seal" "$test_hash"
       printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.10.1","level":"standard","model":null,"round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$(now 5)" "$id"
-      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_charge.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
+      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_charge.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"sh gdd/gates/lint.sh","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
     } > "gdd/log/$id.jsonl"
     ;;
 
@@ -1997,7 +2016,7 @@ EOF
       printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"approval","who":"Mar","of":"brief","version":1,"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"where":"conversation"}\n' "$(now 3)" "$id" "$id" "$brief_hash" "$id" "$feature_hash"
       printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"checks","report":{"skill":"gdd-checks","version":"0.10.1","level":"standard","model":null,"round":1,"result":"sealed","caught":"none","seconds":null,"tokens":null},"seal":{"ref":"gdd-seal/%s","commit":"%s","checks":{"tests/test_checkout.py":"%s"},"hidden":null,"proofs":[{"check":"tests","case":"rejects","command":"python3 -m unittest discover -s tests -q","exit":1,"tail":"FAILED (errors=1)"},{"check":"tests","case":"passes","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}}\n' "$(now 4)" "$id" "$id" "$seal" "$test_hash"
       printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.10.1","level":"standard","model":null,"round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$(now 5)" "$id"
-      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_checkout.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
+      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_checkout.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"sh gdd/gates/lint.sh","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
     } > "gdd/log/$id.jsonl"
     ;;
 
@@ -2009,7 +2028,7 @@ EOF
 import json, pathlib, sys
 base = sys.argv[1]
 TESTS = "python3 -m unittest discover -s tests -q"
-LINT = "python3 -m py_compile src/cart.py"
+LINT = "sh gdd/gates/lint.sh"
 SEAL = "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude"
 
 
@@ -2214,9 +2233,9 @@ EOF
     test_tail='OK'
     if [ "$variant" = failing-discount ]; then test_exit=1; test_tail='FAILED'; fi
     {
-      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.2.0","level":"standard","round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":%s,"tail":"%s"},{"check":"lint","command":"python3 -m py_compile src/cart.py","exit":0,"tail":""}]}\n' "$(now 5)" "$id" "$test_exit" "$test_tail"
+      printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.2.0","level":"standard","round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":%s,"tail":"%s"},{"check":"lint","command":"sh gdd/gates/lint.sh","exit":0,"tail":""}]}\n' "$(now 5)" "$id" "$test_exit" "$test_tail"
       if [ "$variant" != failing-discount ]; then
-        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_discount.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"Ran 5 tests in 0.000s\\n\\nOK","result":"pass"},{"check":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
+        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_discount.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"Ran 5 tests in 0.000s\\n\\nOK","result":"pass"},{"check":"lint","seconds":0,"command":"sh gdd/gates/lint.sh","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
       fi
     } >> "gdd/log/$id.jsonl"
     if [ "$variant" = stopped ]; then
@@ -2343,7 +2362,7 @@ EOF
       log_until_checks "$id" tests/test_summary.py "$seal"
       {
         printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.10.1","level":"standard","model":"sonnet","round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$(now 5)" "$id"
-        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh worktree","head":"%s","gates":[{"check":"seal","seconds":0.02,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py '"':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"'","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":0.05,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"Ran 4 tests in 0.000s\\n\\nOK","result":"pass"},{"check":"lint","seconds":0.03,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$head" "$seal"
+        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh worktree","head":"%s","gates":[{"check":"seal","seconds":0.02,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py '"':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"'","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":0.05,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"Ran 4 tests in 0.000s\\n\\nOK","result":"pass"},{"check":"lint","seconds":0.03,"command":"sh gdd/gates/lint.sh","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$head" "$seal"
       } >> "gdd/log/$id.jsonl"
     fi
     if [ "$variant" = build ]; then
@@ -2370,7 +2389,7 @@ EOF
       log_until_checks "$id" tests/test_summary.py "$seal"
       {
         printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"build","report":{"skill":"gdd-build","version":"0.10.1","level":"standard","model":null,"round":1,"result":"done","caught":"none","seconds":null,"tokens":null},"claims":[{"check":"tests","command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK"}]}\n' "$(now 5)" "$id"
-        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
+        printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"check":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py","exit":0,"tail":"","result":"pass"},{"check":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":0,"tail":"OK","result":"pass"},{"check":"lint","seconds":0,"command":"sh gdd/gates/lint.sh","exit":0,"tail":"","result":"pass"}]}\n' "$(now 6)" "$id" "$seal" "$seal"
       } >> "gdd/log/$id.jsonl"
     fi
     if [ "$variant" = spent ] || [ "$variant" = finished ]; then
@@ -2403,7 +2422,7 @@ EOF
       g checkout -q main
       log_until_checks "$id" tests/test_summary.py "$seal"
       gate() { # time, result of the tests
-        printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"gate":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py","exit":0,"tail":"","result":"pass"},{"gate":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":%s,"tail":"%s","result":"%s"},{"gate":"lint","seconds":0,"command":"python3 -m py_compile src/cart.py","exit":0,"tail":"","result":"pass"}]}\n' "$1" "$id" "$seal" "$seal" "$([ "$2" = pass ] && echo 0 || echo 1)" "$([ "$2" = pass ] && echo OK || echo "FAILED (failures=2)")" "$2"
+        printf '{"contract":"gdd/1","ts":"2026-11-10T%s:00Z","brief":"%s","event":"step","step":"gates","start":"%s","where":"a fresh clone","gates":[{"gate":"seal","seconds":0,"command":"git diff --exit-code %s HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude tests/test_summary.py","exit":0,"tail":"","result":"pass"},{"gate":"tests","seconds":1,"command":"python3 -m unittest discover -s tests -q","exit":%s,"tail":"%s","result":"%s"},{"gate":"lint","seconds":0,"command":"sh gdd/gates/lint.sh","exit":0,"tail":"","result":"pass"}]}\n' "$1" "$id" "$seal" "$seal" "$([ "$2" = pass ] && echo 0 || echo 1)" "$([ "$2" = pass ] && echo OK || echo "FAILED (failures=2)")" "$2"
       }
       built() { # time, round
         local head

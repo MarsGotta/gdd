@@ -138,9 +138,10 @@ const DEBT: &str = "# Known debt\n\n| Piece | Kind | Gate | What |\n|---|---|---
 fn debt_repo() -> Repo {
     let bp = BLUEPRINT.replace(
         "    command: sh tests/run.sh",
-        "    debt: compare\n    command: 'cat src/ui/page.txt; exit 1'",
+        "    debt: compare\n    command: sh tests/run.sh",
     );
     let r = Repo::with(&bp);
+    r.write("tests/run.sh", "cat src/ui/page.txt; exit 1");
     r.write("gdd/debt.md", DEBT);
     r.write(
         PAGE,
@@ -470,9 +471,10 @@ fn the_plan_can_name_tests_in_a_project_specific_layout() {
 fn an_explicit_failure_id_format_keeps_unrecognized_errors_blocking() {
     let bp = BLUEPRINT.replace(
         "    command: sh tests/run.sh",
-        "    debt: compare\n    failure_ids: gdd-failure\n    command: 'cat src/ui/page.txt; exit 1'",
+        "    debt: compare\n    failure_ids: gdd-failure\n    command: sh tests/run.sh",
     );
     let r = Repo::with(&bp);
+    r.write("tests/run.sh", "cat src/ui/page.txt; exit 1");
     r.write("gdd/debt.md", DEBT);
     r.commit("Record approved debt");
     approve_debt(&r);

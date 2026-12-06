@@ -256,6 +256,16 @@ pub(crate) fn wrote(j: &Value, line: usize, ev: &Value) -> bool {
         && ev.get("step") == w.get("step").filter(|s| !s.is_null())
 }
 
+/// Before the journal kept the entire waiver, only its recorded arguments can confirm the cap.
+pub(crate) fn cap_waiver_args_match(call: &Value, waiver: &Value) -> bool {
+    let Some(args) = call["args"].as_array() else { return false };
+    let value = |flag| args.windows(2).take_while(|pair| pair[0] != "--")
+        .find(|pair| pair[0] == flag).and_then(|pair| pair[1].as_str());
+    let to = waiver["to"].as_i64().or_else(|| waiver["to"].as_str()?.parse().ok());
+    value("--limit").is_some_and(|limit| waiver["limit"] == limit)
+        && value("--to").and_then(|arg| arg.parse::<i64>().ok()).is_some_and(|arg| to == Some(arg))
+}
+
 /// The lines of a log that a call of the layer wrote, by its journal: a journal line names the
 /// line it wrote, and the log still holds that event there, with the same time and kind.
 pub fn lines_written(

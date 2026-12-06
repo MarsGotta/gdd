@@ -926,7 +926,16 @@ fn debt_history(project: &crate::project::Project) -> (std::collections::BTreeSe
     let mut paid = std::collections::BTreeSet::new();
     for id in project.log_ids() {
         let entries = project.read_log(&id);
-        for (_, event) in crate::log::events(&entries).into_iter().filter(|(_, event)| crate::log::is_step(event, "gates")) {
+        let records: Vec<_> = crate::log::events(&entries).into_iter().filter(|(_, event)| {
+            crate::log::is_step(event, "gates")
+                && (event["debt_found"].is_array() || event["debt_paid"].is_array())
+        }).collect();
+        if records.is_empty() {
+            continue;
+        }
+        let journal = crate::journal::read(&project.journal_path(&id));
+        let written = crate::journal::lines_written(&journal, &entries);
+        for (_, event) in records.into_iter().filter(|(line, _)| written.contains(line)) {
             found.extend(event["debt_found"].as_array().into_iter().flatten().filter_map(Debt::from_record));
             paid.extend(event["debt_paid"].as_array().into_iter().flatten().filter_map(Debt::from_record));
         }

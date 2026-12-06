@@ -328,7 +328,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         check_hidden_examples(ctx, id, &l.bp, &head, hidden_commit, hidden_required || runs_hidden && !l.bp.front["hidden"].is_null())?;
         out.say(format!("order: {order}"));
         out.fact("order", order);
-        let debt = comparison_debt(&l, &head, &paths, &plan, &commands)?;
+        let debt = comparison_debt(&l, &paths, &plan, &commands)?;
         let Judged { installed, ran, skipped, place, outputs, debt_paid, debt_found } =
             judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change(debt.as_ref()), out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
@@ -478,9 +478,11 @@ fn list_gates(plan: &[gates::Planned], commands: &std::collections::BTreeMap<Str
 }
 
 fn sealed_hidden_commit(l: &Loaded) -> Option<&str> {
+    let journal = crate::journal::read(&l.project.journal_path(&l.state.id));
+    let written = crate::journal::lines_written(&journal, &l.entries);
     log::events(&l.entries).into_iter().rev()
         .take_while(|(line, _)| Some(*line) != l.state.progress.brief_line)
-        .find(|(_, event)| log::step(event) == "checks" && event["seal"].is_object())
+        .find(|(line, event)| written.contains(line) && log::step(event) == "checks" && event["seal"].is_object())
         .and_then(|(_, event)| event["seal"]["hidden"].as_str())
 }
 
@@ -490,16 +492,35 @@ fn check_hidden_examples(
     if commit.is_none() && !required {
         return Ok(());
     }
-    let missing = || Fail::refuse(
+    let missing = |why| Fail::refuse(
         "hidden-examples-missing",
-        "the judge needs the recorded commit holding the hidden examples",
+        why,
         format!("make its Git repository available to the judge and have the checks role record hidden: <commit> for {id}"),
     );
-    let commit = commit.filter(|commit| log::is_hash(commit)).ok_or_else(missing)?;
-    let tree = |root: &Path| git::commit_of(root, commit)
-        .and_then(|commit| git::blobs_at(root, &commit).ok());
-    let hidden = tree(&ctx.root).or_else(|| bp.front["hidden"].as_str().and_then(|path| tree(&ctx.root.join(path))))
-        .ok_or_else(missing)?;
+    let visible = |why| Fail::refuse(
+        "hidden-examples-visible",
+        why,
+        "have the checks role record fresh hidden examples in a judge-only repository with paths absent from the builder's branch",
+    );
+    let commit = commit.filter(|commit| log::is_hash(commit))
+        .ok_or_else(|| missing("the judge needs the recorded commit holding the hidden examples"))?;
+    let judge = bp.front["hidden"].as_str().map(|path| ctx.root.join(path));
+    let builder_has = |object| git::run(&ctx.root, &["--no-replace-objects", "cat-file", "-e", object])
+        .is_ok_and(|output| output.status.success());
+    if judge.is_some() && builder_has(commit) {
+        return Err(visible("the hidden examples commit is readable in the builder's Git repository"));
+    }
+    let root = judge.as_deref().unwrap_or(&ctx.root);
+    let hidden = git::commit_of(root, commit)
+        .filter(|resolved| resolved.eq_ignore_ascii_case(commit))
+        .and_then(|commit| git::blobs_at(root, &commit).ok())
+        .ok_or_else(|| missing("the judge cannot read the recorded hidden examples commit"))?;
+    if hidden.is_empty() {
+        return Err(missing("the recorded hidden examples commit has an empty tree"));
+    }
+    if judge.is_some() && hidden.values().any(|blob| builder_has(blob)) {
+        return Err(visible("a hidden example blob is readable in the builder's Git repository"));
+    }
     let builder = git::blobs_at(&ctx.root, head).map_err(|why| Fail::refuse(
         "cannot",
         format!("the judge could not read the builder's tree to check for hidden examples: {why}"),
@@ -507,11 +528,7 @@ fn check_hidden_examples(
     ))?;
     let blobs: std::collections::BTreeSet<_> = builder.values().collect();
     if hidden.iter().any(|(path, blob)| builder.contains_key(path) || blobs.contains(blob)) {
-        return Err(Fail::refuse(
-            "hidden-examples-visible",
-            "the builder could read the hidden examples because their paths or contents are in the head being judged",
-            "have the checks role record fresh hidden examples in a judge-only repository with paths absent from the builder's branch",
-        ));
+        return Err(visible("the hidden example paths or contents are in the head being judged"));
     }
     Ok(())
 }
@@ -1234,7 +1251,11 @@ fn fill_commands(
     touched: &[String],
     plan: &[gates::Planned],
 ) -> R<std::collections::BTreeMap<String, String>> {
-    let sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched)?;
+    let mut sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched)?;
+    if plan.iter().any(|p| p.check == "seal") {
+        let judges = gates::judge_paths(&ctx.root, &l.bp, Some(start)).map_err(Fail::usage)?;
+        sealed.extend(judges.into_iter().map(|path| format!(":(literal){path}")));
+    }
     let base = l
         .state
         .progress
@@ -1392,15 +1413,32 @@ struct DebtComparison<'a> {
     root: &'a Path,
     plan: &'a [gates::Planned],
     commands: &'a BTreeMap<String, String>,
-    base: String,
+    base: Option<&'a str>,
     install: Option<String>,
     pieces: BTreeMap<String, Vec<String>>,
     outstanding: Vec<backlog::Debt>,
     paid: Vec<backlog::Debt>,
 }
 
+/// A comparison starts where the layer briefed the change. Only a recorded merge of main
+/// moves that baseline. A seal of new tests does not establish that they failed beforehand.
+fn debt_base(l: &Loaded) -> Option<&str> {
+    let journal = crate::journal::read(&l.project.journal_path(&l.state.id));
+    let written = crate::journal::lines_written(&journal, &l.entries);
+    let mut events = log::events(&l.entries).into_iter().filter(|(line, _)| written.contains(line));
+    let (_, brief) = events.find(|(_, event)| log::is_step(event, "brief") && log::result(event) != "stopped")?;
+    let merged = events.rfind(|(_, event)| {
+        log::kind(event) == "seal" && str_of(event, "why").starts_with("merged ")
+    });
+    let base = match merged {
+        Some((_, event)) => event["to"].as_str(),
+        None => brief["seal"].as_str().or_else(|| brief["color"]["base"].as_str()),
+    };
+    base.filter(|commit| log::is_hash(commit))
+}
+
 fn comparison_debt<'a>(
-    l: &'a Loaded, head: &str, paths: &[String], plan: &'a [gates::Planned],
+    l: &'a Loaded, paths: &[String], plan: &'a [gates::Planned],
     commands: &'a BTreeMap<String, String>,
 ) -> R<Option<DebtComparison<'a>>> {
     let compares: Vec<_> = plan.iter().filter(|p| {
@@ -1430,16 +1468,16 @@ fn comparison_debt<'a>(
         pieces.insert(plan.check.clone(), seen.into_owned());
     }
     Ok(Some(DebtComparison {
-        root, plan, commands, base: git::merge_base(root, &main, head).unwrap_or_default(),
+        root, plan, commands, base: debt_base(l),
         install: l.bp.install(), pieces, outstanding, paid,
     }))
 }
 
 impl DebtComparison<'_> {
-    fn reproduce(&self, gate: &gates::Planned, command: &str, output: &Path) -> Option<(std::collections::BTreeSet<String>, PathBuf)> {
+    fn reproduce(&self, base: &str, gate: &gates::Planned, command: &str, output: &Path) -> Option<(std::collections::BTreeSet<String>, PathBuf)> {
         let tmp = tempfile::tempdir().ok()?;
         let dir = tmp.path().join("tree");
-        git::clone_at(self.root, &dir, &self.base).ok()?;
+        git::clone_at(self.root, &dir, base).ok()?;
         if let Some(install) = &self.install {
             let path = output.with_extension("base-install.out");
             started("install (base)", &path);
@@ -1502,20 +1540,21 @@ fn compare_failures(
     }
     let eligible = |id: &str| !debt.paid.iter().any(|row| row.gate == ran.check && row.what == id);
     if !pieces.is_empty() && new.iter().any(|id| eligible(id))
-        && let Some((base, base_output)) = debt.reproduce(gate, command, output)
+        && let Some(base) = debt.base
+        && let Some((baseline_failures, base_output)) = debt.reproduce(base, gate, command, output)
     {
-        for failure in new.clone().into_iter().filter(|id| eligible(id) && base.contains(id)) {
+        for failure in new.clone().into_iter().filter(|id| eligible(id) && baseline_failures.contains(id)) {
             for piece in pieces {
                 let row = backlog::Debt { piece: format!(":(literal){piece}"), kind: "failures".into(),
                     gate: ran.check.clone(), what: failure.clone() };
                 let mut proof = row.record();
-                proof["base"] = json!(debt.base);
+                proof["base"] = json!(base);
                 proof["command"] = json!(command);
                 proof["output"] = json!(base_output);
                 found.push(proof);
             }
             new.remove(&failure);
-            out.say(format!("Warning. {} already failed on base {}. {}.", ran.check, git::short(&debt.base), failure));
+            out.say(format!("Warning. {} already failed on base {}. {}.", ran.check, git::short(base), failure));
         }
     }
     ran.reports |= !failures.is_empty() && new.is_empty() && unknown.is_empty();

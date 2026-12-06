@@ -56,6 +56,37 @@ fn build(r: &Repo, content: &str, from: Option<&str>) {
 }
 
 #[test]
+fn a_named_gate_tool_is_protected_and_its_edit_fails_the_seal() {
+    const TOOL: &str = "tests/gate tool.sh";
+    for field in ["command", "run_whole"] {
+        let cmd = if field == "command" {
+            format!("    command: sh './{TOOL}' && true")
+        } else {
+            format!("    command: 'true'\n    run_whole: sh './{TOOL}'")
+        };
+        let r = Repo::with(&BLUEPRINT.replace("    command: sh tests/run.sh", &cmd));
+        r.write(TOOL, "exit 1\n");
+        r.commit("Add the gate tool");
+        let b = r.gdd(&["brief", ID, "--paths", PAGE]);
+        assert_eq!(b.code, 0, "{}", b.out);
+        r.write(TOOL, "exit 0\n");
+        let seal = r.gdd(&["seal", ID, TOOL]);
+        assert_eq!(seal.facts["refused"], "needs-approval", "{}", seal.out);
+        r.write(TOOL, "exit 1\n");
+        r.commit_on(&format!("work/{ID}"), Some("main"), &[(PAGE, "new page\n"), (TOOL, "exit 0\n")],
+            "Change the page and its gate tool");
+        let report = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(report.code, 0, "{}", report.out);
+        let color = r.gdd(&["color", ID]);
+        assert_eq!(color.facts["floor"], "red", "{}", color.out);
+        assert!(color.has("judges a gate") && color.has(TOOL), "{}", color.out);
+        let gates = r.gdd(&["gates", ID]);
+        assert_eq!(gates.facts["gates"][0]["gate"], "seal", "{}", gates.out);
+        assert_eq!(gates.facts["gates"][0]["result"], "fail", "{}", gates.out);
+    }
+}
+
+#[test]
 fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief() {
     let r = project("");
     let files = start(&r, true);
@@ -69,6 +100,11 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
     assert_eq!(early.facts["refused"], "needs-approval", "{}", early.out);
     approve(&r, &files, "Mars");
     build(&r, "new page\n", Some(&format!("gdd-seal/{ID}")));
+    let listed = r.gdd(&["gates", ID, "--list"]);
+    assert_eq!(listed.code, 0, "{}", listed.out);
+    let plan: Vec<serde_json::Value> = serde_json::from_str(&listed.out).unwrap();
+    let seal = plan.iter().find(|gate| gate["id"] == "seal").unwrap();
+    assert!(seal["command"].as_str().unwrap().contains(&format!(":(literal){TEST}")), "{}", listed.out);
     let gates = r.gdd(&["gates", ID]);
     assert_eq!(gates.code, 0, "{}", gates.out);
     assert!(gates.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page" && g["result"] == "pass"));

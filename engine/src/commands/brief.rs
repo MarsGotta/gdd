@@ -1424,7 +1424,8 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         }
         // What its last review found holds through a new brief, as its own color does.
         let logged = l.state.progress.color_now();
-        let mut c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged, a.why)
+        let mut c = color::color_of_at(&ctx.root, &l.bp, a.paths, a.color, logged, a.why,
+            seal_tip.as_deref().or(Some(&base)))
             .map_err(Fail::usage)?;
         if l.bp.gate_key() == "gates" && a.why.trim().is_empty()
             && crate::color_rank(&c.color) > crate::color_rank(&c.floor)
@@ -1929,7 +1930,8 @@ pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, Str
         return Ok(None);
     }
     let paths = touched(ctx, from, head)?;
-    let c = color::color_of(&ctx.root, &l.bp, &paths, None, None, "").map_err(Fail::usage)?;
+    let c = color::color_of_at(&ctx.root, &l.bp, &paths, None, None, "", p.start.as_deref().or(Some(from)))
+        .map_err(Fail::usage)?;
     let floor = if p.retires { retirement_color(&c.floor) } else { &c.floor };
     let floor = if g.nature_mismatch.is_empty() && g.nature_expands.is_empty() { floor } else { crate::higher(floor, "yellow") };
     let raised = p.lowered.as_ref().map(|l| l.to.as_str()).or(p.raised_color.as_deref());
@@ -1952,7 +1954,8 @@ pub(super) fn actual_color(ctx: &Ctx, l: &Loaded) -> R<Option<color::Colored>> {
     }
     let paths = round_paths(ctx, p, start, head)?;
     let held = p.color_now();
-    let mut c = color::color_of(&ctx.root, &l.bp, &paths, None, held, "").map_err(Fail::usage)?;
+    let mut c = color::color_of_at(&ctx.root, &l.bp, &paths, None, held, "", p.start.as_deref().or(Some(start)))
+        .map_err(Fail::usage)?;
     if p.retires {
         c.color = crate::higher(&c.color, retirement_color(&c.floor)).into();
     }

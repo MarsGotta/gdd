@@ -169,7 +169,7 @@ env -u GDD_AUTOMATION '{BIN}' --root '{root}' brief other --paths src/ui/page.tx
 }
 
 #[test]
-fn a_judgment_uses_the_read_only_launch_when_available() {
+fn a_judgment_requires_a_read_only_launch() {
     for read_only in [true, false] {
         let r = judgment_repo(read_only);
         brief(&r, "search");
@@ -179,6 +179,13 @@ fn a_judgment_uses_the_read_only_launch_when_available() {
         );
         let before = r.log_lines("search");
         let result = r.gdd(&["judge", "search", "nature"]);
+        if !read_only {
+            refused(&result, "judgment-read-only");
+            let instead = result.facts["instead"].as_str().unwrap();
+            assert!(instead.contains("levels.fake") && instead.contains("read_only") && instead.contains("approve"), "{instead}");
+            assert_eq!(r.log_lines("search"), before);
+            continue;
+        }
         assert_eq!(result.code, 0, "{}", result.out);
         let after = r.log_lines("search");
         assert_eq!(after.len(), before.len() + 1);

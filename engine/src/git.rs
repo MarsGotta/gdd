@@ -216,6 +216,20 @@ pub fn blobs_at(root: &Path, commit: &str) -> Result<BTreeMap<String, String>, S
         .collect())
 }
 
+pub(crate) fn tree_paths(
+    root: &Path, commit: &str, paths: &std::collections::BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", "--name-only",
+        "--end-of-options", commit, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let result = run(root, &args)?;
+    if result.status.success() {
+        Ok(z_list(&result.stdout))
+    } else {
+        Err(String::from_utf8_lossy(&result.stderr).trim().to_owned())
+    }
+}
+
 /// The parents of a commit, the first one first.
 pub fn parents(root: &Path, commit: &str) -> Vec<String> {
     out(

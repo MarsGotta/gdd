@@ -55,7 +55,11 @@ pub(super) fn model_for(
     let read_only = matches!(role, "reading" | "judgment")
         .then(|| models.read_only.clone())
         .flatten();
-    let launch = read_only.or(models.launch.clone()).or(e.models.launch.clone());
+    let launch = if role == "judgment" {
+        read_only
+    } else {
+        read_only.or(models.launch.clone()).or(e.models.launch.clone())
+    };
     Ok((e.name.clone(), model.to_string(), launch))
 }
 
@@ -825,7 +829,7 @@ fn fix_round_notes(s: &mut Vec<String>, l: &Loaded, role: &str, setup: bool) {
                 s.push(format!("NOTES FOR THE BUILDER:\n{n}"));
             }
             s.push(format!(
-                "If a finding is wrong, don't change the product to satisfy it: contest it. Add a line to your gdd-report block, {}. If only the person can answer it, stop with CANNOT:.",
+                "If a finding is wrong, contest it in your gdd-report block, {}. If only the person can answer, give your `question:` and `proof:` in the report and keep working on what you can. Use `CANNOT:` only when no work can go on.",
                 super::reports::HOW_TO_CONTEST
             ));
             if events
@@ -1839,9 +1843,9 @@ pub(super) fn launch_judgment(
     for participant in [&env, &model] {
         super::thresholds::leave_seated_out_of_work(l, id, participant)?;
     }
-    let retry = format!("ask the person to configure a launch under levels.{env} in the blueprint, with <model> and <prompt> or <prompt file>, then run gdd next {id}");
+    let retry = format!("add a read_only launch under levels.{env} in the plan with <model> and <prompt> or <prompt file>, have the person approve the plan, then run gdd next {id}");
     let template = template.as_deref().filter(|t| launch::is_command(t))
-        .ok_or_else(|| Fail::refuse("judgment-read-only", "a judgment requires a runnable launch in the blueprint", &retry))?;
+        .ok_or_else(|| Fail::refuse("judgment-read-only", "a judgment requires a runnable read_only launch", &retry))?;
     let runs = runs_dir(&ctx.root, id, "judgment", out)?;
     let prompt_file = runs.join("prompt.txt");
     crate::runs::write_new(&prompt_file, prompt.as_bytes()).map_err(|e| crate::out::io(&prompt_file, e))?;

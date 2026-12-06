@@ -422,6 +422,159 @@ printf '%s
 }
 
 #[test]
+fn a_judgment_that_changes_git_settings_or_ignored_files_is_refused() {
+    for file in [".git/config", ".git/hooks/pre-commit", ".git/info/exclude", "ignored.txt"] {
+        let r = judgment_repo();
+        r.write(".gitignore", "gdd/log/\nignored.txt\n");
+        r.commit("Ignore a local file");
+        if matches!(file, ".git/hooks/pre-commit" | "ignored.txt") {
+            r.write(file, "# before\n");
+        }
+        brief(&r, "search");
+        r.write(".gdd/judge", &format!(r#"
+printf '\n# changed\n' >> '{}'
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#, r.path(file).display()));
+        let run = r.gdd(&["judge", "search", "split"]);
+        assert_eq!(run.facts["refused"], "judgment-wrote-product", "{file}: {}", run.out);
+        assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+    }
+}
+
+#[test]
+fn a_judgment_checks_git_settings_before_invoking_git_again() {
+    let r = judgment_repo();
+    brief(&r, "search");
+    let called = r.dir.path().join("git-after-judgment");
+    let changed = r.dir.path().join("settings-changed");
+    let git = r.dir.path().join("git");
+    std::fs::write(&git, format!("#!/bin/sh\nif test -f '{}'; then touch '{}'; fi\nexec git \"$@\"\n",
+        changed.display(), called.display())).unwrap();
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&git).status().unwrap().success());
+    r.write(".gdd/judge", &format!(
+        "printf '\\n[core]\\n    fsmonitor = /nonexistent-gdd-monitor\\n' >> '{}'\ntouch '{}'\nprintf '%s\\n' '{{\"decision\":\"one\",\"text\":\"One behavior.\"}}'\n",
+        r.path(".git/config").display(), changed.display(),
+    ));
+    let run = r.gdd_env(&["judge", "search", "split"], &[("GDD_GIT", git.to_str().unwrap())]);
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(!called.exists(), "Git ran after the judge changed its configuration");
+}
+
+#[test]
+fn a_scenario_still_belongs_to_the_person_after_they_correct_it() {
+    let r = judgment_repo();
+    let id = "search";
+    let [brief, feature] = sealed_brief(&r, id);
+    let b = r.gdd(&["brief", id, &brief, &feature, "--paths", "src/ui/page.txt", "--request", "Show the status."]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let approval = r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &brief, &feature]);
+    assert_eq!(approval.code, 0, "{}", approval.out);
+    let branch = "gdd-seal/search";
+    let before = r.git(&["rev-parse", &format!("{branch}:{feature}")]);
+    let parent = r.git(&["rev-parse", branch]);
+    let corrected = r.commit_on(branch, None, &[(&feature, &ok_feature(id).replace("it says ok", "it says ready"))],
+        "Keep the person's corrected scenario");
+    let blob = r.git(&["rev-parse", &format!("{branch}:{feature}")]);
+    // Seed the recorded correction so this fixture also exercises replay of existing logs.
+    let log = "gdd/log/search.jsonl";
+    let events = r.log_lines(id);
+    let revision = serde_json::json!({"contract":"gdd/2","brief":id,"ts":events.last().unwrap()["ts"],
+        "event":"answer","by":"person","what":"Use ready for the status.",
+        "scenario":{"id":"search-1","version":2,"brief_version":1,"file":feature,
+            "before":before,"blob":blob,"parent":parent,"seal":corrected}});
+    r.write(log, &format!("{}{revision}\n", r.read(log)));
+
+    let proof = serde_json::json!({"what":"status","commit":corrected,
+        "result":"the status reads ready","command":"cat src/ui/page.txt","output":"/tmp/status.out"});
+    let question = r.report(id, "checks", &format!("```gdd-report\nskill: gdd-checks\nquestion: Can the search status say done?\nproof: {proof}\n```"), &[]);
+    assert_eq!(question.code, 0, "{}", question.out);
+    reply(&r, serde_json::json!({"decision":"answer","text":"Use done for the status.",
+        "correction":{"scenario":"search-1","from":"it says ready","to":"it says done"}}));
+    let answer = r.gdd(&["judge", id, "answer"]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    assert!(answer.has("--by person"), "{}", answer.out);
+    assert_eq!(r.git(&["rev-parse", branch]), corrected);
+}
+
+#[test]
+fn a_question_about_a_person_approved_scenario_waits_for_the_person() {
+    for (question, cites_scenario) in [
+        ("Can @id:search-1 say ready instead?", true),
+        ("Can the search status say ready instead?", false),
+    ] {
+        let r = judgment_repo();
+        let id = "search";
+        let [brief, feature] = sealed_brief(&r, id);
+        let b = r.gdd(&["brief", id, &brief, &feature, "--paths", "src/core/app.txt", "--request", "Show the status."]);
+        assert_eq!(b.code, 0, "{}", b.out);
+        let a = r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &brief, &feature]);
+        assert_eq!(a.code, 0, "{}", a.out);
+        let proof = serde_json::json!({"what":"status","commit":r.git(&["rev-parse","HEAD"]),
+            "result":"the status reads ok","command":"cat src/core/app.txt","output":"/tmp/status.out"});
+        let q = r.report(id, "checks", &format!("\x60\x60\x60gdd-report\nskill: gdd-checks\nquestion: {question}\nproof: {proof}\n\x60\x60\x60"), &[]);
+        assert_eq!(q.code, 0, "{}", q.out);
+        assert_eq!(r.log_lines(id).last().unwrap()["person_required"], cites_scenario);
+        let line = q.facts["line"].as_u64().unwrap().to_string();
+        let seal = r.git(&["rev-parse", "gdd-seal/search"]);
+        reply(&r, serde_json::json!({"decision":"answer","text":"Use ready for the status.",
+            "correction":{"scenario":"search-1","from":"it says ok","to":"it says ready"}}));
+        let answer = r.gdd(&["judge", id, "answer"]);
+        assert_eq!(answer.code, 0, "{}", answer.out);
+        assert!(answer.has("--by person"), "{}", answer.out);
+        assert!(r.gdd(&["waiting"]).has("--by person"));
+        let manual = r.gdd(&["answer", id, "--question", &line, "Use ready.", "--by", "orchestrator"]);
+        assert_eq!(manual.facts["refused"], "question-needs-person", "{}", manual.out);
+        assert_eq!(r.git(&["rev-parse", "gdd-seal/search"]), seal);
+    }
+}
+
+#[test]
+fn a_confirmed_scenario_waits_for_the_person_without_a_brief_approval() {
+    let r = judgment_repo();
+    let id = "search";
+    let feature = "features/search.feature";
+    let start = r.gdd(&["brief", id, "--nature", "debt", "--paths", "src/ui/page.txt"]);
+    assert_eq!(start.code, 0, "{}", start.out);
+    r.write(feature, &ok_feature(id).replace("@id:search-1", "@id:search-1 @observed"));
+    let confirm = r.gdd(&["confirm", id, "search-1", "--who", "Person"]);
+    assert_eq!(confirm.code, 0, "{}", confirm.out);
+    let brief_file = brief_md(&r, id);
+    let seal = r.gdd(&["seal", id, &brief_file, feature]);
+    assert_eq!(seal.code, 0, "{}", seal.out);
+    let brief = r.gdd(&["brief", id, &brief_file, feature, "--nature", "debt", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let proof = serde_json::json!({"what":"status","commit":r.git(&["rev-parse","HEAD"]),
+        "result":"the status reads ok","command":"cat src/ui/page.txt","output":"/tmp/status.out"});
+    let q = r.report(id, "checks", &format!("```gdd-report\nskill: gdd-checks\nquestion: Can @id:search-1 say ready instead?\nproof: {proof}\n```"), &[]);
+    assert_eq!(q.code, 0, "{}", q.out);
+    let waiting = r.gdd(&["waiting"]);
+    assert!(waiting.has("--by person"), "{}", waiting.out);
+}
+
+#[test]
+fn replaying_an_old_scenario_correction_keeps_the_approval_on_the_original_blob() {
+    let r = judgment_repo();
+    let id = "search";
+    let [brief, feature] = sealed_brief(&r, id);
+    let b = r.gdd(&["brief", id, &brief, &feature, "--paths", "src/core/app.txt", "--request", "Show the status."]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let a = r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &brief, &feature]);
+    assert_eq!(a.code, 0, "{}", a.out);
+    let mut events = r.log_lines(id);
+    let approval = events.last().unwrap();
+    let original = approval["files"][&feature].as_str().unwrap().to_owned();
+    let new_blob = "f".repeat(original.len());
+    events.push(serde_json::json!({"contract":"gdd/2","brief":id,"ts":approval["ts"],"event":"answer",
+        "question":a.facts["line"],"by":"orchestrator","what":"Use ready for the status.",
+        "scenario":{"id":"search-1","file":feature,"before":original,"blob":new_blob,"seal":"e".repeat(original.len())}}));
+    let log = events.iter().map(|event| format!("{event}\n")).collect::<String>();
+    let progress = gdd::state::Progress::of(id, &gdd::log::parse(&log));
+    assert_eq!(progress.brief_files[&feature], new_blob);
+    assert_eq!(progress.approvals.last().unwrap().2[&feature], original);
+    assert!(!progress.approved());
+}
+
+#[test]
 fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
     let r = judgment_repo();
     let id = "search";
@@ -429,10 +582,10 @@ fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
     let second = ok_feature(id).replace("@id:search-1", "@id:search-2").replace("says ok", "shows a label");
     r.write(&files[1], &format!("{}{}", ok_feature(id), second.lines().skip(1).map(|line| format!("{line}\n")).collect::<String>()));
     assert_eq!(r.gdd(&["seal", id, &files[0], &files[1]]).code, 0);
-    let b = r.gdd(&["brief", id, &files[0], &files[1], "--paths", "src/core/app.txt", "--request", "Show two results."]);
+    let b = r.gdd(&["brief", id, &files[0], &files[1], "--paths", "src/ui/page.txt", "--request", "Show two results."]);
     assert_eq!(b.code, 0, "{}", b.out);
-    let a = r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &files[0], &files[1]]);
-    assert_eq!(a.code, 0, "{}", a.out);
+    let reading = r.report(id, "reading", &report_text("gdd-review", "pass", "UNDERSTOOD: Two results."), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
     let proof = |cases: &[(&str, usize)]| {
         let rejecting: Vec<_> = cases.iter().map(|(case, line)| serde_json::json!({
             "gate": "tests", "check": "rejects", "test": case, "wrong": "wrong label",
@@ -446,12 +599,12 @@ fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
         &[("tests/search.sh", "grep -q ok src/core/app.txt\ngrep -q label src/core/app.txt\n")], "Seal both checks");
     let checks = r.report(id, "checks", &proof(&[("search-1", 1), ("search-2", 2)]), &[]);
     assert_eq!(checks.code, 0, "{}", checks.out);
-    r.commit_on("work/search", Some("gdd-seal/search"), &[("src/core/app.txt", "ok label\n")], "Build the status");
+    r.commit_on("work/search", Some("gdd-seal/search"), &[("src/ui/page.txt", "ok label\n")], "Build the status");
     let measurement = serde_json::json!({
         "what": "the search status",
         "commit": r.git(&["rev-parse", "work/search"]),
         "result": "the displayed status should read ready",
-        "command": "cat src/core/app.txt",
+        "command": "cat src/ui/page.txt",
         "output": "/tmp/search-status.out",
     });
     let q = r.report(id, "build", &format!("```gdd-report\nskill: gdd-build\nresult: done\nquestion: Can @id:search-1 say ready instead?\nproof: {measurement}\n```"), &[]);
@@ -464,7 +617,7 @@ fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
     let diff = r.git(&["diff", &before, "gdd-seal/search"]);
     assert!(diff.contains("+      Then it says ready") && !diff.contains("+      Then it shows a label"), "{diff}");
     let next = r.gdd(&["next", id]);
-    assert_eq!(next.facts["state"]["approved"], true, "{}", next.out);
+    assert_eq!(next.facts["state"]["approved"], false, "{}", next.out);
     assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
     assert_eq!(r.log_lines(id).iter().filter(|v| v["step"] == "brief").count(), 1);
     assert!(r.gdd(&["launch", id, "checks"]).has("Redo the tests and proof for these corrected scenarios: search-1"));

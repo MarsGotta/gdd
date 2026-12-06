@@ -159,33 +159,74 @@ fn a_trusted_change_can_be_judged_without_hidden_examples() {
 }
 
 #[test]
-fn a_judgment_requires_an_existing_hidden_commit_with_paths_absent_from_the_head() {
+fn a_judgment_requires_hidden_examples_outside_the_builders_repository() {
     let examples = Repo::new();
     let location = format!("{:?}", examples.root.to_string_lossy());
     examples.git(&["rm", "-rf", "."]);
     examples.write("hidden.txt", "a private example\n");
     examples.commit("Keep only the hidden examples");
     let hash = examples.git(&["rev-parse", "HEAD"]);
-    for (hidden, visible, expected) in [
-        (hash.clone(), true, "hidden-examples-visible"),
-        ("d".repeat(40), false, "hidden-examples-missing"),
-        (hash, false, ""),
+    examples.git(&["rm", "hidden.txt"]);
+    let empty = examples.commit("Remove the example");
+    let missing = "d".repeat(40);
+    for (hidden, exposure, expected) in [
+        (&hash, "commit", "hidden-examples-visible"),
+        (&hash, "blob", "hidden-examples-visible"),
+        (&hash, "path", "hidden-examples-visible"),
+        (&empty, "none", "hidden-examples-missing"),
+        (&missing, "none", "hidden-examples-missing"),
+        (&hash, "none", ""),
     ] {
         let r = Repo::with(&with_hidden(Some(&location)));
-        let visible_file = if visible { "hidden.txt" } else { "another.txt" };
-        brief_and_commit(&r, &[(PAGE, "new page\n"), (visible_file, "even different content is visible\n")]);
-        let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
-        assert_eq!(build.code, 0, "{}", build.out);
-        let mut lines = r.log_lines(ID);
-        lines.insert(1, json!({"contract": "gdd/2", "brief": ID, "ts": lines[0]["ts"], "event": "step",
-            "step": "checks", "seal": {"hidden": hidden}}));
-        r.write(LOG, &lines.iter().map(|line| format!("{line}\n")).collect::<String>());
+        if exposure == "commit" {
+            r.git(&["fetch", "--no-tags", examples.root.to_str().unwrap(), &hash]);
+        } else if exposure == "blob" {
+            r.write("local.txt", "a private example\n");
+            r.git(&["hash-object", "-w", "local.txt"]);
+            std::fs::remove_file(r.path("local.txt")).unwrap();
+        }
+        prepare_hidden_judgment(&r, hidden, exposure == "path");
         let run = r.gdd(&["gates", ID]);
         if expected.is_empty() {
             assert_eq!(run.code, 0, "{}", run.out);
         } else {
-            assert_eq!(run.facts["refused"], expected, "{}", run.out);
+            assert_eq!(run.facts["refused"], expected, "{exposure}: {}", run.out);
             assert!(run.facts["instead"].is_string(), "{}", run.out);
         }
     }
+}
+
+fn prepare_hidden_judgment(r: &Repo, hidden: &str, visible_path: bool) {
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on("gdd-seal/probe", Some("main"), &[("tests/probe.sh", "exit 0\n")], "Seal a visible check");
+    let report = report_block("gdd-checks", "sealed")
+        .replace("caught: none", &format!("caught: none\nhidden: {hidden}"));
+    let checks = r.report(ID, "checks", &report, &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let mut files = vec![(PAGE, "new page\n")];
+    if visible_path {
+        files.push(("hidden.txt", "even different content is visible\n"));
+    }
+    r.commit_on("work/probe", Some("gdd-seal/probe"), &files, "Change the page");
+    let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+}
+
+#[test]
+fn a_handwritten_checks_event_cannot_supply_the_hidden_commit() {
+    let examples = Repo::new();
+    examples.git(&["rm", "-rf", "."]);
+    examples.write("example.txt", "a private example\n");
+    let hash = examples.commit("Keep the hidden example");
+    let location = format!("{:?}", examples.root.to_string_lossy());
+    let r = Repo::with(&with_hidden(Some(&location)));
+    prepare_hidden_judgment(&r, &hash, false);
+
+    let mut handwritten = r.log_lines(ID).into_iter().find(|line| line["step"] == "checks").unwrap();
+    handwritten["seal"]["hidden"] = "d".repeat(40).into();
+    r.write(LOG, &format!("{}{handwritten}\n", r.read(LOG)));
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.facts["gates"].as_array().unwrap().iter().any(|gate| gate["gate"] == "hidden"));
 }

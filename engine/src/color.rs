@@ -27,6 +27,8 @@ pub(crate) fn uses_default_protection(bp: &Blueprint) -> bool {
         && !bp.zones().iter().any(|zone| zone.color == "red" && !zone.paths.is_empty())
 }
 
+pub(crate) const GATE_JUDGES: &str = "judges a gate";
+
 /// The floor a set of zone hits gives: the highest color among them, and never green for a path
 /// no zone covers (yellow, or red where the blueprint says so).
 pub fn floor(
@@ -34,7 +36,8 @@ pub fn floor(
     zones: &BTreeMap<String, Vec<String>>,
     uncovered: &[String],
 ) -> String {
-    let protected = uses_default_protection(bp) && zones.contains_key("default protection");
+    let protected = zones.contains_key(GATE_JUDGES)
+        || uses_default_protection(bp) && zones.contains_key("default protection");
     let mut f = if protected { "red" } else { "green" }.to_owned();
     for z in bp.zones() {
         if zones.contains_key(&z.id) {
@@ -235,13 +238,26 @@ pub(crate) fn irreversible_path(root: &Path, bp: &Blueprint, paths: &[String]) -
 /// A folder is in every zone that holds one of its files, and it is covered only when all of them
 /// are.
 pub fn sort_paths(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Sorted, String> {
+    sort_paths_at(root, bp, paths, None)
+}
+
+pub(crate) fn sort_paths_at(root: &Path, bp: &Blueprint, paths: &[String], start: Option<&str>) -> Result<Sorted, String> {
     let stands = planned_paths(root, paths)?;
     let mut all: Vec<String> = stands.iter().flat_map(|(_, f)| f.iter().cloned()).collect();
     all.sort();
     all.dedup();
     let mut zones: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut covered: Vec<String> = vec![];
-    for (zone, hit) in zone_hits(bp, |specs| crate::git::match_paths(root, &all, specs))? {
+    let mut hits = zone_hits(bp, |specs| crate::git::match_paths(root, &all, specs))?;
+    if !all.is_empty() {
+        let judges = crate::gates::judge_paths(root, bp, start)?;
+        let protected = all.into_iter().filter(|path| judges.iter().any(|judge| path.eq_ignore_ascii_case(judge)))
+            .collect::<Vec<_>>();
+        if !protected.is_empty() {
+            hits.push((GATE_JUDGES.into(), protected));
+        }
+    }
+    for (zone, hit) in hits {
         let given: Vec<String> = stands
             .iter()
             .filter(|(_, files)| files.iter().any(|f| hit.contains(f)))
@@ -294,7 +310,14 @@ pub fn color_of(
     logged: Option<&str>,
     why: &str,
 ) -> Result<Colored, String> {
-    let (zones, uncovered) = sort_paths(root, bp, paths)?;
+    color_of_at(root, bp, paths, raise, logged, why, None)
+}
+
+pub(crate) fn color_of_at(
+    root: &Path, bp: &Blueprint, paths: &[String], raise: Option<&str>, logged: Option<&str>,
+    why: &str, start: Option<&str>,
+) -> Result<Colored, String> {
+    let (zones, uncovered) = sort_paths_at(root, bp, paths, start)?;
     let paths: Vec<String> = paths
         .iter()
         .map(|p| clean_path(p))

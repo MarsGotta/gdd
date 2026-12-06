@@ -146,8 +146,9 @@ pub(super) fn protected_work(ctx: &Ctx, bp: &Blueprint, state: &State) -> R<bool
     if let (Some(from), Some(head)) = (from, &state.git.head) {
         paths.extend(touched(ctx, from, head)?.into_iter().filter(|path| !crate::judged::is_bookkeeping(path)));
     }
-    let (zones, _) = color::sort_paths(&ctx.root, bp, &paths).map_err(Fail::usage)?;
-    Ok(bp.zones().iter().any(|zone| zone.color == "red" && zones.contains_key(&zone.id)))
+    let (zones, _) = color::sort_paths_at(&ctx.root, bp, &paths, from.map(String::as_str)).map_err(Fail::usage)?;
+    Ok(zones.contains_key(color::GATE_JUDGES)
+        || bp.zones().iter().any(|zone| zone.color == "red" && zones.contains_key(&zone.id)))
 }
 
 pub(super) fn write_report(
@@ -1445,13 +1446,14 @@ fn report_review(
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
             let touched = touched(ctx, &start, h)?;
-            let c = color::color_of(
+            let c = color::color_of_at(
                 &ctx.root,
                 &l.bp,
                 &touched,
                 raise,
                 None,
                 r.color.as_ref().map(|c| c.1.as_str()).unwrap_or(""),
+                Some(&start),
             )
             .map_err(Fail::usage)?;
             json!({"on": "touched", "start": start, "head": h, "zones": c.zones.keys().collect::<Vec<_>>(), "uncovered": c.uncovered, "floor": c.floor, "color": c.color, "why": c.why})
