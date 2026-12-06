@@ -10,13 +10,12 @@ case "$dir" in
   /*) ;;
   *) dir="$(pwd -P)/$dir" ;;
 esac
-# The folder can live in a shared temporary directory: build there only if it is ours alone.
+# The folder can live in a shared temporary directory: build there only in a real folder of ours,
+# made only for us when it is new.
 if [ -L "$dir" ]; then echo "gdd: $dir is a link; set GDD_TARGET_DIR to a folder of your own" >&2; exit 1; fi
 (umask 077 && mkdir -p "$dir")
-owner=$(ls -ldn "$dir" | awk '{print $3}')
-writable=$(ls -ld "$dir" | cut -c6,9)
-if [ "$owner" != "$(id -u)" ] || [ "$writable" != "--" ]; then
-  echo "gdd: $dir belongs to someone else or others can write to it; set GDD_TARGET_DIR to a folder of your own" >&2
+if [ ! -O "$dir" ]; then
+  echo "gdd: $dir belongs to someone else; set GDD_TARGET_DIR to a folder of your own" >&2
   exit 1
 fi
 cd "$here"
