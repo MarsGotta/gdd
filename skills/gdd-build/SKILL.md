@@ -14,15 +14,15 @@ The gates decide when you're done.
 
 Build the brief or request from `<start>` in your own worktree. Commit on the change branch. For clones, see `../gdd/references/role-clone.md`.
 
-Keep the brief, scenarios and gate configuration intact. Outside protected zones, correct where or how a test looks, or update an old test the change makes obsolete. Cite the scenario for each edit and preserve its demands. The layer lists edits to existing or sealed tests and raises the change to at least yellow. In a protected zone, send the checks role a fenced `diff` under `proposes:` before the report with `result: proposed`. Leave the patch unapplied.
+Keep the seal ref, brief, scenarios and gate configuration intact. Never weaken, skip, delete or retry a test to get a pass, or raise a gate's timeout. Never seek hidden examples, write checks, approve, coordinate or launch agents.
 
-Probe one gate with `gdd gates <id> --only <gate>`. It spends no pass. The layer runs the applicable gates to judge the change.
+Outside protected zones you can correct where an existing test looks or update an old test for a recorded retirement. Follow `references/evidence.md` for the report or a protected patch.
 
-Ask with `question:` and `proof:` in the report. Give the measurement, version, result and steps to repeat it. Keep working where you can.
+Probe the applicable gates with `gdd gates <id> --only`, or one with `gdd gates <id> --only <gate>`. Probes spend no round.
 
-If blocked, start with `CANNOT:`. Cite `file:line` or `gate <id>` and say what would unblock you. At the third stop over that file or gate, the layer warns. The orchestrator can split, ask, or start clean with `gdd launch <id> build --fresh --why "<reason>"`.
+Ask with `question:` and `proof:` in your report and keep working where you can. Use `CANNOT:` when no work can proceed.
 
-Read `references/evidence.md` when a check fails, you're blocked, or you're about to report. Repeat `decision:` for each open product choice you made.
+Read `references/evidence.md` before reporting a failure, question or completed build. Repeat `decision:` for each open product choice you made.
 
 ```gdd-report
 skill: gdd-build 0.24.0

@@ -4,7 +4,7 @@ They're optional. Each one maps a role that runs as its own agent to its skill, 
 
 ## Claude Code
 
-Copy `claude-code/agents/` to `.claude/agents/` in your project. Each subagent preloads its skill, so it starts with its role and nothing else. They say `model: inherit` because the level depends on the change's color: the orchestrator launches each one with the model the blueprint gives that level.
+Copy `claude-code/agents/` to `.claude/agents/` in your project. Each subagent preloads its role skill. The definitions say `model: inherit` so the launch can use the model the layer gives it. See [how the layer chooses the level](../gdd-prepare/references/levels.md).
 
 Each one has the tools of its work and no more. The three that write and run have six. Two only read, so they have `Read`, `Grep` and `Glob`: `gdd-read`, which reads a brief before anyone builds it, and `gdd-scout`, which searches the project for the orchestrator while it writes a brief and answers with a list of paths. It is the one with no skill: its file says all it does.
 
@@ -12,11 +12,15 @@ A reading loads the same skill as a review, so the skill's name doesn't say whic
 
 The two that judge, `gdd-review` and `gdd-read`, say `omitClaudeMd: true`: they start without the instruction files of the project and of the person, so those don't reach them. They can still read any file of the project. The constitution still does, because the layer quotes it in their prompt, as the main branch had it when the change started. It needs Claude Code 2.1.271 or later.
 
-The `seal` gate protects the scenarios and gate configuration. Builder edits to existing tests outside protected zones go to the reviewer. In a protected zone the builder proposes a patch for the checks role. Keep hidden examples at the plan's `hidden` location, beyond the builder's credentials. Claude Code project permissions bind all agents in the session, so use the platform's protections and the agent's sandbox where the plan requires isolation.
+Claude Code project permissions bind all agents in the session. Use the platform's protections and the agent's sandbox where the plan requires isolation.
 
 ## Codex
 
 There's nothing to copy. Each role's skill carries `agents/openai.yaml` with `allow_implicit_invocation: false`, so it loads only when it's named, as in `$gdd-build`, or `$gdd:gdd-build` when the skills came as a plugin. The orchestrator reaches the four skills it runs itself (`gdd-prepare`, `gdd-brief`, `gdd-close` and `gdd-adjust`) by opening their files, which sit next to its own. Both were tried with Codex CLI 0.166.0.
+
+## Antigravity
+
+The launch prompt names the shared role skill. Use the model and context the layer supplies, as with a command-line launch on the other environments.
 
 ## Models
 

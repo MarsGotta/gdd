@@ -9,7 +9,11 @@ metadata:
 
 # Briefing a change
 
-As orchestrator, give each change one goal and one nature. Propose a split before building when the request mixes goals or natures, or when the person asks for parts. Open `references/proposing-parts.md` to agree the parts. Brief the whole request unless the person clearly says yes to the split. Keep their request in their own words. For a ticket, open `references/from-a-ticket.md`.
+## One request, one change
+
+Brief one goal and one nature. Keep the person's request in their words. If it mixes goals or natures, or they ask for parts, use `references/proposing-parts.md`. Keep the request whole until they agree to a split. For a ticket, open `references/from-a-ticket.md`.
+
+For a first manual `new` or `debt` brief above green, the layer requires a recorded answer about parts, an agreed part named with `--part-of`, or `gdd brief <id> --one-thing "<why it is one thing>"`. Give a reason of at least three words, such as what the parts need from each other to be usable. The layer exempts retirements and fixes linked to shipped changes.
 
 Ask one question at a time. State the decision and your proposed answer in words the person can answer with a yes. Record the question when you send it and keep their answer. Resolve detail within the agreed goal yourself when it is yours to decide. Ask the person when it would change the goal, an agreed rule or a protected decision.
 
@@ -23,26 +27,28 @@ gdd goal <goal-id> "<what for>" --know "<how they will know>" --where "<where th
 
 A `new` change needs a recorded goal. Link it with `gdd brief <id> <files> --goal <goal-id> --nature new`. Several changes can serve that goal. The other natures start from the scenarios the project already has, and need no new goal. Keep a link to an existing goal when the work serves it.
 
-Choose the nature by what the request changes. The Conventional Commits names below help classify the work. Pass the layer's name to `gdd brief`, then follow `gdd next <id>` for the actual route and any revisions it asks for.
+Choose the nature by what the request changes. The Conventional Commits names below help classify it. Pass the nature to `gdd brief` and follow `gdd next <id>` for the route. An older plan keeps its contract's workflow.
 
 | Nature | Conventional Commit | Work to arrange |
 |---|---|---|
-| `new` | `feat` | Agree the new behavior in scenarios, then have the checks role cover it before build where the plan calls for checks. |
+| `new` | `feat` | Agree the new behavior in scenarios, then have the checks role cover it before build. |
 | `fix` | `fix` | Have the checks role prove a regression check fails on the base, then build the fix and run the applicable gates. |
 | `tidy` | `refactor`, `perf`, `style` | Build and run the existing gates while preserving behavior. |
 | `text` | `docs` | Build and use the existing gates that apply. |
 | `around` | `build`, `ci`, `chore` | Build and use the existing gates. Bring changes to what judges the project to the person. |
 | `checks` | `test` | The checks role changes and seals the checks for their gates. |
-| `undo` | `revert` | Put the revert on the change branch and go to gates. Ask what let the original problem through. |
-| `debt` | | Have the checks role capture existing behavior as `@observed`. The person confirms each scenario with `gdd confirm <id> <scenario> --who <name>` before it is sealed. |
+| `undo` | `revert` | Use the layer's revert and go to gates. An undo returns affected trust to provisional and opens a backlog item asking what check was missing. |
+| `debt` | | Have the checks role establish the scenarios and checks for existing behavior. |
 
-The Conventional Commits `!` means something that used to hold is being retired. Use `gdd brief <id> --retires` when recording that change. Arrange one sweep by the checks role for obsolete scenarios and checks before building. Tell the person what their work can no longer rely on.
+The Conventional Commits `!` means something that used to hold is being retired. Record it with `gdd brief <id> --retires --retirement "<what stops being true>"`. The layer raises the color and routes the checks sweep before build.
+
+Read the debt for each existing piece this change touches. If nothing checks an old piece, pin down what it does today before the builder touches it. Brief debt for that piece alone. The checks role writes scenarios for its existing behavior first, then proves and seals what checks them. Where the observation reveals a bug, agree the intended behavior and brief its fix separately.
 
 ## Scenarios and risk
 
 Write the rules the change adds or alters in `features/<capability>.feature`, using `assets/scenarios.feature`. Keep unrelated rules and scenarios intact. Search for current scenarios and checks that contradict the proposed rules, and bring contradictions to whoever decides.
 
-Use one behavior per rule, one action per scenario, concrete values and an observable outcome. Cover failure as well as success. Use `@property` for rules that hold across inputs and `@preserve` for outcomes that must stay the same. Keep implementation choices with the builder. Give each new or changed scenario its own `@brief:<id>` and `@id:<capability>-<n>`.
+Use one behavior per rule, one action per scenario and an observable outcome. Replace measurable adjectives with numbers and units. Choose values that distinguish plausible readings. Resolve "correct", "adequate" and "A or B" into a specific outcome. Cover failure as well as success. Use `@property` for rules that hold across inputs and `@preserve` for outcomes that must stay the same. Give each changed scenario `@brief:<id>` and `@id:<capability>-<n>`. Leave implementation choices to the builder.
 
 Use a plain `Rule:` only for a rule the person gives in their own words. Mark a rule you choose `@assumed` and keep the tag after approval. Remove it only when the person corrects the rule or states it themselves. Mark a question that can wait `@question` and a fact you could not verify `@unverified`. A rule the person gives for later work belongs to that backlog item. Find the tags with `git grep --untracked -nE '^[[:space:]]*@(assumed|question)[[:space:]]*$' -- features`.
 
@@ -60,17 +66,17 @@ Before writing scenarios, answer these questions from the request, constitution,
 
 Keep the answers in the rules, scenarios and decisions they affect. If the change brings a risk no gate covers, open `references/new-risk.md`.
 
-The layer reads color from the files the change actually touches. Use the brief without a list of paths. If an estimate helps with planning, `gdd brief <id> --paths <path>...` records one. Judge risk Git cannot see, such as a dependency that feeds a protected area or an effect that cannot be undone. An agent may only raise the color, with `gdd brief <id> --color <color> --why "<reason>"`. The files determine the applicable machine gates. Color determines who else looks.
+A brief without a path estimate starts provisional. An optional estimate goes in `gdd brief <id> --paths <path>...`. After each build the layer reads the files Git shows, warns of overlap with open work and adds any looks due at a higher color. Judge risk Git cannot see, such as an effect on protected data. You may raise the color with `gdd brief <id> --color <color> --why "<reason>"`.
 
 ## Record and hand off
 
 When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<id>.md`. Leave out path, zone and color estimates unless one helps explain a decision. Keep the scenario ids, links and choices the person needs to read. Fill the required Closing it fields from the recorded goal and write the way back in the form the layer asks for. Keep goal evidence in the goal record when revising a brief.
 
-Seal the brief, its scenarios and any supplied files they depend on with `gdd seal <id> <files>`. Record the brief with `gdd brief` using the sealed files, nature and goal as applicable. Read the clashes and other open goals it shows. Compare the scenarios and goals for a disagreement and bring it to whoever decides before building. An overlap in files alone can wait for the changes to meet at merge.
+Seal the brief, its scenarios and the files they depend on with `gdd seal <id> <files>`. Record it with `gdd brief` using the sealed files, nature and goal as applicable. Mention the oldest goals awaiting a verdict and keep the new work moving. Compare overlapping scenarios and goals for disagreements to take to the person before building. Overlapping files can wait until merge.
 
 ### Reading the brief
 
-Follow `gdd next <id>` for the required reading. Have sealed red briefs read and do the same on yellow when the change alters data owned by another zone. The layer calls for the red reading before brief approval and flags the yellow condition for the orchestrator to judge. Where the route requires no approval, read before checks or build.
+Follow `gdd next <id>`. Give unprotected scenarios an independent reading against the goal before checks. Bring protected scenarios to the person for confirmation. The plan can reserve brief approval for any color, and older plans keep their reading rules.
 
 Give the reader the sealed brief and scenarios, plus the constitution, plan, relevant backlog items, earlier briefs, code and tests at the base. The reader reads only. Accept `pass` when nothing blocks. Resolve every `MISSING:` line in a revised seal before approval or work on checks.
 

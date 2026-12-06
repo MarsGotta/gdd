@@ -1,9 +1,7 @@
 # When the change brings an uncovered risk
 
-Name the risk, what would tell you it happened and the gate you propose. Ask the person once to approve the change and its gate together. Where brief approval is due, include the gate in the question about the sealed brief. Use Prepare for the plan edit and record each approval for the files it covers. Use the relevant recipe to pick the check.
+Name the risk, what would show it happened and what could judge it. Look at what the existing gates actually cover. A gap alone calls for a reviewer, and a protected gap also goes to the person. The layer records the paths that crossed no machine gate.
 
-Bring the gate in with the first change that needs it, as separate setup work. A gate is never written inside the change it judges. A test added by the builder checks their work on that change only. The checks role writes what judges it.
+If the change needs a new gate, use the relevant recipe to choose it. In `gdd/2` the checks role sets it up and proves it in the change's checks step. Follow the layer's prompt to approve the gate and sealed brief together, including the gate configuration in the files the person sees. [Separate setup](../../gdd/references/standing-checks.md) applies to `gdd/1`.
 
-Add a setup item with `gdd backlog add gates-<zone> --setup --what "<gate to prove>" --color <color>`. When the change needs the gate to go ahead, link it with `gdd brief <id> <files> --waits-for <item>` and let `gdd next <id>` route both items. The checks role sets up the gate and the reviewer proves it on good and bad examples. On red, prove the gate and use it to judge the change before shipping. Prove it before any action that cannot be undone.
-
-If the proposed gate is dropped, ask for a decision on the change itself. On red, offer another gate or a stop. For other work the person can accept the gap where the plan allows it. Record the gap and arrange a look by a reviewer or the person.
+If the plan requires a gate for this risk, or the change is red and needs the gate to ship safely, wait for the trial to reject a planted fault and the gate to pass on the change. If the person declines the proposal, follow the plan for the gap and use the facts to propose the next decision.

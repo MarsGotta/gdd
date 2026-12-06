@@ -1,6 +1,6 @@
 # Setting up the layer
 
-The layer is `gdd`, a command the skills need from version 0.11 on: it keeps the order of each change, counts its limits and writes its log. In a project it is the file `.gdd/gdd`, which git leaves out, so every new clone sets it up again.
+The layer is `gdd`. It keeps each change in order, counts its limits and writes its log. Each clone can build its own git-ignored `.gdd/gdd` or use the matching binary on PATH.
 
 ## Where it comes from
 
@@ -16,9 +16,7 @@ Set it up from that `engine/` folder as it is, never from source you changed. Wh
 
 ## When it can't be built
 
-Without a working Rust toolchain nothing builds, and the skills don't work by hand: tell the person in one line what it takes, and stop. That line is the whole message: what is missing and the one step that gets it. Leave out the error text, what else is on the path and what you tried. "GDD needs a small tool built with Rust, which this computer doesn't have yet: install it from rustup.rs and I'll go on. Shall I wait?" Never write the log yourself meanwhile.
-
-The first build downloads what the layer depends on, once for each computer. Where it can't reach the network, say so the same way, in one line with the one step that gets it, and stop. Never fetch a built binary from anywhere else. "GDD's small tool has to download its parts once and I have no network here: run `sh <plugin>/engine/build.sh` in your terminal and I'll go on. Shall I wait?"
+The first build needs Rust and access to its dependencies. If it cannot run, say what's missing and how to get it. Use [the manual workflow](../../gdd/SKILL.md#without-the-layer) where the project allows it. Leave the layer's logs to the layer and obtain the binary from the supplied source.
 
 ## What CI runs
 

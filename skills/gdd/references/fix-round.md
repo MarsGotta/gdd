@@ -1,6 +1,6 @@
 # When the layer hands back a returned role
 
-When the blueprint can launch a role, the layer normally resumes its session for a returned round. It starts clean with a relay from the log when the previous session is unavailable or fails to start. Follow any fresh start the layer asks for. Leave the choice of checks or build to the next step it prints.
+The layer normally resumes a returned role. It starts clean if the previous session is unusable, its launch fails to start or the repetition notice calls for it. You can also use `gdd launch <id> build --fresh --why "<reason>"` for a fresh builder. A clean session gets a relay from the log with the earlier requests, reports, stops, cited lines and gates that failed. Give a manual clean launch its printed relay and leave out the previous conversation. Follow the layer's next step for the role and level.
 
 For an interactive launch, give the printed prompt to the session for that change and role. Use its named model. A returned review report can go back to that reviewer with the refusal. A new review of the work starts with fresh context. Record the role's own report using the path and command the layer prints. Use measured counts where you have them.
 

@@ -14,15 +14,17 @@ How much a role reasons goes in `launch`, not in the level. Where the environmen
 
 For each environment, one model for each level, with a line on what it's for and what it costs:
 
-- light: the cheapest that does mechanical work well, for green changes;
-- standard: the provider's everyday model, for yellow changes and for building red ones;
-- deep: its most capable, for preparing, adjusting and the brief of a red change.
+- `light` for mechanical work.
+- `standard` for building and writing checks.
+- `deep` for reviews and judgments.
+
+The layer raises the level for protected paths and once more for a clean attempt after repetition, up to deep. Explicit color levels in older plans keep their meaning.
 
 Check the order against the provider's own prices: deep costs the most and light the least. A cheaper model on a higher level is a mistake, whatever its name suggests.
 
 Leave previews and experimental models out, unless the person asks for one.
 
-The reviewer runs at the level of the change, on the same family of models. Another family may catch what the builder's own misses, so where the person has one within reach, in the same environment or in another, you may propose it, and say what it takes: when it runs in another environment, the skills installed there too, that environment's own sandbox and its own account. It goes under `reviewer` only once it was seen to work here, in the try below: until then, the reviewer stays on the change's level.
+You can propose another model family for review. In another environment it needs the skills, sandbox and account there. Put it under `reviewer` once the launch trial succeeds.
 
 Ask for a yes to the whole proposal, so that a person who can't choose a model can still decide. If you can't tell which model is which, say what you found and ask.
 
@@ -42,5 +44,5 @@ Record each try in the `--levels` of `gdd step blueprint prepare`, as `{"environ
 
 - **An environment the blueprint doesn't list,** or a model that no longer launches: the orchestrator stops and asks the person. It never puts another model in its place. Adding an environment or changing a model changes the blueprint: try the new one the same way first, and then the person approves it.
 - **The reviewer's model changed:** the reviewer's exam runs again, as `gdd-adjust` says.
-- **Any other level's model changed:** no gate runs again for it, because a gate judges the product and not the model. Leave an item in the backlog to read the logs, as `gdd-adjust` says, once a few changes have run on the new one: what it proposes is a lighter level or lower limits for a color, never one gate less.
+- **Any other level's model changed:** leave an item in the backlog to review the logs after a few changes. Use that evidence to reconsider the model or the change caps.
 - **A blueprint with the three levels directly under `levels`** was written before version 0.4: they belong to the environment it was prepared in.

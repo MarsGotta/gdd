@@ -19,7 +19,7 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 - **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, once for each copy of your project and for CI. The first build downloads its dependencies from crates.io. If the layer is unavailable, you can still follow the method by hand where your project allows it.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
 - **You, or your team.** GDD works on your own or with a team. With a team, the team approves the blueprint and anything that loosens it, as its `CODEOWNERS` say, and the author of a change approves what has to pass for it. On your own, you are both.
-- **Your agent's deepest model, for Prepare, Adjust and the brief of a red change.** If your assistant can't verify the setting, it tells you once. The plan selects the models for calls launched by the layer.
+- **Models for each kind of work.** The layer uses the plan's models for its calls. See [how it chooses a level](gdd-prepare/references/levels.md).
 - **Protected branches, if your platform has them.** The skills work without them, but then nothing stops the agent from touching what judges it ([what they don't guarantee](#what-they-dont-guarantee)).
 
 ## 1. Install the skills
@@ -98,7 +98,7 @@ For a reversible decision you can use `gdd seat` to delegate to an agent that to
 
 ## When it stops
 
-A `stopped` event gives the reason and the way forward, including when a step like shipping happens outside the run. Your assistant explains what this means for your work and brings you one proposal if it needs a decision. When a cap runs out, extending it takes your own yes to the proposed amount. Use `gdd waiting` to see which decisions are still open.
+A `stopped` event gives the reason and the way forward. Your assistant brings you one proposal when it needs a decision. For a cap extension, see [who can decide](gdd/SKILL.md#who-can-decide). Use `gdd waiting` to see open decisions.
 
 ## Reference
 

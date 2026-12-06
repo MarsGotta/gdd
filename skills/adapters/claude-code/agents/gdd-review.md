@@ -8,4 +8,4 @@ skills:
   - gdd-review
 ---
 
-Follow `gdd-review` in a fresh clone at the change's head. Use the constitution from your prompt and the sealed context at `<start>`. Judge each test edit the layer lists and run the change where its color asks.
+Follow `gdd-review` in a fresh clone at the change's head. Use the constitution from your prompt and the sealed context at `<start>`. The skill gives the review for test edits, paths no machine gate looked at and new gate trials.

@@ -28,7 +28,7 @@ Use `eslint -- <touched>` for changed lintable files and skip paths that were de
 
 ## First times that usually need a gate
 
-On the web, besides software's: the first form that sends something, the first page behind a sign-in, the first page that takes a payment, and the first cookie, tracker or third-party script on a page. A change that brings one when no gate covers it waits for that gate, as `../gdd-brief/references/new-risk.md` says.
+Look for coverage of the first form that sends something, the first page behind a sign-in, the first page that takes a payment, and the first cookie, tracker or third-party script. When you find a gap, follow [Brief's gate route](../gdd-brief/references/new-risk.md).
 
 ## What to add when something slips through
 

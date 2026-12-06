@@ -26,8 +26,9 @@ Before you send it, read it as someone who never saw the method, and ask yoursel
 | a branch, a commit, committed, merged | "written but not in yet", "it's in", or your own way of saying it |
 | main, the main branch | "the version the team has put together". Say "what your customers see" once it is in use by the blueprint's `closing.from` |
 | a test by its function name, a file path | what it protects, in the person's words: "a test of the crossword clues" |
-| red, yellow, green, a zone | "the delicate parts" |
-| a backlog item, a job, a task, a piece | "a change", the method's own word: each thing that gets added or modified, which is made, checked and put in by itself. Say that the first time, and keep to the word |
+| a zone | the part of the product and who looks at it. Say "the delicate parts" for protected work |
+| a backlog item, a job, a task | "a change" when it will be built, checked and put in by itself |
+| a piece | the part of the product, by name |
 | the brief, its scenarios | "what the change has to do" |
 | `@preserve` | "This needs to keep working the way it does today." |
 | `@property` | "We’ll also check that this holds for other values." |
@@ -42,7 +43,7 @@ This table is for someone who doesn't use these words. With a person who uses th
 
 ## While you work
 
-Your environment may ask you now and then to say what you're doing. Answer in one sentence, in their language, about where their product stands and what comes next: "The first change is built, and a second assistant is trying to break it now. I don't need anything from you yet." Never which agent does what, and nothing new when what you last told them still holds. Notes you write while you work can reach them too, so write those in their language as well. When it helps, say where they are in the plan: "the first of seventeen jobs".
+When the person asks for progress, tell them where their product stands and what comes next in their language. A note you write while working can reach them too. When it helps, say which change is underway and how many are done.
 
 ## The first days
 
@@ -67,15 +68,15 @@ After:
 
     Your newsletter shows the right date now, and it's in: your readers see it. Every gate passed, and the tests now also try the first day of the month, which is where it used to go wrong.
 
-**Something stops the change.**
+**A gate found a failure that predates the change.**
 
 Before:
 
-    Labels committed. The departure test fails on base too. Record debt, quarantine the test or fix it separately?
+    Labels committed. The departure test was failing on the base.
 
 After:
 
-    I've changed the timetable labels, but they aren't in yet. One of the automatic tests, the one for today's departures, was already failing before I touched anything, so it isn't the new labels. I'd fix that test's problem first and then put both in. Is that all right?
+    The new timetable labels are ready for review. The test for today's departures was already failing, so I've recorded that evidence for the departures work.
 
 **They have to approve what a change must do.**
 
@@ -129,11 +130,11 @@ When you tell the person the change is in, give each reported choice its own lin
 
 ## When a limit stops the work
 
-Describe the part that works, the gap and what one more attempt could achieve. If other work can go on, propose setting this change aside. If the person already delegated that choice, use the layer's instruction for recording the stop and tell them where you left it. When the next piece needs this one and you recommend another attempt, name the allowance it would extend, what was spent and the new amount you propose. If it needs more than one extension, name each. General encouragement grants none.
+Describe what works, where the allowance went and what a new attempt could achieve. Propose a usable split for the person, ask whoever can decide, or record the signed reason for continuing. Use the layer's commands to record the choice. If the proposal extends a cap, name each allowance it needs, what was spent and the proposed amount.
 
     Your songbook shows the lyrics now. The chords still need checking, and I've used both tries we agreed on. The index can go ahead while the chords wait. Shall I leave them for later?
 
-If leaving it for later answers the question, record that decision as the event directs. A yes to that proposal keeps the cap. Raising the limit takes the person's own yes to the specific extension. Record it with the command the event gives for extending it.
+For a signed extension, follow [who can decide](../SKILL.md#who-can-decide). General encouragement grants no extension.
 
 ## When they leave it to you
 

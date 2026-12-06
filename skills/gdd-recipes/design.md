@@ -19,7 +19,7 @@ When the person wants the design followed, write the rule in their words. "What 
 
 1. **The screens, captured.** A command in the constitution, next to `Use it`, takes a screenshot of each screen and state the change touches, at the widths the design draws, into a folder of the copy it runs in. The rule names it.
 2. **The reviewer compares them one by one.** When the change gets a reviewer, they run that command, open the matching images in `gdd/context/` and record where each screen differs from the design. They leave the screenshots in `.gdd/evidence/<id>/`, where the person can open them.
-3. **How close is the person's call.** Exactly as drawn, or the same structure and components with room in the details: the gate's feature says which, in their words, and the person decides which colors carry the gate. Record any difference they accept in the feature, so the next review doesn't report it again.
+3. **How close is the person's call.** The rule records the required match in their words, from exact reproduction to using the same structure and components. Record differences they accept so the next review can allow them.
 
 ## What to add when something slips through
 

@@ -24,11 +24,11 @@ When a change touches what a person sees, the blueprint's `browser` gate drives 
 
 Many tests at the bottom, fewer in the middle and a few at the top. Where the interface is built of components, a component rendered with its data holds most of what a screen shows, and the middle grows. The project's own mix wins when its team has one, and adjusting corrects it with what slipped through, never with a count of tests.
 
-The shape to avoid is the inverted one: many end-to-end tests and few below them. They are slow, they fail at random, a failure doesn't say which rule broke, and on red each one has to be seen passing on a throwaway version of the whole product, where a unit test needs one of a single function.
+Keep end-to-end tests few. They take longer to run and a failure can come from several places. A unit test gives more direct evidence when a single function decides the outcome.
 
 ## First times that usually need a gate
 
-A change that brings one of these when no gate of its zone covers it waits for that gate, as `../gdd-brief/references/new-risk.md` says: the first data it stores and the way back from a migration, the first money it moves, the first personal data it keeps, the first account, sign-in or permission, the first call to a service outside and what happens when it fails, the first job that runs by itself on a schedule.
+Look for coverage when a change first stores data, migrates it, moves money, keeps personal data, adds sign-in or permissions, calls an outside service or runs on a schedule. [Brief's gate route](../gdd-brief/references/new-risk.md) says when a gap calls for a gate before ship.
 
 ## Planted faults when tests change
 
@@ -152,5 +152,5 @@ Some runners exit 0 when they found no test to run, and the gate would take that
 
 - An end-to-end test that checks a number, a message or a rule: that part is a unit test, and the end-to-end one keeps only the wiring.
 - A unit test that replaces everything around the code with doubles and checks only that they were called: it proves the doubles. It goes up a level, with the real pieces.
-- The gates that run each round run past their seconds in the blueprint's `limits`: look first for tests above the level they need.
+- The affected tests regularly run past the expected time. Look first for tests above the level they need.
 - A test that drives a browser fails now and then: find what it waits for before anything else.
