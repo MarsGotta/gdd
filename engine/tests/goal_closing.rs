@@ -156,3 +156,23 @@ fn negative_goal_verdicts_name_the_missing_gate_and_keep_one_open_follow_up() {
     assert_eq!(first.facts["follow_up"], second.facts["follow_up"]);
     assert_eq!(r.read("gdd/backlog.md").matches("goal-follow-up-").count(), 1);
 }
+
+#[test]
+fn an_unreleased_goal_asks_for_release_before_evidence() {
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "closing:\n  from: release\ncontext: []"));
+    goal(&r, "coupon-help");
+    let unshipped = r.gdd(&["close", "coupon-help"]);
+    assert_eq!(unshipped.facts["refused"], "out-of-order", "{}", unshipped.out);
+    assert!(unshipped.has("is out of use") && unshipped.has("gdd release"), "{}", unshipped.out);
+    ship(&r, "coupon-form", &["--goal", "coupon-help", "--nature", "around"]);
+
+    let early = r.gdd(&["close", "coupon-help"]);
+    assert_eq!(early.code, 0, "{}", early.out);
+    assert!(early.has("out of use") && early.has("gdd release"), "{}", early.out);
+    assert!(!early.has("Gather") && !early.has("Look for") && !early.has("whether the goal helped"), "{}", early.out);
+
+    assert_eq!(r.gdd(&["release"]).code, 0);
+    let in_use = r.gdd(&["close", "coupon-help"]);
+    assert_eq!(in_use.code, 0, "{}", in_use.out);
+    assert!(in_use.has("Gather") && in_use.has("whether the goal helped"), "{}", in_use.out);
+}

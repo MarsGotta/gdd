@@ -142,7 +142,7 @@ pub(super) fn plan_for(
             _ => {}
         }
     }
-    let touched = |when: &[String]| matched.iter().any(|m| m == when);
+    let touched = |gate: &crate::blueprint::Check| matched.contains(&gate.when);
     let mut plan = gates::plan(bp, &sample.color, &touched, &extra);
     if bp.gate_key() == "gates" && plan.iter().any(|gate| bp.mutates_tests(&gate.check)) {
         let declared = crate::judged::declared_tests(&root, bp, files).map_err(Fail::usage)?;

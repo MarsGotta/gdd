@@ -324,6 +324,9 @@ enum Cmd {
         /// A directory already at that commit with a clean tree, such as a CI checkout.
         #[arg(long)]
         at: Option<PathBuf>,
+        /// Run the plan's install command in the supplied directory before the gates.
+        #[arg(long, requires = "at", conflicts_with_all = ["list", "whole", "schedule", "after_ship"])]
+        install: bool,
         /// Probe the applicable row, or name one gate. Uses no pass. Hidden examples are judgment only.
         #[arg(long, value_name = "GATE", num_args = 0..=1, default_missing_value = "")]
         only: Option<String>,
@@ -927,9 +930,9 @@ fn main() {
             Some(id.clone()),
             c::seal_cmd(&ctx, id, files, *merge_main),
         ),
-        Cmd::Gates { id, at, only, list, whole, schedule, after_ship: _ } => {
+        Cmd::Gates { id, at, install, only, list, whole, schedule, after_ship: _ } => {
             let (id, out) = match id {
-                Some(id) => (id.as_str(), c::gates_cmd(&ctx, id, at.as_deref(), only.as_deref(), *list)),
+                Some(id) => (id.as_str(), c::gates_cmd(&ctx, id, at.as_deref(), only.as_deref(), *list, *install)),
                 None => {
                     let trigger = if *whole { "whole" } else if *schedule { "schedule" } else { "after-ship" };
                     ("blueprint", c::project_gates_cmd(&ctx, trigger, at.as_deref()))

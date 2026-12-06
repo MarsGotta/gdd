@@ -112,6 +112,7 @@ pub struct Ran {
     /// stops nothing.
     pub reports: bool,
     pub junit_failures: Option<std::collections::BTreeSet<String>>,
+    pub(crate) junit_files: BTreeMap<String, String>,
     pub(crate) debt_clear: bool,
 }
 
@@ -329,8 +330,14 @@ fn command_paths(command: &str) -> Vec<String> {
         command.replace_range(at..at + len, " ");
     }
     crate::launch::shell_words(&command).unwrap_or_default().into_iter()
-        .filter(|word| !word.starts_with('-'))
-        .filter_map(|word| crate::color::clean_path(&word).ok())
+        .filter_map(|word| {
+            let path = if word.starts_with('-') {
+                word.split_once('=')?.1
+            } else {
+                &word
+            };
+            crate::color::clean_path(path).ok()
+        })
         .collect()
 }
 
@@ -394,14 +401,17 @@ pub(crate) fn product_touch_gate(bp: &Blueprint, gate: &Check) -> bool {
 pub fn plan(
     bp: &Blueprint,
     color: &str,
-    touched: &dyn Fn(&[String]) -> bool,
+    touched: &dyn Fn(&Check) -> bool,
     zone_checks: &[String],
 ) -> Vec<Planned> {
     if bp.gate_key() == "gates" {
         let mut out = vec![Planned::seal(bp)];
         out.extend(bp.checks().into_iter()
             .filter(|c| c.kind == "machine" && c.id != "seal" && c.triggered_by("touch"))
-            .map(|c| Planned::machine(c, touched)));
+            .map(|c| {
+                let applies = touched(&c);
+                Planned::machine(c, &|_| applies)
+            }));
         return out;
     }
     let mut wanted: Vec<String> = bp.color_checks(color);
@@ -433,7 +443,8 @@ pub fn plan(
         if check.kind != "machine" || (check.id != "seal" && !check.triggered_by("touch")) {
             continue;
         }
-        out.push(Planned::machine(check, touched));
+        let applies = touched(&check);
+        out.push(Planned::machine(check, &|_| applies));
     }
     // seal first, then each round, then before review, each in the blueprint's order.
     out.sort_by_key(Planned::tier_order);
@@ -766,6 +777,7 @@ pub fn run_check(
         passed: exit == Some(0),
         reports: false,
         junit_failures: None,
+        junit_files: BTreeMap::new(),
         debt_clear: false,
     }
 }

@@ -98,6 +98,17 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
             blocked: Some("cannot".into()),
         };
     }
+    if l.state.next.step == "checks" && l.state.next.blocked.is_none()
+        && super::reports::needs_gate_at_launch(ctx, &l)?
+        && let Err(fail) = super::events::require_gate_context(&l.project, id, "setting up")
+    {
+        l.state.next = state::Next {
+            step: "ask".into(),
+            say: fail.why.into(),
+            command: fail.instead.map(String::from).unwrap_or_default(),
+            blocked: Some(fail.reason),
+        };
+    }
     stop_repeating(
         &mut l.state,
         &l.entries,
@@ -404,7 +415,6 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         }
         out.fact("backlog_problems", json!(problems));
     }
-    super::items::show_project_checks(&project, out, false);
     let items = read.items;
     let legacy = bp.gate_key() == "checks";
     let standing = backlog::standing_checks(&items);
@@ -426,7 +436,8 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         ));
     }
     out.fact("provisional", json!(provisional));
-    show_work_under_way(ctx, &project, &bp, out);
+    let pending_release = show_work_under_way(ctx, &project, &bp, out);
+    super::items::show_project_checks(&project, out, false, pending_release);
     super::own_steps::say_sitting_due(ctx, &bp, &items, out);
     super::alongside::say(ctx, &bp, None, &[], out);
     // While they are set up, one change of the product goes alongside them (decision 140).
@@ -501,7 +512,7 @@ fn say_research(out: &mut Out) {
     out.fact("research", "unrecorded");
 }
 
-fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut Out) {
+fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut Out) -> bool {
     let now = time::now();
     let mut open = vec![];
     let mut under_way = vec![];
@@ -565,13 +576,14 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
         json!(open.iter().map(|(t, lid, of, what)| json!({"id": lid, "of": of, "what": what, "seconds": now - t})).collect::<Vec<_>>()),
     );
     out.fact("under_way", json!(under_way));
-    say_in_use(project, bp, now, out);
+    let pending_release = say_in_use(project, bp, now, out);
     super::closing::say_open_goals(project, bp, now, out);
+    pending_release
 }
 
 /// What is in use and waits for a person's verdict, oldest first, and what shipped and no
 /// release holds yet. It stops nothing.
-pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut Out) {
+pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut Out) -> bool {
     // What is in use is read with the blueprint the main branch holds, never a draft in the copy.
     let held = project.blueprint_at(&git::branch_ref(&git::main_branch(&project.root)));
     let bp = held.as_ref().unwrap_or(bp);
@@ -579,6 +591,7 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
     let named = crate::closing::named(&blueprint_log);
     let mut in_use = vec![];
     let mut unreleased = vec![];
+    let mut pending_release = false;
     let mut reverted = vec![];
     let mut rolled_back = vec![];
     // Git is asked once, and only when something shipped.
@@ -595,7 +608,10 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
         let fix = p.fix_adjusted(&named);
         let mine = named.get(&lid).map(Vec::as_slice).unwrap_or(&[]);
         let withdrawn = reverts.as_ref().and_then(|r| r.as_ref()).and_then(|r| crate::closing::withdrawn(r, &entries));
-        let released = released(&project.root, bp, &blueprint_log, &entries, withdrawn.as_ref());
+        let released = crate::closing::released(&blueprint_log, &entries, withdrawn.as_ref(),
+            |commit, head| git::is_ancestor(&project.root, commit, head));
+        pending_release |= p.kind == Some(LogKind::Change) && p.shipped.is_some()
+            && released.since.is_none() && !released.rolled_back && undone.is_none();
         let since = crate::closing::since(&p, bp, released.since, now);
         let standing = crate::closing::standing(&p, bp, mine, fix, undone.as_ref(), (since, released.rolled_back), now);
         let goal = p.goal.as_ref().and_then(|g| g["id"].as_str());
@@ -679,4 +695,5 @@ pub(super) fn say_in_use(project: &Project, bp: &Blueprint, now: i64, out: &mut 
                 .collect::<Vec<_>>()
         ),
     );
+    pending_release
 }

@@ -201,15 +201,20 @@ pub(super) fn plan_context_answer(project: &Project) -> Option<String> {
 }
 
 fn gate_context_answered(l: &Loaded, id: &str) -> R<()> {
-    if l.state.progress.gate_plan().is_none() || l.state.progress.gate_plan_approved()
-        || plan_context_answer(&l.project).is_some()
-    {
+    if l.state.progress.gate_plan().is_some() && !l.state.progress.gate_plan_approved() {
+        require_gate_context(&l.project, id, "approving")?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_gate_context(project: &Project, id: &str, before: &str) -> R<()> {
+    if plan_context_answer(project).is_some() {
         return Ok(());
     }
-    let open = super::waiting::open_questions(&l.project).into_iter().find(|(_, a)| a.of == "context");
+    let open = super::waiting::open_questions(project).into_iter().find(|(_, a)| a.of == "context");
     Err(Fail::refuse(
         if open.is_some() { "needs-person" } else { "context-unasked" },
-        "before approving the new gate, ask what it should read, such as a design, prototype or documents",
+        format!("before {before} the new gate, ask what it should read, such as a design, prototype or documents"),
         if let Some((asked_in, _)) = open {
             format!("record their answer, even if they have nothing: gdd answer {asked_in} \"<their words>\"")
         } else {

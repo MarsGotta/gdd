@@ -117,6 +117,17 @@ jobs:
           TOKEN: ${{{{ secrets.TOKEN }}}}
         run: ": publish"
 "#, marker.display()));
+    r.write(".github/workflows/startup.yaml", r#"
+on: [push]
+jobs:
+  integration:
+    steps:
+      - name: Lint
+        run: ': lint'
+      - run: ': startup'
+      - name: Verify
+        run: ': verify'
+"#);
     r.write(".gitlab-ci.yml", r#"
 .hidden:
   script: ': ignore-template'
@@ -145,7 +156,10 @@ unit:
     assert_eq!(proposal("Publish")["command"], ": publish");
     assert!(gates.iter().any(|gate| gate["command"] == ": smoke" && gate["scope"] == "whole"));
     assert!(gates.iter().any(|gate| gate["id"] == "make-test" && gate["passes"] == true));
-    assert_eq!(gates.len(), 5, "{}", run.out);
+    assert_eq!(gates.len(), 8, "{}", run.out);
+    assert_eq!(proposal("Lint")["scope"], "form");
+    assert_eq!(proposal("integration")["scope"], "whole");
+    assert_eq!(proposal("Verify")["scope"], "together");
 
     let selected = format!("{}={}", actions["id"].as_str().unwrap(), actions["command"].as_str().unwrap());
     let run = r.gdd(&["inventory", "--command", &selected]);

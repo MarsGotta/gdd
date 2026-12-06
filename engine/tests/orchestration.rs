@@ -319,11 +319,28 @@ fn first_version_goals_use_product_evidence_and_wait_for_the_person() {
     assert!(!prompt.contains("ST-2"));
     let ask = r.gdd(&["ask", "blueprint", "--of", "goals", "Do you approve these goals?"]);
     assert_eq!(ask.code, 0, "{}", ask.out);
+    let record = |what| r.gdd(&["goal", "find-product", what,
+        "--know", "Buyers find the item they sought", "--where", "Search feedback"]);
+    for refused in [record("Find any product"),
+        r.gdd(&["brief", "find-product", "--nature", "tidy"])] {
+        assert_eq!(refused.facts["refused"], "needs-person", "{}", refused.out);
+        assert!(refused.has("gdd answer blueprint"), "{}", refused.out);
+    }
+    let run = r.gdd(&["run", "find-product", "--max-steps", "0"]);
+    assert_eq!(run.code, 1, "{} {}", run.out, run.err);
+    assert_eq!(events(&run).last().unwrap()["instead"], "gdd answer blueprint \"<their words>\"");
+    assert!(r.log_lines("find-product").is_empty());
+
     let answer = r.gdd(&["answer", "blueprint", "Yes, start with product search."]);
     assert_eq!(answer.code, 0, "{}", answer.out);
     assert_eq!(r.log_lines("blueprint").last().unwrap()["of"], "goals");
     assert!(!r.log_lines("blueprint").iter().any(|entry| entry["event"] == "goal"));
     assert!(!r.gdd(&["waiting"]).has("--of goals"));
+    let goal = record("Find a product by name");
+    assert_eq!(goal.code, 0, "{}", goal.out);
+    for field in ["id", "what", "know", "where"] {
+        assert_eq!(goal.facts["goal"][field], result["goals"][0][field]);
+    }
     let verify = r.gdd(&["verify", "blueprint"]);
     assert_eq!(verify.code, 0, "{}", verify.out);
 }
@@ -875,4 +892,12 @@ fn run_records_one_counted_ask_for_a_manually_sealed_brief() {
     assert_eq!(ask["words"], stream[0]["what"].as_str().unwrap().split_whitespace().count());
     assert_eq!(r.gdd(&["run", "approval"]).code, 0);
     assert_eq!(r.log_lines("approval").iter().filter(|v| v["event"] == "ask").count(), 1);
+}
+
+#[test]
+fn ask_help_lists_the_goals_question() {
+    let r = Repo::new();
+    let help = r.gdd(&["ask", "--help"]);
+    assert_eq!(help.code, 0, "{}", help.out);
+    assert!(help.has("goals"), "{}", help.out);
 }

@@ -88,7 +88,7 @@ fn ci_proposals(root: &Path, head: &str, tracked: &[String], skipped: &mut Vec<V
     for file in tracked {
         let gitlab = file == ".gitlab-ci.yml";
         let github = Path::new(file).parent() == Some(Path::new(".github/workflows"))
-            && file.ends_with(".yml");
+            && matches!(Path::new(file).extension().and_then(|ext| ext.to_str()), Some("yml" | "yaml"));
         if !gitlab && !github {
             continue;
         }
@@ -113,7 +113,7 @@ fn ci_proposals(root: &Path, head: &str, tracked: &[String], skipped: &mut Vec<V
                     .filter_map(|(index, step)| Some((index + 1, step, step["run"].as_str()?))).collect()
             };
             for (position, step, script) in scripts {
-                let name = step["name"].as_str().or_else(|| step["id"].as_str()).unwrap_or(job_name);
+                let step_name = step["name"].as_str().or_else(|| step["id"].as_str());
                 if script.trim().is_empty() {
                     continue;
                 }
@@ -124,7 +124,10 @@ fn ci_proposals(root: &Path, head: &str, tracked: &[String], skipped: &mut Vec<V
                     id = format!("{base}-{suffix}");
                     suffix += 1;
                 }
-                let (scope, reason) = guessed_scope(&format!("{job_name} {name} {script}"));
+                let (scope, reason) = scope_hint(&format!("{} {script}", step_name.unwrap_or_default()))
+                    .or_else(|| job["name"].as_str().and_then(scope_hint))
+                    .unwrap_or_else(|| guessed_scope(job_name));
+                let name = step_name.unwrap_or(job_name);
                 proposals.push(json!({
                     "id": id, "type": "machine", "command": script, "on": "touch",
                     "scope": scope, "scope_guess": true, "scope_reason": reason, "measured": false,
@@ -138,7 +141,7 @@ fn ci_proposals(root: &Path, head: &str, tracked: &[String], skipped: &mut Vec<V
 
 const SCOPES: [&str; 4] = ["form", "piece", "together", "whole"];
 
-fn guessed_scope(hint: &str) -> (&'static str, String) {
+fn scope_hint(hint: &str) -> Option<(&'static str, String)> {
     let words = format!("-{}-", ci_id(hint));
     for (scope, signals) in [
         ("whole", &["e2e", "end-to-end", "smoke", "startup", "start", "boot", "browser", "system"][..]),
@@ -147,10 +150,14 @@ fn guessed_scope(hint: &str) -> (&'static str, String) {
         ("piece", &["unit", "component", "isolated"]),
     ] {
         if let Some(signal) = signals.iter().find(|signal| words.contains(&format!("-{signal}-"))) {
-            return (scope, format!("The command or its name contains {signal:?}."));
+            return Some((scope, format!("The command or its name contains {signal:?}.")));
         }
     }
-    ("piece", "The command and its name give no clear scope. Starting guess for review.".into())
+    None
+}
+
+fn guessed_scope(hint: &str) -> (&'static str, String) {
+    scope_hint(hint).unwrap_or_else(|| ("piece", "The command and its name give no clear scope. Starting guess for review.".into()))
 }
 
 fn failure_word(line: &str) -> bool {
@@ -177,6 +184,10 @@ fn unittest_id(line: &str) -> Option<String> {
 
 /// Collect runner IDs and keep unfamiliar failure lines visible even when some IDs parse.
 pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, BTreeSet<String>) {
+    parse_failure_lines(text, custom_ids, true)
+}
+
+fn parse_failure_lines(text: &str, custom_ids: bool, fallback: bool) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut ids = BTreeSet::new();
     let mut unknown = BTreeSet::new();
     let mut summaries = Vec::new();
@@ -207,7 +218,9 @@ pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, 
             ids.insert(id.to_owned());
         } else if let Some(rest) = line.strip_prefix("FAILED ").or_else(|| line.strip_prefix("ERROR ")) {
             let id = rest.split(" - ").next().unwrap_or(rest).trim();
-            if path_in(id).is_some() || line.starts_with("FAILED ") && !id.is_empty() && !id.contains(' ') {
+            if path_in(id).is_some() || !fallback && id.contains("::")
+                || line.starts_with("FAILED ") && !id.is_empty() && !id.contains(' ')
+            {
                 ids.insert(id.to_owned());
                 if line.starts_with("ERROR ") {
                     pytest_errors.insert(id);
@@ -260,7 +273,7 @@ pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, 
             unknown.insert(line.to_owned());
         }
     }
-    if ids.is_empty() && unknown.is_empty() && !custom_ids {
+    if fallback && ids.is_empty() && unknown.is_empty() && !custom_ids {
         ids.extend(text.lines().map(str::trim).filter(|line| {
             !line.is_empty() && !line.starts_with("Ran ") && *line != "OK"
                 && !line.trim_matches(['=', '-']).is_empty()
@@ -273,17 +286,50 @@ pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, 
     (ids, unknown)
 }
 
-/// Keep unmatched console failures as diagnostics. Only a case in the report has a JUnit ID
-/// that can be compared with debt.
+/// A console ID can name a file and nested test groups where the report uses a dotted class.
+fn report_spelling(id: &str) -> Option<String> {
+    let (file, name) = id.split_once("::")?;
+    let file = color::clean_path(path_in(file)?).ok()?;
+    let (module, _) = file.rsplit_once('.')?;
+    let module = module.replace('/', ".");
+    let unparameterized = name.split_once('[').map_or(name, |(stem, _)| stem);
+    let (groups, test) = unparameterized.rfind("::").map_or(("", name), |at| (&name[..at], &name[at + 2..]));
+    let groups = groups.replace("::", ".");
+    let class = if groups.is_empty() { module } else { format!("{module}.{groups}") };
+    Some(format!("{class}::{test}"))
+}
+
+/// The report supplies the IDs. The console can still name a failure missing from it.
 pub(super) fn junit_diagnostics(
     text: &str, custom_ids: bool, reported: &BTreeSet<String>, exit: i32,
 ) -> BTreeSet<String> {
-    let (printed, mut unknown) = failure_lines(text, custom_ids);
-    unknown.extend(printed.difference(reported).cloned());
-    if reported.is_empty() {
+    let (printed, _) = parse_failure_lines(text, custom_ids, false);
+    let mut unknown: BTreeSet<_> = printed.into_iter().filter(|id| {
+        !reported.contains(id) && report_spelling(id).is_none_or(|alias| !reported.contains(&alias))
+    }).collect();
+    if exit != 0 && reported.is_empty() {
         unknown.insert(format!("JUnit report has no failed or errored cases despite exit {exit}"));
     }
     unknown
+}
+
+pub(super) fn failed_files(
+    root: &Path, base: &str, failures: &BTreeSet<String>, text: &str, gate: &gates::Planned, ran: &gates::Ran,
+) -> Option<Vec<String>> {
+    let (printed, _) = parse_failure_lines(text, gate.custom_failure_ids, false);
+    let mut paths = BTreeSet::new();
+    for id in failures {
+        let path = ran.junit_files.get(id).map(String::as_str)
+            .or_else(|| path_in(id).filter(|path| git::blob_at(root, base, path).is_some()))
+            .or_else(|| printed.iter().find_map(|printed| {
+                (printed == id || report_spelling(printed).as_ref() == Some(id))
+                    .then(|| path_in(printed)).flatten()
+            }))?;
+        let path = color::clean_path(path).ok()?;
+        git::blob_at(root, base, &path)?;
+        paths.insert(path);
+    }
+    (!paths.is_empty()).then(|| paths.into_iter().collect())
 }
 
 /// Read the report from this invocation, including when the runner exits successfully.
@@ -321,16 +367,17 @@ pub(super) fn with_junit(
             return Err("the command left a pre-existing report unchanged".into());
         }
         let xml = std::fs::read_to_string(file).map_err(|why| why.to_string())?;
-        let ids = junit_failures(&xml).ok_or("invalid JUnit XML or failures without test case IDs")?;
+        let report = read_junit(&xml).ok_or("invalid JUnit XML or failures without test case IDs")?;
         let copy = output.with_extension("xml");
         crate::runs::write_new(&copy, xml.as_bytes())
             .map_err(|why| format!("cannot keep the report in {}: {why}", copy.display()))?;
-        Ok(ids)
+        Ok(report)
     });
     let why = match results {
-        Ok(ids) => {
-            let count = ids.len();
-            ran.junit_failures = Some(ids);
+        Ok(report) => {
+            let count = report.failures.len();
+            ran.junit_failures = Some(report.failures);
+            ran.junit_files = report.files;
             (count > 0).then(|| format!("{count} failed or errored test case IDs"))
         }
         Err(why) => Some(why),
@@ -369,6 +416,7 @@ struct JunitElement<'a> {
     tag: &'a str,
     name: Option<String>,
     classname: Option<String>,
+    file: Option<String>,
     failed: bool,
     cases_before: usize,
     expected_failures: usize,
@@ -395,6 +443,7 @@ fn junit_element(tag: &str, cases_before: usize) -> Option<JunitElement<'_>> {
         match (name, key) {
             ("testcase" | "testsuite", "name") => element.name = Some(xml_value(value)?),
             ("testcase", "classname") => element.classname = Some(xml_value(value)?),
+            ("testcase", "file") => element.file = Some(xml_value(value)?),
             ("testsuite" | "testsuites", "failures" | "errors") => {
                 element.expected_failures = element.expected_failures.saturating_add(value.parse().ok()?);
             }
@@ -405,14 +454,20 @@ fn junit_element(tag: &str, cases_before: usize) -> Option<JunitElement<'_>> {
     Some(element)
 }
 
+#[derive(Default)]
+struct JunitReport {
+    failures: BTreeSet<String>,
+    files: BTreeMap<String, String>,
+}
+
 // Follow the suite/case nesting and ignore extensions and test output. Still require a complete
 // document so a truncated report or a suite error without a case cannot look like success.
-fn junit_failures(xml: &str) -> Option<BTreeSet<String>> {
+fn read_junit(xml: &str) -> Option<JunitReport> {
     let mut rest = xml.trim_start_matches('\u{feff}');
     let mut stack: Vec<JunitElement<'_>> = Vec::new();
     let mut root = false;
     let mut failed_cases = 0;
-    let mut failures = BTreeSet::new();
+    let mut report = JunitReport::default();
     while let Some((text, markup)) = rest.split_once('<') {
         if stack.is_empty() && !text.trim().is_empty() {
             return None;
@@ -448,7 +503,11 @@ fn junit_failures(xml: &str) -> Option<BTreeSet<String>> {
                 let nonempty = |name| Some(str::trim(name)).filter(|name| !name.is_empty());
                 let class = element.classname.as_deref().and_then(nonempty)
                     .or_else(|| stack.last().and_then(|suite| suite.name.as_deref()).and_then(nonempty));
-                failures.insert(class.map_or_else(|| name.to_owned(), |class| format!("{class}::{name}")));
+                let id = class.map_or_else(|| name.to_owned(), |class| format!("{class}::{name}"));
+                if let Some(file) = element.file.filter(|file| !file.trim().is_empty()) {
+                    report.files.insert(id.clone(), file);
+                }
+                report.failures.insert(id);
                 failed_cases += 1;
             }
             continue;
@@ -474,7 +533,7 @@ fn junit_failures(xml: &str) -> Option<BTreeSet<String>> {
             return None;
         }
     }
-    (root && stack.is_empty() && rest.trim().is_empty()).then_some(failures)
+    (root && stack.is_empty() && rest.trim().is_empty()).then_some(report)
 }
 
 fn path_in(text: &str) -> Option<&str> {
@@ -641,7 +700,7 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     let text = String::from_utf8_lossy(&bytes);
                     if let Some(ids) = &ran.junit_failures {
                         failures.extend(ids.iter().cloned());
-                        if let Some(exit) = ran.exit.filter(|exit| *exit != 0) {
+                        if let Some(exit) = ran.exit {
                             details.extend(junit_diagnostics(&text, custom_ids, ids, exit));
                         }
                         for detail in &details {

@@ -337,9 +337,12 @@ exit 1
     assert_eq!(matched.code, 0, "{}", matched.out);
     assert_eq!(matched.facts["debt_found"][0]["what"], "cart::pays");
 
+    build(&r, "unknown", "unknown");
+    let report_ids = r.gdd(&["gates", "unknown"]);
+    assert_eq!(report_ids.code, 0, "{}", report_ids.out);
+
     for (id, description) in [
         ("unmatched", "cart::refunds"),
-        ("unknown", "ERROR worker stopped unexpectedly"),
         ("policy", "fails_on"),
         ("empty", "no failed or errored cases"),
     ] {
@@ -347,5 +350,65 @@ exit 1
         let result = r.gdd(&["gates", id]);
         assert_eq!(result.code, 1, "{id}. {}", result.out);
         assert!(result.has(description), "{id}. {}", result.out);
+    }
+}
+
+#[test]
+fn junit_reconciles_file_and_class_names_and_ignores_counts() {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    junit: result.xml\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    r.write("tests/run.sh", r#"
+echo '<testsuite><testcase classname="tests.test_cart.Cart" name="test_pays[a::b &amp; c]"><failure/></testcase></testsuite>' > result.xml
+echo 'FAILED tests/test_cart.py::Cart::test_pays[a::b & c] - AssertionError'
+if [ "$(cat src/ui/page.txt)" = extra ]; then
+    echo 'FAILED tests/test_cart.py::Cart::test_refunds - AssertionError'
+fi
+echo '1 failed in 0.03s'
+exit 1
+"#);
+    r.commit("Record the runner's two spellings");
+    build(&r, "same-test", "changed");
+    let same = r.gdd(&["gates", "same-test"]);
+    assert_eq!(same.code, 0, "{}", same.out);
+    assert_eq!(same.facts["debt_found"][0]["what"], "tests.test_cart.Cart::test_pays[a::b & c]");
+
+    build(&r, "extra-test", "extra");
+    let extra = r.gdd(&["gates", "extra-test"]);
+    assert_eq!(extra.code, 1, "{}", extra.out);
+    assert!(extra.has("new or unrecognized failure. tests/test_cart.py::Cart::test_refunds"), "{}", extra.out);
+}
+
+#[test]
+fn comparison_fills_touched_with_the_failed_file_on_base() {
+    for junit in [false, true] {
+        let report = if junit { "    junit: result.xml\n" } else { "" };
+        let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+            &format!("    debt: compare\n{report}    command: sh tests/run.sh <touched>"));
+        let r = Repo::with(&bp);
+        r.write("tests/cart check.txt", "Example
+");
+        let failure = if junit {
+            r#"echo '<testsuite><testcase classname="cart" name="pays" file="tests/cart check.txt"><failure/></testcase></testsuite>' > result.xml"#
+        } else {
+            "echo 'FAILED tests/cart check.txt::pays - expected a price'"
+        };
+        r.write("tests/run.sh", &format!(r#"
+if [ "$(cat src/ui/page.txt)" = old ]; then
+    [ "$#" = 1 ] && [ "$1" = 'tests/cart check.txt' ] || exit 2
+else
+    [ "$1" = src/ui/page.txt ] || exit 2
+fi
+{failure}
+exit 1
+"#));
+        r.write(PAGE, "old");
+        r.commit("Keep a failing test in a known file");
+        build(&r, "same-failure", "changed");
+        let run = r.gdd(&["gates", "same-failure"]);
+        assert_eq!(run.code, 0, "{}", run.out);
+        let receipt = &run.facts["debt_found"][0];
+        assert_eq!(receipt["what"], if junit { "cart::pays" } else { "tests/cart check.txt::pays" });
+        assert_eq!(receipt["command"], "sh tests/run.sh 'tests/cart check.txt'");
     }
 }

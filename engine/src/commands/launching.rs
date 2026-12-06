@@ -1703,6 +1703,10 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         }
         let l = load_attempt(ctx, id, role, out)?;
         may_launch(ctx, &l, id, role)?;
+        let adding_gate = role == "checks" && super::reports::needs_gate_at_launch(ctx, &l)?;
+        if adding_gate {
+            super::events::require_gate_context(&l.project, id, "setting up")?;
+        }
         if fresh.is_none() && role == "build" && l.state.progress.build_merge.is_none() && merged_tests_only(ctx, &l, id, out)? {
             return Ok(());
         }
@@ -1751,7 +1755,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
                 }
             }
             if role == "checks" && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
-                super::reports::gate_launch_note(&l, &mut prompt);
+                super::reports::gate_launch_note(&l, adding_gate, &mut prompt);
             }
             let who = Launched {
                 id,

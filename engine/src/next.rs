@@ -441,7 +441,7 @@ pub(crate) fn next_step(
             .or_else(|| nature_mismatch(id, p, git))
             .or_else(|| before_the_build(id, p, lim, bp, color, split, now))
             .unwrap_or_else(|| {
-                from_the_build_on(id, p, lim, git, color, p.needs_person_review(bp), now)
+                from_the_build_on(id, p, lim, git, color, bp, now)
             })
     };
     if next.blocked.as_deref() == Some("cap-spent") && p.limit_deferred {
@@ -752,7 +752,7 @@ fn from_the_build_on(
     lim: &Limits,
     git: &GitView,
     color: &str,
-    person_reviews: bool,
+    bp: &Blueprint,
     now: i64,
 ) -> Next {
     let head_short = git
@@ -841,8 +841,10 @@ fn from_the_build_on(
             "gates",
             if p.nature() == "undo" && git.head.is_none() {
                 format!("put the revert on work/{id}, then run its gates")
-            } else {
+            } else if matches!(bp.front["guarantee"].as_str(), Some("platform" | "engine")) {
                 format!("run the gates on {head_short}, out of the builder's reach")
+            } else {
+                format!("run the gates on {head_short} in a fresh copy within the builder's reach")
             },
             format!("gdd gates {id}"),
         );
@@ -888,7 +890,7 @@ fn from_the_build_on(
     match r.verdict.as_str() {
         v @ ("stop" | "fix") => review_sent_back(id, p, lim, v),
         _ => {
-            if person_reviews && !p.person_reviewed() {
+            if p.needs_person_review(bp) && !p.person_reviewed() {
                 // What they approved is what they saw: once it moved on, they look again.
                 let again = p.review_outdated().map_or(String::new(), |saw| {
                     format!(

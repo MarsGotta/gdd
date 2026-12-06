@@ -812,19 +812,44 @@ fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
         .unwrap_or_default())
 }
 
-pub(super) fn gate_launch_note(l: &Loaded, prompt: &mut String) {
+pub(super) fn needs_gate_at_launch(ctx: &Ctx, l: &Loaded) -> R<bool> {
+    let p = &l.state.progress;
+    if l.bp.gate_key() != "gates" || p.kind != Some(LogKind::Change) {
+        return Ok(false);
+    }
+    if !p.uncovered_red.is_empty() {
+        return Ok(true);
+    }
+    if !matches!(p.nature(), "new" | "fix") {
+        return Ok(false);
+    }
+    let mut paths = super::brief::gate_paths(ctx, &l.bp, &l.state)?;
+    paths.extend(p.checks_sealed.keys()
+        .filter(|path| !path.ends_with(".feature") && !super::sealing::judges_every_change(path))
+        .cloned());
+    if paths.is_empty() {
+        // Until the role names any files, an existing touch gate can still cover its tests.
+        return Ok(!l.bp.checks().iter().any(|gate| gates::product_touch_gate(&l.bp, gate)));
+    }
+    Ok(check_watching(&l.project.root, &l.bp, &paths)?.is_empty())
+}
+
+pub(super) fn gate_launch_note(l: &Loaded, adding_gate: bool, prompt: &mut String) {
     let p = &l.state.progress;
     let file = l.bp.config_path();
     if !p.uncovered_red.is_empty() {
         prompt.push_str(&format!("\nRed product paths need a touch gate ({}). Add it in {file} on the seal, then report its planted fault and passing run. The person approves it with the brief.",
             p.uncovered_red.join(", ")));
     } else if matches!(p.nature(), "new" | "fix") {
-        let action = if l.bp.checks().iter().any(|gate| gates::product_touch_gate(&l.bp, gate)) {
-            "If no touch gate looks at the checks you seal or the paths they test, add a touch gate"
+        let action = if adding_gate {
+            "The plan has no touch gate for these checks. Please add a touch gate"
         } else {
-            "The plan has no touch gate for checks. Please add a touch gate"
+            "If no touch gate looks at the checks you seal or the paths they test, add a touch gate"
         };
         prompt.push_str(&format!("\nGive a rejecting proof for each scenario. {action} in {file} on the seal. The person approves it with the brief."));
+    }
+    if let Some(answer) = super::events::plan_context_answer(&l.project) {
+        prompt.push_str(&format!("\nThe person said the gates should read this context:\n{answer}\n"));
     }
 }
 

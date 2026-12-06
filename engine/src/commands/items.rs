@@ -70,19 +70,15 @@ fn show_due(items: impl Iterator<Item = backlog::Item>, out: &mut Out) -> Vec<Va
     due
 }
 
-pub(super) fn show_project_checks(project: &Project, out: &mut Out, releasing: bool) -> Vec<Value> {
+pub(super) fn show_project_checks(project: &Project, out: &mut Out, releasing: bool, pending_release: bool) -> Vec<Value> {
     let items = waiting_checks(&project.root);
-    let entries = if items.iter().any(|item| item.when.as_deref() == Some("release")) {
-        project.read_log("blueprint")
-    } else {
-        Vec::new()
-    };
+    let entries = project.read_log("blueprint");
     let announced: BTreeSet<_> = log::events(&entries).into_iter().filter(|(_, event)| log::is_step(event, "release"))
         .flat_map(|(_, event)| event["checks_due"].as_array().into_iter().flatten())
         .filter_map(|item| item["id"].as_str()).collect();
     show_due(items.into_iter().filter(|item| {
         if item.when.as_deref() == Some("release") {
-            !announced.contains(item.id.as_str())
+            releasing || pending_release || announced.contains(item.id.as_str())
         } else {
             !releasing && item.touched_by.is_some()
         }

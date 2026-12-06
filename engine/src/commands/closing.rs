@@ -408,7 +408,7 @@ pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
             }
         };
         let holds = if head == tip { "holds" } else { "held" };
-        let due = super::items::show_project_checks(&l.project, out, true);
+        let due = super::items::show_project_checks(&l.project, out, true, false);
         let mut m = obj(vec![("step", json!("release")), ("head", json!(head))]);
         if !due.is_empty() {
             m.insert("checks_due".into(), json!(due));
@@ -574,14 +574,26 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let bp = l.project.blueprint_at(&main).unwrap_or_else(|| l.bp.clone());
         let now = time::now();
         let all = goals_in_use(&l.project, &bp, &l.entries, now);
-        let used = all.get(id).ok_or_else(|| Fail::refuse(
-            "out-of-order", format!("Goal {id} has no shipped changes"), "run gdd waiting to see the goals in use",
-        ))?;
+        let used = all.get(id).ok_or_else(|| {
+            let instead = if bp.closes_from_release() {
+                format!("ship a change that serves the goal, then record when it is in use with {}", closing::RELEASE)
+            } else {
+                "put a change that serves the goal in use with gdd ship <change>".into()
+            };
+            Fail::refuse("out-of-order", format!("Goal {id} is out of use. No change that serves it has shipped."), instead)
+        })?;
         if used.open_release().is_none() && used.members.iter().all(|m| m.closed) {
             return Err(Fail::refuse("out-of-order", format!("Goal {id} is closed"), "run gdd waiting for the goals that still need a verdict"));
         }
+        let out_of_use = used.open_release().is_none()
+            && used.members.iter().all(|m| m.closed || m.since.is_none() || m.undone.is_some());
         out.fact("goal_id", id);
-        super::brief::show_goal(out, &used.goal);
+        if out_of_use && a.verdict.is_none() {
+            out.say(format!("Goal {id}. {}", str_of(&used.goal, "what")));
+            out.fact("goal", used.goal.clone());
+        } else {
+            super::brief::show_goal(out, &used.goal);
+        }
         if let Some((line, release)) = used.release {
             out.say(format!("First release at {}, blueprint log line {line}.", git::short(str_of(release, "head"))));
             out.fact("release", line);
@@ -608,7 +620,7 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
             for item in &p.unchecked {
                 out.say(format!("Unchecked for {}. {item}", m.id));
             }
-            if let Some(expected) = closing::expected(p) {
+            if (!out_of_use || a.verdict.is_some()) && let Some(expected) = closing::expected(p) {
                 out.say(format!("{} expected {expected}. Look for {} in {}.", m.id,
                     str_of(p.closing.as_ref().unwrap(), "signal"), str_of(p.closing.as_ref().unwrap(), "where")));
             }
@@ -620,6 +632,14 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let Some(verdict) = a.verdict else {
             if a.who.or(a.place).or(a.saw).or(a.then).or(a.missing_gate).is_some() {
                 return Err(Fail::usage("--who, --where, --saw, --missing-gate and --then go with --verdict"));
+            }
+            if out_of_use {
+                if bp.closes_from_release() && used.members.iter().any(|m| !m.closed && m.undone.is_none()) {
+                    out.act(format!("Goal {id} is out of use. Record a release that holds its changes when they are in use with {}.", closing::RELEASE));
+                } else {
+                    out.act(format!("Goal {id} is out of use. Check what puts its changes back in use with gdd next <change>."));
+                }
+                return Ok(());
             }
             if let Some((_, last)) = log::events(&l.entries).into_iter().rfind(|(_, v)| v["goal_id"] == id) {
                 out.say(format!("{} last said {} after seeing {}.", str_of(last, "who"), str_of(last, "verdict"), str_of(last, "saw")));

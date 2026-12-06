@@ -159,7 +159,7 @@ fn runnable<'a>(
     let action: Box<dyn FnOnce() -> Out> = match (command.as_str(), args.as_slice()) {
         ("brief", []) => Box::new(move || judging::draft_brief(ctx, l, id)),
         ("ship", ["--merge"]) => Box::new(move || ship_merge(ctx, id)),
-        ("gates", []) => Box::new(move || gates_cmd(ctx, id, None, None, false)),
+        ("gates", []) => Box::new(move || gates_cmd(ctx, id, None, None, false, false)),
         ("seal", ["--merge-main"]) => Box::new(move || shipping::merge_main_for_run(ctx, id)),
         ("seal", files)
             if !files.is_empty()
@@ -308,6 +308,9 @@ fn run_one(
         let read = || -> R<_> {
             let l = next::load_next(ctx, id)?;
             l.project.require_change_approval(id, &l.state.progress)?;
+            if l.state.progress.shipped.is_none() {
+                brief::goals_answered(&l.project.read_log("blueprint"))?;
+            }
             let correction = (l.state.next.step == "ask").then(|| judging::brief_correction(&l, id)).flatten();
             let waiting = if correction.is_some() { None } else { pending(&l, id)? };
             let mut next = correction.unwrap_or_else(|| next::for_run(ctx, &l, id));

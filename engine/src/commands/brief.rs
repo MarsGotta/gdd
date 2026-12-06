@@ -232,6 +232,18 @@ fn promised(a: &BriefArgs) -> R<Option<Value>> {
     }
 }
 
+pub(super) fn goals_answered(entries: &[Entry]) -> R<()> {
+    let progress = state::Progress::of("blueprint", entries);
+    if let Some(ask) = progress.open_ask().filter(|ask| ask.of == "goals") {
+        return Err(Fail::refuse(
+            "needs-person",
+            format!("the first-version goals wait for the person. {}", ask.what),
+            "gdd answer blueprint \"<their words>\"",
+        ));
+    }
+    Ok(())
+}
+
 pub fn goal(ctx: &Ctx, id: &str, what: &str, know: &str, place: &str) -> Out {
     run_change(ctx, "blueprint", "goal", |out| {
         check_id(id)?;
@@ -241,6 +253,7 @@ pub fn goal(ctx: &Ctx, id: &str, what: &str, know: &str, place: &str) -> Out {
             "know": line("--know", know)?, "where": line("--where", place)?,
         });
         let l = load_attempt(ctx, "blueprint", "goal", out)?;
+        goals_answered(&l.entries)?;
         if let Some(kept) = recorded_goal(&l.entries, id) {
             if kept != &goal {
                 return Err(Fail::refuse(
@@ -1250,6 +1263,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         if let Some(why) = a.stop {
             return brief_stopped(&l, id, why, a, out);
         }
+        goals_answered(&l.project.read_log("blueprint"))?;
         let from_file = a.request_file
             .map(|file| std::fs::read_to_string(file).map_err(|e| crate::out::io(Path::new(file), e)))
             .transpose()?;

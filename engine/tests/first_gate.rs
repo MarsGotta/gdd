@@ -18,6 +18,14 @@ fn project(protection: &str) -> Repo {
     r
 }
 
+fn approve_plan_without_context(r: &Repo) {
+    let research = r.gdd(&["step", "blueprint", "research", "--none", "No references supplied"]);
+    assert_eq!(research.code, 0, "{}", research.out);
+    let plan = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars",
+        "--where", "conversation", PLAN, "gdd/protected"]);
+    assert_eq!(plan.code, 0, "{}", plan.out);
+}
+
 fn start(r: &Repo, planned: bool) -> [String; 2] {
     let files = sealed_brief(r, ID);
     let mut args = vec!["brief", ID, &files[0], &files[1]];
@@ -32,8 +40,6 @@ fn start(r: &Repo, planned: bool) -> [String; 2] {
 }
 
 fn setup(r: &Repo) {
-    let launch = r.gdd(&["launch", ID, "checks"]);
-    assert_eq!(launch.code, 0, "{}", launch.out);
     let reference = if r.log_lines(ID).iter().any(|entry| entry["nature"] == "tidy") {
         format!("irreversible:{PAGE}")
     } else {
@@ -70,12 +76,11 @@ fn build(r: &Repo, content: &str, from: Option<&str>) {
 #[test]
 fn a_named_gate_tool_is_protected_and_its_edit_fails_the_seal() {
     const TOOL: &str = "tests/gate tool.sh";
-    for field in ["command", "run_whole"] {
-        let cmd = if field == "command" {
-            format!("    command: sh './{TOOL}' && true")
-        } else {
-            format!("    command: 'true'\n    run_whole: sh './{TOOL}'")
-        };
+    for cmd in [
+        format!("    command: sh './{TOOL}' && true"),
+        format!("    command: 'true'\n    run_whole: sh './{TOOL}'"),
+        format!("    command: some-tool --config='./{TOOL}'"),
+    ] {
         let r = Repo::with(&BLUEPRINT.replace("    command: sh tests/run.sh", &cmd));
         r.write(TOOL, "exit 1\n");
         r.commit("Add the gate tool");
@@ -101,11 +106,7 @@ fn a_named_gate_tool_is_protected_and_its_edit_fails_the_seal() {
 #[test]
 fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief() {
     let r = project("");
-    let research = r.gdd(&["step", "blueprint", "research", "--none", "No references supplied"]);
-    assert_eq!(research.code, 0, "{}", research.out);
-    let plan = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars",
-        "--where", "conversation", PLAN, "gdd/protected"]);
-    assert_eq!(plan.code, 0, "{}", plan.out);
+    approve_plan_without_context(&r);
     let files = start(&r, true);
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
@@ -275,9 +276,19 @@ fn newly_touched_paths_do_not_force_a_new_gate() {
 #[test]
 fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
     let r = project("");
+    approve_plan_without_context(&r);
     start(&r, false);
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
+    let early = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(early.facts["refused"], "context-unasked", "{}", early.out);
+    assert!(early.has(&format!("gdd ask {ID} --of context")), "{}", early.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "What should the gate read?"]).code, 0);
+    let waiting = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(waiting.facts["refused"], "needs-person", "{}", waiting.out);
+    assert!(waiting.has(&format!("gdd answer {ID}")), "{}", waiting.out);
+    let answer = "Use the catalogue design in gdd/context/catalogue.md.";
+    assert_eq!(r.gdd(&["answer", ID, answer]).code, 0);
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
     r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "exit 1\n")], "Seal the check");
@@ -289,6 +300,7 @@ fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
         &["--proofs", r.path("proofs.json").to_str().unwrap()]);
     assert_eq!(refused.facts["refused"], "bad-proofs", "{}", refused.out);
     assert!(refused.has("missing"), "{}", refused.out);
+    assert!(launch.facts["prompt"].as_str().unwrap().contains(answer), "{}", launch.out);
     assert!(launch.has("add a touch gate"), "{}", launch.out);
 }
 
@@ -364,6 +376,7 @@ fn an_unwatched_ci_edit_goes_to_the_person_without_a_product_gate() {
 #[test]
 fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
     let r = project("/src/ui/ @mars\n");
+    approve_plan_without_context(&r);
     let file = brief_md(&r, ID);
     let sealed = r.gdd(&["seal", ID, &file]);
     assert_eq!(sealed.code, 0, "{}", sealed.out);
@@ -372,7 +385,15 @@ fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
     let seal = format!("gdd-seal/{ID}");
     build(&r, "new page\n", Some(&seal));
     let next = r.gdd(&["next", ID]);
-    assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
+    assert_eq!(next.facts["state"]["next"]["blocked"], "context-unasked", "{}", next.out);
+    assert!(next.has(&format!("gdd ask {ID} --of context")), "{}", next.out);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.facts["refused"], "context-unasked", "{}", launch.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "What should the new gate read?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", ID, "Read the page's pricing rules."]).code, 0);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    assert!(launch.facts["prompt"].as_str().unwrap().contains("Read the page's pricing rules."));
     setup(&r);
     let pass = json!({"gate":"page","check":"passes","command":format!("sh {TEST}"),"exit":0,"tail":""});
     r.write("proofs.json", &json!([reject_proof(), pass]).to_string());
@@ -478,5 +499,23 @@ fn next_and_color_warn_once_about_legacy_gate_metadata_and_an_unnamed_configurat
         assert_eq!(run.facts["unscoped_gates"], json!(["bare", "named"]));
         assert_eq!(run.facts["unprotected_gates"], json!(["bare"]));
         assert!(run.has("name the tool's configuration"), "{}", run.out);
+    }
+}
+
+#[test]
+fn the_build_handoff_names_the_plans_guarantee() {
+    for guarantee in ["rule", "platform", "engine"] {
+        let r = Repo::with(&BLUEPRINT.replace("guarantee: rule", &format!("guarantee: {guarantee}")));
+        let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+        assert_eq!(brief.code, 0, "{}", brief.out);
+        r.commit_on(&format!("work/{ID}"), Some("main"), &[(PAGE, "new page")], "Build the page");
+        let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(built.code, 0, "{}", built.out);
+        let wording = if guarantee == "rule" {
+            "in a fresh copy within the builder's reach"
+        } else {
+            "out of the builder's reach"
+        };
+        assert!(built.has(wording), "{}", built.out);
     }
 }

@@ -1249,7 +1249,23 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 321. **Keep usage when the layer is on PATH.** The Stop hook lost a session's usage when the project had no executable `.gdd/gdd`. It can now use a PATH executable outside the project that answers `gdd --version` with its name and version. The project's own Git index still has to leave `.gdd/` untracked. Antigravity receives a string decision that lets Stop finish while the worker records usage.
 
+322. **A form gate looks at paths that changed form.** A dependency map can report a header when only its button changed. A touch gate scoped solely to form selects and receives the paths that actually changed. Gates that exercise behavior still receive the mapped paths.
+
 326. **Build the dependency index where the gates judge.** The judgment copy doesn't carry the developer's local index. When the person chooses indexing, the map command or the plan's install builds it in that copy, from the files being judged. This applies decision 303. With no current, usable map, the layer runs every touch gate.
+
+What the three reviews of 6 December 2026 fixed in decisions already taken:
+
+- Decision 23. The build handoff describes the plan's guarantee. On `rule` the gates run in a fresh copy within the builder's reach. The handoff reserves “out of the builder's reach” for `platform` and `engine`.
+- Decision 296. A first-version goals question could wait in the blueprint log while the layer recorded a different goal or started its brief. Goal, Run and Brief now wait for the person's answer. Afterward the assistant records the goal the person agreed to in their words.
+- Decision 294. A context answer arrived after the checks were sealed. When the checks launch calls for a new gate, ask what it should read before launching and give the checks role the answer. The approval still checks for an answer.
+- Decision 302. A release check appeared before anything had shipped and disappeared after one reminder. It comes due with a pending release or when Release runs and remains due while its backlog row is todo.
+- Decisions 185 and 311. Close showed an unreleased goal and asked its owner for a verdict anyway. It now tells you what puts the goal in use before asking for evidence.
+- Decision 304. A path inside an option value such as `--config=vitest.config.ts` counts just as the same path in a separate argument does.
+- Decisions 313 and 317. The report's case IDs carry a readable JUnit run. The console adds an unknown failure only when it names a case the report misses after spelling is reconciled. A count of failures names no case, and a nonzero exit with an empty failure report still fails.
+- Decisions 314 and 315. Inventory reads both GitHub workflow extensions and tries the step's name and command before the job name when it guesses the rung.
+- Decisions 221 and 313. When a comparison needs the base and the gate accepts `<touched>`, use the failing test files when the run identifies them. Keep the original selection when the files cannot be established.
+- Decisions 57 and 320. CI can ask the layer to prepare a supplied checkout with `gdd gates <id> --at <dir> --install`. It uses the plan's install command before the checks.
+- Decision 296. The help for `gdd ask` lists the first-version goals question.
 
 ## Still open
 
