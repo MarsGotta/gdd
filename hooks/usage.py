@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -125,18 +126,36 @@ def hook_input(environment):
 def project_root(cwd):
     cwd = cwd.resolve()
     for folder in (cwd, *cwd.parents):
-        if (folder / "gdd").is_dir():
-            layer = folder / ".gdd/gdd"
-            if layer.is_file() and os.access(layer, os.X_OK) and not layer.parent.is_symlink():
-                return folder
         if (folder / ".git").exists():
-            break
+            return folder if (folder / "gdd").is_dir() else None
     return None
 
 
 def has_exact_name(directory, expected):
     with os.scandir(directory) as entries:
         return any(entry.name == expected for entry in entries)
+
+
+def path_layer(root, deadline):
+    found = shutil.which("gdd")
+    if found is None:
+        return None
+    entry = Path(found)
+    directory = entry.parent.resolve(strict=True)
+    layer = entry.resolve(strict=True)
+    # Compare directory identities so another spelling of the project cannot pass on a Mac.
+    if any(parent.samefile(root) for parent in (directory, *directory.parents, *layer.parents)):
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    version = subprocess.run(
+        [str(layer), "--version"], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, timeout=min(remaining, 1), check=True,
+    ).stdout
+    if re.fullmatch(rb"gdd [0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?\r?\n?", version):
+        return layer
+    return None
 
 
 def git_output(root, deadline, *args):
@@ -206,18 +225,27 @@ def save_state(path, state):
 def record(environment, event, deadline):
     cwd, transcript, session, model = event
     root = project_root(cwd)
-    # A submodule's files are absent from the outer index.
-    if root is None or (root / ".gdd/.git").exists():
+    if root is None:
         return
-    if not has_exact_name(root, ".gdd") or not has_exact_name(root / ".gdd", "gdd"):
+    storage = root / ".gdd"
+    # A submodule's files are absent from the outer index.
+    if storage.is_symlink() or (storage / ".git").exists():
+        return
+    if storage.exists() and (not storage.is_dir() or not has_exact_name(root, ".gdd")):
         return
     if git_output(root, deadline, "rev-parse", "--show-toplevel") != os.fsencode(root) + b"\n":
         return
     if git_output(root, deadline, "ls-files", "-z", "--", ":(icase).gdd"):
         return
-    directory = root / ".gdd/usage-hooks"
+    directory = storage / "usage-hooks"
     if directory.is_symlink():
         return
+    layer = storage / "gdd"
+    if not (layer.is_file() and os.access(layer, os.X_OK) and has_exact_name(storage, "gdd")):
+        layer = path_layer(root, deadline)
+    if layer is None:
+        return
+    storage.mkdir(mode=0o700, exist_ok=True)
     directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / f"{environment}-{session}.json"
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
@@ -228,7 +256,7 @@ def record(environment, event, deadline):
         usage = collect(environment, transcript, state, model, deadline)
         if usage is not None:
             first, last, model, totals = usage
-            args = [str(root / ".gdd/gdd"), "usage", "--environment", environment, "--session", session,
+            args = [str(layer), "usage", "--environment", environment, "--session", session,
                     "--from", first.strftime("%Y-%m-%dT%H:%M:%SZ"), "--to", last.strftime("%Y-%m-%dT%H:%M:%SZ")]
             if model:
                 args.extend(("--model", model))

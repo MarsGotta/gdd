@@ -88,8 +88,16 @@ jobs:
           test -f gdd-darwin-arm64 && test -f gdd-darwin-x86_64 && \
             test -f gdd-linux-arm64 && test -f gdd-linux-x86_64 || exit 1
           sha256sum gdd-* > SHA256SUMS
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" gdd-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
-          else
+          if release=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json assets,isDraft --jq '.isDraft and (.assets | length == 0)' 2>&1); then
+            if [ "$release" != true ]; then
+              echo "The release $GITHUB_REF_NAME already has assets or is published. Use a new version tag to publish another build." >&2
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" gdd-* SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          elif [ "$release" = 'release not found' ]; then
             gh release create "$GITHUB_REF_NAME" gdd-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag
+          else
+            printf 'Could not check the release %s. Retry when GitHub CLI can read it.\n%s\n' "$GITHUB_REF_NAME" "$release" >&2
+            exit 1
           fi

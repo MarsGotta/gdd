@@ -1,5 +1,7 @@
 name: GDD
 
+# GitHub runs pull_request workflows from the proposed merge. Have the person approve this file.
+# See https://github.com/MarsGotta/gdd/blob/main/skills/gdd-recipes/github-platform.md#who-controls-the-workflow
 on:
   pull_request:
   push:
@@ -24,6 +26,24 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || (github.event_name == 'schedule' && 'main') || github.ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Find the GDD change
+        id: change
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          case "$HEAD_REF" in
+            work/*|gdd-build/*|build/*) change_id=${HEAD_REF#*/} ;;
+            *) change_id= ;;
+          esac
+          case "$change_id" in
+            *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) change_id= ;;
+          esac
+          if [ -z "$change_id" ] || [ ! -s "gdd/log/$change_id.jsonl" ]; then
+            echo 'This pull request is not a GDD change. Bring it through a GDD change on work/<id>, or merge it as your own decision and record any unjudged work at gdd ship --done (decision 212).' >&2
+            exit 1
+          fi
+          printf 'id=%s\n' "$change_id" >> "$GITHUB_OUTPUT"
       - name: Download and verify the layer
         run: |
           cd "$RUNNER_TEMP"
@@ -44,22 +64,14 @@ jobs:
           GDD_NO_JOURNAL: '1'
         run: '"$RUNNER_TEMP/gdd" verify --all'
       - name: Judge the change
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'work/')
+        if: github.event_name == 'pull_request'
         env:
           HEAD_REF: ${{ github.head_ref }}
+          CHANGE_ID: ${{ steps.change.outputs.id }}
         run: |
-          case "$HEAD_REF" in
-            work/*) change_id=${HEAD_REF#work/} ;;
-            *) exit 0 ;;
-          esac
-          case "$change_id" in
-            ''|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*)
-              echo 'GDD change branches use work/<id> with lowercase letters, digits and hyphens.' >&2
-              exit 1 ;;
-          esac
           # Fetching the pull request by SHA leaves HEAD detached. The layer derives the change from its local branch.
           git branch "$HEAD_REF" HEAD
-          "$RUNNER_TEMP/gdd" gates --at . -- "$change_id"
+          "$RUNNER_TEMP/gdd" gates --at . --install -- "$CHANGE_ID"
       - name: Run the scheduled gates
         id: scheduled
         if: github.event_name == 'schedule'

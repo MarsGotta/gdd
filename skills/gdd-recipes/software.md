@@ -94,6 +94,8 @@ The plan's [`affected` command](README.md#map-what-a-change-affects) runs before
 
 Use the [Git tracked-file list](https://git-scm.com/docs/git-ls-files) to expand project roots to files. For a map that only sees one test runner, keep other touch gates covered by their own paths or include their dependencies in the map.
 
+If the person chooses an index, build it in the judgment copy in `affected` or in the plan's `install`. That copy starts without the developer's local index. Run `codegraph init` for fresh code indexes before querying affected tests. For document dependencies, use `graphify extract .` with the approved semantic backend and read the resulting `graphify-out/graph.json`. Have the map fail if it lacks an index for the files being judged or cannot cover the change. The layer then runs every touch gate. [CodeGraph indexing](https://colbymchenry.github.io/codegraph/guides/indexing/), [CodeGraph affected tests](https://colbymchenry.github.io/codegraph/guides/affected-tests/), [Graphify CLI](https://docs.graphify.com/open-source/configuration/cli#graphify-extract)
+
 A lint gate can run `npx eslint --config eslint.config.js -- <touched>` with a `looks_at` for the file types it handles. If the runner expects files on disk, have the tracked launcher skip deleted paths and pass along the named config. Use `<touched>` for type checks only when the tool keeps the project's configuration with a file list. TypeScript ignores its project configuration when given input files. Run it at project scope. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface), [TypeScript CLI](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
 
 ## Run the gates in CI

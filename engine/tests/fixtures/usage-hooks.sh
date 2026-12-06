@@ -20,7 +20,7 @@ def hook_command(environment):
     return config["hooks"]["Stop"][0]["hooks"][0]["command"]
 
 
-def run_hook(environment, project, transcript, log, **git_settings):
+def run_hook(environment, project, transcript, log, path=None, **git_settings):
     payload = {"cwd": str(project / "src"), "last_assistant_message": "NEVER SEND THIS"}
     if environment == "agy":
         payload.update(conversationId="fixture-session", transcriptPath=str(transcript),
@@ -31,12 +31,15 @@ def run_hook(environment, project, transcript, log, **git_settings):
         ["/bin/sh", "-c", hook_command(environment)], cwd=plugin,
         input=json.dumps(payload), text=True, capture_output=True, timeout=4,
         env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT=str(plugin),
-                 PATH=f"{project / '.gdd'}:{os.environ['PATH']}", GDD_TEST_CALLS=str(log),
+                 PATH=f"{path or project / '.gdd'}:{os.environ['PATH']}", GDD_TEST_CALLS=str(log),
                  **git_settings),
         check=True,
     )
     assert result.stderr == "", result
-    assert result.stdout.strip() == ("" if environment == "claude" else "{}"), result
+    if environment == "agy":
+        assert json.loads(result.stdout) == {"decision": "allow"}, result
+    else:
+        assert result.stdout.strip() == ("" if environment == "claude" else "{}"), result
 
 
 def read_calls(log, expected_count):
@@ -47,6 +50,17 @@ def read_calls(log, expected_count):
             return [json.loads(line) for line in calls]
         time.sleep(0.01)
     raise AssertionError(f"wanted {expected_count} usage calls, saw {calls!r}")
+
+
+def wait_for_cursor(path, previous=None):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        if path.is_file():
+            inode = path.stat().st_ino
+            if inode != previous:
+                return inode
+        time.sleep(0.01)
+    raise AssertionError(f"cursor did not advance: {path}")
 
 
 with tempfile.TemporaryDirectory() as sandbox:
@@ -61,6 +75,9 @@ with tempfile.TemporaryDirectory() as sandbox:
         log = project / ".gdd/calls"
         layer = project / ".gdd/gdd"
         layer.write_text('#!/usr/bin/env python3\nimport json, os, sys\n'
+                         'if sys.argv[1:] == ["--version"]:\n'
+                         '    print("gdd 0.24.0")\n'
+                         '    sys.exit(0)\n'
                          'with open(os.environ["GDD_TEST_CALLS"], "a") as log:\n'
                          '    print(json.dumps(sys.argv[1:]), file=log)\n')
         layer.chmod(0o755)
@@ -122,13 +139,14 @@ with tempfile.TemporaryDirectory() as sandbox:
 
         run_hook(environment, project, transcript, log,
                  GIT_DIR=str(project / "missing-repository"), GIT_WORK_TREE=str(project.parent))
-        calls = read_calls(log, 1)
-        assert calls == [[
+        expected = [
             "usage", "--environment", provider, "--session", "fixture-session",
             "--from", "2026-12-06T09:00:00Z", "--to", "2026-12-06T09:00:01Z",
             "--model", model, "--input", str(input_tokens), "--output", str(output),
             "--cache-read", str(cached),
-        ] + ([] if writes is None else ["--cache-write", str(writes)])], (environment, calls)
+        ] + ([] if writes is None else ["--cache-write", str(writes)])
+        calls = read_calls(log, 1)
+        assert calls == [expected], (environment, calls)
 
         # A partial transcript append must be picked up on the next call without recounting old rows.
         with transcript.open("ab") as stream:
@@ -150,4 +168,57 @@ with tempfile.TemporaryDirectory() as sandbox:
             path.read_text() for path in (project / ".gdd").rglob("*")
             if path.is_file() and path != transcript
         )
+
+        # A fresh PATH-only installation has no .gdd directory for the cursor yet.
+        path_project = project.with_name("path-project")
+        (path_project / "src/gdd").mkdir(parents=True)
+        (path_project / "gdd").mkdir()
+        (path_project / ".gitignore").write_text(".gdd/\n")
+        subprocess.run(["git", "init", "-q"], cwd=path_project, check=True)
+        tools = project.with_name("tools")
+        tools.mkdir()
+        path_layer = tools / "gdd"
+        path_log = tools / "calls"
+        transcript.write_bytes(first + b"\n")
+
+        if environment == "codex":
+            # An in-project executable must never even get a version probe.
+            project_layer = path_project / "src/gdd/gdd"
+            project_layer.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$GDD_TEST_CALLS"\n')
+            project_layer.chmod(0o755)
+            run_hook(environment, path_project, transcript, path_log, path=project_layer.parent)
+            assert not path_log.exists(), "executed a PATH entry from the project"
+            path_layer.symlink_to(project_layer)
+            run_hook(environment, path_project, transcript, path_log, path=tools)
+            assert not path_log.exists(), "followed a PATH symlink into the project"
+            path_layer.unlink()
+
+            path_layer.write_text('#!/bin/sh\nif [ "$1" = --version ]; then\n'
+                                  '  echo "other-program 0.24.0"\n'
+                                  'else\n  printf "%s\\n" "$@" >> "$GDD_TEST_CALLS"\nfi\n')
+            path_layer.chmod(0o755)
+            run_hook(environment, path_project, transcript, path_log, path=tools)
+            assert not path_log.exists(), "used a PATH entry that did not identify itself as gdd"
+
+        path_layer.write_bytes(layer.read_bytes())
+        path_layer.chmod(0o755)
+        if environment == "codex":
+            tracked = path_project / ".gdd/other"
+            tracked.parent.mkdir()
+            tracked.touch()
+            subprocess.run(["git", "add", "-f", "--", ".gdd/other"], cwd=path_project, check=True)
+            run_hook(environment, path_project, transcript, path_log, path=tools)
+            assert not path_log.exists(), "recorded usage under a tracked .gdd"
+            subprocess.run(["git", "rm", "--cached", "-q", "--", ".gdd/other"],
+                           cwd=path_project, check=True)
+            tracked.unlink()
+            # An unusable local file should leave the verified PATH option available.
+            (tracked.parent / "gdd").touch()
+        run_hook(environment, path_project, transcript, path_log, path=tools)
+        assert read_calls(path_log, 1) == [expected]
+        cursor = path_project / f".gdd/usage-hooks/{environment}-fixture-session.json"
+        previous = wait_for_cursor(cursor)
+        run_hook(environment, path_project, transcript, path_log, path=tools)
+        wait_for_cursor(cursor, previous)
+        assert read_calls(path_log, 1) == [expected], "duplicate PATH usage"
 PY

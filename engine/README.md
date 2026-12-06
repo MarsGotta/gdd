@@ -52,7 +52,7 @@ Run `sh <plugin>/engine/install.sh <project> [<version>]` to install the release
 
 The Linux releases link musl statically. A build on an older glibc would still need a compatible glibc on the host. The layer needs Git and a POSIX shell at runtime, so the static build can run on common glibc and musl distributions with those tools.
 
-The Claude Code, Codex and Antigravity plugins can report the assistant's token counts through `gdd usage` on Stop. The hook uses Python 3 and the project’s `.gdd/gdd`. It reads the token fields from the session transcript, and keeps its cursor in Git-ignored `.gdd/usage-hooks/`.
+The Claude Code, Codex and Antigravity plugins can report the assistant's token counts through `gdd usage` on Stop. The Python 3 hook uses the project's `.gdd/gdd` if executable. Otherwise it checks that the `gdd` on PATH is outside the project and reports `gdd <version>`. It reads the transcript's token fields and keeps its cursor under `.gdd/usage-hooks/` when Git tracks nothing under `.gdd/`.
 
 ## Build
 
