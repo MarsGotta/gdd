@@ -114,7 +114,8 @@ fn nothing_left(
     }
     let main = git::branch_ref(&git::main_branch(root));
     let base_held = p.base.as_deref().is_some_and(|base| git::is_ancestor(root, base, start));
-    if legacy && (!base_held || !git::is_ancestor(root, start, &main)) {
+    // What the branch carries before its start must be what main brought: the color reads start..head.
+    if !base_held || !git::is_ancestor(root, start, &main) {
         return Err("between its base and its start there is more than what the main branch brought".into());
     }
     every_check_ran(l, bp, color, gates)?;
