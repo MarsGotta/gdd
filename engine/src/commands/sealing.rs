@@ -461,7 +461,8 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         let main = git::main_branch(&ctx.root);
         if merge_main {
             let old = l.state.git.seal_tip.clone();
-            let tip = seal::merge_main(&ctx.root, id, &main)
+            let start = l.state.progress.start.as_deref();
+            let tip = seal::merge_main_from(&ctx.root, id, &main, start)
                 .map_err(|e| {
                     Fail::refuse(
                         "conflict",
@@ -472,15 +473,17 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
             if old.as_deref() == Some(tip.as_str()) {
                 out.say(format!("gdd-seal/{id} already holds {main}: nothing moved"));
             } else {
-                let line = log_seal_move(
-                    &l,
-                    id,
-                    old.as_deref(),
-                    &tip,
-                    &format!("merged {main}"),
-                    None,
-                )?;
-                out.say(format!("gdd-seal/{id} is at {} with {main} merged in, written to the log, line {line}: merge it into the change's branch, and the next gdd gates judges from it", git::short(&tip)));
+                let conflict = l.state.git.head.as_deref().filter(|_| !l.state.progress.skips_build())
+                    .and_then(|head| seal::merged_tree(&ctx.root, head, &tip).err())
+                    .filter(|error| error.starts_with("conflicts in"));
+                let line = log_seal_move(&l, id, old.as_deref().or(start), &tip,
+                    &format!("merged {main}"), None, conflict.as_deref())?;
+                let next = if let Some(conflict) = conflict {
+                    format!("taking the seal into the change branch {conflict}. Return it to its builder with gdd launch {id} build")
+                } else {
+                    "merge it into the change's branch, and the next gdd gates judges from it".into()
+                };
+                out.say(format!("gdd-seal/{id} is at {} with {main} merged in, written to the log, line {line}: {next}", git::short(&tip)));
                 out.fact("line", line);
             }
             out.fact("commit", json!(tip));
@@ -550,6 +553,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                 &s.commit,
                 &format!("sealed {}", files.join(", ")),
                 Some(sealed),
+                None,
             )?;
             out.say(format!(
                 "sealed on gdd-seal/{id}: commit {} on top of {}, written to the log, line {line}",
@@ -589,6 +593,7 @@ fn log_seal_move(
     to: &str,
     why: &str,
     files: Option<Map<String, Value>>,
+    conflict: Option<&str>,
 ) -> R<usize> {
     let mut m = obj(vec![
         ("ref", json!(format!("gdd-seal/{id}"))),
@@ -596,6 +601,9 @@ fn log_seal_move(
         ("to", json!(to)),
         ("why", json!(why)),
     ]);
+    if let Some(conflict) = conflict {
+        m.insert("build_merge".into(), json!(conflict));
+    }
     if let Some(f) = files {
         m.insert("files".into(), Value::Object(f));
     }

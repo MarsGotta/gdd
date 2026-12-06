@@ -154,8 +154,8 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
 pub(super) fn for_run(ctx: &Ctx, l: &Loaded, id: &str) -> state::Next {
     let n = &l.state.next;
     if n.blocked.is_none()
-        && matches!(n.step.as_str(), "brief" | "reading" | "checks" | "build" | "gates" | "review")
-        && let Some(judgment) = super::judging::next_judgment(l, id)
+        && matches!(n.step.as_str(), "brief" | "reading" | "checks" | "build" | "gates" | "review" | "ship")
+        && let Some(judgment) = super::judging::next_judgment(ctx, l, id)
     {
         return judgment;
     }

@@ -1095,6 +1095,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 273. **Give each trigger its own CI entry point.** The matrix ran probes before judgment, and the recipes gave neither scheduled nor deployed gates a workflow. Show the single judging job first, explain the optional matrix's repeated work, and give the scheduler and deployment their own calls. A person reviews these workflow files the day they are written.
 
+274. **Carry a recorded goal through the change.** In 0.24.0, the green run started after someone had written the brief and sealed the checks. The layer now asks separate judgments for the parts, nature, scenarios and competing goals, then records and seals the brief. An independent reader sees unprotected scenarios before the checks role. The person confirms protected scenarios and decides what to do when goals conflict. The loop can ship locally once the gates and review pass.
+
+275. **Check the product after each judgment.** A model launched outside the checkout wrote to it by an absolute path and the layer recorded the result. The layer now compares the checkout, HEAD and refs before and after the call. If anything changed, restore it before retrying the judgment.
+
+276. **Keep the round and correct the scenario.** A question in a completed build report used to replace the build step, and changing a value used to reopen the entire brief. The layer keeps the question beside the round. An answer that fits the goal can replace one value in one scenario. The scenario gets a new seal and proof, and the rest of the brief keeps its approval.
+
+277. **Return a merge conflict to the builder and guard the project during a run.** After one of two changes to the same file shipped, the second builder could not launch to fix the conflict and could receive its own log through main. The layer keeps the change's accounting out of the incoming tree and sends the conflict back to the builder before running the gates again. While a run holds its lock, a role cannot start another change through a different id.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

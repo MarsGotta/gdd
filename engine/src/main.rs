@@ -556,9 +556,7 @@ impl Cmd {
             | Self::Answer { id, .. } | Self::Step { id, .. } | Self::Ship { id, describe: false, .. }
             | Self::Backlog { action: BacklogCmd::Drop { id, .. } | BacklogCmd::Done { id, who: Some(_), .. } }
                 => Some(Some(id)),
-            Self::Brief(args) if args.request.is_some() || args.request_file.is_some() => {
-                Some(Some(&args.id))
-            }
+            Self::Brief(_) | Self::Backlog { action: BacklogCmd::Add { .. } } => Some(None),
             Self::UpgradeBlueprint { .. } | Self::Goal { .. } | Self::Release { .. }
             | Self::Close { verdict: Some(_), .. } => Some(None),
             _ => None,
@@ -587,12 +585,13 @@ fn main() {
     let matches = Cli::command().try_get_matches().unwrap_or_else(|e| refused_by_clap(e, &raw));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| refused_by_clap(e, &raw));
     let name = matches.subcommand_name().unwrap_or("gdd");
-    if let Ok(mode) = std::env::var(c::AUTOMATION)
-        && cli.command.guarded(&mode)
+    let mode = std::env::var(c::AUTOMATION).ok();
+    if let Some(mode) = mode.as_deref()
+        && cli.command.guarded(mode)
     {
         automation_failure(name, c::automation_refusal(name));
     }
-    if cli.no_journal {
+    if cli.no_journal || mode.as_deref() == Some("judge") {
         // SAFETY: set before any thread starts; the journal reads it once at the end.
         unsafe { std::env::set_var("GDD_NO_JOURNAL", "1") };
     }

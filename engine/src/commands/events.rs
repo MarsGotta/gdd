@@ -608,6 +608,13 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String]) -> Out {
         if !parts.is_empty() && a.of != "parts" {
             return Err(Fail::usage("--part belongs to the answer to a question of parts"));
         }
+        if a.of == "parts" && !parts.is_empty()
+            && let Some(proposed) = super::judging::judgment(&l, "split").and_then(|v| v["parts"].as_array())
+            && let Some(part) = parts.iter().find(|id| !proposed.iter().any(|p| p["id"] == id.as_str()))
+        {
+            return Err(Fail::refuse("part-not-proposed", format!("the split judgment did not propose {part}"),
+                format!("record only the agreed proposed ids with gdd answer {id} \"<their words>\" --part <id>")));
+        }
         let mut ev = new_event(
             id,
             "answer",

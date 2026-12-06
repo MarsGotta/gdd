@@ -136,10 +136,11 @@ fn role_repo() -> Repo {
 
 #[test]
 #[cfg(unix)]
-fn a_standalone_role_has_a_marker_and_a_lock_for_its_change() {
+fn a_standalone_role_has_a_marker_and_cannot_brief_another_change() {
     let r = role_repo();
     brief(&r, "envcheck");
     brief(&r, "other");
+    let other = r.log_lines("other");
     let observed = r.dir.path().join("role-env");
     let responses = r.dir.path().join("role-responses");
     r.write(".gdd/fake-launch", &format!(r#"
@@ -158,34 +159,30 @@ env -u GDD_AUTOMATION '{BIN}' --root '{root}' brief other --paths src/ui/page.tx
     let stdout = std::fs::read_to_string(responses).unwrap();
     assert_eq!(
         stdout.matches("\"refused\":\"automation-guard\"").count(),
-        2,
+        3,
         "{stdout}"
     );
-    assert!(
-        r.log_lines("other").len() > r.log_lines("envcheck").len(),
-        "{stdout}"
-    );
+    assert_eq!(r.log_lines("other"), other, "{stdout}");
 }
 
 #[test]
-fn a_judgment_requires_a_read_only_launch() {
-    let r = judgment_repo(false);
-    brief(&r, "search");
-    r.write(
-        ".gdd/judge",
-        "printf '%s\n' '{\"decision\":\"nature\",\"nature\":\"text\",\"text\":\"Words only.\"}'\n",
-    );
-    let before = r.log_lines("search");
-    let result = r.gdd(&["judge", "search", "nature"]);
-    refused(&result, "judgment-read-only");
-    assert!(
-        result.facts["instead"]
-            .as_str()
-            .unwrap()
-            .contains("read_only")
-    );
-    assert_eq!(r.log_lines("search"), before);
+fn a_judgment_uses_the_read_only_launch_when_available() {
+    for read_only in [true, false] {
+        let r = judgment_repo(read_only);
+        brief(&r, "search");
+        r.write(
+            ".gdd/judge",
+            "printf '%s\n' '{\"decision\":\"nature\",\"nature\":\"text\",\"text\":\"Words only.\"}'\n",
+        );
+        let before = r.log_lines("search");
+        let result = r.gdd(&["judge", "search", "nature"]);
+        assert_eq!(result.code, 0, "{}", result.out);
+        let after = r.log_lines("search");
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after.last().unwrap()["judgment"]["nature"], "text");
+    }
 }
+
 
 #[test]
 fn automation_cannot_record_a_briefs_request() {
@@ -377,7 +374,7 @@ fn a_coordinator_or_participant_cannot_approve_lower_or_void() {
 }
 
 #[test]
-fn a_judgment_cannot_answer_a_question_citing_a_sealed_scenario() {
+fn a_citation_of_a_sealed_scenario_can_be_clarified_within_the_goal() {
     let r = judgment_repo(true);
     r.write(
         ".gdd/judge",
@@ -408,15 +405,12 @@ fn a_judgment_cannot_answer_a_question_citing_a_sealed_scenario() {
         ]);
         assert_eq!(b.code, 0, "{}", b.out);
         let line = question(&r, id, "checks", what, proof);
-        assert_eq!(r.log_lines(id)[line - 1]["person_required"], true);
+        assert_eq!(r.log_lines(id)[line - 1]["person_required"], false);
+        let before = r.git(&["rev-parse", &format!("gdd-seal/{id}")]);
         let answer = r.gdd(&["judge", id, "answer"]);
         assert_eq!(answer.code, 0, "{}", answer.out);
-        assert_eq!(answer.facts["waiting"]["for"], "person", "{}", answer.out);
-        assert!(
-            !r.log_lines(id)
-                .iter()
-                .any(|event| event["event"] == "answer")
-        );
+        assert!(answer.facts["answer_line"].is_number(), "{}", answer.out);
+        assert_eq!(r.git(&["rev-parse", &format!("gdd-seal/{id}")]), before);
     }
 }
 

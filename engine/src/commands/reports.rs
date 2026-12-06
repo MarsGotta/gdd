@@ -184,8 +184,14 @@ pub(super) fn write_report(
     }
     // What the state allows comes before anything git says about the step.
     allowed(l, id, st, None)?;
-    if r.result == "question" {
-        let line = super::waiting::record_question(l, id, st, &r, a, out)?;
+    let question_only = r.result == "question";
+    let question = (r.question.is_some() || question_only)
+        .then(|| waiting::question_fields(l, id, st, &r, a, question_only)).transpose()?;
+    if question_only && let Some(question) = question {
+        let event = new_event(id, "question", &time::now_string(), question);
+        let line = write(l, id, &event)?;
+        waiting::show_recorded_question(line, &event, out);
+        out.fact("result", "question");
         return Ok((line, r));
     }
     let p = &l.state.progress;
@@ -354,8 +360,14 @@ pub(super) fn write_report(
     if evidence {
         m.insert("evidence".into(), json!(r.evidence));
     }
+    if let Some(question) = question {
+        m.insert("role_question".into(), Value::Object(question));
+    }
     let ev = new_event(id, "step", &time::now_string(), m);
     let line = write(l, id, &ev)?;
+    if let Some(question) = ev.get("role_question") {
+        waiting::show_recorded_question(line, question, out);
+    }
     out.say(format!(
         "wrote the {st} step, line {line}: {result}, round {round}, {level}{}",
         model
@@ -507,7 +519,12 @@ fn report_checks(
     // the role's word that nothing had to change, round after round.
     let proof_only = tip == from && pending.is_empty() && !p.gate_proofs_due.is_empty();
     let standing = if tip == from && pending.is_empty() {
-        let s = (!p.checks_done || proof_only).then(|| standing_checks(ctx, l, id, &tip));
+        let s = (!p.checks_done || proof_only).then(|| {
+            if !p.scenario_checks.is_empty() {
+                return Some((p.checks_sealed.iter().map(|(file, hash)| (file.clone(), json!(hash))).collect(), vec![]));
+            }
+            standing_checks(ctx, l, id, &tip)
+        });
         let Some(s) = s.flatten() else {
             return Err(Fail::refuse(
                 "not-sealed",
@@ -637,6 +654,17 @@ fn report_checks(
         out.say(
             "nothing new on the seal: the checks sealed before stand for this version of the brief",
         );
+    }
+    if !p.scenario_checks.is_empty()
+        && let Some(previous) = p.checked.as_ref().and_then(|(line, _)| l.entries.get(line - 1)).and_then(Entry::event)
+    {
+        for proof in previous["seal"]["proofs"].as_array().into_iter().flatten() {
+            if proof["scenario"].as_str().is_some_and(|id| !p.scenario_checks.contains(id))
+                && !proofs.contains(proof)
+            {
+                proofs.push(proof.clone());
+            }
+        }
     }
     let n = proofs.len();
     m.insert(
@@ -1052,7 +1080,11 @@ pub(super) fn sealed_scenarios(l: &Loaded, id: &str) -> BTreeMap<String, super::
     let p = &l.state.progress;
     let start = p.start.as_deref().unwrap_or("");
     let read = |file: &str| git::show(&l.project.root, start, file);
-    super::brief::scenarios(p, id, read).unwrap_or_default()
+    let mut cases = super::brief::scenarios(p, id, read).unwrap_or_default();
+    if !p.scenario_checks.is_empty() {
+        cases.retain(|id, _| p.scenario_checks.contains(id));
+    }
+    cases
 }
 
 /// The checks sealed before, when they still stand for a new version of the brief: since the last
@@ -1151,7 +1183,7 @@ fn report_build(
     // A build that stopped on a branch without <start> judged checks that are no longer the
     // change's: in one run its CANNOT blamed a test already fixed on the seal, and the checks role,
     // sent back for it, had nothing to seal.
-    if (stopped || p.merging_checks_fix())
+    if (stopped || p.merging_checks_fix() || p.build_merge.is_some())
         && let (Some(h), Some(s)) = (&l.state.git.head, &p.start)
         && !git::is_ancestor(&l.project.root, s, h)
     {

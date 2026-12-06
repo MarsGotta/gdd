@@ -5,16 +5,13 @@ use super::*;
 pub(super) const KINDS: [&str; 5] = ["split", "nature", "scenarios", "answer", "clash"];
 
 fn goal_words(l: &Loaded, id: &str, p: &state::Progress) -> Option<String> {
-    let blueprint = l.project.read_log("blueprint");
     let file = format!("gdd/briefs/{id}.md");
-    p.request
-        .clone()
+    p.request.clone()
+        .or_else(|| p.goal.as_ref().and_then(|goal| goal["what"].as_str()).map(str::to_owned))
+        .or_else(|| part_of(l, id).map(|(_, words)| words))
         .or_else(|| {
-            p.goal
-                .as_ref()
-                .or_else(|| brief::recorded_goal(&blueprint, id))
-                .and_then(|goal| goal["what"].as_str())
-                .map(str::to_owned)
+            let blueprint = l.project.read_log("blueprint");
+            brief::recorded_goal(&blueprint, id).and_then(|goal| goal["what"].as_str()).map(str::to_owned)
         })
         .or_else(|| {
             let text = if let Some(blob) = p.brief_files.get(&file) {
@@ -111,7 +108,7 @@ fn decision_waiting(id: &str, of: &str, what: &str, ask: Option<String>) -> Valu
 fn needs_person(l: &Loaded, q: &Value) -> R<bool> {
     let what = str_of(q, "what");
     Ok(q["person_required"] == true
-        || waiting::cites_seal(l, what, str_of(q, "proof"))
+        || waiting::protected_question(l, str_of(q, "proof"))?
         || waiting::protected_question(l, what)?)
 }
 
@@ -137,45 +134,284 @@ fn role_waiting(id: &str, line: usize, q: &Value, why: Option<&str>) -> Value {
     run::waiting_event(&what, &reply)
 }
 
-pub(super) fn next_judgment(l: &Loaded, id: &str) -> Option<state::Next> {
+pub(super) fn judgment<'a>(l: &'a Loaded, kind: &str) -> Option<&'a Value> {
+    log::events(&l.entries).into_iter().rev().find_map(|(_, v)| {
+        (step(v) == "judgment" && v["kind"] == kind && same_brief(l, v))
+            .then_some(&v["judgment"])
+    })
+}
+
+pub(super) fn agreed_parts(l: &Loaded) -> Option<&[String]> {
+    l.state.progress.asks.iter().rev()
+        .find(|ask| ask.of == "parts" && ask.answered && !ask.agreed_parts.is_empty())
+        .map(|ask| ask.agreed_parts.as_slice())
+}
+
+pub(super) fn part_of(l: &Loaded, id: &str) -> Option<(String, String)> {
+    l.project.log_ids().into_iter()
+        .filter_map(|parent| {
+            let entries = l.project.read_log(&parent);
+            let p = state::Progress::of(&parent, &entries);
+            let ask = p.asks.iter().rev().find(|ask| ask.of == "parts" && ask.answered)?;
+            if !ask.agreed_parts.iter().any(|part| part == id) {
+                return None;
+            }
+            let (_, proposal) = log::events(&entries).into_iter().rev().find(|(line, v)| {
+                *line < ask.line && step(v) == "judgment" && v["kind"] == "split"
+            })?;
+            let part = proposal["judgment"]["parts"].as_array()?.iter().find(|part| part["id"] == id)?;
+            Some((parent, str_of(part, "goal").to_owned()))
+        })
+        .next()
+}
+
+pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Next> {
     let p = &l.state.progress;
-    let (kind, say) = if question(l).is_some() {
-        (
-            "answer",
-            "judge whether the goal settles the role's question",
-        )
-    } else if p.nature() == "new"
-        && p.has_brief()
-        && !p.built_since_brief()
-        && scenario_words(l, id, p).is_empty()
-        && goal_words(l, id, p).is_some()
-    {
-        if let Some((line, _)) = log::events(&l.entries)
-            .into_iter()
-            .rev()
-            .find(|(_, v)| step(v) == "judgment" && v["kind"] == "scenarios" && same_brief(l, v))
-        {
-            return Some(state::Next {
-                step: "brief".into(),
-                say: format!(
-                    "scenario drafts are on judgment line {line}; take the agreed scenarios into the brief and seal them before building"
-                ),
-                command: format!("gdd seal {id} gdd/briefs/{id}.md <scenario files>"),
-                blocked: None,
-            });
-        }
-        (
-            "scenarios",
-            "draft the missing scenarios from the person's request",
-        )
-    } else {
-        return None;
-    };
-    Some(state::Next {
+    let judge = |kind: &str, with: &str, say: &str| state::Next {
         step: "judgment".into(),
         say: say.into(),
-        command: format!("gdd judge {id} {kind}"),
+        command: format!("gdd judge {id} {kind}{with}"),
         blocked: None,
+    };
+    if question(l).is_some() {
+        return Some(judge("answer", "", "judge whether the goal settles the role's question"));
+    }
+    if p.drafted && p.gaps_open() {
+        return Some(match judgment(l, "scenarios") {
+            Some(result) if result["decision"] == "draft" => draft_step(id),
+            _ => judge("scenarios", "", "draft scenarios that answer what the cold reading found"),
+        });
+    }
+    if (p.brief_line.is_none() || p.has_brief() && scenario_words(l, id, p).is_empty())
+        && !p.built_since_brief() && goal_words(l, id, p).is_some()
+    {
+        let first = p.brief_line.is_none();
+        if first && part_of(l, id).is_none() && judgment(l, "split").is_none() {
+            return Some(judge("split", "", "decide whether the goal needs more than one change"));
+        }
+        let nature = if first {
+            let Some(result) = judgment(l, "nature").filter(|v| v["decision"] == "nature") else {
+                return Some(judge("nature", "", "decide the nature of the change"));
+            };
+            str_of(result, "nature")
+        } else {
+            p.nature()
+        };
+        if nature == "new" && judgment(l, "scenarios").is_none_or(|v| v["decision"] != "draft")
+        {
+            return Some(judge("scenarios", "", "draft scenarios from the person's request"));
+        }
+        if first || judgment(l, "scenarios").is_some_and(|v| v["decision"] == "draft") {
+            return Some(draft_step(id));
+        }
+    }
+    if p.brief_line.is_some() && !p.built_since_brief()
+        && (goal_words(l, id, p).is_some() || !scenario_words(l, id, p).is_empty())
+    {
+        for other in super::alongside::open_changes(ctx, Some(id)) {
+            let op = state::Progress::of(&other.id, &l.project.read_log(&other.id));
+            if goal_words(l, &other.id, &op).is_none() && scenario_words(l, &other.id, &op).is_empty() {
+                continue;
+            }
+            if log::events(&l.entries).into_iter().any(|(_, v)| {
+                step(v) == "judgment" && v["kind"] == "clash" && v["with"] == other.id
+                    && v["judgment"]["decision"] == "clear" && v["person_reason"].is_null()
+                    && same_brief(l, v) && v["other_brief_line"].as_u64() == op.brief_line.map(|n| n as u64)
+            }) {
+                continue;
+            }
+            return Some(judge("clash", &format!(" --with {}", other.id), "compare the open changes' goals and scenarios"));
+        }
+    }
+    None
+}
+
+fn draft_step(id: &str) -> state::Next {
+    state::Next {
+        step: "brief".into(),
+        say: "write the brief from the recorded judgments and seal its files".into(),
+        command: format!("gdd brief {id}"),
+        blocked: None,
+    }
+}
+
+struct Draft {
+    files: Vec<String>,
+    paths: Vec<String>,
+    request: String,
+    parent: Option<String>,
+    goal: Option<String>,
+}
+
+pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
+    let out = Out::new("brief");
+    let result = draft_files(ctx, l, id);
+    let Draft { files, paths, request, parent, goal } = match result {
+        Ok(draft) => draft,
+        Err(fail) => return out.with_fail(fail),
+    };
+    if !files.is_empty() {
+        let seal = seal_cmd(ctx, id, &files, false);
+        record_inner(ctx, id, "seal", &seal);
+        if seal.code != 0 {
+            return seal;
+        }
+    }
+    let p = &l.state.progress;
+    let nature = judgment(l, "nature");
+    brief::record_brief(ctx, id, &BriefArgs {
+        orchestrator: None,
+        paths: &paths,
+        goal: goal.as_deref(),
+        nature: Some(nature.map_or(p.nature(), |v| str_of(v, "nature"))),
+        retires: nature.is_some_and(|v| v["retires"] == true),
+        color: None,
+        why: "",
+        files: &files,
+        level: None,
+        skill_version: None,
+        request: Some(&request),
+        request_file: None,
+        stop: None,
+        fixes: None,
+        undoes: nature.and_then(|v| v["undoes"].as_str()),
+        waits_for: None,
+        promise: [None; 3],
+        one_thing: (p.brief_line.is_none() && parent.is_none()).then_some("the split judgment and any answer are in the log"),
+        part_of: parent.as_deref().filter(|parent| *parent != id),
+        message: None,
+    }, true)
+}
+
+fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
+    let p = &l.state.progress;
+    let part = part_of(l, id);
+    let request = goal_words(l, id, p).expect("a draft has a goal");
+    let parent = part.map(|(parent, _)| parent);
+    let goal_id = parent.as_deref().unwrap_or(id);
+    let blueprint = l.project.read_log("blueprint");
+    let goal = brief::recorded_goal(&blueprint, goal_id).or(p.goal.as_ref());
+    let paths = judgment(l, "nature").map_or_else(|| p.paths.clone(), |v| {
+        v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+    });
+    let colored = color::color_of(&ctx.root, &l.bp, &paths, None, p.color_now(), "").map_err(Fail::usage)?;
+    let scenarios = judgment(l, "scenarios").filter(|v| v["decision"] == "draft");
+    let mut files = vec![];
+    if scenarios.is_some() || colored.color == "red" {
+        let name = format!("gdd/briefs/{id}.md");
+        let closing = goal.filter(|g| g["know"].is_string() && g["where"].is_string())
+            .map(|g| format!("Expected: {}\nSignal: {}\nWhere: {}",
+                one_line(str_of(g, "what")), one_line(str_of(g, "know")), one_line(str_of(g, "where"))))
+            .unwrap_or_else(|| "Nothing to close: the recorded request has no separate outcome.".into());
+        let irreversible = color::irreversible_path(&ctx.root, &l.bp, &paths).map_err(Fail::usage)?;
+        let undoing = irreversible.map(|path| format!("No way back: the plan marks {path} irreversible."))
+            .unwrap_or_else(|| scenarios.and_then(|s| s["undoing"].as_str())
+                .unwrap_or("Undo: Revert the change.").to_owned());
+        let body = format!("# {id}\n\n## Request\n\n{request}\n\n## Closing it\n\n{closing}\n\n## Undoing it\n\n{undoing}\n");
+        if !p.has_brief() || p.drafted {
+            draft_file(l, &name, &body)?;
+        }
+        files.push(name);
+    }
+    if let Some(scenarios) = scenarios {
+        let name = format!("features/{id}.feature");
+        let feature = str_of(scenarios, "text");
+        brief::validate_draft(id, feature)?;
+        draft_file(l, &name, &format!("{}\n", feature.trim_end()))?;
+        files.push(name);
+    }
+    let link = goal.and_then(|g| g["id"].as_str()).filter(|_| p.goal.is_none());
+    Ok(Draft { files, paths, request, parent, goal: link.map(str::to_owned) })
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn draft_file(l: &Loaded, file: &str, text: &str) -> R<()> {
+    let root = &l.project.root;
+    let path = root.join(file);
+    let mut dir = root.to_path_buf();
+    for component in Path::new(file).parent().into_iter().flat_map(Path::components) {
+        dir.push(component);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists
+                && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) => {}
+            Err(e) => return Err(crate::out::io(&dir, e)),
+        }
+    }
+    match crate::runs::write_new(&path, text.as_bytes()) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                && std::fs::read_to_string(&path).is_ok_and(|s| s == text)
+            {
+                return Ok(());
+            }
+            let previous = l.state.progress.brief_files.get(file);
+            if l.state.progress.drafted && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                && previous.is_some() && git::hash_object(root, file).ok().as_ref() == previous
+            {
+                return update_draft(&path, text);
+            }
+            Err(Fail::refuse("draft-exists", format!("{file} already holds a different draft"),
+                format!("keep that draft elsewhere and rerun, or seal and brief {file} by hand")))
+        }
+        result => result.map_err(|e| crate::out::io(&path, e)),
+    }
+}
+
+pub(super) fn update_draft(path: &Path, text: &str) -> R<()> {
+    use std::io::Write;
+    let update = (|| -> std::io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().expect("draft has a parent"))?;
+        file.as_file().set_permissions(std::fs::metadata(path)?.permissions())?;
+        file.write_all(text.as_bytes())?;
+        file.persist(path)?;
+        Ok(())
+    })();
+    update.map_err(|e| crate::out::io(path, e))
+}
+
+pub(super) fn brief_correction(l: &Loaded, id: &str) -> Option<state::Next> {
+    let (line, _) = correction_words(l)?;
+    let drafted = log::events(&l.entries).into_iter().any(|(n, v)| {
+        n > line && step(v) == "judgment" && v["kind"] == "scenarios"
+            && same_brief(l, v) && v["judgment"]["decision"] == "draft"
+    });
+    let (step, command) = if drafted {
+        ("brief", format!("gdd brief {id}"))
+    } else {
+        ("judgment", format!("gdd judge {id} scenarios"))
+    };
+    Some(state::Next {
+        step: step.into(),
+        say: "apply the person's correction to the scenarios before asking them again".into(),
+        command,
+        blocked: None,
+    })
+}
+
+fn correction_words(l: &Loaded) -> Option<(usize, &str)> {
+    let p = &l.state.progress;
+    let brief = p.brief_line.filter(|_| p.drafted && !p.approved() && p.open_ask().is_none())?;
+    log::events(&l.entries).into_iter().rev().find_map(|(line, v)| {
+        (line > brief && log::kind(v) == "answer" && v["of"] == "brief")
+            .then(|| (line, str_of(v, "what")))
+    })
+}
+
+fn last_decision_answer<'a>(l: &'a Loaded, kind: &str, with: Option<&str>) -> Option<&'a str> {
+    let events = log::events(&l.entries);
+    let (line, _) = events.iter().rev().find(|(_, v)| {
+        step(v) == "judgment" && v["kind"] == kind && with.is_none_or(|id| v["with"] == id)
+    })?;
+    let prefix = format!("Judgment line {line}. ");
+    let (ask, _) = events.iter().find(|(_, v)| log::kind(v) == "ask" && str_of(v, "what").starts_with(&prefix))?;
+    let ask = *ask;
+    events.into_iter().find_map(|(_, v)| {
+        (log::kind(v) == "answer" && v["ask"].as_u64() == Some(ask as u64))
+            .then(|| str_of(v, "what"))
     })
 }
 
@@ -198,21 +434,21 @@ fn prompt(
     };
     let (task, input) = match kind {
         "split" => (
-            "Decide whether this is one change. Use decision one or split. For split add parts, an array of proposed changes, each with id and goal.",
+            "Decide whether this is one change or contains independent goals or mixes natures. Use distinct unused ids for separate changes. Use decision one or split. For split add parts, an array of proposed changes, each with id and goal.",
             json!({"goal": goal.ok_or_else(no_goal)?}),
         ),
         "nature" => (
-            "Use decision nature and one nature: new, fix, tidy (including performance), text, around, checks, undo, or debt. Add retires: true if it removes a promise.",
-            json!({"goal": goal.ok_or_else(no_goal)?}),
+            "Use decision nature and one nature: new, fix, tidy (including performance), text, around, checks, undo, or debt. Use new for a change that sets a different product outcome, including a new absence. Add retires: true if it removes a promise. Estimate the repository-relative paths it touches in paths, an array of strings. For undo give the shipped change id in undoes.",
+            json!({"goal": goal.ok_or_else(no_goal)?, "person_answer": last_decision_answer(l, "nature", None)}),
         ),
         "scenarios" => (
-            "Use decision draft. Put the Gherkin draft with concrete values in text. Keep to the person's words and expose gaps for them to settle.",
-            json!({"goal": goal.ok_or_else(no_goal)?}),
+            "Use decision draft. Put one complete Gherkin Feature in text, with named Rules and concrete scenarios with one When each. Tag each with @brief:<change id> and a unique @id:<id>. Use person if the goal leaves a decision open. State how to undo it in undoing (one line starting Undo: or No way back:).",
+            json!({"goal": goal.ok_or_else(no_goal)?, "id": id, "nature": judgment(l, "nature").map(|v| &v["nature"]), "person_answer": last_decision_answer(l, "scenarios", None).or_else(|| correction_words(l).map(|(_, words)| words)), "previous_scenarios": scenario_words(l, id, p), "reading_gaps": p.gaps}),
         ),
         "answer" => {
             let q = q.expect("an answer has a question");
             (
-                "Use decision answer only if the goal and its scenarios settle the question. Put the one-line answer in text. Otherwise use decision person. Use person if the answer changes the goal or any scenario, even when it seems like a small change.",
+                "Use decision answer only if the goal and its scenarios settle the question. Put the one-line answer in text. Otherwise use decision person. Use person if the answer changes the goal or touches a protected zone. To change one value in a sealed scenario within the existing goal, add correction with scenario (its @id without the tag), from (the exact old value on a step) and to (the replacement).",
                 json!({"goal": goal, "scenarios": scenario_words(l, id, p), "question": q["what"], "proof": q["proof"]}),
             )
         }
@@ -239,8 +475,8 @@ fn prompt(
                 return Err(no_goal());
             }
             (
-                "Compare these two open changes. Use decision clash if their goals or scenarios contradict and clear otherwise. Explain the result in text.",
-                json!({"change": mine, "other": other}),
+                "Compare these two open changes and any decision the person recorded about them. Use decision clash if their goals or scenarios still contradict and clear if they can proceed as recorded. If the person chose to stop or change one, use person and say which change needs a stop or a new goal in text. Explain the result in text.",
+                json!({"change": mine, "other": other, "person_answer": last_decision_answer(l, "clash", other["id"].as_str())}),
             )
         }
         _ => unreachable!("the kind was validated"),
@@ -263,15 +499,19 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
     let valid = match (kind, decision) {
         (_, "person")
         | ("split", "one")
-        | ("scenarios", "draft")
         | ("clash", "clear" | "clash") => true,
+        ("scenarios", "draft") => result.get("undoing").is_none_or(|v| {
+            v.as_str().is_some_and(|line| line.lines().count() == 1
+                && (line.starts_with("Undo: ") || line.starts_with("No way back: ")))
+        }),
         ("split", "split") => result["parts"].as_array().is_some_and(|parts| {
             let ids: std::collections::BTreeSet<_> =
                 parts.iter().map(|p| str_of(p, "id")).collect();
             parts.len() >= 2
                 && ids.len() == parts.len()
                 && parts.iter().all(|p| {
-                    crate::valid_id(str_of(p, "id")) && !str_of(p, "goal").trim().is_empty()
+                    crate::valid_id(str_of(p, "id")) && log_kind(str_of(p, "id")) == LogKind::Change
+                        && !str_of(p, "goal").trim().is_empty()
                 })
         }),
         ("nature", "nature") => {
@@ -279,8 +519,18 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
                 str_of(&result, "nature"),
                 "new" | "fix" | "tidy" | "text" | "around" | "checks" | "undo" | "debt"
             ) && result.get("retires").is_none_or(Value::is_boolean)
+                && result.get("paths").is_none_or(|v| v.as_array().is_some_and(|paths| paths.iter().all(|p|
+                    p.as_str().is_some_and(|p| color::clean_path(p).is_ok() && !p.contains(['\n', '\r', '\0'])))))
+                && result.get("undoes").is_none_or(|v| v.as_str().is_some_and(crate::valid_id))
         }
-        ("answer", "answer") => text.lines().count() == 1,
+        ("answer", "answer") => text.lines().count() == 1
+            && result.get("correction").is_none_or(|v| {
+                crate::valid_id(str_of(v, "scenario")) && str_of(v, "from") != str_of(v, "to")
+                    && ["from", "to"].into_iter().all(|key| {
+                        let value = str_of(v, key);
+                        !value.trim().is_empty() && !value.contains(['\n', '\r', '\0'])
+                    })
+            }),
         _ => false,
     };
     if text.trim().is_empty() || !valid {
@@ -297,6 +547,7 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
     {
         return Err("the judgment named an unknown action");
     }
+    let correction = kind == "answer" && decision == "answer";
     let map_parts = decision == "split";
     let map_nature = decision == "nature";
     let map = result
@@ -304,7 +555,9 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
         .expect("a judgment has decision and text");
     map.retain(|key, _| {
         matches!(key.as_str(), "decision" | "text" | "action")
-            || map_nature && matches!(key.as_str(), "nature" | "retires")
+            || map_nature && matches!(key.as_str(), "nature" | "retires" | "paths" | "undoes")
+            || kind == "scenarios" && key == "undoing"
+            || correction && key == "correction"
             || kind == "split" && key == "parts" && map_parts
     });
     if let Some(parts) = result.get_mut("parts").and_then(Value::as_array_mut) {
@@ -325,6 +578,7 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
     }
     let p = &l.state.progress;
     if kind == "scenarios"
+        && p.brief_line.is_some() && !p.drafted
         && (p.color.as_deref().is_none_or(|color| color == "red")
             || waiting::protected_question(l, "")?)
     {
@@ -335,7 +589,8 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
     if kind == "answer"
         && (q.is_some_and(|q| q["person_required"] == true)
             || goal_words(l, &l.state.id, p).is_none()
-            || waiting::protected_question(l, text)?)
+            || waiting::protected_question(l, text)?
+            || waiting::protected_correction(l, &result["correction"])? )
     {
         return Ok(Some(format!(
             "The person needs to settle this answer: {text}"
@@ -351,6 +606,38 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
     })
 }
 
+#[derive(PartialEq)]
+struct Checkout {
+    head: String,
+    refs: String,
+    status: String,
+    changes: String,
+    index: String,
+    untracked: Vec<String>,
+}
+
+impl Checkout {
+    fn read(root: &Path) -> Result<Self, String> {
+        let status = git::out(root, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])?;
+        let untracked = status.split('\0').filter_map(|row| row.strip_prefix("?? "))
+            .map(|path| {
+                let file = root.join(path);
+                if file.is_symlink() {
+                    return std::fs::read_link(&file).map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string());
+                }
+                git::out(root, &["hash-object", "--no-filters", "--", path])
+            }).collect::<Result<_, _>>()?;
+        Ok(Self {
+            head: git::out(root, &["rev-parse", "HEAD"])?,
+            refs: git::out(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"])?,
+            index: git::out(root, &["ls-files", "--stage", "-z"] )?,
+            changes: git::out(root, &["diff", "--binary", "--no-ext-diff", "HEAD", "--"])?,
+            status: format!("{}\n{status}", git::out(root, &["status", "--porcelain=v1", "--branch", "--untracked-files=no"])?),
+            untracked,
+        })
+    }
+}
+
 pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
     run_change(ctx, id, "judge", |out| {
         check_product_id(id)?;
@@ -362,6 +649,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
             ));
         }
         let l = load(ctx, id)?;
+        l.project.require_current_approval()?;
         if l.state.progress.shipped.is_some() {
             return Err(Fail::refuse(
                 "out-of-order",
@@ -401,15 +689,30 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
         if let Some(question) = q_line
             && let Some((line, v)) = answer_judgment(&l.entries, question)
         {
-            return record_answer(ctx, id, question, str_of(&v["judgment"], "text"), line, out);
+            return record_answer(ctx, id, question, &v["judgment"], line, out);
         }
         if !l.state.limits.stop.is_empty() {
             let stop = crate::next::cap_spent(id, &l.state.limits);
             return Err(Fail::refuse("cap-spent", stop.say, stop.command));
         }
         let prompt = prompt(&l, ctx, id, kind, with, q.map(|(_, q)| q))?;
-        let level = l.bp.front["judgments"][kind].as_str().unwrap_or("light");
-        let (model, said, seconds) = launching::launch_judgment(ctx, &l, id, level, &prompt, out)?;
+        let protected = protected_work(ctx, &l.bp, &l.state)?;
+        let level = level_of(&l.bp, &l.state.progress, "judgment", protected, false, None);
+        let before = Checkout::read(&ctx.root).map_err(|why| Fail::refuse(
+            "judgment-checkout", format!("cannot read the project before the judgment: {why}"),
+            format!("check git status and HEAD, then rerun the judgment for {id}"),
+        ))?;
+        let launched = launching::launch_judgment(ctx, &l, id, &level, &prompt, out);
+        let after = Checkout::read(&ctx.root);
+        if after.as_ref() != Ok(&before) {
+            let why = match after {
+                Ok(_) => "the project working tree, HEAD or refs changed during the judgment".into(),
+                Err(error) => format!("cannot verify the project after the judgment: {error}"),
+            };
+            return Err(Fail::refuse("judgment-wrote-product", why,
+                format!("inspect git status, HEAD and refs, restore what changed, then rerun the judgment for {id}")));
+        }
+        let (model, said, seconds) = launched?;
         let result = parse(kind, &said.text).map_err(|why| {
             Fail::refuse(
                 "judgment-format",
@@ -417,7 +720,24 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
                 format!("check the model's output, then gdd judge {id} {kind}"),
             )
         })?;
+        if let Some(parts) = result["parts"].as_array() {
+            let blueprint = l.project.read_log("blueprint");
+            if let Some(taken) = parts.iter().map(|p| str_of(p, "id")).find(|part| *part != id
+                && (!l.project.read_log(part).is_empty() || brief::recorded_goal(&blueprint, part).is_some()))
+            {
+                return Err(Fail::refuse("part-id-taken", format!("the proposed id {taken} already has a goal or change"),
+                    format!("gdd judge {id} split again with an unused id for that part")));
+            }
+        }
         let person = person_reason(&l, kind, &result, q.map(|(_, q)| q))?;
+        if kind == "scenarios" && result["decision"] == "draft"
+            && (l.state.progress.drafted || l.state.progress.brief_line.is_none())
+        {
+            brief::validate_draft(id, str_of(&result, "text"))?;
+        }
+        if person.is_none() && let Some(correction) = result.get("correction") {
+            waiting::scenario_edit(&l, id, correction)?;
+        }
         let line = write(
             &l,
             id,
@@ -432,12 +752,15 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
                     ("question", json!(q_line)),
                     ("person_reason", json!(person)),
                     ("brief_line", json!(l.state.progress.brief_line)),
+                    ("with", json!(with)),
+                    ("other_brief_line", json!(with.and_then(|other|
+                        state::Progress::of(other, &l.project.read_log(other)).brief_line))),
                     (
                         "report",
                         brief::report_obj(
                             "gdd-judge",
                             Some(env!("CARGO_PKG_VERSION")),
-                            Some(level),
+                            Some(&level),
                             Some(&model),
                             1,
                             str_of(&result, "decision"),
@@ -457,7 +780,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
         ));
         if let Some((question, q)) = q {
             let Some(why) = person.as_deref() else {
-                return record_answer(ctx, id, question, str_of(&result, "text"), line, out);
+                return record_answer(ctx, id, question, &result, line, out);
             };
             show_wait(out, role_waiting(id, question, q, Some(why)));
             return Ok(());
@@ -495,11 +818,12 @@ fn record_answer(
     ctx: &Ctx,
     id: &str,
     question: usize,
-    text: &str,
+    result: &Value,
     judgment: usize,
     out: &mut Out,
 ) -> R<()> {
-    let answer = waiting::answer_role(ctx, id, question, text, Some("orchestrator"), false);
+    let answer = waiting::answer_with_correction(ctx, id, question, str_of(result, "text"),
+        Some("orchestrator"), false, result.get("correction"));
     record_inner(ctx, id, "answer", &answer);
     if let Some(line) = answer.facts.get("line").and_then(Value::as_u64) {
         out.say(format!(

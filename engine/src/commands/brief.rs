@@ -681,6 +681,57 @@ fn feature(text: &str, include_tagged_headings: bool) -> Feature<'_> {
     result
 }
 
+/// A correction replaces one literal on one step of the named scenario.
+pub(super) fn correct_value(text: &str, id: &str, case: &str, from: &str, to: &str) -> Result<Option<String>, String> {
+    let parsed = feature(text, true);
+    let mut named = parsed.scenarios.iter().filter(|scenario| scenario.for_brief(id) != Some(false)
+        && scenario.tags().any(|tag| tag.strip_prefix("@id:") == Some(case)));
+    let Some(scenario) = named.next() else { return Ok(None) };
+    let step = |line: &str| ["Given ", "When ", "Then ", "And ", "But "].iter()
+        .find_map(|keyword| line.strip_prefix(keyword)).is_some_and(|body| body.contains(from));
+    let steps: Vec<_> = scenario.block.iter().copied().filter(|line| step(line)).collect();
+    let [line] = steps.as_slice() else {
+        return Err(format!("{case} needs one step containing the old value"));
+    };
+    if named.next().is_some() || line.match_indices(from).count() != 1 {
+        return Err(format!("the old value or scenario {case} is ambiguous"));
+    }
+    let end = parsed.scenarios.iter().find(|next| next.line > scenario.line)
+        .map_or(usize::MAX, |next| next.line.saturating_sub(1));
+    let mut replaced = false;
+    let corrected = text.split_inclusive('\n').enumerate().map(|(i, raw)| {
+        if !replaced && i >= scenario.line && i < end && raw.trim() == *line {
+            replaced = true;
+            raw.replacen(from, to, 1)
+        } else {
+            raw.to_owned()
+        }
+    }).collect();
+    Ok(replaced.then_some(corrected))
+}
+
+/// Check a model draft before it can move a seal.
+pub(super) fn validate_draft(id: &str, text: &str) -> R<()> {
+    let draft = feature(text, false);
+    let mut ids = BTreeSet::new();
+    if text.lines().filter(|line| line.trim_start().starts_with("Feature:")).count() != 1
+        || draft.scenarios.is_empty()
+        || draft.scenarios.iter().any(|case| {
+            let mut names = case.tags().filter_map(|tag| tag.strip_prefix("@id:"));
+            let unique = names.next().is_some_and(|tag| crate::valid_id(tag) && ids.insert(tag))
+                && names.next().is_none();
+            let briefs = case.tags().filter_map(|tag| tag.strip_prefix("@brief:"));
+            case.rule.is_none() || case.whens != 1 || !case.block.iter().any(|line| line.starts_with("Then "))
+                || !briefs.eq([id]) || !unique
+        })
+    {
+        return Err(Fail::refuse("scenario-form",
+            "the draft needs one Feature, with scenarios under named Rules, one When, a Then, and a unique @id tag linked to the brief",
+            format!("gdd judge {id} scenarios, then gdd run {id}")));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct ScenarioSpec {
     pub tags: Vec<String>,
@@ -1112,6 +1163,10 @@ const WONT: &str = "Tell each 'won't do yet' to the person as the consequence th
 /// The `brief` step: the planned color from the paths, the base, the files with their hashes and
 /// the seal's tip, which must hold those same files.
 pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
+    record_brief(ctx, id, a, false)
+}
+
+pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) -> Out {
     run_change(ctx, id, "brief", |out| {
         let mut l = load_attempt(ctx, id, "brief", out)?;
         if log_kind(id) == LogKind::Setup {
@@ -1681,6 +1736,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ("seal", seal_field),
             ]),
         );
+        if drafted {
+            ev["drafted"] = json!(true);
+        }
         if alongside {
             ev["alongside"] = json!("standing-checks");
         }

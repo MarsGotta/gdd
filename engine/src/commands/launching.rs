@@ -55,11 +55,7 @@ pub(super) fn model_for(
     let read_only = matches!(role, "reading" | "judgment")
         .then(|| models.read_only.clone())
         .flatten();
-    let launch = if role == "judgment" {
-        read_only
-    } else {
-        read_only.or(models.launch.clone()).or(e.models.launch.clone())
-    };
+    let launch = read_only.or(models.launch.clone()).or(e.models.launch.clone());
     Ok((e.name.clone(), model.to_string(), launch))
 }
 
@@ -432,6 +428,10 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         s.push(format!("Change nature: {nature}."));
     }
     if role == "checks" {
+        if !p.scenario_checks.is_empty() {
+            s.push(format!("Redo the tests and proof for these corrected scenarios: {}. Keep the other scenarios' checks.",
+                p.scenario_checks.iter().cloned().collect::<Vec<_>>().join(", ")));
+        }
         if p.retires && !p.checks_done {
             s.push("Look for the old checks the retirement leaves wrong and correct them before building. Report the sweep even if no test had to change.".into());
         }
@@ -480,6 +480,9 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
             ));
         }
         "build" => {
+            if let Some(conflict) = &p.build_merge {
+                s.push(format!("Merging the new seal into {branch} {conflict}. Resume the previous build, merge gdd-seal/{id} into {branch}, resolve the conflict, commit and report the build. The gates will run on the joined result."));
+            }
             // In three runs of three, the first build beside the project's gates stopped on a check
             // whose configuration only they bring (decision 155).
             if p.alongside_standing
@@ -1639,7 +1642,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         }
         let l = load_attempt(ctx, id, role, out)?;
         may_launch(ctx, &l, id, role)?;
-        if fresh.is_none() && role == "build" && merged_tests_only(ctx, &l, id, out)? {
+        if fresh.is_none() && role == "build" && l.state.progress.build_merge.is_none() && merged_tests_only(ctx, &l, id, out)? {
             return Ok(());
         }
         if fresh.is_none() && role == "review" && super::layer_review::review(ctx, &l, id, out)? {
@@ -1811,9 +1814,9 @@ pub(super) fn launch_judgment(
     for participant in [&env, &model] {
         super::thresholds::leave_seated_out_of_work(l, id, participant)?;
     }
-    let retry = format!("ask the person to add a read_only command under levels.{env} in the blueprint, with <model> and <prompt> or <prompt file>, then run gdd next {id}");
+    let retry = format!("ask the person to configure a launch under levels.{env} in the blueprint, with <model> and <prompt> or <prompt file>, then run gdd next {id}");
     let template = template.as_deref().filter(|t| launch::is_command(t))
-        .ok_or_else(|| Fail::refuse("judgment-read-only", "a judgment requires a runnable read_only launch in the blueprint", &retry))?;
+        .ok_or_else(|| Fail::refuse("judgment-read-only", "a judgment requires a runnable launch in the blueprint", &retry))?;
     let runs = runs_dir(&ctx.root, id, "judgment", out)?;
     let prompt_file = runs.join("prompt.txt");
     crate::runs::write_new(&prompt_file, prompt.as_bytes()).map_err(|e| crate::out::io(&prompt_file, e))?;

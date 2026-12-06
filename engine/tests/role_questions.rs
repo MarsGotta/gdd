@@ -120,3 +120,17 @@ fn the_orchestrator_cannot_answer_for_a_protected_zone() {
     let answer = r.gdd(&[&args[..], &["person"]].concat());
     assert_eq!(answer.code, 0, "{}", answer.out);
 }
+
+#[test]
+fn the_build_report_keeps_its_round_when_it_also_asks() {
+    let r = Repo::new();
+    brief(&r, "label");
+    r.commit_on("work/label", Some("main"), &[("src/ui/page.txt", "built\n")], "Build");
+    let report = r.report("label", "build",
+        "```gdd-report\nskill: gdd-build\nresult: done\nquestion: Which label should I use?\nproof: The accessibility check found two labels at v1. Repeat with sh tests/a11y.sh.\ncaught: none\n```", &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let next = r.gdd(&["next", "label"]);
+    assert_eq!(next.facts["state"]["next"]["step"], "gates", "{}", next.out);
+    assert_eq!(next.facts["questions"][0]["role"], "build");
+    assert_eq!(r.gdd(&["gates", "label"]).code, 0);
+}

@@ -199,6 +199,7 @@ pub struct Progress {
     pub base: Option<String>,
     pub start: Option<String>,
     pub brief_line: Option<usize>,
+    pub(crate) drafted: bool,
     pub goal: Option<Value>,
     pub nature: Option<String>,
     pub raised_color: Option<String>,
@@ -239,6 +240,7 @@ pub struct Progress {
     /// How the change closed when the brief was last approved.
     approved_closing: Option<Value>,
     pub checks_done: bool,
+    pub(crate) scenario_checks: BTreeSet<String>,
     pub regression_gate: Option<String>,
     pub regression_passed: bool,
     pub checks_stopped: i64,
@@ -305,6 +307,7 @@ pub struct Progress {
     pub gates_ever: usize,
     /// Whether a build came after the last brief or checks step, which start the judging over.
     pub built_since_seal: bool,
+    pub(crate) build_merge: Option<String>,
     /// The person's request, word for word, when a brief step kept it.
     pub request: Option<String>,
     /// The line of the brief step from which the change is red, and whether a reading came after it.
@@ -380,12 +383,24 @@ impl Progress {
         self.color_now() == Some("red") || !self.builder_raised_to_yellow && matches!(self.nature(), "new" | "debt")
     }
 
+    pub(crate) fn drafted_reading_due(&self, bp: &Blueprint) -> bool {
+        if !self.drafted || !self.has_scenarios() || self.built_since_brief() {
+            return false;
+        }
+        let color = self.color_now().unwrap_or_default();
+        if bp.gate_key() == "checks" {
+            color != "red" && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
+        } else {
+            !self.protected_scenarios() && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
+        }
+    }
+
     pub(crate) fn asks_brief_approval(&self, bp: &Blueprint) -> bool {
         let legacy = bp.gate_key() == "checks";
         let color = if legacy { self.color.as_deref() } else { self.brief_color.as_deref() };
         let explicit = color.is_some_and(|color| bp.color_asks(color, "brief-approval"));
         if legacy {
-            return self.brief_approval_applies() && explicit;
+            return self.drafted && self.color_now() == Some("red") || self.brief_approval_applies() && explicit;
         }
         explicit || self.protected_scenarios() && !self.scenarios_confirmed
     }
@@ -873,7 +888,37 @@ impl Progress {
                     self.approved_heads.insert(line, head.into());
                 }
             }
+            "answer" if v["scenario"].is_object() => {
+                let revision = &v["scenario"];
+                let (file, before, blob) = (str_of(revision, "file"), str_of(revision, "before"), str_of(revision, "blob"));
+                if self.brief_files.get(file).is_some_and(|hash| hash == before)
+                    && let Some(commit) = revision["seal"].as_str()
+                {
+                    if self.checks_done || !self.scenario_checks.is_empty() {
+                        self.scenario_checks.insert(str_of(revision, "id").into());
+                    }
+                    self.brief_files.insert(file.into(), blob.into());
+                    self.sealed.insert(file.into(), blob.into());
+                    for (_, of, hashes) in &mut self.approvals {
+                        if of == "brief" && hashes.get(file).is_some_and(|hash| hash == before) {
+                            hashes.insert(file.into(), blob.into());
+                        }
+                    }
+                    self.start = Some(commit.into());
+                    self.seal_line = Some(line);
+                    self.built_since_seal = false;
+                    self.checks_done = false;
+                    self.last_gates = None;
+                    self.last_review = None;
+                }
+            }
             "seal" => {
+                if let Some(conflict) = v["build_merge"].as_str() {
+                    self.build_merge = Some(conflict.into());
+                    self.built_since_seal = false;
+                    self.last_gates = None;
+                    self.last_review = None;
+                }
                 self.sealed.extend(hashes(&v["files"]));
                 self.sealed_any = true;
                 self.seal_line = Some(line);
@@ -904,6 +949,8 @@ impl Progress {
             "brief" => {
                 self.limit_deferred = false;
                 self.briefs += 1;
+                self.scenario_checks.clear();
+                self.drafted = v["drafted"] == true || self.drafted;
                 self.alongside_standing |= str_of(v, "alongside") == "standing-checks";
                 if self.briefed_at.is_none() {
                     self.briefed_at = ts(v);
@@ -1036,9 +1083,12 @@ impl Progress {
                         self.checks_stopped += 1;
                     }
                 } else {
-                    self.checks_done = true;
+                    if v["seal"]["hidden_only"] != true || self.scenario_checks.is_empty() {
+                        self.checks_done = true;
+                    }
                     self.hidden_examples |= v["seal"]["hidden"].is_string();
                     if v["seal"]["hidden_only"] != true {
+                        self.scenario_checks.clear();
                         self.regression_gate = v["regression_gate"].as_str().map(str::to_string);
                     }
                     self.regression_passed = false;
@@ -1118,6 +1168,7 @@ impl Progress {
                     ));
                 }
                 self.built_since_seal = true;
+                self.build_merge = None;
                 self.last_gates = None;
                 self.set_aside = None;
                 self.last_review = None;
@@ -1474,6 +1525,13 @@ impl Progress {
                 ),
             ));
         }
+        if matches!(st, "checks" | "build" | "gates" | "review" | "ship") && bp.is_some_and(|bp| self.drafted_reading_due(bp)) {
+            return Err(("out-of-order", "the drafted scenarios need a cold reading first".into()));
+        }
+        if matches!(st, "gates" | "review" | "ship") && (self.build_merge.is_some() || !self.scenario_checks.is_empty())
+        {
+            return Err(("out-of-order", "report the resolved merge or seal the corrected scenario's checks before running the gates".into()));
+        }
         if matches!(st, "build" | "gates" | "review" | "ship") {
             if !self.gate_proofs_due.is_empty() {
                 return Err(("missing-proofs", "the new gate needs proof on the protected paths first".into()));
@@ -1485,7 +1543,7 @@ impl Progress {
         let modern = bp.is_some_and(|b| b.gate_key() == "gates");
         let asks_approval = bp.is_some_and(|b| self.asks_brief_approval(b));
         if kind == LogKind::Change && matches!(st, "gates" | "review" | "ship") && !self.approved()
-            && (modern && asks_approval || !modern && self.nature() != "new" && color == "red" && asks("brief-approval"))
+            && (modern && asks_approval || !modern && self.nature() != "new" && color == "red" && (asks("brief-approval") || self.drafted && asks_approval))
         {
             return Err(("needs-approval", "the person must approve the brief before the change is judged or shipped".into()));
         }

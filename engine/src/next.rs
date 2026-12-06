@@ -582,7 +582,10 @@ fn before_the_build(
     } else {
         p.has_scenarios() && !p.protected_scenarios()
     };
-    if reads
+    if legacy && p.drafted_reading_due(bp) {
+        return Some(n("reading", "have another agent read the drafted scenarios against the recorded goal", format!("gdd launch {id} reading")));
+    }
+    if reads && !(legacy && p.drafted)
         && !(p.brief_read(split) || !legacy && p.whole_reading)
         && (!legacy || !p.approved())
         && !p.built_since_brief()
@@ -760,7 +763,9 @@ fn from_the_build_on(
             lim,
             n(
                 "build",
-                if p.checks_fix.as_ref().is_some_and(|f| !f.tests_only) {
+                if p.build_merge.is_some() {
+                    "resume the builder to resolve the conflict with the new seal"
+                } else if p.checks_fix.as_ref().is_some_and(|f| !f.tests_only) {
                     "resume the builder to merge the corrected seal and address the remaining findings"
                 } else if p.checks_fix.is_some() {
                     "gdd launch merges the corrected seal into the change branch itself when the product is the one reviewed, and otherwise prints the prompt that resumes the builder to merge it"

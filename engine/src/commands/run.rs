@@ -145,6 +145,7 @@ pub fn stopped_from(out: &Out, why: &str, instead: &str) -> Value {
 fn runnable<'a>(
     ctx: &'a Ctx,
     id: &'a str,
+    l: &'a Loaded,
     words: &'a [String],
 ) -> Option<impl FnOnce() -> Out + 'a> {
     let [gdd, command, target, args @ ..] = words else {
@@ -155,8 +156,10 @@ fn runnable<'a>(
     }
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let action: Box<dyn FnOnce() -> Out> = match (command.as_str(), args.as_slice()) {
+        ("brief", []) => Box::new(move || judging::draft_brief(ctx, l, id)),
+        ("ship", ["--merge"]) => Box::new(move || ship_merge(ctx, id)),
         ("gates", []) => Box::new(move || gates_cmd(ctx, id, None, None, false)),
-        ("seal", ["--merge-main"]) => Box::new(move || seal_cmd(ctx, id, &[], true)),
+        ("seal", ["--merge-main"]) => Box::new(move || shipping::merge_main_for_run(ctx, id)),
         ("seal", files)
             if !files.is_empty()
                 && files
@@ -168,6 +171,10 @@ fn runnable<'a>(
         ("judge", [kind]) if judging::KINDS.contains(kind) => {
             let kind = *kind;
             Box::new(move || judge_cmd(ctx, id, kind, None))
+        }
+        ("judge", ["clash", "--with", other]) if crate::valid_id(other) => {
+            let other = *other;
+            Box::new(move || judge_cmd(ctx, id, "clash", Some(other)))
         }
         ("launch", [role, flags @ ..]) => {
             let mut a = LaunchArgs {
@@ -221,7 +228,7 @@ fn emit_waiting(stream: impl Write, event: Value) -> std::io::Result<i32> {
         str_of(&event, "what"),
         str_of(&event, "answer")
     );
-    for (key, label) in [("ask", "record the question"), ("decline", "decline")] {
+    for (key, label) in [("ask", "record the question"), ("decline", "decline"), ("correct", "correct")] {
         if let Some(command) = event[key].as_str() {
             eprintln!("{label}: {command}");
         }
@@ -236,13 +243,57 @@ pub fn run_cmd(
     max_steps: usize,
     mut stream: impl Write,
 ) -> std::io::Result<i32> {
+    let mut remaining = max_steps;
+    let parts = load(ctx, id).ok().and_then(|l| judging::agreed_parts(&l).map(<[String]>::to_vec));
+    let Some(parts) = parts else {
+        return run_one(ctx, id, &mut remaining, max_steps, false, stream);
+    };
+    let child = Ctx { branch: None, head: None, ..ctx.clone() };
+    for part in &parts {
+        let part_ctx = if part == id { ctx } else { &child };
+        let _lock = if part == id {
+            None
+        } else {
+            match begin_automation(ctx, part) {
+                Ok(lock) => Some(lock),
+                Err(fail) => {
+                    let out = Out::new("run").with_fail(fail);
+                    eprint!("{}", out.render_human());
+                    emit(&mut stream, stopped_from(&out, "could not lock the agreed part", &format!("gdd run {id}")))?;
+                    return Ok(out.code);
+                }
+            }
+        };
+        let code = run_one(part_ctx, part, &mut remaining, max_steps, true, &mut stream)?;
+        if code != 0 || !load(part_ctx, part).is_ok_and(|l| l.state.progress.shipped.is_some()) {
+            return Ok(code);
+        }
+    }
+    let last = parts.last().expect("the agreed parts are nonempty");
+    let last_ctx = if last == id { ctx } else { &child };
+    run_one(last_ctx, last, &mut remaining, max_steps, false, stream)
+}
+
+fn run_one(
+    ctx: &Ctx, id: &str, remaining: &mut usize, max_steps: usize, part: bool,
+    mut stream: impl Write,
+) -> std::io::Result<i32> {
     let mut last_warning = None;
-    for completed in 0..=max_steps {
+    loop {
         let read = || -> R<_> {
             let l = next::load_next(ctx, id)?;
             l.project.require_current_approval()?;
-            let waiting = pending(&l, id)?;
-            let next = next::for_run(ctx, &l, id);
+            let correction = (l.state.next.step == "ask").then(|| judging::brief_correction(&l, id)).flatten();
+            let waiting = if correction.is_some() { None } else { pending(&l, id)? };
+            let mut next = correction.unwrap_or_else(|| next::for_run(ctx, &l, id));
+            if next.step == "ship" && next.blocked.is_none() && !l.state.git.has_remote && ctx.head.is_none() {
+                if l.state.git.behind(id).is_none() {
+                    next.command = format!("gdd ship {id} --merge");
+                } else if l.state.progress.start.is_some() {
+                    next.step = "seal".into();
+                    next.command = format!("gdd seal {id} --merge-main");
+                }
+            }
             Ok((l, waiting, next))
         };
         let (l, waiting, n) = match read() {
@@ -257,6 +308,9 @@ pub fn run_cmd(
                 return Ok(out.code);
             }
         };
+        if part && l.state.progress.shipped.is_some() {
+            return Ok(0);
+        }
         if l.state.progress.shipped.is_none()
             && let Some(warning) = &l.state.limits.repetition_notice
             && last_warning.as_ref() != Some(warning)
@@ -266,13 +320,16 @@ pub fn run_cmd(
             last_warning = Some(warning.clone());
         }
         if let Some(event) = waiting {
+            if *remaining > 0 && let Some((of, text)) = approval_question(&l, id) {
+                return ask_approval(ctx, &l, id, of, &text, &mut stream);
+            }
             return emit_waiting(&mut stream, event);
         }
         let words = launch::split(&n.command).unwrap_or_default();
         let action = n
             .blocked
             .is_none()
-            .then(|| runnable(ctx, id, &words))
+            .then(|| runnable(ctx, id, &l, &words))
             .flatten();
         let Some(action) = action else {
             let instead = if n.command.is_empty() {
@@ -284,7 +341,7 @@ pub fn run_cmd(
             emit(&mut stream, stopped_event(&n.say, &instead))?;
             return Ok(i32::from(n.blocked.is_some()));
         };
-        if completed == max_steps {
+        if *remaining == 0 {
             let why = format!("reached the run limit of {max_steps} steps");
             eprintln!("{why}\ninstead: {}", n.command);
             emit(&mut stream, stopped_event(&why, &n.command))?;
@@ -292,8 +349,9 @@ pub fn run_cmd(
         }
         emit(
             &mut stream,
-            json!({"event": "doing", "step": n.step, "command": n.command}),
+            json!({"event": "doing", "id": id, "step": n.step, "command": n.command}),
         )?;
+        *remaining -= 1;
         let started = std::time::Instant::now();
         let mut out = action();
         let args = crate::journal::sanitize(&words[2..], &["--why"]);
@@ -311,7 +369,7 @@ pub fn run_cmd(
         if let Some(line) = line {
             emit(
                 &mut stream,
-                json!({"event": "done", "step": n.step, "line": line}),
+                json!({"event": "done", "id": id, "step": n.step, "line": line}),
             )?;
         }
         // An ordinary failing gate wrote its result and named the next round.
@@ -323,7 +381,50 @@ pub fn run_cmd(
             return Ok(out.code.max(1));
         }
     }
-    unreachable!("the loop stops at its step limit")
+}
+
+fn approval_question(l: &Loaded, id: &str) -> Option<(&'static str, String)> {
+    if !l.state.progress.drafted || l.state.next.step != "ask" {
+        return None;
+    }
+    if l.state.next.command.starts_with(&format!("gdd ask {id} --of brief ")) {
+        let files = l.state.progress.brief_files.keys().cloned().collect::<Vec<_>>().join(", ");
+        Some(("brief", format!("Do you approve what the sealed brief and scenarios say for {id}? Read {files} on gdd-seal/{id}.")))
+    } else if l.state.next.command.starts_with(&format!("gdd ask {id} --of change ")) {
+        Some(("change", format!("Do you approve the reviewed change {id}? {}", l.state.next.say)))
+    } else {
+        None
+    }
+}
+
+fn ask_approval(
+    ctx: &Ctx, l: &Loaded, id: &str, of: &str, what: &str, mut stream: impl Write,
+) -> std::io::Result<i32> {
+    let dir = tempfile::tempdir()?;
+    let message = dir.path().join("approval.txt");
+    let mut lines = brief::approval_lines(l, id).unwrap_or_default();
+    lines.push(what.into());
+    std::fs::write(&message, lines.join("\n"))?;
+    let what = what.split_whitespace().collect::<Vec<_>>().join(" ");
+    let answer = events::ask(ctx, id, of, &what, Some(&message.to_string_lossy()));
+    crate::journal::record(&ctx.root, Some(id), "ask", &[id.into(), "--of".into(), of.into()], 0, &answer);
+    if answer.code != 0 {
+        eprint!("{}", answer.render_human());
+        emit(&mut stream, stopped_from(&answer, "could not record the approval question", &format!("gdd next {id}")))?;
+        return Ok(answer.code);
+    }
+    let line = answer.facts["line"].as_u64().unwrap_or_default() as usize;
+    let mut reply = crate::next::follow_up(id, of, l.state.progress.version.unwrap_or(1), line);
+    if of == "brief" {
+        let files: Vec<_> = l.state.progress.brief_files.keys().cloned()
+            .chain(l.state.progress.gate_plan().map(|(file, _)| file.to_owned())).collect();
+        reply = reply.replace("<files>", &gates::quote_words(&files));
+    }
+    let mut event = waiting_event(&lines.join("\n"), &reply);
+    if of == "brief" {
+        event["correct"] = json!(format!("gdd answer {id} \"<their correction>\""));
+    }
+    emit_waiting(stream, event)
 }
 
 fn written_line(out: &Out, before: usize, actual: impl FnOnce() -> usize) -> Option<usize> {

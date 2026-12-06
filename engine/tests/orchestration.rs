@@ -80,70 +80,65 @@ fn run_and_waiting_show_the_same_pending_approval() {
 }
 
 #[test]
-fn a_green_change_goes_from_sealed_checks_to_ready_to_ship() {
-    let r = fake_repo();
-    let files = sealed_brief(&r, "green");
-    let b = r.gdd(&[
-        "brief",
-        "green",
-        &files[0],
-        &files[1],
-        "--paths",
-        "src/ui/page.txt",
-    ]);
-    assert_eq!(b.code, 0, "{}", b.out);
-    r.commit_on(
-        "gdd-seal/green",
-        None,
-        &[(
-            "tests/green.sh",
-            "grep -q ok src/core/app.txt # gdd:green-1\n",
-        )],
-        "Seal the scenario's test",
-    );
-    let checks = r.report("green", "checks", &sealed_case("green"), &[]);
-    assert_eq!(checks.code, 0, "{}", checks.out);
-    r.commit_on(
-        "work/green",
-        Some("gdd-seal/green"),
-        &[("src/ui/page.txt", "built\n")],
-        "Build",
-    );
-    r.write(".gdd/fake-launch", r#"
+fn a_green_change_goes_from_the_persons_words_to_ship() {
+    let r = judgment_repo();
+    let draft = serde_json::json!({"decision":"draft","text":ok_feature("green")});
+    r.write(".gdd/judge", &format!(r#"
+case "$(head -1 "$2")" in
+    *"(split)"*) printf '%s\n' '{{"decision":"one","text":"One behavior."}}' ;;
+    *"(nature)"*) printf '%s\n' '{{"decision":"nature","nature":"new","paths":["src/ui/page.txt"],"text":"Add the status."}}' ;;
+    *"(scenarios)"*) cat <<'DRAFT'
+{draft}
+DRAFT
+        ;;
+    *) printf 'pass\n```gdd-report\nskill: gdd-review\nresult: pass\ncaught: none\n```\n' ;;
+esac
+"#));
+    r.write(".gdd/role", &format!(r#"
 case "$2" in
-    *"Copy this line into your gdd-report block: reviewed:"*)
+    *'Copy this line into your gdd-report block: reviewed:'*)
         reviewed=$(printf '%s\n' "$2" | sed -n 's/^Copy this line into your gdd-report block: reviewed: //p')
         printf 'pass\nCOLOR: green\n```gdd-report\nskill: gdd-review\nresult: pass\nreviewed: %s\ncaught: none\n```\n' "$reviewed"
         ;;
-    *) printf '```gdd-report\nskill: gdd-build\nresult: done\ncaught: none\n```\n' ;;
+    *'gdd-checks'*)
+        git worktree add -q .gdd/checks gdd-seal/green || exit 9
+        printf 'grep -q built src/ui/page.txt # gdd:green-1\n' > .gdd/checks/tests/green.sh
+        git -C .gdd/checks add tests/green.sh
+        git -C .gdd/checks commit -qm 'Seal the status check'
+        git worktree remove .gdd/checks
+        cat <<'CHECKS'
+{}
+CHECKS
+        ;;
+    *'gdd-build'*)
+        git worktree add -qb work/green .gdd/build gdd-seal/green || exit 9
+        printf 'built\n' > .gdd/build/src/ui/page.txt
+        git -C .gdd/build add src/ui/page.txt
+        git -C .gdd/build commit -qm 'Build the status'
+        git worktree remove .gdd/build
+        printf '```gdd-report\nskill: gdd-build\nresult: done\ncaught: none\n```\n'
+        ;;
+    *) exit 9 ;;
 esac
-"#);
+"#, sealed_case("green")));
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace(
+        "the Agent tool, with its model field",
+        &format!("sh .gdd/role <model> <prompt>\n    read_only: sh '{}' <model> <prompt file>", r.path(".gdd/judge").display()),
+    ));
+    r.write("tests/run.sh", "sh tests/green.sh\n");
+    r.commit("Configure the scripted model");
+    let goal = r.gdd(&["goal", "green", "Show the app status", "--know", "People find the status", "--where", "Support inbox"]);
+    assert_eq!(goal.code, 0, "{}", goal.out);
     let limited = events(&r.gdd(&["run", "green", "--max-steps", "0"]));
-    assert_eq!(limited.len(), 1);
     assert!(limited[0]["why"].as_str().unwrap().contains("limit"));
     let run = r.gdd(&["run", "green"]);
     let stream = events(&run);
     assert_eq!(run.code, 0, "{}", run.err);
-    assert_eq!(
-        stream
-            .iter()
-            .filter(|v| v["event"] == "done")
-            .map(|v| v["step"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["build", "gates", "review"],
-        "{}",
-        run.err
-    );
-    assert!(
-        stream.last().unwrap()["instead"]
-            .as_str()
-            .unwrap()
-            .contains("gdd ship green --merge")
-    );
-    assert_eq!(
-        r.gdd(&["next", "green"]).facts["state"]["next"]["step"],
-        "ship"
-    );
+    let log = r.log_lines("green");
+    for step in ["brief", "reading", "checks", "build", "gates", "review", "ship"] {
+        assert!(log.iter().any(|entry| entry["step"] == step), "{step}: {stream:?}\n{}", run.err);
+    }
+    assert_eq!(git(&r.root, &["show", "main:src/ui/page.txt"]).trim(), "built");
 }
 
 fn judgment_repo() -> Repo {
@@ -220,6 +215,7 @@ fn five_clean_calls_record_their_own_context_and_cost() {
         let fact = records.iter().rfind(|v| v["step"] == "judgment").unwrap();
         assert_eq!(fact["kind"], kind);
         assert_eq!(fact["judgment"], result);
+        assert_eq!(fact["report"]["level"], "light");
         assert_eq!(fact["report"]["model"], "model-a");
         assert!(fact["report"]["seconds"].is_number());
         assert!(fact["report"]["tokens"].is_null());
@@ -239,48 +235,60 @@ fn five_clean_calls_record_their_own_context_and_cost() {
 }
 
 #[test]
-fn a_protected_draft_waits_for_the_person() {
+fn the_work_based_ladder_runs_judgments_deep() {
     let r = judgment_repo();
-    let file = brief_md(&r, "payments");
-    let s = r.gdd(&["seal", "payments", &file]);
-    assert_eq!(s.code, 0, "{}", s.out);
-    let b = r.gdd(&[
-        "brief",
-        "payments",
-        &file,
-        "--paths",
-        "src/pay/pay.txt",
-        "--request",
-        "Keep a payment receipt.",
-    ]);
-    assert_eq!(b.code, 0, "{}", b.out);
-    reply(
-        &r,
-        serde_json::json!({"decision":"draft","text":"Scenario: The receipt remains available"}),
-    );
-    let stream = events(&r.gdd(&["run", "payments"]));
-    assert_eq!(
-        stream[0]["command"], "gdd judge payments scenarios",
-        "{stream:?}"
-    );
-    assert_eq!(stream[1]["event"], "done");
-    assert_eq!(stream[2]["event"], "waiting");
-    assert!(
-        stream[2]["what"]
-            .as_str()
-            .unwrap()
-            .contains("receipt remains available")
-    );
-    let said = r.gdd(&["answer", "payments", "Yes, keep that scenario."]);
+    r.write("gdd/blueprint.md", &format!(r#"---
+contract: gdd/2
+gates: []
+levels:
+  fake:
+    read_only: sh '{}' <model> <prompt file>
+    light: model-a
+    standard: model-b
+    deep: model-c
+---
+"#, r.path(".gdd/judge").display()));
+    r.commit("Use the work-based level ladder");
+    let goal = r.gdd(&["goal", "search", "Show the search field.", "--know", "People find it", "--where", "Support inbox"]);
+    assert_eq!(goal.code, 0, "{}", goal.out);
+    reply(&r, serde_json::json!({"decision":"one","text":"One visible field."}));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let log = r.log_lines("search");
+    let judgment = log.last().unwrap();
+    assert_eq!(judgment["report"]["level"], "deep");
+    assert_eq!(judgment["report"]["model"], "model-c");
+}
+
+#[test]
+fn a_protected_draft_waits_for_the_person_and_accepts_a_correction() {
+    let r = judgment_repo();
+    let draft = serde_json::json!({"decision":"draft","text":ok_feature("payments")});
+    r.write(".gdd/judge", &format!(r#"
+case "$(head -1 "$2")" in
+    *"(split)"*) printf '%s\n' '{{"decision":"one","text":"One behavior."}}' ;;
+    *"(nature)"*) printf '%s\n' '{{"decision":"nature","nature":"new","paths":["src/pay/pay.txt"],"text":"Keep a receipt."}}' ;;
+    *"(scenarios)"*)
+        cat <<'DRAFT' | if grep -q 'ready' "$2"; then sed 's/it says ok/it says ready/g'; else cat; fi
+{draft}
+DRAFT
+        ;;
+esac
+"#));
+    let goal = r.gdd(&["goal", "payments", "Keep a payment receipt.", "--know", "People find their receipts", "--where", "Support inbox"]);
+    assert_eq!(goal.code, 0, "{}", goal.out);
+    let output = r.gdd(&["run", "payments"]);
+    let stream = events(&output);
+    let waiting = stream.last().unwrap();
+    assert_eq!(waiting["event"], "waiting", "{}", output.err);
+    assert!(waiting["answer"].as_str().unwrap().starts_with("gdd approve payments --of brief"));
+    assert!(waiting["correct"].as_str().unwrap().starts_with("gdd answer payments"));
+    let said = r.gdd(&["answer", "payments", "Say ready when the receipt is available."]);
     assert_eq!(said.code, 0, "{}", said.out);
-    let stream = events(&r.gdd(&["run", "payments"]));
-    assert_eq!(stream[0]["event"], "stopped");
-    assert!(
-        stream[0]["instead"]
-            .as_str()
-            .unwrap()
-            .starts_with("gdd seal payments")
-    );
+    let run = r.gdd(&["run", "payments"]);
+    assert_eq!(events(&run).last().unwrap()["event"], "waiting", "{}", run.err);
+    assert!(r.git(&["show", "gdd-seal/payments:features/payments.feature"]).contains("it says ready"));
+    assert!(r.log_lines("payments").iter().all(|v| v["step"] != "build"));
 }
 
 #[test]
@@ -358,4 +366,223 @@ printf '%s\n' '{{"decision":"person","action":"raise-cap","text":"Raise the cap.
         before.facts["caps"]
     );
     assert!(!r.log_lines("search").iter().any(|v| v["event"] == "waiver"));
+}
+
+
+#[test]
+fn a_judgment_that_writes_in_the_project_is_refused() {
+    let r = judgment_repo();
+    brief(&r, "search");
+    r.write("src/core/app.txt", "a pending edit\n");
+    let file = r.path("src/core/app.txt");
+    r.write(".gdd/judge", &format!(r#"
+printf '
+changed
+' >> '{}'
+printf '%s
+' '{{"decision":"one","text":"One behavior."}}'
+"#, file.display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.facts["instead"].as_str().unwrap().contains("restore"));
+    assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+#[test]
+fn a_judgment_can_read_the_project_through_gdd_without_leaving_a_journal() {
+    let r = judgment_repo();
+    brief(&r, "search");
+    let journal = r.read("gdd/log/search.engine.jsonl");
+    r.write(".gdd/judge", &format!(r#"
+'{}' --root '{}' next search > /dev/null || exit 9
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#, BIN, r.root.display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let next = r.read("gdd/log/search.engine.jsonl");
+    let called: Vec<serde_json::Value> = next.strip_prefix(&journal).unwrap().lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(called.len(), 1);
+    assert_eq!(called[0]["command"], "judge");
+}
+
+#[test]
+fn a_judgment_that_moves_a_ref_is_refused() {
+    let r = judgment_repo();
+    brief(&r, "search");
+    r.write(".gdd/judge", &format!(r#"
+git -C '{}' branch added-by-judgment
+printf '%s
+' '{{"decision":"one","text":"One behavior."}}'
+"#, r.root.display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+#[test]
+fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
+    let r = judgment_repo();
+    let id = "search";
+    let files = sealed_brief(&r, id);
+    let second = ok_feature(id).replace("@id:search-1", "@id:search-2").replace("says ok", "shows a label");
+    r.write(&files[1], &format!("{}{}", ok_feature(id), second.lines().skip(1).map(|line| format!("{line}\n")).collect::<String>()));
+    assert_eq!(r.gdd(&["seal", id, &files[0], &files[1]]).code, 0);
+    let b = r.gdd(&["brief", id, &files[0], &files[1], "--paths", "src/core/app.txt", "--request", "Show two results."]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let a = r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &files[0], &files[1]]);
+    assert_eq!(a.code, 0, "{}", a.out);
+    let proof = |cases: &[(&str, usize)]| {
+        let rejecting: Vec<_> = cases.iter().map(|(case, line)| serde_json::json!({
+            "gate": "tests", "check": "rejects", "test": case, "wrong": "wrong label",
+            "on": "wrong", "exit": 1, "failed": "wrong label", "tail": "wrong label",
+            "command": "sh tests/search.sh", "scenario": case, "example": format!("tests/search.sh:{line}")
+        })).collect();
+        report_text("gdd-checks", "sealed", &format!("```json\n{}\n```",
+            serde_json::to_string(&rejecting).unwrap()))
+    };
+    r.commit_on("gdd-seal/search", None,
+        &[("tests/search.sh", "grep -q ok src/core/app.txt\ngrep -q label src/core/app.txt\n")], "Seal both checks");
+    let checks = r.report(id, "checks", &proof(&[("search-1", 1), ("search-2", 2)]), &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    r.commit_on("work/search", Some("gdd-seal/search"), &[("src/core/app.txt", "ok label\n")], "Build the status");
+    let q = r.report(id, "build", "```gdd-report\nskill: gdd-build\nresult: done\nquestion: Can @id:search-1 say ready instead?\nproof: The result at v1 says ready. Repeat by reading the status.\n```", &[]);
+    assert_eq!(q.code, 0, "{}", q.out);
+    reply(&r, serde_json::json!({"decision":"answer","text":"Use ready for the status.","correction":{"scenario":"search-1","from":"it says ok","to":"it says ready"}}));
+    let before = r.git(&["rev-parse", "gdd-seal/search"]);
+    let answer = r.gdd(&["judge", id, "answer"]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    assert!(answer.facts["answer_line"].is_number(), "{}", answer.out);
+    let diff = r.git(&["diff", &before, "gdd-seal/search"]);
+    assert!(diff.contains("+      Then it says ready") && !diff.contains("+      Then it shows a label"), "{diff}");
+    let next = r.gdd(&["next", id]);
+    assert_eq!(next.facts["state"]["approved"], true, "{}", next.out);
+    assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
+    assert_eq!(r.log_lines(id).iter().filter(|v| v["step"] == "brief").count(), 1);
+    assert!(r.gdd(&["launch", id, "checks"]).has("Redo the tests and proof for these corrected scenarios: search-1"));
+    assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
+    r.commit_on("gdd-seal/search", None,
+        &[("tests/search.sh", "grep -q ready src/core/app.txt\ngrep -q label src/core/app.txt\n")], "Check the corrected value");
+    let repaired = r.report(id, "checks", &proof(&[("search-1", 1)]), &[]);
+    assert_eq!(repaired.code, 0, "{}", repaired.out);
+    let verify = r.gdd(&["verify", id]);
+    assert_eq!(verify.facts["errors"], 0, "{}", verify.out);
+    assert!(r.gdd(&["launch", id, "build"]).has("Use ready for the status."));
+
+}
+
+#[test]
+fn the_run_lock_guards_opening_a_different_change_without_the_environment_marker() {
+    let r = fake_repo();
+    brief(&r, "search");
+    r.write(".gdd/fake-launch", &format!(r#"
+unset GDD_AUTOMATION
+for cmd in brief backlog goal; do
+    case "$cmd" in
+        brief) set -- other --paths src/ui/page.txt ;;
+        backlog) set -- add other --what 'An unrelated change' --color green ;;
+        goal) set -- other 'An unrelated goal' --know evidence --where here ;;
+    esac
+    output=$('{}' --root '{}' "$cmd" "$@")
+    printf '%s\n' "$output"
+done
+"#, BIN, r.root.display()));
+    let output = r.gdd(&["run", "search"]);
+    let logged = std::fs::read_dir(&r.runs).unwrap().next().unwrap().unwrap().path();
+    let dir = logged.join("search");
+    let launch = std::fs::read_dir(dir).unwrap().filter_map(Result::ok)
+        .find(|e| e.file_name().to_string_lossy().starts_with("build-")).unwrap();
+    let replies = std::fs::read_to_string(launch.path().join("output.txt")).unwrap();
+    assert_eq!(replies.matches(r#""reason":"automation-guard""#).count(), 3, "{replies}\n{}", output.err);
+    assert!(!r.path("gdd/log/other.jsonl").exists());
+    assert!(!r.read("gdd/backlog.md").contains("unrelated"));
+}
+
+#[test]
+fn merge_main_returns_the_conflict_to_the_builder_and_keeps_its_accounting_out() {
+    let r = Repo::with(&BLUEPRINT.replace("runs_before_review: 1", "runs_before_review: 2"));
+    r.write(".gitignore", "");
+    r.commit("Keep accounting on main");
+    let id = "second";
+    let paths = ["src/ui/page.txt".to_owned()];
+    let b = r.gdd(&["brief", id, "--nature", "tidy", "--paths", &paths[0]]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    r.commit_on("work/second", Some("main"), &[(&paths[0], "second\n")], "Second");
+    assert_eq!(r.report(id, "build", &report_text("gdd-build", "done", ""), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", id]).code, 0);
+    let review = r.report(id, "review", &r.review_pass(id, "green", ""), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+
+    brief(&r, "first");
+    r.commit_on("work/first", Some("main"), &[(&paths[0], "first\n")], "First");
+    assert_eq!(r.report("first", "build", &report_text("gdd-build", "done", ""), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "first"]).code, 0);
+    assert_eq!(r.report("first", "review", &r.review_pass("first", "green", ""), &[]).code, 0);
+    let ship = r.gdd(&["ship", "first", "--merge"]);
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    assert!(r.git(&["ls-tree", "-r", "--name-only", "main", "--", "gdd/log"]).contains("second.jsonl"));
+    assert_eq!(r.gdd(&["seal", id, "--merge-main"]).code, 0);
+
+    let launch = r.gdd(&["launch", id, "build"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    assert!(launch.has("resolve the conflict"), "{}", launch.out);
+    assert!(r.git(&["ls-tree", "-r", "--name-only", "gdd-seal/second", "--", "gdd/log", "gdd/briefs/second"]).lines()
+        .all(|p| !p.contains("second")), "the seal exposed the active change's accounting");
+    assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
+    r.merge_into("work/second", &["-X", "ours", "gdd-seal/second"]);
+    let resolved = r.report(id, "build", &report_text("gdd-build", "done", ""), &[]);
+    assert_eq!(resolved.code, 0, "{}", resolved.out);
+    assert_eq!(r.gdd(&["gates", id]).code, 0);
+    assert_eq!(r.gdd(&["next", id]).facts["state"]["next"]["step"], "review");
+}
+
+#[test]
+fn the_loop_waits_for_parts_then_briefs_the_agreed_change_under_the_original_goal() {
+    let r = judgment_repo();
+    r.write(".gdd/judge", r#"
+case "$(head -1 "$2")" in
+    *"(split)"*) printf '%s\n' '{"decision":"split","text":"Two parts.","parts":[{"id":"cart-label","goal":"Clarify the label."},{"id":"cart-total","goal":"Show the total."}]}' ;;
+    *"(nature)"*) grep -q 'Clarify the label.' "$2" || exit 9
+        printf '%s\n' '{"decision":"nature","nature":"text","paths":["src/ui/page.txt"],"text":"Update a label."}' ;;
+    *) exit 9 ;;
+esac
+"#);
+    let goal = r.gdd(&["goal", "cart", "Clarify the label and show the total.", "--know", "People understand the cart", "--where", "Support inbox"]);
+    assert_eq!(goal.code, 0, "{}", goal.out);
+    let run = r.gdd(&["run", "cart"]);
+    assert_eq!(events(&run).last().unwrap()["event"], "waiting", "{}", run.err);
+    assert!(!r.path("gdd/log/cart-label.jsonl").exists());
+    let answer = r.gdd(&["answer", "cart", "Yes, in that order.", "--part", "cart-label", "--part", "cart-total"]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    let run = r.gdd(&["run", "cart", "--max-steps", "2"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let part = r.log_lines("cart-label");
+    let brief = part.iter().find(|line| line["step"] == "brief").expect(&run.err);
+    assert_eq!(brief["request"], "Clarify the label.");
+    assert_eq!(brief["goal"]["id"], "cart");
+    assert!(!r.path("gdd/log/cart-total.jsonl").exists());
+}
+
+#[test]
+fn the_loop_raises_a_clash_before_the_checks_or_build() {
+    let r = judgment_repo();
+    brief(&r, "old-search");
+    let goal = r.gdd(&["goal", "search", "Remove the search field.", "--know", "The page is simpler", "--where", "Support inbox"]);
+    assert_eq!(goal.code, 0, "{}", goal.out);
+    r.write(".gdd/judge", r#"
+case "$(head -1 "$2")" in
+    *"(split)"*) printf '%s\n' '{"decision":"one","text":"One behavior."}' ;;
+    *"(nature)"*) printf '%s\n' '{"decision":"nature","nature":"new","retires":true,"paths":["src/ui/page.txt"],"text":"Retire search."}' ;;
+    *"(scenarios)"*) printf '%s\n' '{"decision":"draft","text":"Feature: Search\n  Rule: Search is removed\n    @brief:search @id:search-1\n    Scenario: The field is absent\n      When I open the page\n      Then the search field is absent"}' ;;
+    *"(clash)"*) grep -q 'Show the search field.' "$2" || exit 9
+        printf '%s\n' '{"decision":"clash","text":"These changes disagree on whether Search should appear."}' ;;
+esac
+"#);
+    let run = r.gdd(&["run", "search"]);
+    let stream = events(&run);
+    assert_eq!(stream.last().unwrap()["event"], "waiting", "{}", run.err);
+    assert!(stream.last().unwrap()["what"].as_str().unwrap().contains("disagree"), "{}", run.err);
+    let records = r.log_lines("search");
+    assert!(records.iter().any(|entry| entry["kind"] == "clash" && entry["with"] == "old-search"));
+    assert!(records.iter().all(|entry| !matches!(entry["step"].as_str(), Some("checks" | "build"))));
 }

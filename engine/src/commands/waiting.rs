@@ -15,7 +15,13 @@ pub(super) fn role_questions(
         .collect();
     events
         .into_iter()
-        .filter(|(_, event)| log::kind(event) == "question")
+        .filter_map(|(line, event)| {
+            if log::kind(event) == "question" {
+                Some((line, event))
+            } else {
+                event.get("role_question").map(|question| (line, question))
+            }
+        })
         .map(move |(line, event)| (line, event, answers.get(&line).copied()))
 }
 
@@ -48,34 +54,14 @@ pub(super) fn protected_question(l: &Loaded, words: &str) -> R<bool> {
     super::sealing::protected(l, &paths).map_err(Fail::usage)
 }
 
-pub(super) fn cites_seal(l: &Loaded, what: &str, proof: &str) -> bool {
-    let files = &l.state.progress.brief_files;
-    if files.is_empty() {
-        return false;
-    }
-    let words = || report::blocker_words(what).chain(report::blocker_words(proof));
-    if words().any(|word| {
-        let path = report::blocker_file(word).unwrap_or(word);
-        path.ends_with(".feature")
-            && color::clean_path(path).is_ok_and(|path| files.contains_key(&path))
-    }) {
-        return true;
-    }
-    let ids = brief::scenario_ids(&l.project.root, files);
-    words().any(|word| {
-        let id = word.strip_prefix("@id:").or_else(|| word.strip_prefix("gdd:")).unwrap_or(word);
-        ids.contains(id)
-    })
-}
-
-pub(super) fn record_question(
+pub(super) fn question_fields(
     l: &Loaded,
     id: &str,
     role: &str,
     r: &RoleReport,
     a: &ReportArgs,
-    out: &mut Out,
-) -> R<usize> {
+    standalone: bool,
+) -> R<Map<String, Value>> {
     let real = |text: &str| {
         !text.trim().is_empty() && !text.starts_with('<') && !text.eq_ignore_ascii_case("none")
     };
@@ -99,7 +85,7 @@ pub(super) fn record_question(
             )
         })?;
     let person = match r.question_scope.as_deref() {
-        None => cites_seal(l, what, proof) || protected_question(l, what)?,
+        None => protected_question(l, what)? || protected_question(l, proof)?,
         Some("goal" | "protected") => true,
         Some(_) => {
             return Err(Fail::refuse(
@@ -109,28 +95,22 @@ pub(super) fn record_question(
             ));
         }
     };
-    let event = new_event(
-        id,
-        "question",
-        &time::now_string(),
-        obj(vec![
-            ("role", json!(role)),
-            ("what", json!(what)),
-            ("proof", json!(proof)),
-            ("version", json!(l.state.progress.version)),
-            ("head", json!(l.state.git.head)),
-            ("person_required", json!(person)),
-            ("seconds", json!(a.seconds)),
-            ("tokens", json!(a.tokens)),
-            ("agent", json!(r.agent)),
-        ]),
-    );
-    let line = write(l, id, &event)?;
-    out.say(format!(
-        "recorded a question from {role}, line {line}: {what}"
-    ));
-    out.fact("result", "question");
-    Ok(line)
+    Ok(obj(vec![
+        ("role", json!(role)),
+        ("what", json!(what)),
+        ("proof", json!(proof)),
+        ("version", json!(l.state.progress.version)),
+        ("head", json!(l.state.git.head)),
+        ("person_required", json!(person)),
+        ("agent", json!(r.agent)),
+        ("seconds", json!(standalone.then_some(a.seconds).flatten())),
+        ("tokens", json!(standalone.then_some(a.tokens).flatten())),
+    ]))
+}
+
+pub(super) fn show_recorded_question(line: usize, question: &Value, out: &mut Out) {
+    out.say(format!("recorded a question from {}, line {line}: {}", str_of(question, "role"), str_of(question, "what")));
+    out.fact("question_line", line);
 }
 
 pub(super) fn show_role_questions(
@@ -182,6 +162,13 @@ pub fn answer_role(
     by: Option<&str>,
     changes_goal: bool,
 ) -> Out {
+    answer_with_correction(ctx, id, line, words, by, changes_goal, None)
+}
+
+pub(super) fn answer_with_correction(
+    ctx: &Ctx, id: &str, line: usize, words: &str, by: Option<&str>, changes_goal: bool,
+    correction: Option<&Value>,
+) -> Out {
     run_change(ctx, id, "answer", |out| {
         let l = load(ctx, id)?;
         let command = |by| format!("gdd answer {id} --question {line} \"<answer>\" --by {by}");
@@ -211,17 +198,16 @@ pub fn answer_role(
         if by == "orchestrator"
             && (changes_goal
                 || question["person_required"] == true
-                || cites_seal(&l, str_of(question, "what"), str_of(question, "proof"))
                 || super::judging::answer_escalation(&l.entries, line).is_some()
                 || protected_question(&l, words)?)
         {
             return Err(Fail::refuse(
                 "question-needs-person",
-                "an answer about the goal, a sealed scenario or a protected zone needs the person",
+                "an answer that changes the goal or touches a protected zone needs the person",
                 command("person"),
             ));
         }
-        let event = new_event(
+        let mut event = new_event(
             id,
             "answer",
             &time::now_string(),
@@ -231,7 +217,31 @@ pub fn answer_role(
                 ("by", json!(by)),
             ]),
         );
-        let written = write(&l, id, &event)?;
+        let revised = correction.map(|change| revise_scenario(ctx, &l, id, change)).transpose()?;
+        if let Some((revision, _)) = &revised {
+            event["scenario"] = revision.clone();
+        }
+        let written = write(&l, id, &event).inspect_err(|_| {
+            if let Some((revision, _)) = &revised {
+                let _ = git::out(&ctx.root, &["update-ref", &seal::seal_ref(id),
+                    str_of(revision, "parent"), str_of(revision, "seal")]);
+            }
+        })?;
+        if let Some((revision, text)) = revised {
+            let file = str_of(&revision, "file");
+            let path = ctx.root.join(file);
+            let regular_copy = ctx.root.canonicalize().ok().is_some_and(|root| {
+                path.canonicalize().is_ok_and(|actual| actual == root.join(file))
+            });
+            if regular_copy && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                && git::hash_object(&ctx.root, file).ok().as_deref() == revision["before"].as_str()
+            {
+                if let Err(e) = judging::update_draft(&path, &text) {
+                    out.act(format!("the seal was corrected but {} could not be updated ({}). Read the sealed version before shipping", path.display(), e.why));
+                }
+            }
+            out.say(format!("sealed version {} of scenario {}", revision["version"], str_of(&revision, "id")));
+        }
         out.say(format!(
             "answered question {line} on line {written}. The next {} round gets the answer.",
             str_of(question, "role")
@@ -239,6 +249,72 @@ pub fn answer_role(
         out.fact("line", written);
         Ok(())
     })
+}
+
+pub(super) fn protected_correction(l: &Loaded, change: &Value) -> R<bool> {
+    let name = str_of(change, "scenario");
+    if name.is_empty() {
+        return Ok(false);
+    }
+    for (file, blob) in &l.state.progress.brief_files {
+        if file.starts_with("features/") && git::blob_text(&l.project.root, blob)
+            .is_some_and(|text| text.split_whitespace().any(|tag| tag.strip_prefix("@id:") == Some(name)))
+            && super::sealing::protected(l, std::slice::from_ref(file)).map_err(Fail::usage)?
+        {
+            return Ok(true);
+        }
+    }
+    protected_question(l, str_of(change, "to"))
+}
+
+pub(super) fn scenario_edit<'a>(l: &'a Loaded, id: &str, change: &Value) -> R<(&'a str, &'a str, &'a str, String)> {
+    let root = &l.project.root;
+    let scenario = str_of(change, "scenario");
+    let p = &l.state.progress;
+    let retry = |why: String| Fail::refuse("scenario-correction", why,
+        format!("check the scenario and its value, then gdd judge {id} answer"));
+    let files = p.brief_files.iter().filter(|(file, _)| file.starts_with("features/"));
+    let mut matched = vec![];
+    for (file, before) in files {
+        if let Some(text) = git::blob_text(root, before)
+            && let Some(text) = brief::correct_value(&text, id, scenario, str_of(change, "from"), str_of(change, "to")).map_err(&retry)?
+        {
+            matched.push((file, before, text));
+        }
+    }
+    if matched.len() != 1 {
+        return Err(retry(format!("expected one sealed scenario named {scenario}")));
+    }
+    let (file, before, text) = matched.pop().expect("one scenario");
+    if protected_correction(l, change)? {
+        return Err(Fail::refuse("question-needs-person", "the scenario correction touches a protected zone",
+            format!("gdd waiting and have the person settle the question")));
+    }
+    let parent = l.state.git.seal_tip.as_deref().ok_or_else(|| retry("the change has no seal".into()))?;
+    if git::blob_at(root, parent, file).as_deref() != Some(before) || p.start.as_deref() != Some(parent) {
+        return Err(retry(format!("the seal moved since {file} was recorded")));
+    }
+    Ok((file, before, parent, text))
+}
+
+fn revise_scenario(ctx: &Ctx, l: &Loaded, id: &str, change: &Value) -> R<(Value, String)> {
+    let (file, before, parent, text) = scenario_edit(l, id, change)?;
+    let scenario = str_of(change, "scenario");
+    let p = &l.state.progress;
+    git_writes(ctx)?;
+    git_commits(ctx)?;
+    if let Some(dir) = git::checked_out_in(&ctx.root, &format!("gdd-seal/{id}")).map_err(Fail::usage)? {
+        return Err(Fail::refuse("seal-checked-out", format!("the seal is checked out in {}", dir.display()),
+            format!("detach the seal's worktree, then gdd judge {id} answer")));
+    }
+    let (commit, blob) = seal::replace_file(&ctx.root, id, parent, file, &text)
+        .map_err(|why| Fail::refuse("scenario-correction", why, format!("check the seal, then gdd judge {id} answer")))?;
+    let version = 2 + log::events(&l.entries).iter().filter(|(_, v)| {
+        v["scenario"]["id"] == scenario && v["scenario"]["file"] == file
+            && v["scenario"]["brief_version"].as_i64() == p.version
+    }).count();
+    Ok((json!({"id": scenario, "version": version, "brief_version": p.version,
+        "file": file, "before": before, "blob": blob, "parent": parent, "seal": commit}), text))
 }
 
 /// Each log whose last event is a question with no answer yet, with that question.

@@ -406,6 +406,12 @@ pub fn check_git(
             let what = format!("it was written with {taken} taken for the main branch, and here it is {main}");
             c.found.push(line, "warning", "main", what);
         }
+        let revision = &v["scenario"];
+        if log::kind(v) == "answer"
+            && let (Some(commit), Some(file), Some(blob)) = (revision["seal"].as_str(), revision["file"].as_str(), revision["blob"].as_str())
+        {
+            c.sealed(line, commit, &json!({file: blob}));
+        }
         match step(v) {
             "brief" => {
                 if let Some(s) = v["seal"].as_str() {

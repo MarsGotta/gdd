@@ -103,6 +103,25 @@ pub fn commit_on(
     })
 }
 
+/// Replace one recorded file on the seal using bytes supplied by the layer.
+pub(crate) fn replace_file(root: &Path, id: &str, parent: &str, path: &str, text: &str) -> Result<(String, String), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let draft = dir.path().join("scenario");
+    std::fs::write(&draft, text).map_err(|e| e.to_string())?;
+    let index = dir.path().join("index");
+    let env = [("GIT_INDEX_FILE", index.to_str().ok_or("invalid temporary index path")?)];
+    let blob = git::out(root, &["hash-object", "-w", "--no-filters", "--", draft.to_str().ok_or("invalid draft path")?])?;
+    let entry = git::out(root, &["--literal-pathspecs", "ls-tree", parent, "--", path])?;
+    let mode = entry.split_whitespace().next().filter(|mode| matches!(*mode, "100644" | "100755"))
+        .ok_or("the scenario must be a regular file on the seal")?;
+    git::out_env(root, &["read-tree", parent], &env)?;
+    git::out_env(root, &["update-index", "--cacheinfo", &format!("{mode},{blob},{path}")], &env)?;
+    let tree = git::out_env(root, &["write-tree"], &env)?;
+    let commit = git::out(root, &["commit-tree", &tree, "-p", parent, "-m", &format!("Correct a scenario of {id}")])?;
+    git::out(root, &["update-ref", &seal_ref(id), &commit, parent])?;
+    Ok((commit, blob))
+}
+
 #[cfg(unix)]
 fn mode_of(path: &Path) -> &'static str {
     use std::os::unix::fs::PermissionsExt;
@@ -119,7 +138,7 @@ fn mode_of(_: &Path) -> &'static str {
 
 /// The tree a merge of `theirs` into `ours` gives, through `git merge-tree`, without a checkout.
 /// A conflict comes back as the paths it is in.
-fn merged_tree(root: &Path, ours: &str, theirs: &str) -> Result<String, String> {
+pub(crate) fn merged_tree(root: &Path, ours: &str, theirs: &str) -> Result<String, String> {
     let o = git::run(
         root,
         &["merge-tree", "--write-tree", "--name-only", ours, theirs],
@@ -151,18 +170,47 @@ pub fn only_took_in(root: &Path, was: &str, tip: &str, head: &str) -> bool {
 /// Merge the main branch into the seal, through `git merge-tree`, without a checkout. Returns the
 /// new tip, or the old one when the main branch is already in it.
 pub fn merge_main(root: &Path, id: &str, main: &str) -> Result<String, String> {
+    merge_main_from(root, id, main, None)
+}
+
+pub(crate) fn merge_main_from(root: &Path, id: &str, main: &str, start: Option<&str>) -> Result<String, String> {
     let reference = seal_ref(id);
-    let tip = git::commit_of(root, &reference).ok_or(format!("{reference} doesn't exist"))?;
+    let old = git::commit_of(root, &reference);
+    let tip = old.as_deref().or(start).ok_or(format!("{reference} doesn't exist and no brief names a start"))?;
     let main_tip =
         git::commit_of(root, &git::branch_ref(main)).ok_or(format!("{main} doesn't exist"))?;
-    if git::is_ancestor(root, &main_tip, &tip) {
-        return Ok(tip);
+    if old.is_some() && git::is_ancestor(root, &main_tip, tip) {
+        return Ok(tip.into());
     }
     let msg = format!("Merge {main} into the seal of {id}");
-    let commit = merge_commit(root, &tip, &main_tip, &msg).map_err(|e| {
+    let tree = merged_tree(root, tip, &main_tip).map_err(|e| {
         format!("merging {main} into the seal {e}: whoever wrote what conflicts settles it")
     })?;
-    git::out(root, &["update-ref", &reference, &commit, &tip])?;
+    // Old main branches can already hold an active change's accounting. Keep it out of the
+    // merged tree while retaining main's actual commit as a parent.
+    let paths = [format!("gdd/log/{id}.jsonl"), format!("gdd/log/{id}.engine.jsonl"),
+        format!("gdd/briefs/{id}")];
+    let entries = git::out(root, &["ls-tree", "-r", "--name-only", &tree, "--",
+        &paths[0], &paths[1], &paths[2]])?;
+    let tree = if entries.is_empty() {
+        tree
+    } else {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let index = dir.path().join("index");
+        let env = [("GIT_INDEX_FILE", index.to_str().ok_or("invalid temporary index path")?)];
+        git::out_env(root, &["read-tree", &tree], &env)?;
+        let mut remove = vec!["rm", "-rf", "--cached", "--ignore-unmatch", "--"];
+        remove.extend(paths.iter().map(String::as_str));
+        git::out_env(root, &remove, &env)?;
+        git::out_env(root, &["write-tree"], &env)?
+    };
+    let mut args = vec!["commit-tree", &tree, "-p", tip, "-m", &msg];
+    if tip != main_tip {
+        args.extend(["-p", &main_tip]);
+    }
+    let commit = git::out(root, &args)?;
+    let expect = old.unwrap_or_else(|| "0".repeat(main_tip.len()));
+    git::out(root, &["update-ref", &reference, &commit, &expect])?;
     Ok(commit)
 }
 

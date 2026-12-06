@@ -556,11 +556,8 @@ pub(crate) fn parse_with_blueprint(
         skill,
         agent: get("agent").filter(|name| !name.trim().is_empty()),
         version,
-        result: if question.is_some() {
-            "question".into()
-        } else {
-            get("result").ok_or("its gdd-report block has no result line")?
-        },
+        result: get("result").or_else(|| question.as_ref().map(|_| "question".into()))
+            .ok_or("its gdd-report block has no result line")?,
         caught: get("caught").unwrap_or_else(|| "none".into()),
         question,
         proof: get("proof"),

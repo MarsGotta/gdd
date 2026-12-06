@@ -298,10 +298,15 @@ fn a_rise_with_unconfirmed_scenarios_requests_only_confirmation_then_judges() {
 #[test]
 fn a_rise_requests_missing_hidden_examples_without_scheduling_a_rebuild() {
     let r = project(Some(""), "    looks_at: [src/]\n");
+    let examples = Repo::new();
+    examples.git(&["rm", "-rf", "."]);
+    examples.write("hidden.txt", "a private example\n");
+    examples.commit("Keep only the hidden examples");
+    let hidden = examples.git(&["rev-parse", "HEAD"]);
     let config = r.read("gdd/gates.yaml");
     r.write(
         "gdd/gates.yaml",
-        &format!("{config}guarantee: platform\nhidden: true\n"),
+        &format!("{config}guarantee: platform\nhidden: {:?}\n", examples.root.to_string_lossy()),
     );
     r.commit("The plan supports private examples");
     checked_new_change(&r, "rates", &[DOC]);
@@ -310,7 +315,7 @@ fn a_rise_requests_missing_hidden_examples_without_scheduling_a_rebuild() {
     assert!(next.has("missing hidden examples"), "{}", next.out);
     let report = report_block("gdd-checks", "sealed").replace(
         "caught: none",
-        "caught: none\nhidden: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        &format!("caught: none\nhidden: {hidden}"),
     );
     let checks = r.report("rates", "checks", &report, &[]);
     assert_eq!(checks.facts["next"], "gates", "{}", checks.out);
