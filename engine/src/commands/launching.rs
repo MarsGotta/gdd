@@ -65,17 +65,18 @@ pub(super) fn model_for(
 
 /// A role can run and report in one call where the blueprint's launch is a command.
 pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
-    let next = &mut state.next;
-    if !next.command.starts_with("gdd launch ") {
+    if !state.next.command.starts_with("gdd launch ") {
         return;
     }
+    let protected = protected_work(ctx, bp, state).unwrap_or_default();
+    let next = &mut state.next;
     if let Some(env) = &ctx.env {
         next.command
             .push_str(&format!(" --env {}", gates::quote(env)));
     }
     let p = &state.progress;
     let role = next.step.as_str();
-    let level = level_of(bp, p, role, None);
+    let level = level_of(bp, p, role, protected, false, None);
     let Ok((_, _, Some(template))) = model_for(bp, &ctx.env, role, &level) else { return };
     if launch::is_command(&template) {
         next.command.push_str(" --run");
@@ -1397,8 +1398,10 @@ fn run_role(
         .map(|v| &v["report"]["codex_thread"]);
     let said = launch::read_round(adapter, raw, model, previous);
     let tokens = said.tokens();
+    let agent = report::parse(&said.text).ok().and_then(|report| report.agent);
     out.journal.get_or_insert_with(|| json!({}))["launch"] = json!({
         "ran": true, "role": role, "environment": env, "level": level, "model": model, "adapter": adapter.name(), "session": said.session_id,
+        "agent": agent,
         "started": seen.started, "first_output": seen.first_output, "seconds": seen.seconds, "timed_out": seen.timed_out,
         "exit": seen.exit, "tokens": tokens, "usage": if said.usage.is_empty() { Value::Null } else { said.usage_json() },
     });
@@ -1493,7 +1496,8 @@ fn run_role(
     }
     let mut l = load_attempt(ctx, id, role, out)?;
     l.fresh_launch = out.facts.get("fresh").cloned();
-    let written = write_report(ctx, &l, id, role, &said.text, &ra, out).map_err(|f| {
+    let report_ctx = Ctx { env: Some(env.to_string()), ..ctx.clone() };
+    let written = write_report(&report_ctx, &l, id, role, &said.text, &ra, out).map_err(|f| {
         if f.reason != "no-report" {
             return f;
         }
@@ -1641,12 +1645,23 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         if fresh.is_none() && role == "review" && super::layer_review::review(ctx, &l, id, out)? {
             return Ok(());
         }
+        if a.run && crate::journal::disabled() {
+            return Err(Fail::refuse(
+                "needs-journal", "a role's launch needs the engine journal to record who takes part",
+                format!("enable the journal, then gdd launch {id} {role}"),
+            ));
+        }
         let sent_back = (role == "review")
             .then(|| review_sent_back(&ctx.root, id))
             .flatten();
         let returned = returned_role(&l.state.progress, role, sent_back.is_some());
-        let level = level_of(&l.bp, &l.state.progress, role, a.level.as_deref());
+        let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
+        let fresh_after_repeat = fresh.is_some() && l.state.limits.repetition_notice.is_some();
+        let level = level_of(&l.bp, &l.state.progress, role, protected, fresh_after_repeat, a.level.as_deref());
         let (env, model, launch_text) = model_for(&l.bp, &ctx.env, role, &level)?;
+        for participant in [&env, &model] {
+            super::thresholds::leave_seated_out_of_work(&l, id, participant)?;
+        }
         let template = a.command.as_deref().or_else(|| {
             launch_text.as_deref().filter(|t| launch::is_command(t))
         });
@@ -1721,6 +1736,11 @@ fn launch_once(
     out.fact("environment", json!(env));
     out.fact("level", json!(level));
     out.fact("model", json!(model));
+    if !a.run {
+        out.journal.get_or_insert_with(|| json!({}))["launch"] = json!({
+            "ran": false, "role": role, "environment": env, "level": level, "model": model
+        });
+    }
     let runs = runs_dir(&ctx.root, id, role, out)?;
     // A role the orchestrator starts itself answers in a file the layer names, so its report
     // reaches the log as the role wrote it and not as someone typed it again. With --run
@@ -1781,7 +1801,16 @@ fn launch_once(
 pub(super) fn launch_judgment(
     ctx: &Ctx, l: &Loaded, id: &str, level: &str, prompt: &str, out: &mut Out,
 ) -> R<(String, launch::Said, f64)> {
+    if crate::journal::disabled() {
+        return Err(Fail::refuse(
+            "needs-journal", "a judgment needs the engine journal to record who takes part",
+            format!("enable the journal and follow gdd next {id}"),
+        ));
+    }
     let (env, model, template) = model_for(&l.bp, &ctx.env, "judgment", level)?;
+    for participant in [&env, &model] {
+        super::thresholds::leave_seated_out_of_work(l, id, participant)?;
+    }
     let retry = format!("ask the person to add a read_only command under levels.{env} in the blueprint, with <model> and <prompt> or <prompt file>, then run gdd next {id}");
     let template = template.as_deref().filter(|t| launch::is_command(t))
         .ok_or_else(|| Fail::refuse("judgment-read-only", "a judgment requires a runnable read_only launch in the blueprint", &retry))?;
@@ -1813,11 +1842,18 @@ pub(super) fn launch_judgment(
     let stderr = read(&errors).map_err(|e| crate::out::io(&errors, e))?;
     let raw = if stdout.trim().is_empty() { &stderr } else { &stdout };
     let said = launch::read_output(adapter, raw, &model);
+    let text = said.text.trim();
+    let text = text.strip_prefix("```json\n").and_then(|s| s.strip_suffix("```")).unwrap_or(text);
+    let agent = serde_json::from_str::<Value>(text).ok()
+        .and_then(|value| value["agent"].as_str().map(str::to_owned));
     out.journal = Some(json!({"launch": {
         "ran": true, "role": "judgment", "environment": env, "level": level, "model": model,
         "adapter": adapter.name(), "started": seen.started, "first_output": seen.first_output,
-        "seconds": seen.seconds, "exit": seen.exit, "timed_out": seen.timed_out, "tokens": said.tokens(),
+        "seconds": seen.seconds, "exit": seen.exit, "timed_out": seen.timed_out, "tokens": said.tokens(), "agent": agent,
     }}));
+    if let Some(agent) = agent.as_deref() {
+        super::thresholds::leave_seated_out_of_work(l, id, agent)?;
+    }
     if seen.timed_out || !seen.started || seen.exit != Some(0) || said.error.is_some() {
         let diagnostics = if adapter == Adapter::Plain { "" } else { &stdout };
         let why = launch::limit_line(diagnostics, &stderr).or_else(|| said.error.clone())

@@ -17,6 +17,8 @@ pub struct Entry {
     /// Why the line can't be read as an event: not JSON, or not an object.
     pub error: Option<String>,
     pub blank: bool,
+    /// The project found no journal receipt for this cap waiver.
+    pub(crate) unconfirmed_cap: bool,
 }
 
 impl Entry {
@@ -37,6 +39,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
                     value: None,
                     error: Some("an empty line".into()),
                     blank: true,
+                    unconfirmed_cap: false,
                 };
             }
             match serde_json::from_str::<Value>(raw) {
@@ -48,6 +51,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
                         value: Some(v),
                         error: None,
                         blank: false,
+                        unconfirmed_cap: false,
                     }
                 }
                 Ok(_) => Entry {
@@ -56,6 +60,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
                     value: None,
                     error: Some("not a JSON object".into()),
                     blank: false,
+                    unconfirmed_cap: false,
                 },
                 Err(e) => Entry {
                     line,
@@ -63,6 +68,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
                     value: None,
                     error: Some(format!("not valid JSON: {e}")),
                     blank: false,
+                    unconfirmed_cap: false,
                 },
             }
         })
@@ -212,7 +218,7 @@ pub fn events(entries: &[Entry]) -> Vec<(usize, &Value)> {
     let void = voided(entries);
     entries
         .iter()
-        .filter(|e| !void.contains(&e.line))
+        .filter(|e| !e.unconfirmed_cap && !void.contains(&e.line))
         .filter_map(|e| e.event().map(|v| (e.line, v)))
         .collect()
 }

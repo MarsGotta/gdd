@@ -20,7 +20,8 @@ fn is_blueprint_approval(entry: &Entry) -> bool {
     entry.event().is_some_and(|v| log::kind(v) == "approval" && log::str_of(v, "of") == "blueprint")
 }
 
-type SplitFiles = BTreeMap<&'static str, String>;
+type PlanFiles = BTreeMap<&'static str, String>;
+const APPROVAL_FILES: [&str; 2] = ["gdd/constitution.md", "gdd/debt.md"];
 
 fn approved_file<'a>(files: &'a Map<String, Value>, path: &str) -> Option<&'a str> {
     files.iter().find(|(file, _)| file.trim_start_matches("./") == path)?.1.as_str()
@@ -28,14 +29,24 @@ fn approved_file<'a>(files: &'a Map<String, Value>, path: &str) -> Option<&'a st
 
 /// Name the same protection source the plan reader uses. Missing optional files are represented
 /// by their absence from the ordered manifest, so adding one changes the identity too.
-fn split_files(mut hash: impl FnMut(&'static str) -> R<Option<String>>) -> R<SplitFiles> {
+fn plan_files(split: bool, mut hash: impl FnMut(&'static str) -> R<Option<String>>) -> R<PlanFiles> {
     let [gates, protected, trust] = PLAN_FILES;
-    let (path, owner_hash) = match hash(protected)? {
-        Some(value) => (protected, Some(value)),
-        None => (CODEOWNERS, hash(CODEOWNERS)?),
+    let mut files = if split {
+        let (path, owner_hash) = match hash(protected)? {
+            Some(value) => (protected, Some(value)),
+            None => (CODEOWNERS, hash(CODEOWNERS)?),
+        };
+        [(gates, hash(gates)?), (path, owner_hash), (trust, hash(trust)?)]
+            .into_iter().filter_map(|(path, hash)| Some((path, hash?))).collect::<PlanFiles>()
+    } else {
+        hash(MARKDOWN)?.into_iter().map(|blob| (MARKDOWN, blob)).collect()
     };
-    Ok([(gates, hash(gates)?), (path, owner_hash), (trust, hash(trust)?)]
-        .into_iter().filter_map(|(path, hash)| Some((path, hash?))).collect())
+    for path in APPROVAL_FILES {
+        if let Some(blob) = hash(path)? {
+            files.insert(path, blob);
+        }
+    }
+    Ok(files)
 }
 
 #[derive(Debug, Clone)]
@@ -135,7 +146,7 @@ impl Project {
     /// Recover the approved plan for a historical waiver or payment. Split identities refer to
     /// the manifest in the approval, whose individual blobs remain reachable from the project.
     pub fn blueprint_blob(&self, blob: &str) -> Option<Blueprint> {
-        let bp = if let Some(files) = self.approved_split_files(blob) {
+        let bp = if let Some(files) = self.approved_plan_files(blob) {
             Blueprint::from_files(|path| {
                 files.get(path).map(|hash| crate::git::blob_text(&self.root, hash)
                     .ok_or_else(|| format!("{path}: approved blob {hash} is unavailable"))).transpose()
@@ -147,90 +158,134 @@ impl Project {
         Self::checked_blueprint(bp, source).ok()
     }
 
-    fn approved_split_files(&self, identity: &str) -> Option<SplitFiles> {
+    fn approved_plan_files(&self, identity: &str) -> Option<PlanFiles> {
         self.read_log("blueprint").iter()
             .filter(|entry| is_blueprint_approval(entry) && entry.event().is_some_and(|v| v["plan"] == identity))
-            .find_map(|entry| self.read_approved_split(entry))
+            .find_map(|entry| self.read_approved_plan(entry))
     }
 
-    fn read_approved_split(&self, entry: &Entry) -> Option<SplitFiles> {
+    fn read_approved_plan(&self, entry: &Entry) -> Option<PlanFiles> {
         let event = entry.event()?;
         let identity = event["plan"].as_str()?;
         let files = event["files"].as_object()?;
-        let selected = split_files(|path| Ok(approved_file(files, path).map(str::to_string))).ok()?;
-        (self.split_identity(&selected).ok()?.as_str() == identity).then_some(selected)
+        let split = approved_file(files, PLAN_FILES[0]).is_some();
+        let selected = plan_files(split, |path| Ok(approved_file(files, path).map(str::to_string))).ok()?;
+        (self.plan_identity(&selected).ok()?.as_str() == identity).then_some(selected)
     }
 
     fn approved_identity(&self, entry: &Entry) -> Option<String> {
         let event = entry.event()?;
         let files = event["files"].as_object()?;
-        if approved_file(files, PLAN_FILES[0]).is_some() {
-            self.read_approved_split(entry)?;
+        if event["plan"].is_string() || approved_file(files, PLAN_FILES[0]).is_some() {
+            self.read_approved_plan(entry)?;
             return event["plan"].as_str().map(str::to_string);
         }
         approved_file(files, MARKDOWN).map(str::to_string)
     }
 
-    fn split_identity(&self, files: &SplitFiles) -> R<String> {
-        if !files.contains_key(PLAN_FILES[0]) || !files.values().all(|hash| log::is_hash(hash)) {
-            return Err(Fail::usage("the split plan needs hashes of its files, including gdd/gates.yaml"));
+    fn plan_identity(&self, files: &PlanFiles) -> R<String> {
+        if !(files.contains_key(PLAN_FILES[0]) || files.contains_key(MARKDOWN))
+            || !files.values().all(|hash| log::is_hash(hash))
+        {
+            return Err(Fail::usage("the plan needs hashes of all its files"));
         }
-        let manifest = serde_json::json!({"split_plan": 1, "files": files});
+        if let Some(blob) = files.get(MARKDOWN).filter(|_| files.len() == 1) {
+            return Ok(blob.clone());
+        }
+        let manifest = if files.contains_key(MARKDOWN) {
+            serde_json::json!({"plan": 1, "files": files})
+        } else {
+            serde_json::json!({"split_plan": 1, "files": files})
+        };
         crate::git::hash_bytes(&self.root, manifest.to_string().as_bytes()).map_err(Fail::usage)
     }
 
-    fn split_files_in_copy(&self) -> R<SplitFiles> {
-        split_files(|path| match std::fs::symlink_metadata(self.path(path)) {
+    fn plan_files_in_copy(&self, split: bool) -> R<PlanFiles> {
+        plan_files(split, |path| match std::fs::symlink_metadata(self.path(path)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(crate::out::io(&self.path(path), e)),
-            Ok(_) => crate::git::hash_raw_file(&self.root, path).map(Some)
+            Ok(_) => if path == MARKDOWN { crate::git::hash_object(&self.root, path) }
+                else { crate::git::hash_raw_file(&self.root, path) }.map(Some)
                 .map_err(|why| Fail::missing(path, why)),
         })
     }
 
-    pub(crate) fn approve_split(&self, shown: &[String]) -> R<(String, SplitFiles)> {
-        let files = self.split_files_in_copy()?;
+    pub(crate) fn approve_plan(&self, bp: &Blueprint, shown: &[String]) -> R<Option<(String, PlanFiles)>> {
+        let files = self.plan_files_in_copy(bp.split())?;
+        if !bp.split() && files.len() == 1 {
+            return Ok(None);
+        }
         if files.keys().any(|path| !shown.iter().any(|file| file.trim_start_matches("./") == *path)) {
             let paths = files.keys().copied().collect::<Vec<_>>().join(" ");
             return Err(Fail::refuse(
-                "incomplete-plan", format!("the person approves the split plan together, including {paths}"),
+                "incomplete-plan", format!("the person approves the plan together, including {paths}"),
                 format!("show them these files and record their yes: gdd approve blueprint --of blueprint --who <person> --where <where> {paths}"),
             ));
         }
-        Ok((self.split_identity(&files)?, files))
+        Ok(Some((self.plan_identity(&files)?, files)))
     }
 
     pub(crate) fn config_blob_in_copy(&self, bp: &Blueprint) -> R<String> {
-        if bp.split() {
-            self.split_identity(&self.split_files_in_copy()?)
-        } else {
-            crate::git::hash_object(&self.root, MARKDOWN).map_err(|why| Fail::missing(MARKDOWN, why))
-        }
+        self.plan_identity(&self.plan_files_in_copy(bp.split())?)
     }
 
     pub(crate) fn config_blob_at(&self, at: &str) -> Option<String> {
         let at = self.plan_commit(at)?;
         let markdown = crate::git::blob_at(&self.root, &at, MARKDOWN);
         let gates = crate::git::blob_at(&self.root, &at, PLAN_FILES[0]);
-        if gates.is_none() {
-            return markdown;
-        }
-        if markdown.is_some() {
+        if markdown.is_some() == gates.is_some() {
             return None;
         }
-        let files = split_files(|path| Ok(crate::git::blob_at(&self.root, &at, path))).ok()?;
-        self.split_identity(&files).ok()
+        let files = plan_files(gates.is_some(), |path| Ok(crate::git::blob_at(&self.root, &at, path))).ok()?;
+        self.plan_identity(&files).ok()
     }
 
     pub(crate) fn held_config_blob(&self, branch: &str, identity: &str) -> bool {
-        if self.approved_split_files(identity).is_none() {
+        if self.approved_plan_files(identity).is_none() {
             return crate::git::held_blob(&self.root, branch, MARKDOWN, identity);
         }
         let mut args = vec!["log", "--first-parent", "--format=%H", "--end-of-options", branch, "--", MARKDOWN, CODEOWNERS];
         args.extend(PLAN_FILES);
+        args.extend(APPROVAL_FILES);
         crate::git::out(&self.root, &args).is_ok_and(|commits| commits.lines().any(|at| {
             self.config_blob_at(at).as_deref() == Some(identity)
         }))
+    }
+
+    pub(crate) fn approval_command(&self) -> String {
+        let present = self.plan_files_in_copy(self.path(PLAN_FILES[0]).is_file()).unwrap_or_default();
+        let paths = present.keys().copied().collect::<Vec<_>>().join(" ");
+        format!("gdd approve blueprint --of blueprint --who <person> --where <where> {paths}")
+    }
+
+    /// Once the person has approved a plan by content, a draft in the copy or on main blocks work.
+    pub(crate) fn require_current_approval(&self) -> R<()> {
+        let entries = self.read_log("blueprint");
+        let Some(last) = entries.iter().rfind(|entry| is_blueprint_approval(entry)) else { return Ok(()) };
+        let Some(approved) = self.approved_identity(last) else { return Ok(()) };
+        if log::voided(&entries).contains(&last.line) {
+            return Err(Fail::refuse(
+                "needs-approval", "the person voided the last approval of the plan",
+                format!("show the person the current plan files and record their approval: {}", self.approval_command()),
+            ));
+        }
+        let split = self.path(PLAN_FILES[0]).is_file();
+        let copy = self.plan_files_in_copy(split).and_then(|files| self.plan_identity(&files)).ok();
+        let main = crate::git::main_branch(&self.root);
+        let tip = crate::git::commit_of(&self.root, &crate::git::branch_ref(&main));
+        if copy.as_ref() != Some(&approved) {
+            return Err(Fail::refuse(
+                "needs-approval", "the blueprint changed after its last approval in this copy",
+                format!("show the person the current plan files and record their approval: {}", self.approval_command()),
+            ));
+        }
+        if tip.as_ref().is_some_and(|at| self.config_blob_at(at).as_ref() != Some(&approved)) {
+            return Err(Fail::refuse(
+                "needs-approval", format!("the blueprint in {main} differs from what the person approved"),
+                format!("bring the approved files to {main}, or show the person what changed and record their approval: {}", self.approval_command()),
+            ));
+        }
+        Ok(())
     }
 
     fn checked_blueprint(bp: Blueprint, source: &str) -> R<Blueprint> {
@@ -323,9 +378,26 @@ impl Project {
 
     /// The entries of a change's log, or none when it has no log yet.
     pub fn read_log(&self, id: &str) -> Vec<Entry> {
-        std::fs::read_to_string(self.log_path(id))
+        let mut entries = std::fs::read_to_string(self.log_path(id))
             .map(|t| crate::log::parse(&t))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if entries.iter().any(|entry| entry.event().is_some_and(crate::limits::is_cap_waiver)) {
+            let journal = crate::journal::read(&self.journal_path(id));
+            let legacy_export = journal.is_empty() && !crate::git::is_repo(&self.root);
+            for entry in &mut entries {
+                let unconfirmed = entry.event().is_some_and(|event| {
+                    crate::limits::is_cap_waiver(event)
+                        && !(legacy_export && event["contract"] == crate::OLD_CONTRACT)
+                        && !journal.iter().any(|call| {
+                            call["command"] == "waiver" && call["brief"] == id && call["exit"] == 0
+                                && crate::journal::wrote(call, entry.line, event)
+                                && call.get("cap_waiver").is_none_or(|written| written == event)
+                        })
+                });
+                entry.unconfirmed_cap = unconfirmed;
+            }
+        }
+        entries
     }
 
     pub fn journal_rel(id: &str) -> String {

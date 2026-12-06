@@ -1,13 +1,15 @@
 //! What the blueprint's limits still allow one change, counted from its log.
 //!
-//! It counts exactly as the contract's counter, `gdd/limits.sh`, does: the same caps, the same
-//! used values, the same `stop`, `slow` and `judge`, and the same lines. It is pure: the events, the
-//! time it counts to and the log's id, which says whether the checks are what is built, are given.
+//! The events, time of the count and the log's id determine what the change spent.
 
 use crate::blueprint::Blueprint;
 use crate::log::{any_kv, kind, number_like, result, step, str_of, tokens_in, ts};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+pub(crate) fn is_cap_waiver(event: &Value) -> bool {
+    crate::log::decision_kind(event) == "waiver" && event["limit"].is_string()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -38,6 +40,10 @@ pub struct Limits {
     pub waited: i64,
     pub builds: i64,
     pub checks: i64,
+    pub brief_versions: usize,
+    pub repetitions: Vec<String>,
+    pub repetition_notice: Option<String>,
+    pub judged_rounds: bool,
     /// Recorded waivers, including old line waivers. Only caps on rounds, time and cost can stop work.
     pub raised: BTreeMap<String, i64>,
     /// The reports of launched roles, and how many of them gave no tokens: what those launches
@@ -59,7 +65,7 @@ impl Limits {
     pub(crate) fn no_room_for(&self, checks_fix: bool) -> Vec<&'static str> {
         self.lines
             .iter()
-            .filter(|l| l.full && !l.tier && !(checks_fix && l.name == "rounds"))
+            .filter(|l| l.full && !l.tier && !(checks_fix && !self.judged_rounds && l.name == "rounds"))
             .map(|l| l.name)
             .collect()
     }
@@ -183,6 +189,7 @@ struct Tally {
     checks: i64,
     review: i64,
     gates: i64,
+    judged_rounds: i64,
     late_runs: i64,
     tokens: i64,
     reports: i64,
@@ -317,6 +324,9 @@ impl Tally {
             "checks" => self.checks += 1,
             "review" if any_kv(v, "verdict", "fix") => self.review += 1,
             "gates" => {
+                if v["probe"].is_null() {
+                    self.judged_rounds += 1;
+                }
                 if any_kv(v, "result", "fail") {
                     self.gates += 1;
                 }
@@ -386,7 +396,10 @@ pub fn count_entries(bp: &Blueprint, id: &str, entries: &[crate::log::Entry], no
     let values: Vec<&Value> = events.iter().map(|(_, v)| *v).collect();
     let void = crate::log::voided_events(entries);
     let void: Vec<&Value> = void.iter().map(|(_, v)| *v).collect();
-    count_with(bp, id, &values, &void, now)
+    let mut limits = count_with(bp, id, &values, &void, now);
+    limits.repetitions = crate::report::repeated_obstacles(id, entries, bp);
+    limits.repetition_notice = crate::report::repeats(id, entries, None, bp);
+    limits
 }
 
 /// The same, with the events a correction voided. They decide nothing: no color, no cap raised, no
@@ -468,37 +481,38 @@ pub fn count_with(
                 tier: false,
             });
         };
-    // A round is a launch of whoever builds, after the first: gdd-build in a change, and
-    // gdd-checks in a log of project's gates, where the checks are what is built. The checks
-    // sealed again for a build go with it.
-    let setup = crate::state::log_kind(id) == crate::state::LogKind::Setup;
-    let launches = if setup {
-        checks
+    // Older plans count retries by whoever builds. In setup, that is the checks role.
+    let judged_rounds = bp.counts_judged_rounds();
+    let rounds = if judged_rounds {
+        t.judged_rounds
+    } else if crate::state::log_kind(id) == crate::state::LogKind::Setup {
+        (checks - 1).max(0)
     } else {
-        builds - t.seal_merges
+        (builds - t.seal_merges - 1).max(0)
     };
-    let rounds = (launches - 1).max(0);
     report(
         "rounds",
         rounds as f64,
         "rounds_per_change",
         false,
-        judged || t.fixing_checks,
+        judged || !judged_rounds && t.fixing_checks,
     );
-    report(
-        "sent back by the gates",
-        gates as f64,
-        "fix_rounds_per_gate",
-        true,
-        judged,
-    );
-    report(
-        "sent back by the review",
-        review as f64,
-        "fix_rounds_per_gate",
-        true,
-        judged,
-    );
+    if !judged_rounds {
+        report(
+            "sent back by the gates",
+            gates as f64,
+            "fix_rounds_per_gate",
+            true,
+            judged,
+        );
+        report(
+            "sent back by the review",
+            review as f64,
+            "fix_rounds_per_gate",
+            true,
+            judged,
+        );
+    }
     report(
         "minutes",
         minutes as f64,
@@ -506,7 +520,7 @@ pub fn count_with(
         false,
         judged,
     );
-    if cap_of("runs_before_review").0.is_some() {
+    if !judged_rounds && cap_of("runs_before_review").0.is_some() {
         report(
             "runs before the review",
             late_runs as f64,
@@ -560,6 +574,8 @@ pub fn count_with(
     l.waited = waited;
     l.builds = builds;
     l.checks = checks;
+    l.brief_versions = events.iter().filter(|v| step(v) == "brief" && result(v) != "stopped").count();
+    l.judged_rounds = judged_rounds;
     l.raised = raised;
     l.reports = reports;
     l.no_tokens = no_tokens;

@@ -374,8 +374,7 @@ pub(super) fn parts_answer(l: &Loaded) -> Option<(usize, &str)> {
     Some((asked.line, words.unwrap_or_default()))
 }
 
-/// A question of parts goes in the log of the change whose request it would split, before its
-/// first brief, and once: without a clear yes the whole request is briefed, and nobody asks again.
+/// A question of parts goes in the log of the change whose request it would split.
 fn parts_question(l: &Loaded, id: &str, kind: LogKind) -> R<()> {
     if kind != LogKind::Change {
         return Err(Fail::refuse(
@@ -384,14 +383,19 @@ fn parts_question(l: &Loaded, id: &str, kind: LogKind) -> R<()> {
             "gdd ask <the change's id> --of parts \"<the proposal, in a line>\"",
         ));
     }
-    if let Some(line) = l.state.progress.brief_line {
+    if let Some(line) = l.state.progress.brief_line
+        && l.state.next.blocked.as_deref() != Some("cap-spent")
+    {
         return Err(Fail::refuse(
             "out-of-order",
             format!("{id} is briefed (line {line}): a question of parts comes before the first brief. A change under way is cut only when its builder stopped on something it learned, as gdd-brief's references/brief-versions.md says"),
             way_on(l, id),
         ));
     }
-    match parts_answer(l) {
+    let already_answered = parts_answer(l).filter(|(line, _)| {
+        l.state.progress.brief_line.is_none_or(|brief| *line > brief)
+    });
+    match already_answered {
         Some((line, words)) => Err(Fail::refuse(
             "already-answered",
             format!("the person answered the question of parts of line {line}: {words}. It is asked once"),
@@ -707,8 +711,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             context_asked(&l)?;
             research_recorded(&l)?;
         }
-        let split = (a.of == "blueprint" && l.bp.split())
-            .then(|| l.project.approve_split(a.files)).transpose()?;
+        let plan = if a.of == "blueprint" { l.project.approve_plan(&l.bp, a.files)? } else { None };
         // A change is approved as it was judged: its files as its judged head holds them, which
         // the orchestrator's copy, on the main branch, may not have at all. Where a question
         // showed the person a commit, their yes is for that one, whatever was judged since.
@@ -728,7 +731,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 continue;
             }
             let on_head = judged.as_ref().and_then(|j| git::blob_at(&ctx.root, j, f));
-            let plan_hash = split.as_ref().and_then(|(_, files)| files.get(f.trim_start_matches("./")));
+            let plan_hash = plan.as_ref().and_then(|(_, files)| files.get(f.trim_start_matches("./")));
             let h = match (plan_hash, on_head) {
                 (Some(hash), _) => hash.clone(),
                 (None, Some(b)) => {
@@ -810,7 +813,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         // What a person approves is what they saw: the commit that was judged, and the question
         // that showed it to them.
         let mut ev = ev;
-        if let Some((digest, _)) = split {
+        if let Some((digest, _)) = plan {
             ev["plan"] = json!(digest);
         }
         if let Some(saw) = &judged {
@@ -969,11 +972,23 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
         let l = load(ctx, id)?;
-        if w.limit.is_some() && super::thresholds::coordinates(&l, &who) {
+        if l.bp.counts_judged_rounds()
+            && matches!(w.limit, Some("fix_rounds_per_gate" | "runs_before_review"))
+        {
             return Err(Fail::refuse(
-                "own-cap", format!("{who} coordinates {id} and cannot raise the cap they spend"),
+                "unknown-cap", "this plan counts judged rounds under rounds_per_change",
+                format!("read the caps for {id}: gdd limits {id}"),
+            ));
+        }
+        if w.limit.is_some() && super::thresholds::participated(&l, &who) {
+            return Err(Fail::refuse(
+                "own-cap", format!("{who} took part in {id} and cannot raise the cap they spend"),
                 format!("ask the person to decide, or seat an independent agent with gdd seat {id} --agent <agent> --who <person> --why <reason>"),
             ));
+        }
+        if w.limit.is_some() && crate::journal::disabled() {
+            return Err(Fail::refuse("needs-journal", "a cap waiver needs the engine journal",
+                format!("enable the journal and have the person or seated agent record it: {again}")));
         }
         let mut m = obj(vec![
             ("who", json!(who)),
@@ -1099,6 +1114,9 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             }
         };
         drop(board);
+        if w.limit.is_some() {
+            out.journal = Some(json!({"cap_waiver": id}));
+        }
         let decision = if seated { "seat's waiver" } else { "waiver" };
         out.say(format!("wrote the {decision}, line {line}"));
         if undoing {

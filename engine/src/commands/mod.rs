@@ -388,6 +388,11 @@ fn approvals_missing(l: &Loaded, of: &str, giving: Option<&str>) -> Option<(Stri
 /// Keep the refs the command actually judged, including when a role moved them during --run.
 fn load_attempt(ctx: &Ctx, id: &str, step: &str, out: &mut Out) -> R<Loaded> {
     let mut l = load(ctx, id)?;
+    if matches!(step, "brief" | "gates" | "review" | "build" | "checks" | "reading")
+        && !(step == "gates" && !l.state.progress.owes().is_empty())
+    {
+        l.project.require_current_approval()?;
+    }
     out.attempt = Some(crate::journal::attempt(step, &l.state.git, &l.entries));
     if step == "gates"
         && l.state.progress.shipped.is_none()
@@ -697,49 +702,61 @@ fn run<F: FnOnce(&mut Out) -> R<()>>(command: &str, f: F) -> Out {
 /// Computing the next step here makes no invocation or journal entry of its own.
 fn run_change<F: FnOnce(&mut Out) -> R<()>>(ctx: &Ctx, id: &str, command: &str, f: F) -> Out {
     let mut out = run(command, f);
-    if out.facts.contains_key("line") {
-        match next::load_next(ctx, id) {
-            Ok(l) => {
-                if let Some(round) = out.facts["line"].as_u64()
-                    .and_then(|line| l.entries.get(line.saturating_sub(1) as usize))
-                    .and_then(Entry::event).and_then(|event| event.get("round_color"))
-                {
-                    if round["rose"] == true {
-                        out.say(format!("the color rose to {} from what this round touched", str_of(round, "color")));
-                        out.fact("rose", true);
-                    }
-                    let paths: Vec<_> = round["paths"].as_array().into_iter().flatten()
-                        .filter_map(Value::as_str).map(str::to_owned).collect();
-                    alongside::warn_touched(ctx, id, &paths, &mut out);
-                }
-                if command == "gates" && !l.state.limits.slow.is_empty() {
-                    out.say(format!(
-                        "past its seconds, for the backlog: {}",
-                        l.state.limits.slow.join(", ")
-                    ));
-                }
-                // Whatever command left the approval as the next step, the agent writes its
-                // message from what that command printed. A seal comes before its brief: the
-                // lines the log holds then are the ones of the version before.
-                if command != "seal" {
-                    brief::show_approval(&l, id, &mut out);
-                }
-                let next = l.state.next;
-                if id == "blueprint" && next.step == "done" {
-                    return out;
-                }
-                out.fact("next", next.step.as_str());
-                out.fact("next_command", next.command.as_str());
-                out.next = Some(next);
-            }
-            Err(fail) => {
-                // The event already happened. A failed read must never invite a second write.
-                out.lines.extend(fail.lines);
-                out.say(format!(
-                    "the log line was written; to read the next step: gdd next {id}"
-                ));
-            }
-        }
+    if out.facts.contains_key("line") && out.journal.as_ref().is_none_or(|j| !j["cap_waiver"].is_string()) {
+        handoff(ctx, id, command, &mut out);
     }
     out
+}
+
+/// Cap waivers can affect the handoff once their journal receipt exists.
+pub fn finish(ctx: &Ctx, out: &mut Out) {
+    if let Some(id) = out.journal.as_ref().and_then(|j| j["cap_waiver"].as_str()).map(str::to_owned) {
+        handoff(ctx, &id, "waiver", out);
+    }
+    shipping::finish(ctx, out);
+}
+
+fn handoff(ctx: &Ctx, id: &str, command: &str, out: &mut Out) {
+    match next::load_next(ctx, id) {
+        Ok(l) => {
+            if let Some(round) = out.facts["line"].as_u64()
+                .and_then(|line| l.entries.get(line.saturating_sub(1) as usize))
+                .and_then(Entry::event).and_then(|event| event.get("round_color"))
+            {
+                if round["rose"] == true {
+                    out.say(format!("the color rose to {} from what this round touched", str_of(round, "color")));
+                    out.fact("rose", true);
+                }
+                let paths: Vec<_> = round["paths"].as_array().into_iter().flatten()
+                    .filter_map(Value::as_str).map(str::to_owned).collect();
+                alongside::warn_touched(ctx, id, &paths, out);
+            }
+            if command == "gates" && !l.state.limits.slow.is_empty() {
+                out.say(format!(
+                    "past its seconds, for the backlog: {}",
+                    l.state.limits.slow.join(", ")
+                ));
+            }
+            // Whatever command left the approval as the next step, the agent writes its
+            // message from what that command printed. A seal comes before its brief: the
+            // lines the log holds then are the ones of the version before.
+            if command != "seal" {
+                brief::show_approval(&l, id, out);
+            }
+            let next = l.state.next;
+            if id == "blueprint" && next.step == "done" {
+                return;
+            }
+            out.fact("next", next.step.as_str());
+            out.fact("next_command", next.command.as_str());
+            out.next = Some(next);
+        }
+        Err(fail) => {
+            // The event already happened. A failed read must never invite a second write.
+            out.lines.extend(fail.lines);
+            out.say(format!(
+                "the log line was written; to read the next step: gdd next {id}"
+            ));
+        }
+    }
 }

@@ -1075,6 +1075,16 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 263. **Read the brief according to its risk.** A trusted change got a reviewer merely because its paths differed from the estimate. The default is no reviewer on green, a reviewer on yellow and the reviewer and a person on red. A cold reader checks the brief against the goal outside protection. The person confirms protected scenarios, and the plan can still ask them to approve any brief. If protection has not been configured, name the default paths and where to maintain the list.
 
+264. **Give one change one set of caps.** Sapphik capped its rounds and time by color even when the work took the same effort. A new plan puts minutes, rounds and tokens under `limits` for the whole change. A judged gates pass uses one round. Working probes use none. The line count warns about size. Existing plans keep their color caps and round counters.
+
+265. **Show where a change spent its caps.** The third stop naming the same file went unseen outside the role's report. Carry the repetition notice into the next step, the run and the waiting list. At a spent cap, show what repeats, the brief versions and the rounds used. The orchestrator can propose a split for the person, ask for a decision, or record the signed reason for continuing.
+
+266. **Keep the cap with whoever can approve it.** A builder signed its own increase, an orphaned role process signed another, and a handwritten waiver and an unapproved commit on main both took effect. Decline participants' waivers, stop subprocesses when a role ends and check cap waivers against the journal. Cover the plan, constitution and debt in the person's approval and refuse to use a changed plan until it is approved.
+
+267. **Record the identity that did the work.** A builder's model could sit in the person's seat when its report gave no name. Keep the environment and model the layer launched, plus the name the role gave. Compare participant names without case or surrounding punctuation and limit seat names to plain ASCII letters, digits, spaces, hyphens, underscores and periods.
+
+268. **Choose the model level by the work.** A green reviewer and the model making judgments both ran light. Use light for mechanical work, standard for building and writing checks and deep for reviews and judgments. Move up one level for protected paths and one for the clean attempt after a repetition notice, up to deep. Keep explicit color levels in existing plans.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

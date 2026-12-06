@@ -195,6 +195,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             return next_project(ctx, out);
         };
         let l = load_next(ctx, id)?;
+        l.project.require_current_approval()?;
         super::zones::warn_default_protection(&l.bp, out);
         let s = &l.state;
         let mut questions = vec![];
@@ -263,6 +264,12 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         }
         if !s.limits.stop.is_empty() {
             out.say(format!("no room left: {}", s.limits.stop.join(", ")));
+        }
+        if s.progress.shipped.is_none()
+            && let Some(warning) = &s.limits.repetition_notice
+        {
+            out.say(format!("warning: {warning}"));
+            out.fact("repeats", warning.as_str());
         }
         brief::show_approval(&l, id, out);
         // Said from its first step on: written late, it is a new version of the brief.
@@ -349,6 +356,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         out.say(format!("the blueprint: {p}"));
     }
     show_blueprint_approval(&project, &bp, out);
+    project.require_current_approval()?;
     let path = project.path("gdd/backlog.md");
     let read = backlog::read(&std::fs::read_to_string(&path).unwrap_or_default());
     if !read.problems.is_empty() && path.is_file() {

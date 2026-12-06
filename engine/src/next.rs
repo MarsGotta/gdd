@@ -207,6 +207,24 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
         };
         waivers.push(format!("gdd waiver {id} --who <person> --gate {key} --why \"<their words>\" --backlog <item> --limit {key} --to {to}"));
     }
+    let rounds = lim.line("rounds_per_change", "rounds").map_or(0, |line| line.used as i64);
+    let version = if lim.brief_versions == 1 { "version" } else { "versions" };
+    let mut work = format!("{} brief {version}, {rounds} rounds", lim.brief_versions);
+    if !lim.repetitions.is_empty() {
+        work.push_str(&format!(". Repeated obstacles include {}", lim.repetitions.join(", ")));
+    }
+    let options = format!(
+        "Propose parts for the person with gdd ask {id} --of parts \"<proposed parts and what each delivers>\". Ask whoever decides with gdd ask {id} --of waiver \"<what is blocked and what would help>\". To continue, the person or their seated agent records the reason with {}",
+        waivers.join(", then ")
+    );
+    if lim.judged_rounds {
+        return blocked(
+            "stopped",
+            "cap-spent",
+            format!("No new round. {}. {work}. {options}", spent.join(", ")),
+            format!("gdd ask {id} --of waiver {}", crate::gates::quote(&format!("{}. {work}. Which way should we take?", spent.join(", ")))),
+        );
+    }
     let (advice, proposal) = if id == "standing-checks" {
         (
             "Every change waits for the project's gates before its gates. Ask for the extra attempt now.",
@@ -229,8 +247,7 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
         "stopped",
         "cap-spent",
         format!(
-            "No new round. {delegated}{advice} If they choose to wait, record their answer. If they agree to the extra attempt, record their reply directly: {}",
-            waivers.join(", then ")
+            "No new round. {delegated}{advice} If they choose to wait, record their answer. {work}. {options}"
         ),
         format!(
             "gdd ask {id} --of waiver \"<what works and what is missing>. {}. One more attempt <how much more, and what it would buy>. {proposal}\"",
@@ -405,6 +422,9 @@ pub(crate) fn next_step(
             "the blueprint's log has no next step of its own",
             "",
         );
+    }
+    if lim.judged_rounds && !lim.stop.is_empty() && !p.limit_deferred {
+        return cap_spent(id, lim);
     }
     let color = p.color.clone().unwrap_or_default();
     let asks = |c: &str| !color.is_empty() && bp.color_asks(&color, c);

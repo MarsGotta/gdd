@@ -484,12 +484,15 @@ pub struct Seen {
 /// Stop a process started in a group of its own, and everything it started: first asked to
 /// end, then killed.
 pub(crate) fn kill_group(pid: u32) {
-    let _ = Command::new("kill")
+    let sent = Command::new("kill")
         .args(["-TERM", "--", &format!("-{pid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+    if !sent.is_ok_and(|status| status.success()) {
+        return;
+    }
     std::thread::sleep(Duration::from_millis(300));
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])
@@ -569,6 +572,9 @@ pub(crate) fn run_in(
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                // The command can exit while one of its children still has work scheduled.
+                // Keep the automation lock until its process group is gone.
+                kill_group(pid);
                 if seen.first_output.is_none() && wrote() {
                     seen.first_output = Some(elapsed.as_secs_f64());
                     seen.started = true;
@@ -578,6 +584,8 @@ pub(crate) fn run_in(
             }
             Ok(None) => {}
             Err(e) => {
+                kill_group(pid);
+                let _ = child.wait();
                 crate::gates::stop::release();
                 return Err(e.to_string());
             }

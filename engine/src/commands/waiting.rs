@@ -122,6 +122,7 @@ pub(super) fn record_question(
             ("person_required", json!(person)),
             ("seconds", json!(a.seconds)),
             ("tokens", json!(a.tokens)),
+            ("agent", json!(r.agent)),
         ]),
     );
     let line = write(l, id, &event)?;
@@ -273,8 +274,17 @@ pub fn waiting(ctx: &Ctx) -> Out {
             .map_or(0, |bp| super::closing::say_open_goals(&project, &bp, now, out));
         let mut pending = Vec::new();
         let mut errors = Vec::new();
+        let mut repetitions = Vec::new();
         for id in project.log_ids() {
-            match super::next::load_next(ctx, &id).and_then(|l| super::run::pending(&l, &id)) {
+            match super::next::load_next(ctx, &id).and_then(|l| {
+                if l.state.progress.shipped.is_none()
+                    && let Some(warning) = &l.state.limits.repetition_notice
+                {
+                    out.say(format!("{id}: warning: {warning}"));
+                    repetitions.push(json!({"id": id, "warning": warning}));
+                }
+                super::run::pending(&l, &id)
+            }) {
                 Ok(Some(mut event)) => {
                     event["id"] = json!(id);
                     if !open.iter().any(|(_, logged, _, _, _)| logged == &id) {
@@ -299,6 +309,9 @@ pub fn waiting(ctx: &Ctx) -> Out {
             out.say("nothing waits for the person");
         }
         out.fact("errors", json!(errors));
+        if !repetitions.is_empty() {
+            out.fact("repeats", json!(repetitions));
+        }
         out.fact("pending", json!(pending));
         out.fact(
             "waiting",

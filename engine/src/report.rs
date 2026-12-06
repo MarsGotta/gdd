@@ -41,6 +41,14 @@ pub(crate) fn blocker_checks(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn stop_subjects<'a>(event: &'a Value, checks: &BTreeSet<String>) -> Option<BTreeSet<&'a str>> {
+    if step(event) == "gates" {
+        let failed: BTreeSet<_> = event["gates"].as_array().into_iter().flatten()
+            .filter(|gate| str_of(gate, "result") == "fail" && gate["reports"] != true)
+            .map(|gate| str_of(gate, "gate"))
+            .filter(|gate| !gate.is_empty())
+            .collect();
+        return (!failed.is_empty()).then_some(failed);
+    }
     if !matches!(step(event), "checks" | "build" | "review" | "reading")
         || (!matches!(log::result(event), "stopped" | "stop")
             && str_of(event, "verdict") != "stop"
@@ -59,6 +67,28 @@ fn stop_subjects<'a>(event: &'a Value, checks: &BTreeSet<String>) -> Option<BTre
         subjects.extend(blocker_checks(text).filter(|id| checks.contains(*id)));
     }
     Some(subjects)
+}
+
+fn obstacle_history<'a>(
+    id: &str, entries: &'a [Entry], current: Option<&'a Value>, blueprint: &Blueprint,
+) -> BTreeMap<&'a str, Vec<&'a Value>> {
+    let checks = blueprint.checks().into_iter().map(|check| check.id).collect();
+    let mut matches: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for event in entries.iter().filter_map(Entry::event).chain(current)
+        .filter(|event| str_of(event, "brief") == id)
+    {
+        for name in stop_subjects(event, &checks).into_iter().flatten() {
+            matches.entry(name).or_default().push(event);
+        }
+    }
+    matches
+}
+
+pub(crate) fn repeated_obstacles(id: &str, entries: &[Entry], bp: &Blueprint) -> Vec<String> {
+    obstacle_history(id, entries, None, bp).into_iter()
+        .filter(|(_, stops)| stops.len() > 1)
+        .map(|(name, stops)| format!("{name} ({} times)", stops.len()))
+        .collect()
 }
 
 /// Count a role's pending stop, or the latest recorded stop when `current` is absent.
@@ -80,15 +110,9 @@ pub fn repeats(
         Some(_) => None,
         None => history.clone().rev().find_map(subjects_of),
     }?;
-    let mut matches: BTreeMap<_, Vec<_>> = subjects.into_iter().map(|name| (name, vec![])).collect();
-    for event in history.chain(current) {
-        for name in subjects_of(event).into_iter().flatten() {
-            if let Some(events) = matches.get_mut(name) {
-                events.push(event);
-            }
-        }
-    }
-    let (name, events) = matches.into_iter().max_by_key(|(_, events)| events.len())?;
+    let (name, events) = obstacle_history(id, entries, current, blueprint).into_iter()
+        .filter(|(name, _)| subjects.contains(name))
+        .max_by_key(|(_, events)| events.len())?;
     let count = events.len();
     if count < 3 {
         return None;
@@ -108,6 +132,9 @@ pub fn repeats(
     let occurrence = if count == 3 { "third stop".into() } else { format!("stop {count}") };
     let role = if roles == 1 { "role" } else { "roles" };
     let last = step(events.last()?);
+    if last == "gates" {
+        return Some(format!("{occurrence} naming gate {name}. Split the change, ask whoever decides, or launch a clean fix round."));
+    }
     Some(format!(
         "{occurrence} naming {name}, from {roles} {role} ({rounds}). Split the change, ask whoever decides, or relaunch with fresh eyes: gdd launch {id} {last} --fresh --why \"<the repetition>\"."
     ))

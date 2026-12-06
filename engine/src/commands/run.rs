@@ -236,9 +236,11 @@ pub fn run_cmd(
     max_steps: usize,
     mut stream: impl Write,
 ) -> std::io::Result<i32> {
+    let mut last_warning = None;
     for completed in 0..=max_steps {
         let read = || -> R<_> {
             let l = next::load_next(ctx, id)?;
+            l.project.require_current_approval()?;
             let waiting = pending(&l, id)?;
             let next = next::for_run(ctx, &l, id);
             Ok((l, waiting, next))
@@ -255,6 +257,14 @@ pub fn run_cmd(
                 return Ok(out.code);
             }
         };
+        if l.state.progress.shipped.is_none()
+            && let Some(warning) = &l.state.limits.repetition_notice
+            && last_warning.as_ref() != Some(warning)
+        {
+            eprintln!("warning: {warning}");
+            emit(&mut stream, json!({"event": "warning", "repeats": warning}))?;
+            last_warning = Some(warning.clone());
+        }
         if let Some(event) = waiting {
             return emit_waiting(&mut stream, event);
         }

@@ -7,24 +7,38 @@ use super::*;
 /// Match names of agents who coordinated the change, including names in older step records.
 pub(super) fn coordinates(l: &Loaded, agent: &str) -> bool {
     l.entries.iter().filter_map(Entry::event).any(|event| {
-        log::same_name(str_of(event, "orchestrator"), agent)
+        same_identity(str_of(event, "orchestrator"), agent)
             || log::is_step(event, "brief") && named_agent(event, agent)
     })
 }
 
+fn same_identity(a: &str, b: &str) -> bool {
+    let surrounding = |c: char| !c.is_alphanumeric();
+    let name = a.trim_matches(surrounding);
+    !a.trim().is_empty() && (log::same_name(a, b)
+        || !name.is_empty() && log::same_name(name, b.trim_matches(surrounding)))
+}
+
 fn named_agent(event: &Value, agent: &str) -> bool {
-    ["agent", "by", "who"].iter().any(|key| {
-        log::same_name(str_of(event, key), agent) || log::same_name(str_of(&event["report"], key), agent)
-    })
+    ["agent", "by", "who"].iter().any(|key| same_identity(str_of(event, key), agent))
+        || launched_as(&event["report"], agent)
+        || ["by", "who"].iter().any(|key| same_identity(str_of(&event["report"], key), agent))
+}
+
+fn launched_as(launch: &Value, agent: &str) -> bool {
+    ["environment", "model", "agent"].iter().any(|key| same_identity(str_of(launch, key), agent))
 }
 
 fn seat_command(id: &str) -> String {
     format!("gdd seat {id} --agent \"<independent agent>\" --who \"<person>\" --why \"<their words>\"")
 }
 
-fn participated(l: &Loaded, agent: &str) -> bool {
+pub(super) fn participated(l: &Loaded, agent: &str) -> bool {
     coordinates(l, agent) || l.entries.iter().filter_map(Entry::event)
-        .any(|event| log::kind(event) == "step" && named_agent(event, agent))
+        .any(|event| matches!(log::kind(event), "step" | "question") && named_agent(event, agent))
+        || crate::journal::read(&l.project.journal_path(&l.state.id)).iter()
+            .filter(|call| matches!(str_of(call, "command"), "launch" | "judge"))
+            .any(|call| launched_as(&call["launch"], agent) || launched_as(&call["resume_attempt"]["launch"], agent))
 }
 
 fn check_independent(l: &Loaded, id: &str, agent: &str) -> R<()> {
@@ -69,11 +83,14 @@ pub fn seat(ctx: &Ctx, id: &str, agent: &str, who: &str, why: &str) -> Out {
         check_product_id(id)?;
         let (agent, who, why) = (agent.trim(), who.trim(), why.trim());
         if [agent, who, why].iter().any(|s| s.is_empty() || s.contains(['\n', '\r']))
-            || log::same_name(agent, who)
+            || same_identity(agent, who)
+            || !agent.bytes().any(|b| b.is_ascii_alphanumeric())
+            || !agent.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b))
         {
-            return Err(Fail::refuse("bad-seat", "a seat needs a distinct agent, the person and their reason", seat_command(id)));
+            return Err(Fail::refuse("bad-seat", "a seat needs the person, their reason and a distinct agent named with ASCII letters, digits, spaces, hyphens, underscores or periods", seat_command(id)));
         }
         let l = load(ctx, id)?;
+        check_own_decision(&l, id, who)?;
         check_independent(&l, id, agent)?;
         check_reversible(ctx, &l, id)?;
         let ev = new_event(id, "seat", &time::now_string(),
@@ -86,7 +103,7 @@ pub fn seat(ctx: &Ctx, id: &str, agent: &str, who: &str, why: &str) -> Out {
 }
 
 pub(super) fn leave_seated_out_of_work(l: &Loaded, id: &str, agent: &str) -> R<()> {
-    if l.state.progress.seat.as_ref().is_some_and(|(_, seated, _)| log::same_name(seated, agent)) {
+    if l.state.progress.seat.as_ref().is_some_and(|(_, seated, _)| same_identity(seated, agent)) {
         return Err(Fail::refuse(
             "seat-participant", format!("{agent} sits in the person's seat for {id}"),
             "give the role to an agent outside the seat",
@@ -98,7 +115,7 @@ pub(super) fn leave_seated_out_of_work(l: &Loaded, id: &str, agent: &str) -> R<(
 /// Record the decision with its delegation and the person it represents.
 pub(super) fn use_seat(ctx: &Ctx, l: &Loaded, id: &str, event: &mut Value, action: &str) -> R<bool> {
     let Some((line, agent, who)) = l.state.progress.seat.as_ref().filter(|(_, agent, _)| {
-        log::same_name(str_of(event, "who"), agent)
+        same_identity(str_of(event, "who"), agent)
     }) else {
         return Ok(false);
     };

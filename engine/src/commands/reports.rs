@@ -113,17 +113,41 @@ pub(super) fn bring_back(ctx: &Ctx, id: &str, st: &str, text: &str, from: Option
 pub(super) fn level_of(
     bp: &Blueprint,
     p: &state::Progress,
-    role: &str,
+    work: &str,
+    protected: bool,
+    fresh_after_repeat: bool,
     asked: Option<&str>,
 ) -> String {
     if let Some(a) = asked {
         return a.to_string();
     }
-    if role == "checks" && p.checks_stopped == 1 && !p.checks_done {
-        return "deep".into();
+    let legacy = bp.color_level(p.color.as_deref().unwrap_or("yellow"));
+    if bp.gate_key() == "checks" || legacy.is_some() {
+        if work == "checks" && p.checks_stopped == 1 && !p.checks_done {
+            return "deep".into();
+        }
+        return legacy.unwrap_or_else(|| "standard".into());
     }
-    bp.color_level(p.color.as_deref().unwrap_or("yellow"))
-        .unwrap_or_else(|| "standard".into())
+    let level = match work {
+        "review" | "judgment" => 2,
+        "build" | "checks" => 1,
+        _ => 0,
+    };
+    ["light", "standard", "deep"][(level + usize::from(protected) + usize::from(fresh_after_repeat)).min(2)].into()
+}
+
+pub(super) fn protected_work(ctx: &Ctx, bp: &Blueprint, state: &State) -> R<bool> {
+    let p = &state.progress;
+    if bp.gate_key() == "checks" || bp.color_level(p.color.as_deref().unwrap_or("yellow")).is_some() {
+        return Ok(false);
+    }
+    let mut paths = p.paths.clone();
+    let from = p.start.as_ref().or(state.git.main_tip.as_ref());
+    if let (Some(from), Some(head)) = (from, &state.git.head) {
+        paths.extend(touched(ctx, from, head)?.into_iter().filter(|path| !crate::judged::is_bookkeeping(path)));
+    }
+    let (zones, _) = color::sort_paths(&ctx.root, bp, &paths).map_err(Fail::usage)?;
+    Ok(bp.zones().iter().any(|zone| zone.color == "red" && zones.contains_key(&zone.id)))
 }
 
 pub(super) fn write_report(
@@ -195,12 +219,14 @@ pub(super) fn write_report(
             ));
         }
     }
-    let level = level_of(&l.bp, &l.state.progress, st, a.level.as_deref());
-    let model = a.model.clone().or_else(|| {
-        model_for(&l.bp, &ctx.env, st, &level)
-            .ok()
-            .map(|(_, m, _)| m)
-    });
+    let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
+    let level = level_of(&l.bp, &l.state.progress, st, protected, false, a.level.as_deref());
+    let configured = model_for(&l.bp, &ctx.env, st, &level).ok();
+    let model = a.model.clone().or_else(|| configured.as_ref().map(|(_, model, _)| model.clone()));
+    let environment = configured.as_ref().map(|(env, _, _)| env);
+    for participant in environment.into_iter().chain(model.as_ref()) {
+        super::thresholds::leave_seated_out_of_work(l, id, participant)?;
+    }
     // A role on another model than its level's isn't the role the blueprint asks for: in one run,
     // two rounds asked at the deep level ran on the orchestrator's own model.
     if let Some(said) = &a.model
@@ -275,6 +301,9 @@ pub(super) fn write_report(
         m.insert("seal_only".into(), json!(true));
     }
     m["report"]["tokens_read"] = json!(a.tokens_read);
+    if let Some(environment) = environment {
+        m["report"]["environment"] = json!(environment);
+    }
     if let Some(agent) = &r.agent {
         m["report"]["agent"] = json!(agent.trim());
     }

@@ -756,6 +756,13 @@ impl Blueprint {
         self.cap_all(key)
     }
 
+    /// Old plans cap builder retries. A new plan counts each pass that judged the change.
+    pub(crate) fn counts_judged_rounds(&self) -> bool {
+        self.front["contract"] == crate::CONTRACT
+            && ["green", "yellow", "red"].iter().all(|color| self.front["colors"][color].get("limits").is_none())
+            && ["fix_rounds_per_gate", "runs_before_review"].iter().all(|key| self.cap_all(key).is_none())
+    }
+
     pub fn checks(&self) -> Vec<Check> {
         let Value::Array(items) = &self.front[self.gate_key()] else {
             return vec![];

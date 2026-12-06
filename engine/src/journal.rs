@@ -139,6 +139,9 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
                 "wrote".into(),
                 json!({"line": n, "ts": ev["ts"], "event": ev["event"], "step": ev.get("step")}),
             );
+            if command == "waiver" && crate::limits::is_cap_waiver(&ev) {
+                m.insert("cap_waiver".into(), ev);
+            }
         }
     }
     let line = Value::Object(m).to_string();

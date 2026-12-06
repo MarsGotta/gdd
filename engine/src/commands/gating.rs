@@ -199,7 +199,13 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             out.fact("probe", check);
             out.journal = Some(json!({"probe": check}));
         }
-        let l = if only.is_some() { load(ctx, id)? } else { load_attempt(ctx, id, "gates", out)? };
+        let l = if only.is_some() {
+            let l = load(ctx, id)?;
+            l.project.require_current_approval()?;
+            l
+        } else {
+            load_attempt(ctx, id, "gates", out)?
+        };
         need_repo(ctx, "the gates judge a commit")?;
         if at.is_none() && !list {
             git_writes(ctx)?;
@@ -484,6 +490,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
             format!("fetch {main} and run {command}"),
         ))?;
         let project = Project::open(&ctx.root);
+        project.require_current_approval()?;
         let bp = project.checked_blueprint_at(&head)?.ok_or_else(|| Fail::refuse(
             "bad-blueprint",
             format!("{main} at {} holds no readable GDD plan", git::short(&head)),
@@ -756,17 +763,11 @@ pub(super) fn leavable(ctx: &Ctx, bp: &Blueprint) -> R<Vec<String>> {
 pub(super) fn approved_blueprint(ctx: &Ctx, project: &Project, in_copy_too: bool) -> R<(usize, String)> {
     let main = git::main_branch(&ctx.root);
     let main_ref = git::branch_ref(&main);
-    let main_plan = project.checked_blueprint_at(&main_ref)?;
+    project.checked_blueprint_at(&main_ref)?;
     let copy = in_copy_too.then(|| project.blueprint()).transpose()?;
     let in_copy = copy.as_ref().and_then(|bp| project.config_blob_in_copy(bp).ok());
     let on_main = project.config_blob_at(&main_ref);
-    let approve = || {
-        if copy.as_ref().or(main_plan.as_ref()).is_some_and(Blueprint::split) {
-            APPROVE_BLUEPRINT.replace("gdd/blueprint.md", "gdd/gates.yaml <the protection file, if present> <gdd/trust.feature, if present>")
-        } else {
-            APPROVE_BLUEPRINT.to_string()
-        }
-    };
+    let approve = || format!("show the person the plan and record their approval: {}", project.approval_command());
     let (wrong, way) = match project.last_blueprint_approval().and_then(|(line, blob)| blob.map(|b| (line, b))) {
         None => (
             "the blueprint has no approval of the person's that counts now".to_string(),

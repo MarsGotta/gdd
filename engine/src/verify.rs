@@ -42,6 +42,10 @@ pub fn check_log(
         list: vec![],
     };
     shapes(&mut f, id, entries);
+    for entry in entries.iter().filter(|entry| entry.unconfirmed_cap) {
+        f.push(entry.line, "error", "unjournaled-cap-waiver",
+            "the cap waiver has no matching waiver in the engine journal. Ask the person or seated agent to record it with gdd waiver".into());
+    }
     voids(&mut f, entries);
     let p = order_and_caps(&mut f, id, bp, entries, layer);
     open_asks(&mut f, &p, entries);

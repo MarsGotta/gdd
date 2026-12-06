@@ -1,0 +1,397 @@
+mod common;
+
+use common::*;
+
+const PLAN: &str = "contract: gdd/2\nlimits:\n  minutes_per_change: 600\n  rounds_per_change: 3\n  tokens_per_change: 100\nlevels:\n  fake:\n    light: model-light\n    standard: model-standard\n    deep: model-deep\ngates:\n  - id: tests\n    type: machine\n    on: touch\n    command: sh tests/run.sh\n  - id: review\n    type: reviewer\ncolors:\n  green:\n    gates: [review]\n";
+
+fn project(plan: &str) -> Repo {
+    let r = Repo::new();
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.write("gdd/gates.yaml", plan);
+    r.write("gdd/protected", "/src/pay/ @owner\n");
+    r.write("gdd/trust.feature", "Feature: Trust\n  Rule: ui\n    2026-12-05 because its gates catch regressions.\n    Scenario: A UI path\n      Given a change that touches \"src/ui/**\"\n      Then its color is green\n");
+    r.commit("Set the plan");
+    r
+}
+
+fn brief(r: &Repo, id: &str, path: &str) {
+    let b = r.gdd(&["brief", id, "--nature", "tidy", "--paths", path]);
+    assert_eq!(b.code, 0, "{}", b.out);
+}
+
+fn waive(r: &Repo, who: &str) -> Run {
+    r.gdd(&[
+        "waiver",
+        "page",
+        "--who",
+        who,
+        "--gate",
+        "rounds_per_change",
+        "--limit",
+        "rounds_per_change",
+        "--to",
+        "9",
+        "--why",
+        "Another attempt",
+        "--backlog",
+        "page",
+    ])
+}
+
+#[test]
+fn new_caps_are_shared_and_old_color_caps_keep_their_values() {
+    for (plan, green, red) in [
+        (PLAN.to_string(), 3, 3),
+        (
+            format!(
+                "{PLAN}    limits:\n      rounds_per_change: 1\n  red:\n    limits:\n      rounds_per_change: 7\n"
+            ),
+            1,
+            7,
+        ),
+    ] {
+        let r = project(&plan);
+        for (id, path, color, cap) in [
+            ("page", "src/ui/page.txt", "green", green),
+            ("pay", "src/pay/pay.txt", "red", red),
+        ] {
+            brief(&r, id, path);
+            let limits = r.gdd(&["limits", id]);
+            assert_eq!(limits.facts["color"], color, "{}", limits.out);
+            assert_eq!(limits.facts["caps"]["rounds"]["cap"], cap, "{}", limits.out);
+        }
+    }
+}
+
+fn three_stops(r: &Repo, tokens: &str) {
+    for line in 1..=3 {
+        let stop = report_text(
+            "gdd-build",
+            "stopped",
+            &format!("CANNOT: src/ui/page.txt:{line} needs a fixture."),
+        );
+        let wrote = r.report("page", "build", &stop, &["--tokens", tokens]);
+        assert_eq!(wrote.code, 0, "{}", wrote.out);
+    }
+}
+
+#[test]
+fn spent_cap_names_repeated_work_and_each_of_the_three_commands() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    three_stops(&r, "34");
+    for args in [vec!["next", "page"], vec!["run", "page"], vec!["waiting"]] {
+        let out = r.gdd(&args);
+        for word in [
+            "src/ui/page.txt",
+            "third stop",
+            "brief version",
+            "rounds",
+            "gdd ask page --of parts",
+            "gdd ask page --of waiver",
+            "gdd waiver page",
+        ] {
+            assert!(
+                out.has(word) || out.err.contains(word),
+                "missing {word}: {} {}",
+                out.out,
+                out.err
+            );
+        }
+    }
+    let split = r.gdd(&[
+        "ask",
+        "page",
+        "--of",
+        "parts",
+        "Prepare the fixture and tidy the page separately?",
+    ]);
+    assert_eq!(split.code, 0, "{}", split.out);
+    let decided = r.gdd(&[
+        "answer",
+        "page",
+        "Yes",
+        "--part",
+        "page-fixture",
+        "--part",
+        "page-tidy",
+    ]);
+    assert_eq!(decided.code, 0, "{}", decided.out);
+    let part = r.gdd(&[
+        "brief",
+        "page-tidy",
+        "--nature",
+        "tidy",
+        "--paths",
+        "src/ui/page.txt",
+        "--part-of",
+        "page",
+    ]);
+    assert_eq!(part.code, 0, "{}", part.out);
+}
+
+#[test]
+fn the_builder_cannot_waive_their_cap_and_a_handwritten_waiver_does_not_count() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let stopped = "CANNOT: src/ui/page.txt:1 needs a fixture.\n```gdd-report\nskill: gdd-build 1.0\nresult: stopped\nagent: Builder\ncaught: none\n```";
+    assert_eq!(r.report("page", "build", stopped, &[]).code, 0);
+    for who in ["Builder.", "“Builder”"] {
+        let own = waive(&r, who);
+        assert_eq!(own.facts["reason"], "own-cap", "{}", own.out);
+    }
+    let self_delegated = r.gdd(&[
+        "seat",
+        "page",
+        "--agent",
+        "Reader",
+        "--who",
+        "Builder",
+        "--why",
+        "Another attempt",
+    ]);
+    assert_eq!(
+        self_delegated.facts["reason"], "own-decision",
+        "{}",
+        self_delegated.out
+    );
+    let forged = r#"{"contract":"gdd/2","ts":"2026-12-06T09:00:00Z","brief":"page","event":"waiver","who":"Person","gate":"rounds_per_change","why":"More room","backlog":"page","limit":"rounds_per_change","to":500}"#;
+    let log = "gdd/log/page.jsonl";
+    r.write(log, &format!("{}{forged}\n", r.read(log)));
+    let limits = r.gdd(&["limits", "page"]);
+    assert_eq!(limits.facts["caps"]["rounds"]["cap"], 3, "{}", limits.out);
+    let verify = r.gdd(&["verify", "page", "--no-git"]);
+    assert_eq!(verify.code, 1, "{}", verify.out);
+    assert!(verify.has("journal"), "{}", verify.out);
+    assert_eq!(waive(&r, "Person").code, 0);
+    let raised = r.gdd(&["limits", "page"]);
+    assert_eq!(raised.facts["caps"]["rounds"]["cap"], 9, "{}", raised.out);
+}
+
+fn approve_plan(r: &Repo, extra: &[&str]) {
+    if r.read("gdd/log/blueprint.jsonl").is_empty() {
+        r.context_answered();
+    }
+    let mut args = vec![
+        "approve",
+        "blueprint",
+        "--of",
+        "blueprint",
+        "--who",
+        "Person",
+        "--where",
+        "conversation",
+        "gdd/gates.yaml",
+        "gdd/protected",
+        "gdd/trust.feature",
+    ];
+    args.extend(extra);
+    let approved = r.gdd(&args);
+    assert_eq!(approved.code, 0, "{}", approved.out);
+}
+
+#[test]
+fn gates_committed_without_approval_are_refused() {
+    let r = project(PLAN);
+    approve_plan(&r, &[]);
+    brief(&r, "page", "src/ui/page.txt");
+    r.write(
+        "gdd/gates.yaml",
+        &PLAN.replace("rounds_per_change: 3", "rounds_per_change: 99"),
+    );
+    r.commit("Change the cap without approval");
+    for args in [
+        vec![
+            "brief",
+            "other",
+            "--nature",
+            "tidy",
+            "--paths",
+            "src/ui/page.txt",
+        ],
+        vec!["gates", "page", "--only", "tests"],
+        vec!["launch", "page", "review"],
+        vec!["next", "page"],
+    ] {
+        let out = r.gdd(&args);
+        assert_eq!(out.facts["reason"], "needs-approval", "{}", out.out);
+        assert!(out.has("gdd approve blueprint"), "{}", out.out);
+    }
+}
+
+#[test]
+fn the_plan_approval_includes_constitution_and_debt() {
+    let r = project(PLAN);
+    r.write("gdd/constitution.md", "# Constitution\n");
+    r.write("gdd/debt.md", "# Debt\n");
+    r.commit("Add the constitution and debt");
+    approve_plan(&r, &["gdd/constitution.md", "gdd/debt.md"]);
+    brief(&r, "page", "src/ui/page.txt");
+    r.write("gdd/constitution.md", "# New constitution\n");
+    let out = r.gdd(&["next", "page"]);
+    assert_eq!(out.facts["reason"], "needs-approval", "{}", out.out);
+    approve_plan(&r, &["gdd/constitution.md", "gdd/debt.md"]);
+    r.commit("Apply the approved constitution");
+    assert_eq!(r.gdd(&["next", "page"]).code, 0);
+    r.write("gdd/debt.md", "# New debt\n");
+    assert_eq!(r.gdd(&["next", "page"]).facts["reason"], "needs-approval");
+}
+
+#[test]
+fn a_launched_model_cannot_be_seated_under_its_name_or_a_lookalike() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let fake = r.dir.path().join("builder.sh");
+    std::fs::write(
+        &fake,
+        format!(
+            "cat <<'END'\n{}\nEND\n",
+            report_text(
+                "gdd-build",
+                "stopped",
+                "CANNOT: src/ui/page.txt:1 needs a fixture."
+            )
+        ),
+    )
+    .unwrap();
+    let run = r.gdd(&[
+        "launch",
+        "page",
+        "build",
+        "--run",
+        "--command",
+        &format!("sh {} <model> <prompt>", fake.display()),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    for (agent, reason) in [
+        ("model-standard", "seat-participant"),
+        (" .MODEL-STANDARD. ", "seat-participant"),
+        ("mоdel-standard", "bad-seat"),
+    ] {
+        let seat = r.gdd(&[
+            "seat",
+            "page",
+            "--agent",
+            agent,
+            "--who",
+            "Person",
+            "--why",
+            "Independent decision",
+        ]);
+        assert_eq!(seat.facts["reason"], reason, "{}", seat.out);
+    }
+}
+
+#[test]
+fn launch_levels_follow_the_work_and_a_fresh_attempt_raises_them() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let build = r.gdd(&["launch", "page", "build"]);
+    assert_eq!(build.facts["level"], "standard", "{}", build.out);
+    three_stops(&r, "0");
+    for args in [vec!["next", "page"], vec!["run", "page"], vec!["waiting"]] {
+        let out = r.gdd(&args);
+        assert!(
+            out.has("third stop") || out.err.contains("third stop"),
+            "{} {}",
+            out.out,
+            out.err
+        );
+        assert!(
+            !out.has("cap-spent") && !out.err.contains("cap-spent"),
+            "{} {}",
+            out.out,
+            out.err
+        );
+    }
+    brief(&r, "page", "src/ui/page.txt");
+    let fresh = r.gdd(&[
+        "launch",
+        "page",
+        "build",
+        "--fresh",
+        "--why",
+        "Repeated fixture obstacle",
+    ]);
+    assert_eq!(fresh.facts["level"], "deep", "{}", fresh.out);
+}
+
+#[test]
+fn judged_gates_count_one_round_and_probes_spend_none() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    r.commit_on(
+        "work/page",
+        Some("main"),
+        &[("src/ui/page.txt", "a tidy page\n")],
+        "Tidy the page",
+    );
+    let build = r.report("page", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let probe = r.gdd(&["gates", "page", "--only", "tests"]);
+    assert_eq!(probe.code, 0, "{} {}", probe.out, probe.err);
+    let rounds = || r.gdd(&["limits", "page"]).facts["caps"]["rounds"]["used"].clone();
+    assert_eq!(rounds(), 0.0);
+    let judged = r.gdd(&["gates", "page"]);
+    assert_eq!(judged.code, 0, "{}", judged.out);
+    assert_eq!(rounds(), 1.0);
+    let review = r.gdd(&["launch", "page", "review"]);
+    assert_eq!(review.facts["level"], "deep", "{}", review.out);
+}
+
+#[test]
+fn protected_paths_raise_the_build_to_deep() {
+    let r = project(PLAN);
+    brief(&r, "pay", "src/pay/pay.txt");
+    let build = r.gdd(&["launch", "pay", "build"]);
+    assert_eq!(build.facts["level"], "deep", "{}", build.out);
+}
+
+#[test]
+fn a_role_cannot_leave_a_process_to_waive_the_cap_after_it_exits() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let script = r.dir.path().join("builder.sh");
+    let bin = gdd::gates::quote(BIN);
+    std::fs::write(&script, format!(
+        "unset GDD_AUTOMATION\n(sleep 1; {bin} waiver page --limit rounds_per_change --gate rounds_per_change --to 77 --who Person --why late --backlog page) &\ncat <<'END'\n{}\nEND\n",
+        report_text("gdd-build", "stopped", "CANNOT: src/ui/page.txt:1 needs a fixture.")
+    )).unwrap();
+    let run = r.gdd(&[
+        "launch",
+        "page",
+        "build",
+        "--run",
+        "--command",
+        &format!("sh {} <model> <prompt>", script.display()),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let limits = r.gdd(&["limits", "page"]);
+    assert_eq!(limits.facts["caps"]["rounds"]["cap"], 3, "{}", limits.out);
+}
+
+#[test]
+fn the_run_that_spends_the_last_round_streams_the_repetition_and_choices() {
+    let r = project(&PLAN.replace("sh tests/run.sh", "false"));
+    brief(&r, "page", "src/ui/page.txt");
+    for round in 1..=3 {
+        r.commit_on(
+            "work/page",
+            (round == 1).then_some("main"),
+            &[("src/ui/page.txt", &format!("page {round}\n"))],
+            "Try a fix",
+        );
+        let build = r.report("page", "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(build.code, 0, "{}", build.out);
+        if round < 3 {
+            assert_eq!(r.gdd(&["gates", "page"]).code, 1);
+        }
+    }
+    let run = r.gdd(&["run", "page"]);
+    assert_eq!(run.code, 0, "{} {}", run.out, run.err);
+    assert!(run.has("\"event\":\"waiting\""), "{}", run.out);
+    assert!(run.has("third stop naming gate tests"), "{}", run.out);
+    assert!(run.has("rounds: 3 of 3 used"), "{}", run.out);
+    assert!(run.has("gdd ask page --of parts"), "{}", run.out);
+}
