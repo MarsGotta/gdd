@@ -337,12 +337,9 @@ exit 1
     assert_eq!(matched.code, 0, "{}", matched.out);
     assert_eq!(matched.facts["debt_found"][0]["what"], "cart::pays");
 
-    build(&r, "unknown", "unknown");
-    let report_ids = r.gdd(&["gates", "unknown"]);
-    assert_eq!(report_ids.code, 0, "{}", report_ids.out);
-
     for (id, description) in [
         ("unmatched", "cart::refunds"),
+        ("unknown", "ERROR worker stopped unexpectedly"),
         ("policy", "fails_on"),
         ("empty", "no failed or errored cases"),
     ] {
@@ -354,17 +351,23 @@ exit 1
 }
 
 #[test]
-fn junit_reconciles_file_and_class_names_and_ignores_counts() {
+fn junit_reconciles_file_and_class_names_and_matching_counts() {
     let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
         "    debt: compare\n    junit: result.xml\n    command: sh tests/run.sh");
     let r = Repo::with(&bp);
     r.write("tests/run.sh", r#"
-echo '<testsuite><testcase classname="tests.test_cart.Cart" name="test_pays[a::b &amp; c]"><failure/></testcase></testsuite>' > result.xml
+echo '<testsuite><testcase classname="tests.test_cart.Cart" name="test_pays[a::b &amp; c]"><failure/></testcase><testcase classname="tests.test_cart.Cart" name="test_waits"><error/></testcase></testsuite>' > result.xml
 echo 'FAILED tests/test_cart.py::Cart::test_pays[a::b & c] - AssertionError'
-if [ "$(cat src/ui/page.txt)" = extra ]; then
-    echo 'FAILED tests/test_cart.py::Cart::test_refunds - AssertionError'
-fi
-echo '1 failed in 0.03s'
+echo 'ERROR tests/test_cart.py::Cart::test_waits - Connection refused'
+case "$(cat src/ui/page.txt)" in
+    extra) echo 'FAILED tests/test_cart.py::Cart::test_refunds - AssertionError';;
+esac
+case "$(cat src/ui/page.txt)" in
+    extra-count) echo '=== 1 failed, 1 passed, 2 errors in 0.03s ===';;
+    wrong-count) echo '2 failed in 0.03s';;
+    short-count) echo '1 failed in 0.03s';;
+    *) echo '1 failed, 1 passed, 1 error in 0.03s';;
+esac
 exit 1
 "#);
     r.commit("Record the runner's two spellings");
@@ -377,6 +380,17 @@ exit 1
     let extra = r.gdd(&["gates", "extra-test"]);
     assert_eq!(extra.code, 1, "{}", extra.out);
     assert!(extra.has("new or unrecognized failure. tests/test_cart.py::Cart::test_refunds"), "{}", extra.out);
+
+    for (id, summary) in [
+        ("extra-count", "=== 1 failed, 1 passed, 2 errors in 0.03s ==="),
+        ("wrong-count", "2 failed in 0.03s"),
+        ("short-count", "1 failed in 0.03s"),
+    ] {
+        build(&r, id, id);
+        let run = r.gdd(&["gates", id]);
+        assert_eq!(run.code, 1, "{id}. {}", run.out);
+        assert!(run.has(&format!("new or unrecognized failure. {summary}")), "{}", run.out);
+    }
 }
 
 #[test]

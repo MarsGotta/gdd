@@ -1937,7 +1937,7 @@ fn compare_failures(
     let text = String::from_utf8_lossy(&bytes);
     let (failures, unknown) = if gate.junit.is_some() {
         let Some(ids) = ran.junit_failures.clone() else { return };
-        let unknown = super::inventory::junit_diagnostics(&text, gate.custom_failure_ids, &ids, exit);
+        let unknown = super::inventory::junit_diagnostics(&text, gate.custom_failure_ids, &ids, ran.junit_counts, exit);
         (ids, unknown)
     } else {
         if exit == 0 {

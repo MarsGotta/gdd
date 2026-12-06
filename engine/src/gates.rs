@@ -100,6 +100,12 @@ impl Planned {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FailureCounts {
+    pub failed: usize,
+    pub errors: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ran {
     pub check: String,
@@ -113,6 +119,7 @@ pub struct Ran {
     pub reports: bool,
     pub junit_failures: Option<std::collections::BTreeSet<String>>,
     pub(crate) junit_files: BTreeMap<String, String>,
+    pub(crate) junit_counts: FailureCounts,
     pub(crate) debt_clear: bool,
 }
 
@@ -778,6 +785,7 @@ pub fn run_check(
         reports: false,
         junit_failures: None,
         junit_files: BTreeMap::new(),
+        junit_counts: FailureCounts::default(),
         debt_clear: false,
     }
 }

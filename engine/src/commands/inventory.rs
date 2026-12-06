@@ -299,14 +299,70 @@ fn report_spelling(id: &str) -> Option<String> {
     Some(format!("{class}::{test}"))
 }
 
-/// The report supplies the IDs. The console can still name a failure missing from it.
+/// Recognize a whole runner summary, so a count embedded in an error message cannot excuse it.
+fn summary_counts(line: &str) -> Option<gates::FailureCounts> {
+    let summary = line.trim_matches('=').trim();
+    let unittest = summary.strip_prefix("FAILED (").and_then(|line| line.strip_suffix(')'));
+    let summary = unittest.unwrap_or_else(|| summary.strip_prefix("test result: FAILED.").unwrap_or(summary));
+    let summary = if let Some((counts, duration)) = summary.split_once("; finished in ").or_else(|| summary.split_once(" in ")) {
+        let seconds = if let Some((seconds, clock)) = duration.split_once(" (") {
+            if !clock.strip_suffix(')')?.bytes().all(|byte| byte.is_ascii_digit() || byte == b':') {
+                return None;
+            }
+            seconds
+        } else {
+            duration
+        };
+        seconds.strip_suffix('s')?.parse::<f64>().ok()?;
+        counts
+    } else {
+        summary
+    };
+    let mut failed = None;
+    let mut errors = None;
+    for field in summary.trim().trim_end_matches(';').split([',', ';']).map(str::trim) {
+        let (label, count) = if unittest.is_some() {
+            field.split_once('=')?
+        } else {
+            let (count, label) = field.split_once(' ')?;
+            (label.trim_start(), count)
+        };
+        let count = count.parse::<usize>().ok()?;
+        let slot = match label {
+            "failed" | "failures" => &mut failed,
+            "error" | "errors" => &mut errors,
+            "passed" | "ignored" | "measured" | "filtered out" | "skipped" | "deselected"
+            | "xfailed" | "xpassed" | "warning" | "warnings" | "expected failures" => continue,
+            "unexpected successes" if count == 0 => continue,
+            _ => return None,
+        };
+        if slot.replace(count).is_some() {
+            return None;
+        }
+    }
+    (failed.is_some() || errors.is_some()).then_some(gates::FailureCounts {
+        failed: failed.unwrap_or_default(),
+        errors: errors.unwrap_or_default(),
+    })
+}
+
+/// The report supplies case IDs and counts. Keep console failures it cannot account for.
 pub(super) fn junit_diagnostics(
-    text: &str, custom_ids: bool, reported: &BTreeSet<String>, exit: i32,
+    text: &str, custom_ids: bool, reported: &BTreeSet<String>, counts: gates::FailureCounts, exit: i32,
 ) -> BTreeSet<String> {
-    let (printed, _) = parse_failure_lines(text, custom_ids, false);
-    let mut unknown: BTreeSet<_> = printed.into_iter().filter(|id| {
+    let (printed, mut unknown) = parse_failure_lines(text, custom_ids, false);
+    unknown.extend(printed.into_iter().filter(|id| {
         !reported.contains(id) && report_spelling(id).is_none_or(|alias| !reported.contains(&alias))
-    }).collect();
+    }));
+    for line in text.lines().map(str::trim) {
+        if let Some(summary) = summary_counts(line) {
+            if summary == counts {
+                unknown.remove(line);
+            } else {
+                unknown.insert(line.to_owned());
+            }
+        }
+    }
     if exit != 0 && reported.is_empty() {
         unknown.insert(format!("JUnit report has no failed or errored cases despite exit {exit}"));
     }
@@ -378,6 +434,7 @@ pub(super) fn with_junit(
             let count = report.failures.len();
             ran.junit_failures = Some(report.failures);
             ran.junit_files = report.files;
+            ran.junit_counts = report.counts;
             (count > 0).then(|| format!("{count} failed or errored test case IDs"))
         }
         Err(why) => Some(why),
@@ -418,6 +475,7 @@ struct JunitElement<'a> {
     classname: Option<String>,
     file: Option<String>,
     failed: bool,
+    errored: bool,
     cases_before: usize,
     expected_failures: usize,
 }
@@ -458,6 +516,7 @@ fn junit_element(tag: &str, cases_before: usize) -> Option<JunitElement<'_>> {
 struct JunitReport {
     failures: BTreeSet<String>,
     files: BTreeMap<String, String>,
+    counts: gates::FailureCounts,
 }
 
 // Follow the suite/case nesting and ignore extensions and test output. Still require a complete
@@ -498,7 +557,7 @@ fn read_junit(xml: &str) -> Option<JunitReport> {
             if element.tag != closing.trim_end() || element.expected_failures > failed_cases - element.cases_before {
                 return None;
             }
-            if element.tag == "testcase" && element.failed {
+            if element.tag == "testcase" && (element.failed || element.errored) {
                 let name = element.name.as_deref().map(str::trim).filter(|name| !name.is_empty())?;
                 let nonempty = |name| Some(str::trim(name)).filter(|name| !name.is_empty());
                 let class = element.classname.as_deref().and_then(nonempty)
@@ -508,6 +567,8 @@ fn read_junit(xml: &str) -> Option<JunitReport> {
                     report.files.insert(id.clone(), file);
                 }
                 report.failures.insert(id);
+                report.counts.failed += usize::from(element.failed);
+                report.counts.errors += usize::from(element.errored);
                 failed_cases += 1;
             }
             continue;
@@ -522,7 +583,10 @@ fn read_junit(xml: &str) -> Option<JunitReport> {
         }
         if matches!(element.tag, "failure" | "error") && let Some(parent) = stack.last_mut() {
             match parent.tag {
-                "testcase" => parent.failed = true,
+                "testcase" => {
+                    parent.failed |= element.tag == "failure";
+                    parent.errored |= element.tag == "error";
+                }
                 "testsuite" | "testsuites" => return None,
                 _ => {}
             }
@@ -701,7 +765,7 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     if let Some(ids) = &ran.junit_failures {
                         failures.extend(ids.iter().cloned());
                         if let Some(exit) = ran.exit {
-                            details.extend(junit_diagnostics(&text, custom_ids, ids, exit));
+                            details.extend(junit_diagnostics(&text, custom_ids, ids, ran.junit_counts, exit));
                         }
                         for detail in &details {
                             out.say(format!("{id}, run {attempt}. {detail}"));
