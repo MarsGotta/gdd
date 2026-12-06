@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
-pub const SEAL_COMMAND: &str = "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'";
+pub const SEAL_COMMAND: &str = "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude .github/CODEOWNERS <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'";
 
 pub(crate) fn paths_for<'a>(root: &Path, touched: &'a [String], looks_at: &[String]) -> Result<std::borrow::Cow<'a, [String]>, String> {
     if looks_at.is_empty() {
@@ -175,6 +175,16 @@ pub fn quote(word: &str) -> String {
     }
 }
 
+fn path_arguments(paths: &[String]) -> String {
+    paths.iter().map(|path| {
+        if path.starts_with('-') {
+            quote(&format!("./{path}"))
+        } else {
+            quote(path)
+        }
+    }).collect::<Vec<_>>().join(" ")
+}
+
 /// Values for a gate's command. Hashes can be used inside the command's own quotes.
 /// Each path in `<touched>` and `<sealed paths>` receives its own shell quoting.
 #[derive(Debug, Clone, Copy)]
@@ -189,7 +199,6 @@ pub struct Fill<'a> {
 /// Fill a check's command, or say which placeholder it still holds, which the layer doesn't
 /// fill: run as written, it would fail on every change, or judge nothing.
 pub fn fill(command: &str, f: &Fill) -> Result<String, String> {
-    let paths = |files: &[String]| files.iter().map(|p| quote(p)).collect::<Vec<_>>().join(" ");
     let mut template = std::borrow::Cow::Borrowed(command);
     for (marker, hash) in [("<start>", Some(f.start)), ("<since>", Some(f.since)), ("<base>", f.base)] {
         if let Some(hash) = hash.filter(|hash| crate::log::is_hash(hash)) && template.contains(marker) {
@@ -210,8 +219,8 @@ pub fn fill(command: &str, f: &Fill) -> Result<String, String> {
             "<sealed paths>" if f.sealed.is_empty() && filled.ends_with(' ') => {
                 filled.pop();
             }
-            "<sealed paths>" => filled.push_str(&paths(f.sealed)),
-            "<touched>" => filled.push_str(&paths(f.touched)),
+            "<sealed paths>" => filled.push_str(&path_arguments(f.sealed)),
+            "<touched>" => filled.push_str(&path_arguments(f.touched)),
             _ => return Err(marker.to_string()),
         }
         from = at + marker.len();
@@ -276,10 +285,9 @@ pub fn seal_command(bp: &Blueprint, start: &str, sealed: &[String]) -> String {
         .check("seal")
         .and_then(|c| c.command)
         .unwrap_or_else(|| SEAL_COMMAND.to_string());
-    let paths: Vec<String> = sealed.iter().map(|p| quote(p)).collect();
     template
         .replace("<start>", &quote(start))
-        .replace("<sealed paths>", &paths.join(" "))
+        .replace("<sealed paths>", &path_arguments(sealed))
         .replace("  ", " ")
 }
 

@@ -214,3 +214,36 @@ fn the_ci_list_and_the_judgment_use_the_same_plan_and_commands() {
         .collect();
     assert_eq!(listed, serde_json::json!(judged));
 }
+
+#[test]
+fn touched_paths_that_start_with_a_dash_reach_the_tool_as_paths() {
+    let bp = gates_blueprint().replace(
+        "  - id: review\n",
+        "  - id: lint\n    type: machine\n    looks_at: [':(literal)--version']\n    command: |-\n      sh -c 'test \"$1\" = ./--version && test -f \"$1\"' sh <touched>\n  - id: review\n",
+    );
+    let r = Repo::with(&bp);
+    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on(&format!("work/{ID}"), Some("main"), &[(PAGE, "new page\n"), ("--version", "a file\n")], "Change the page");
+    let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let list = r.gdd(&["gates", ID, "--list"]);
+    assert_eq!(list.code, 0, "{}{}", list.out, list.err);
+    let probe = r.gdd(&["gates", ID, "--only", "lint"]);
+    assert_eq!(probe.code, 0, "{}{}", probe.out, probe.err);
+    let listed: serde_json::Value = serde_json::from_str(&list.out).unwrap();
+    let lint = listed.as_array().unwrap().iter().find(|gate| gate["id"] == "lint").unwrap();
+    assert_eq!(lint["command"], "sh -c 'test \"$1\" = ./--version && test -f \"$1\"' sh ./--version");
+}
+
+#[test]
+fn sealed_paths_with_leading_dashes_stay_paths() {
+    use gdd::gates::{Fill, fill, seal_command};
+    let bp = gdd::blueprint::Blueprint::parse(BLUEPRINT).unwrap();
+    let paths = ["-x".into(), "-two words".into(), ":(exclude,literal)tests/example".into()];
+    let filled = fill("tool <sealed paths>", &Fill {
+        start: "", since: "", base: None, sealed: &paths, touched: &[],
+    }).unwrap();
+    assert_eq!(filled, "tool ./-x './-two words' ':(exclude,literal)tests/example'");
+    assert!(seal_command(&bp, "abc", &paths).contains(" ./-x './-two words' "));
+}

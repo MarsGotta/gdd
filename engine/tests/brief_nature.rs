@@ -337,9 +337,17 @@ fn gates_use_the_touched_color_when_the_estimate_misses_a_zone() {
             .code,
         0
     );
+    let list = r.gdd_as_is(&["gates", "a1", "--list"]);
+    assert_eq!(list.code, 0, "{}{}", list.out, list.err);
+    let listed: serde_json::Value = serde_json::from_str(&list.out).unwrap();
     let gates = r.gdd_as_is(&["gates", "a1"]);
     assert_eq!(gates.code, 0, "{}", gates.out);
     assert!(gates.has("core-tests"), "{}", gates.out);
+    let events = r.log_lines("a1");
+    let judged: Vec<_> = events.last().unwrap()["gates"].as_array().unwrap().iter()
+        .map(|gate| serde_json::json!({"id": gate["gate"], "command": gate["command"]}))
+        .collect();
+    assert_eq!(listed, serde_json::json!(judged));
 }
 
 #[test]

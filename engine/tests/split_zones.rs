@@ -43,13 +43,110 @@ fn the_three_files_give_three_colors_and_default_to_provisional() {
 #[test]
 fn codeowners_is_the_fallback_and_its_last_match_owns_the_path() {
     let r = split_repo(None, TRUST);
-    r.write(".github/CODEOWNERS", "/src/ @owner\n/src/ui/\n/src/ui/private/ @security\n");
+    r.write(".github/CODEOWNERS", "/src/ @owner\n/src/ui/\n/src/ui/private/ @security\n!/src/pay/ @ignored\n/src/[u]i/ @ignored\n\\#ignored @ignored\n");
     color_is(&r, &["src/pay/pay.txt"], "red");
     color_is(&r, &["src/ui/page.txt"], "green");
     color_is(&r, &["src/ui/private/new.txt"], "red");
 
     r.write("gdd/protected", "# No protected zones\n");
     color_is(&r, &["src/pay/pay.txt"], "yellow");
+}
+
+#[test]
+fn malformed_protection_lines_are_refused_by_color_and_zones() {
+    let r = split_repo(Some(""), TRUST);
+    for (line, why) in [
+        ("/src/pay/", "owner"),
+        ("/src/[cC]ore/ @alice", "bracket"),
+        (r"\#pay @alice", "escaped"),
+        ("!/src/pay/ @alice", "negation"),
+    ] {
+        r.write("gdd/protected", &format!("# Protected\n\n{line}\n"));
+        for args in [["color", "--paths", "src/pay/pay.txt"].as_slice(), &["zones"]] {
+            let run = r.gdd(args);
+            assert_eq!(run.facts["reason"], "bad-split-plan", "{}", run.out);
+            let message = run.facts["why"].as_str().unwrap();
+            assert!(message.contains("gdd/protected:3") && message.contains(why), "{}", run.out);
+            assert!(run.facts["instead"].as_str().unwrap().contains("fix the named plan file"), "{}", run.out);
+        }
+    }
+}
+
+#[test]
+fn a_split_refuses_to_drop_the_uncovered_red_floor() {
+    let bp = BLUEPRINT.replace(
+        "A test project.",
+        "A test project. Anything no zone covers counts as red until the person classifies it.",
+    );
+    let r = Repo::with(&bp);
+    color_is(&r, &["other/x.txt"], "red");
+    let run = r.gdd(&["upgrade-blueprint", "--split"]);
+    assert_eq!(run.facts["reason"], "bad-blueprint", "{}", run.out);
+    assert!(run.facts["why"].as_str().unwrap().contains("no zone covers"), "{}", run.out);
+    assert!(run.facts["instead"].as_str().unwrap().contains("catch-all"), "{}", run.out);
+    assert_eq!(r.read("gdd/blueprint.md"), bp);
+    assert!(!r.path("gdd/protected").exists());
+    color_is(&r, &["other/x.txt"], "red");
+}
+
+#[test]
+fn a_split_refuses_red_patterns_that_would_drop_an_approver() {
+    for (earlier, later) in [
+        ("src/**", "src/pay/**"),
+        ("future/*/pay?.rs", "future/**/p*.rs"),
+        ("future/***/pay?.rs", "future/a/b/pay1.rs"),
+    ] {
+        let bp = BLUEPRINT.replace(
+            "  - id: pay\n    color: red\n    paths:\n      - ':(glob)src/pay/**'",
+            &format!("  - id: src\n    color: red\n    who: '@lead'\n    paths:\n      - ':(glob){earlier}'\n  - id: pay\n    color: red\n    who: '@payments'\n    paths:\n      - ':(glob){later}'"),
+        );
+        let r = Repo::with(&bp);
+        let run = r.gdd(&["upgrade-blueprint", "--split"]);
+        assert_eq!(run.facts["reason"], "bad-blueprint", "{}", run.out);
+        let why = run.facts["why"].as_str().unwrap();
+        for detail in [earlier, later, "@lead", "@payments"] {
+            assert!(why.contains(detail), "{}", run.out);
+        }
+        assert_eq!(r.read("gdd/blueprint.md"), bp);
+        assert!(!r.path("gdd/protected").exists());
+    }
+}
+
+#[test]
+fn a_split_allows_shared_owners_and_disjoint_wildcards() {
+    let bp = BLUEPRINT.replace(
+        "  - id: pay\n    color: red\n    paths:\n      - ':(glob)src/pay/**'",
+        "  - id: pay\n    color: red\n    who: '@payments'\n    paths:\n      - ':(glob)src/pay/*/a?.rs'\n  - id: refunds\n    color: red\n    who: '@refunds'\n    paths:\n      - ':(glob)src/pay/*/b?.rs'\n  - id: ledger\n    color: red\n    who: '@refunds'\n    paths:\n      - ':(glob)src/pay/ledger/b*.rs'",
+    );
+    let r = Repo::with(&bp);
+    let run = r.gdd(&["upgrade-blueprint", "--split"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(r.read("gdd/protected").contains("/src/pay/ledger/b*.rs @refunds"));
+}
+
+#[test]
+fn the_seal_protects_the_codeowners_fallback() {
+    for (path, explicit) in [(".github/CODEOWNERS", false), (".GitHub/codeowners", true), (".github/CODEOWNERS", true)] {
+        let r = split_repo(None, TRUST);
+        r.write(".github/CODEOWNERS", "/src/pay/ @payments\n");
+        let mut gates = String::from("contract: gdd/2\ngates:\n- id: tests\n  type: machine\n  command: 'true'\n");
+        if explicit {
+            gates.push_str("- id: seal\n  type: machine\n  command: 'git diff --exit-code <start> HEAD -- gdd features <sealed paths>'\n");
+        }
+        r.write("gdd/gates.yaml", &gates);
+        r.commit("Protect pay through CODEOWNERS");
+        color_is(&r, &["src/pay/pay.txt"], "red");
+        let brief = r.gdd(&["brief", "first", "--paths", "src/ui/page.txt"]);
+        assert_eq!(brief.code, 0, "{}", brief.out);
+        r.commit_on("work/first", Some("main"), &[("src/ui/page.txt", "edit\n"), (path, "# no owners\n")], "Edit page");
+        let build = r.report("first", "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(build.code, 0, "{}", build.out);
+        let run = r.gdd(&["gates", "first"]);
+        assert_eq!(run.code, 1, "{}", run.out);
+        assert_eq!(run.facts["gates"][0]["gate"], "seal", "{}", run.out);
+        assert_eq!(run.facts["gates"][0]["result"], "fail", "{}", run.out);
+        assert!(run.out.to_ascii_lowercase().contains(".github/codeowners"), "{}", run.out);
+    }
 }
 
 #[test]
@@ -106,6 +203,65 @@ fn a_fix_revokes_trust_until_the_person_dates_the_rule_again() {
     r.write("gdd/trust.feature", &TRUST.replace("2026-12-05", "2099-12-05"));
     r.commit("The owner trusts the UI after the new gate caught the regression");
     color_is(&r, &["src/ui/page.txt"], "green");
+}
+
+#[test]
+fn a_fix_uses_the_shipped_diff_after_the_judged_commit_is_gone() {
+    fix_after_pruning(true);
+}
+
+#[test]
+fn a_fix_revokes_every_rule_when_neither_diff_is_readable() {
+    fix_after_pruning(false);
+}
+
+fn fix_after_pruning(keep_squash: bool) {
+    let r = Repo::new();
+    let split = r.gdd(&["upgrade-blueprint", "--split"]);
+    assert_eq!(split.code, 0, "{}", split.out);
+    let trust = format!("{TRUST}\n{}", TRUST.split_once('\n').unwrap().1
+        .replace("Rule: ui", "Rule: core").replace("src/ui/", "src/core/"));
+    r.write("gdd/trust.feature", &trust);
+    let main = r.commit("Adopt the split plan");
+    color_is(&r, &["src/ui/page.txt", "src/core/app.txt"], "green");
+    let brief = r.gdd(&["brief", "first", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let judged = r.commit_on("work/first", Some("main"), &[("src/ui/page.txt", "a regression\n")], "Edit page");
+    let build = r.report("first", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", "first"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let review = r.report("first", "review", &r.review_pass("first", "green", ""), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    r.git(&["merge", "-q", "--squash", "work/first"]);
+    r.git(&["commit", "-q", "-m", "Squash the page"]);
+    let squash = r.git(&["rev-parse", "HEAD"]);
+    let ship = r.gdd(&["ship", "first", "--done", "main"]);
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    assert_eq!(r.log_lines("first").last().unwrap()["in"], squash);
+
+    r.git(&["branch", "-D", "work/first"]);
+    if !keep_squash {
+        r.git(&["reset", "--hard", &main]);
+    }
+    r.git(&["reflog", "expire", "--expire=now", "--all"]);
+    r.git(&["gc", "-q", "--prune=now"]);
+    assert!(!git_ok(&r.root, &["cat-file", "-e", &judged]));
+    assert_eq!(git_ok(&r.root, &["cat-file", "-e", &squash]), keep_squash);
+
+    let files = sealed_brief(&r, "repair");
+    let fix = r.gdd(&["brief", "repair", &files[0], &files[1], "--paths", "src/ui/page.txt", "--fixes", "first"]);
+    assert_eq!(fix.code, 0, "{}", fix.out);
+    let events = r.log_lines("repair");
+    let brief = events.iter().find(|event| event["step"] == "brief").unwrap();
+    let expected = if keep_squash { vec!["ui"] } else { vec!["ui", "core"] };
+    let lost: Vec<_> = brief["trust_lost"].as_array().unwrap().iter().map(|rule| rule["rule"].as_str().unwrap()).collect();
+    assert_eq!(lost, expected, "{}", fix.out);
+    color_is(&r, &["src/ui/page.txt"], "yellow");
+    color_is(&r, &["src/core/app.txt"], if keep_squash { "green" } else { "yellow" });
+    if !keep_squash {
+        assert!(fix.has("every trusted rule"), "{}", fix.out);
+    }
 }
 
 #[test]

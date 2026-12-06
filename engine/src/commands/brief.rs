@@ -1134,14 +1134,22 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 )));
             }
             if l.bp.zones().iter().any(|zone| zone.trusted_on.is_some()) {
-                let commits = fixed.last_gates.as_ref()
-                    .and_then(|g| g.head.as_deref().map(|head| (g.start.as_str(), head)));
-                if let Some(paths) = commits.and_then(|(start, head)| touched(ctx, start, head).ok()) {
-                    trust_lost = color::trust_lost(&ctx.root, &l.bp, &paths).map_err(Fail::usage)?;
-                    color::remove_lost_trust(&mut l.bp, trust_lost.iter());
-                } else {
-                    out.act(format!("the log of {f} has no readable judged diff. Review its trusted rules with the person"));
+                let gates = fixed.last_gates.as_ref();
+                let paths = gates
+                    .and_then(|g| touched(ctx, &g.start, g.head.as_deref()?).ok())
+                    .or_else(|| {
+                        let shipped = fixed.shipped_in.as_deref()?;
+                        // The seal may have been pruned too. The brief's base still gives a
+                        // range that includes every commit of a squash or rebase.
+                        gates.map(|g| g.start.as_str()).into_iter()
+                            .chain(fixed.base.as_deref())
+                            .find_map(|start| touched(ctx, start, shipped).ok())
+                    });
+                if paths.is_none() {
+                    out.act(format!("Git could not read the judged or shipped diff for {f}. This fix revokes every trusted rule in the plan"));
                 }
+                trust_lost = color::trust_lost(&ctx.root, &l.bp, paths.as_deref()).map_err(Fail::usage)?;
+                color::remove_lost_trust(&mut l.bp, trust_lost.iter());
             }
         }
         let starts = l.state.progress.briefs == 0 || l.state.progress.brief_stopped.is_some();

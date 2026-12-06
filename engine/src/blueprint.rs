@@ -227,23 +227,35 @@ pub fn read_yaml(text: &str) -> Result<Value, String> {
     serde_saphyr::from_str::<Value>(text).map_err(|e| e.to_string())
 }
 
-fn protected_zones(text: &str) -> Vec<Zone> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut zones: Vec<_> = text.lines().rev().filter_map(|line| {
+fn protected_zones(text: &str, strict: bool) -> Result<Vec<Zone>, String> {
+    let mut zones = Vec::new();
+    for (index, line) in text.lines().enumerate() {
         let line = line.trim();
-        if line.starts_with(['#', '!']) {
-            return None;
+        if line.is_empty() || line.starts_with('#') {
+            continue;
         }
         let comment = line.char_indices().find_map(|(i, c)| {
             (c == '#' && line[..i].ends_with(char::is_whitespace)).then_some(i)
         });
         let (entry, comment) = comment.map_or((line, ""), |i| (&line[..i], &line[i + 1..]));
         let mut words = entry.split_whitespace();
-        let pattern = words.next()?;
-        if pattern.contains(['[', ']']) || pattern.starts_with("\\#") || !seen.insert(pattern) {
-            return None;
-        }
+        let Some(pattern) = words.next() else { continue };
         let mut owners: Vec<String> = words.filter(|word| *word != "irreversible").map(str::to_string).collect();
+        let invalid = if pattern.starts_with('!') {
+            Some("uses negation, which CODEOWNERS patterns do not support")
+        } else if pattern.starts_with("\\#") {
+            Some("starts with an escaped #, which CODEOWNERS patterns do not support")
+        } else if pattern.contains(['[', ']']) {
+            Some("uses a bracket pattern, which CODEOWNERS patterns do not support")
+        } else {
+            None
+        };
+        if strict && let Some(why) = invalid.or_else(|| owners.is_empty().then_some("needs at least one owner")) {
+            return Err(format!("{}:{}: {pattern:?} {why}", PLAN_FILES[1], index + 1));
+        }
+        if invalid.is_some() {
+            continue;
+        }
         let owner = comment.trim().strip_prefix("owner=")
             .or_else(|| comment.split_once(" owner=").map(|(_, owner)| owner));
         if let Some(owner) = owner.map(|s| s.trim_end_matches(" irreversible"))
@@ -254,7 +266,7 @@ fn protected_zones(text: &str) -> Vec<Zone> {
         let id = comment.split_whitespace().find_map(|word| {
             word.strip_prefix("zone=").filter(|id| crate::valid_id(id))
         }).unwrap_or(pattern);
-        Some(Zone {
+        zones.push(Zone {
             id: id.into(),
             color: "red".into(),
             paths: vec![pattern.into()],
@@ -264,10 +276,13 @@ fn protected_zones(text: &str) -> Vec<Zone> {
             irreversible: entry.split_whitespace().skip(1).chain(comment.split_whitespace())
                 .any(|word| word == "irreversible"),
             trusted_on: None,
-        })
-    }).collect();
+        });
+    }
+    let mut seen = std::collections::BTreeSet::new();
     zones.reverse();
-    zones
+    zones.retain(|zone| seen.insert(zone.paths[0].clone()));
+    zones.reverse();
+    Ok(zones)
 }
 
 fn date_in(text: &str) -> Option<&str> {
@@ -340,6 +355,7 @@ pub(crate) fn split_files(text: &str, fallback_date: &str) -> Result<[String; 3]
     let mut bp = Blueprint::parse(upgraded.as_deref().unwrap_or(text))?;
     let date = bp.front["date"].as_str().and_then(date_in).unwrap_or(fallback_date);
     let mut protected = String::new();
+    let mut red_patterns: Vec<(String, String)> = Vec::new();
     let mut trust = String::from("Feature: Trusted zones\n");
     let mut zone_gates = serde_json::Map::new();
     for zone in bp.zones().into_iter().filter(|z| !z.paths.is_empty()) {
@@ -358,7 +374,17 @@ pub(crate) fn split_files(text: &str, fallback_date: &str) -> Result<[String; 3]
                     note.push_str(" irreversible");
                 }
                 for path in &zone.paths {
-                    protected.push_str(&format!("{} {owner} # {note}\n", protected_pattern(path)?));
+                    let pattern = protected_pattern(path)?;
+                    if let Some((earlier, approver)) = red_patterns.iter().find(|(earlier, approver)| {
+                        approver.to_lowercase() != who.to_lowercase()
+                            && crate::color::protected_patterns_overlap(earlier, &pattern)
+                    }) {
+                        return Err(format!(
+                            "red pattern {pattern:?} ({who}) overlaps {earlier:?} ({approver}). The last matching line would drop an approver"
+                        ));
+                    }
+                    protected.push_str(&format!("{pattern} {owner} # {note}\n"));
+                    red_patterns.push((pattern, who.into()));
                 }
             }
             "green" => {
@@ -583,12 +609,11 @@ impl Blueprint {
         if front["contract"] != crate::CONTRACT || front.get("zones").is_some() {
             return Err("gdd/gates.yaml must name contract gdd/2 and keep zones in gdd/protected and gdd/trust.feature".into());
         }
-        let protected = match read(PLAN_FILES[1])? {
-            Some(text) => text,
-            None => read(CODEOWNERS)?.unwrap_or_default(),
+        let mut zones = match read(PLAN_FILES[1])? {
+            Some(text) => protected_zones(&text, true)?,
+            None => protected_zones(&read(CODEOWNERS)?.unwrap_or_default(), false)?,
         };
         let trust = read(PLAN_FILES[2])?.unwrap_or_default();
-        let mut zones = protected_zones(&protected);
         let trusted = trusted_zones(&trust)?;
         if let Some(duplicate) = trusted.iter().find(|rule| zones.iter().any(|zone| zone.id == rule.id)) {
             return Err(format!("gdd/trust.feature: Rule {:?} has the same name as a protected pattern", duplicate.id));

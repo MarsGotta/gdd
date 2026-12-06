@@ -27,7 +27,7 @@ pub(crate) fn judges_every_change(path: &str) -> bool {
 }
 
 /// What the blueprint's `seal` command protects, as its template names them.
-pub(super) const SEALED_ROOTS: [&str; 6] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude"];
+pub(super) const SEALED_ROOTS: [&str; 7] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude", crate::blueprint::CODEOWNERS];
 
 pub(super) fn test_file(l: &Loaded, path: &str) -> bool {
     let p = &l.state.progress;
@@ -142,6 +142,7 @@ pub(super) fn seal_problem(
     case_twin(&ctx.root, start, &all, paths).or_else(|| {
         let changed = paths.iter().find(|f| {
             f.ends_with(".feature")
+                || judges_every_change(f)
                 || l.state.progress.brief_files.contains_key(*f)
                 || l.state.progress.gate_plan().is_some_and(|(file, _)| f.eq_ignore_ascii_case(file))
                 || protects_tests && test_file(l, f)

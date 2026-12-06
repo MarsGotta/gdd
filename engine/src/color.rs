@@ -137,6 +137,67 @@ fn codeowners_pathspecs(pattern: &str) -> Vec<String> {
     vec![path]
 }
 
+/// Compare the split rules even when the repository has no matching file yet.
+pub(crate) fn protected_patterns_overlap(left: &str, right: &str) -> bool {
+    fn components(pathspec: &str) -> Vec<&str> {
+        let mut parts: Vec<_> = pathspec.trim_start_matches(":(top,glob)").split('/')
+            .map(|part| {
+                if part.len() > 1 && part.bytes().all(|byte| byte == b'*') { "**" } else { part }
+            })
+            .collect();
+        // Git's trailing /** matches descendants, so it must consume at least one component.
+        if parts.len() > 1 && parts.last() == Some(&"**") {
+            parts.insert(parts.len() - 1, "*");
+        }
+        parts
+    }
+
+    let right = codeowners_pathspecs(right);
+    codeowners_pathspecs(left).iter().any(|a| {
+        let a = components(a);
+        right.iter().any(|b| {
+            wildcard_overlap(&a, &components(b), "**", |a, b| {
+                wildcard_overlap(a.as_bytes(), b.as_bytes(), b'*', |a, b| {
+                    a == b || *a == b'?' || *b == b'?'
+                })
+            })
+        })
+    })
+}
+
+/// Walk both patterns one item at a time. A star can be skipped or consume an item and repeat.
+fn wildcard_overlap<T: PartialEq>(
+    left: &[T],
+    right: &[T],
+    star: T,
+    matches: impl Fn(&T, &T) -> bool,
+) -> bool {
+    let mut pending = vec![(0, 0)];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some((i, j)) = pending.pop() {
+        if !seen.insert((i, j)) {
+            continue;
+        }
+        if i == left.len() && j == right.len() {
+            return true;
+        }
+        let (a, b) = (left.get(i), right.get(j));
+        let (a_star, b_star) = (a == Some(&star), b == Some(&star));
+        if a_star {
+            pending.push((i + 1, j));
+        }
+        if b_star {
+            pending.push((i, j + 1));
+        }
+        if let (Some(a), Some(b)) = (a, b)
+            && (a_star || b_star || matches(a, b))
+        {
+            pending.push((i + usize::from(!a_star), j + usize::from(!b_star)));
+        }
+    }
+    false
+}
+
 pub(crate) fn irreversible_path(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Option<String>, String> {
     let mut files: Vec<_> = planned_paths(root, paths)?.into_iter().flat_map(|(_, files)| files).collect();
     files.sort();
@@ -177,13 +238,14 @@ pub fn sort_paths(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Sorte
     Ok((zones, uncovered))
 }
 
-/// Which dated rules covered any of the paths of a shipped change that let something slip.
-pub(crate) fn trust_lost(root: &Path, bp: &Blueprint, paths: &[String]) -> Result<Vec<serde_json::Value>, String> {
+/// Which dated rules covered the shipped paths. With no readable diff, every rule loses trust.
+pub(crate) fn trust_lost(root: &Path, bp: &Blueprint, paths: Option<&[String]>) -> Result<Vec<serde_json::Value>, String> {
     let mut lost = vec![];
     for zone in bp.zones().into_iter().filter(|z| z.trusted_on.is_some()) {
-        if !crate::git::match_paths(root, paths, &zone.paths)?.is_empty() {
-            lost.push(serde_json::json!({"rule": zone.id, "date": zone.trusted_on, "color": "yellow"}));
+        if let Some(paths) = paths && crate::git::match_paths(root, paths, &zone.paths)?.is_empty() {
+            continue;
         }
+        lost.push(serde_json::json!({"rule": zone.id, "date": zone.trusted_on, "color": "yellow"}));
     }
     Ok(lost)
 }

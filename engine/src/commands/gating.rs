@@ -199,7 +199,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             out.fact("probe", check);
             out.journal = Some(json!({"probe": check}));
         }
-        let l = if only.is_some() || list { load(ctx, id)? } else { load_attempt(ctx, id, "gates", out)? };
+        let l = if only.is_some() { load(ctx, id)? } else { load_attempt(ctx, id, "gates", out)? };
         need_repo(ctx, "the gates judge a commit")?;
         if at.is_none() && !list {
             git_writes(ctx)?;

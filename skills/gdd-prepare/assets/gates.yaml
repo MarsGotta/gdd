@@ -20,7 +20,7 @@ limits:  # what holds for every color: the caps of one change are under each col
 gates:
   - id: seal
     type: machine
-    command: "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"
+    command: "git diff --exit-code <start> HEAD -- gdd features AGENTS.md CLAUDE.md .agents .claude .github/CODEOWNERS <sealed paths> ':(exclude)gdd/log' ':(exclude)gdd/backlog.md'"
     runs: each round
   - id: tests
     type: machine

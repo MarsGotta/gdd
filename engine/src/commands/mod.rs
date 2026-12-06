@@ -102,6 +102,13 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
         }
         let old = std::fs::read_to_string(&path).map_err(|e| crate::out::io(&path, e))?;
         if split {
+            if Blueprint::parse(&old).map_err(&repair)?.uncovered_is_red() {
+                return Err(Fail::refuse(
+                    "bad-blueprint",
+                    "gdd/blueprint.md counts paths no zone covers as red. The split format defaults to yellow",
+                    "keep gdd/blueprint.md, or have the person write a protected catch-all line and its owner when preparing a split plan by hand",
+                ));
+            }
             return zones::split_blueprint(ctx, &path, &old, out).map_err(repair);
         }
         let Some(new) = crate::blueprint::upgrade(&old).map_err(repair)? else {

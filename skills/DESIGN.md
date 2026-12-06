@@ -1021,6 +1021,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 242. **Protection, trust and configuration each have one source.** Sapphik's hand-painted blueprint called 192 of 240 changes red. In a split plan, owners protect paths, dated rules earn trust, and everything else is provisional. The layer reads the three files together and still reads existing Markdown blueprints.
 
+     A review found that splitting could lose red paths or their approvers, and that an unreadable shipped diff could leave trust in place. The layer refuses a split that would lose those rules, reports invalid lines in `gdd/protected`, and revokes trust from the shipped diff or from every rule if Git can supply neither diff. The seal covers CODEOWNERS, path arguments that start with a dash get `./`, and CI lists gates using the same touched color as the final pass.
+
 243. **A shipped regression takes back the trust of the rules it touched.** A fix identifies the shipped change with `--fixes`. Its brief records which dated rules become provisional. A person can earn trust again with a newer date and a new reason in the rule.
 
 244. **The spender cannot raise its caps, and a delegated yes has its own record.** At Sapphik the orchestrator raised its caps seven times. The person can seat an independent agent for a reversible change. The seat records whose decision it represents, and its yeses and waivers remain visible apart from the person's.
