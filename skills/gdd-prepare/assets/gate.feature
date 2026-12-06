@@ -10,7 +10,7 @@ Feature: <Gate>
 
   Rule: It closes
 
-    @check:<gate id>
+    @gate:<gate id>
     Scenario: <the example the gate must reject>
       Given <a change that does the wrong thing>
       When the gate runs

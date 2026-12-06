@@ -23,7 +23,7 @@ Read only. Give every fact a date and a source the builder could not write. Keep
 
 Use the person's product words in a message under 150 words. Give the goal, what you saw and what is missing. Leave out how the build went. Ask one question about whether it helped, with **yes**, **not yet** and **no** as the choices. Give the facts without favoring a choice and ask without a proposed verdict.
 
-Only the person's own words count as a verdict. Silence, "go on" and thanks leave the goal waiting. If they say "you decide", tell them in one line in their product's words that this decision is theirs, and leave the goal waiting.
+Only the person's own words count as a verdict. The layer refuses a verdict signed by anyone who took part in the goal’s changes. Silence, "go on" and thanks leave the goal waiting. If they say "you decide", tell them in one line in their product's words that this decision is theirs, and leave the goal waiting.
 
 Ask which gate was missing after they give their verdict. Record the verdict using the layer's command and keep any answer about the missing gate with `--missing-gate "<their words>"`. Keep who gave the verdict, where and what they saw. A yes or no closes the goal for the covered changes. Not yet leaves it waiting. If recorded wrong, use `gdd correct blueprint --line <line> --void --who "<person>" --why "<their reason>"` with the person's decision. For an older per-change verdict, use its change id in place of `blueprint`.
 

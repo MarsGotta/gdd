@@ -9,7 +9,7 @@
     {
       "name": "gdd",
       "source": "./",
-      "description": "The eight skills of Gate-Driven Development (GDD). Prepare the project, brief changes and build them through the gates their paths call for. Review with fresh eyes where the risk calls for it, close each goal in use and adjust the gates with evidence."
+      "description": "The eight skills of Gate-Driven Development (GDD). Approve a small plan, brief changes and add each gate with the first change that needs it. Run the gates for the paths you touched, bring protected decisions to the person and close each goal in use. Adjust the gates when something slips through."
     }
   ]
 }

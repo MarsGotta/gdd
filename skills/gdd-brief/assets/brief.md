@@ -30,7 +30,7 @@ Where: <where it will be looked at>
 ## Undoing it
 
 Undo: <in one line, how it's undone if it goes wrong, and what its gates can't see>
-<Or, where there is no way back, only this line: No way back: <why>. On red that waits for a person's decision.>
+<Or, where there is no way back, only this line: No way back: <why>. This makes the change red. Only the person can confirm shipping it.>
 
 ## Color
 

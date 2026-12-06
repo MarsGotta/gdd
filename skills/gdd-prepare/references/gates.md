@@ -17,6 +17,6 @@ For a new gate:
 1. Decide what it must catch and what it needs to read. Open the relevant recipe and prefer a tool the project already uses. Pass only the context the gate needs. Put rules that apply across a protected zone in its feature if the person wants them checked there.
 2. Give the gate its scope, triggers and any prerequisites as the contract describes. A touch gate should watch what can affect its answer, including dependencies its tool can follow. Leave a gate that applies to all changes unfiltered.
 3. Name what a good run shows and what wrong example the gate must reject. Document it in `gdd/gates/<gate>.feature` if it needs a feature. Use `assets/gate.feature` for the shape and make its applying scenario match the gate's trigger.
-4. Ask the checks role to set it up and the reviewer to [try the gate](../../gdd-review/references/standing-checks.md).
+4. In `gdd/2`, the checks role sets up and tries the gate with the change, then the person approves it with the brief. The reviewer’s [separate trial](../../gdd-review/references/standing-checks.md) applies to `gdd/1`.
 
 Choose a scheduled run for work that gains little from running on each touch. Give irreversible protected work a gate or approval before shipping. A failure reported after shipping is work for a new change.

@@ -31,8 +31,8 @@ Choose the nature by what the request changes. The Conventional Commits names be
 
 | Nature | Conventional Commit | Work to arrange |
 |---|---|---|
-| `new` | `feat` | Agree the new behavior in scenarios, then have the checks role cover it before build. |
-| `fix` | `fix` | Have the checks role prove a regression check fails on the base, then build the fix and run the applicable gates. |
+| `new` | `feat` | Agree the new behavior in scenarios. Have the checks role give each scenario a rejecting proof before build. |
+| `fix` | `fix` | Have the checks role give each scenario a rejecting proof and show a regression check failing on the base. Then build and run the applicable gates. |
 | `tidy` | `refactor`, `perf`, `style` | Build and run the existing gates while preserving behavior. |
 | `text` | `docs` | Build and use the existing gates that apply. |
 | `around` | `build`, `ci`, `chore` | Build and use the existing gates. Bring changes to what judges the project to the person. |
@@ -48,7 +48,7 @@ Read the debt for each existing piece this change touches. If nothing checks an 
 
 Write the rules the change adds or alters in `features/<capability>.feature`, using `assets/scenarios.feature`. Keep unrelated rules and scenarios intact. Search for current scenarios and checks that contradict the proposed rules, and bring contradictions to whoever decides.
 
-Use one behavior per rule, one action per scenario and an observable outcome. Replace measurable adjectives with numbers and units. Choose values that distinguish plausible readings. Resolve "correct", "adequate" and "A or B" into a specific outcome. Cover failure as well as success. Use `@property` for rules that hold across inputs and `@preserve` for outcomes that must stay the same. Give each changed scenario `@brief:<id>` and `@id:<capability>-<n>`. Leave implementation choices to the builder.
+Use one behavior per rule, one action per scenario and an observable outcome. Replace measurable adjectives with numbers and units. Choose values that distinguish plausible readings. Resolve "correct", "adequate" and "A or B" into a specific outcome. Cover failure as well as success. If the rule forbids an action, say what happens when someone tries it. Use `@property` for rules that hold across inputs and `@preserve` for outcomes that must stay the same. Give each changed scenario `@brief:<id>` and `@id:<capability>-<n>`. Leave implementation choices to the builder.
 
 Use a plain `Rule:` only for a rule the person gives in their own words. Mark a rule you choose `@assumed` and keep the tag after approval. Remove it only when the person corrects the rule or states it themselves. Mark a question that can wait `@question` and a fact you could not verify `@unverified`. A rule the person gives for later work belongs to that backlog item. Find the tags with `git grep --untracked -nE '^[[:space:]]*@(assumed|question)[[:space:]]*$' -- features`.
 
@@ -64,9 +64,9 @@ Before writing scenarios, answer these questions from the request, constitution,
 6. **What waits for later.** If a part waits for another backlog item, does the product still tell the truth about what happened and what is available? If it doesn't, that part goes in this change with its scenario. A line under question 7 isn't enough.
 7. **What it won't do.** Tell the person under "What it won't do yet", three at most, each as a consequence they can weigh. "Until you can save a draft, closing it means starting again." Never as what stays as it was.
 
-Keep the answers in the rules, scenarios and decisions they affect. If the change brings a risk no gate covers, open `references/new-risk.md`.
+Keep the answers in the rules, scenarios and decisions they affect. On yellow and red, when a change affects what someone sees and the plan supplies no reference, ask once for a design or prototype with `gdd ask <id> --of context`. If they give you one, take it through Prepare before briefing. An earlier answer that there is no design still holds. If the change brings a risk no gate covers, open `references/new-risk.md`.
 
-A brief without a path estimate starts provisional. An optional estimate goes in `gdd brief <id> --paths <path>...`. After each build the layer reads the files Git shows, warns of overlap with open work and adds any looks due at a higher color. Judge risk Git cannot see, such as an effect on protected data. You may raise the color with `gdd brief <id> --color <color> --why "<reason>"`.
+A brief without a path estimate starts provisional. Treat that yellow as a guess. An optional estimate goes in `gdd brief <id> --paths <path>...`. After each build the layer reads the touched paths for the color and the gates. It keeps protection and explicit raises, and warns about overlap with open work. Judge risk Git cannot see, such as an effect on protected data. Mark irreversible effects with `No way back: <why>`. They make the change red and only the person can confirm shipping it. You may raise the color with `gdd brief <id> --color <color> --why "<reason>"`.
 
 ## Record and hand off
 
@@ -76,7 +76,7 @@ Seal the brief, its scenarios and the files they depend on with `gdd seal <id> <
 
 ### Reading the brief
 
-Follow `gdd next <id>`. Give unprotected scenarios an independent reading against the goal before checks. Bring protected scenarios to the person for confirmation. The plan can reserve brief approval for any color, and older plans keep their reading rules.
+Follow `gdd next <id>`. Give unprotected scenarios an independent, read-only reading against the goal before checks. Use the review level, deep by default. Bring protected scenarios to the person for confirmation. The plan can reserve brief approval for any color. A new gate also needs brief approval. Older plans keep their reading rules.
 
 Give the reader the sealed brief and scenarios, plus the constitution, plan, relevant backlog items, earlier briefs, code and tests at the base. The reader reads only. Accept `pass` when nothing blocks. Resolve every `MISSING:` line in a revised seal before approval or work on checks.
 

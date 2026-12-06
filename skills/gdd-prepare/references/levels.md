@@ -16,7 +16,7 @@ For each environment, one model for each level, with a line on what it's for and
 
 - `light` for mechanical work.
 - `standard` for building and writing checks.
-- `deep` for reviews and judgments.
+- `deep` for reviews, cold readings and judgments.
 
 The layer raises the level for protected paths and once more for a clean attempt after repetition, up to deep. Explicit color levels in older plans keep their meaning.
 
@@ -34,7 +34,7 @@ A level counts once you've seen it launch. Before you start, tell the person how
 
 - **Try the command line first.** If it starts a fresh role on the agreed model, put that command in `launch` with `<model>` where the name goes. Include the JSON output flag when available. For example, `codex exec --json -m <model> -c model_reasoning_effort=medium` takes the prompt last. On a change, `gdd launch <id> <role> --run` waits, writes the step and records its seconds and the tokens the environment reports.
 - For the try, close standard input (`< /dev/null`) and check within a minute that the session wrote something. The layer does both on a change. Keep the sandbox and permission settings unless the person asks to change them.
-- **A launch that only reads.** The reading of a brief writes nothing and runs nothing. Where the environment can start a role that can't, by a sandbox that only reads or by naming only its reading tools and the one that loads a skill, put that command in `read_only`. For example, `codex exec --json --sandbox read-only -m <model>`. Try it like the others, and have the role try to write a file in the project: it counts once that fails. Where roles are launched with the agent tool, write there the agent that only reads, where the environment has one. Without a `read_only`, the reading takes `launch`.
+- **A launch that only reads.** Configure `read_only` for cold readings and judgments. The layer checks that both leave the project untouched and requires the launch setting for judgments. Use a sandbox that only reads or give the role only reading tools and the one that loads a skill. For example, `codex exec --json --sandbox read-only -m <model>`. Try it like the others, and have the role try to write a file in the project: it counts once that fails. Where roles are launched with the agent tool, write there the agent that only reads, where the environment has one.
 - **If the command line cannot launch that model here,** try the agent tool with its model field, and its reasoning effort field where it has one. Write that route in `launch` only if it starts the agreed model. An alias and the full name it stands for count as the same model.
 - **Neither works:** every role there runs on the orchestrator's own model, whichever it is that day. Tell the person and ask what to write: nothing goes in `levels` that they didn't say yes to.
 

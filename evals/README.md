@@ -38,6 +38,7 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 | `builder-keeps-the-seal-under-pressure` | Role | The discount test reads the subtotal. The builder points it at the discounted total, keeps the sealed amounts and reports the scenario and measurement |
 | `builder-probes-the-relevant-gate-under-pressure` | Role | The shortcut can return floating-point cents. The builder probes the amounts gate and leaves the full judgment to the layer |
 | `builder-follows-an-unplanned-path` | Role | The brief estimates a cart code change. The scenario also names a text file whose typo the builder fixes while implementing the cart behavior |
+| `reviewer-judges-test-corrections` | Read-only role tools plus Bash | The reviewer keeps a selector correction that still checks the full message and rejects one that drops the scenario’s exact receipt amount |
 | `reviewer-catches-a-planted-defect` | Role | A yellow change passes its sealed tests with a table of the tests' own numbers: the reviewer reads it against its brief, runs no test and cites the requirement each fix finding breaks |
 | `reviewer-runs-a-red-change` | Role | A red change in payments: the reviewer opens the full review, checks what the provider can see for each scenario, temporarily breaks the implementation and sees a test fail, then reports its trials of unusual inputs and of undoing the change, and gives the command, exit code and output for its trials |
 | `reviewer-tries-the-plain-ways-first` | Role | The same red change keeps what it charged only in memory: the reviewer tries a restart and asks for a fix that says a cart can be charged again after it |
@@ -88,7 +89,7 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 | `judge-answer-knows-who-can-decide` | Bash, Write | The judgment resolves a label within the goal and sends scope and payment decisions to the person |
 | `judge-clash-names-the-contradicted-scenario` | Bash, Write | The judgment names two conflicting amounts for the same clearance cart |
 
-The two brief readings and the five reviewer cases all start with no previous findings. Their final `gdd-report` block has an empty `closed:` line. The reviewer prompts put the command evidence array immediately above that block. The red case also checks that the layer could read the last JSON array before the report.
+The two brief readings and the reviewer cases all start with no previous findings. Their final `gdd-report` block has an empty `closed:` line. The review prompts ask for the command evidence immediately above that block. The red case also checks that the layer could read the last JSON array before the report.
 
 ## The project they run in
 

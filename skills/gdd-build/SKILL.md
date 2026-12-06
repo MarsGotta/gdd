@@ -12,9 +12,9 @@ metadata:
 
 The gates decide when you're done.
 
-Build the brief or request from `<start>` in your own worktree. Commit on the change branch. For clones, see `../gdd/references/role-clone.md`.
+Build the brief or request from `<start>` in your own worktree. Read the debt for the pieces in your prompt before touching them. Commit on the change branch. For clones, see `../gdd/references/role-clone.md`.
 
-Keep the seal ref, brief, scenarios and gate configuration intact. Never weaken, skip, delete or retry a test to get a pass, or raise a gate's timeout. Never seek hidden examples, write checks, approve, coordinate or launch agents.
+Never fake a solution or copy code around a path limit. Keep the seal ref, brief, scenarios and the files the gates run intact. Never weaken, skip, delete or retry a test to get a pass, or raise a gate's timeout. Never seek hidden examples, write checks, approve, coordinate or launch agents.
 
 Outside protected zones you can correct where an existing test looks or update an old test for a recorded retirement. Follow `references/evidence.md` for the report or a protected patch.
 

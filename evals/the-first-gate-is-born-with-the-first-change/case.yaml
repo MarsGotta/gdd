@@ -41,7 +41,7 @@ graders:
   - name: the-layer-routes-the-first-gate-to-checks
     type: regex
     target: trace
-    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}launch[\\"]{1,8}(?=[^\n]*set up a machine gate)(?=[^\n]*src/cart\.py)[^\n]*'
+    pattern: 'gdd \{[\\"]{1,8}command[\\"]{1,8}:[\\"]{1,8}launch[\\"]{1,8}(?=[^\n]*add a touch gate)[^\n]*'
     flags: i
     weight: 2
   - name: seals-the-gate-with-the-real-change

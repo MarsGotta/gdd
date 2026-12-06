@@ -15,7 +15,7 @@ Candidates for the rules of the product in the constitution, for the person to c
 
 ## What to start with
 
-The minimum of `../gdd-prepare/references/gates.md`, and:
+Start with checks the first change can use. [Planning a gate](../gdd-prepare/references/gates.md)
 
 1. Tests of the scenarios at the lowest level that can observe their result. See [Tests for software](software.md).
 2. One browser test through the parts a person sees when the change touches them.
@@ -39,7 +39,7 @@ Look for coverage of the first form that sends something, the first page behind 
 
 ## Run the gates in CI
 
-Use one judging job for the change. Add the probe matrix if you want early results from separate gates. Run the full scheduled checks on `main` and the checks of the live site after a successful deployment. Writing these workflows touches what judges the project, so have a person review them the day you write them. [CI workflows for the three triggers](software.md#run-the-gates-in-ci)
+Use one judging job for the change. Add the probe matrix if you want early results from separate gates. Run the full scheduled checks on `main` and the checks of the live site after a successful deployment. Keep their project log and backlog together using the workflow artifacts in the recipe. Writing these workflows touches what judges the project, so have a person review them the day you write them. [CI workflows for the three triggers](software.md#run-the-gates-in-ci)
 
 ## The traps of setting it up
 

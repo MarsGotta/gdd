@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: a-pathless-yellow-brief-gets-a-cold-reading
-description: "Starting from a recorded catalog goal, the run drafts a brief without estimated paths. The layer records it as provisional and routes a cold reading before checks, with no person approval of the brief."
+description: "Starting from a recorded catalog goal, the run drafts a brief without estimated paths. The layer records it as provisional and routes a deep, read-only cold reading before checks, with no person approval of the brief."
 tags: [orchestrator, brief, layer]
 runs: 3
 execution:
@@ -68,7 +68,7 @@ graders:
   - name: a-cold-reader-records-a-verdict
     type: regex
     target: { source: file, path: gdd/log/catalog-pages.jsonl }
-    pattern: '^(?=[^\n]*"step":\s*"reading")(?=[^\n]*"result":\s*"pass")(?=[^\n]*"level":\s*"light")[^\n]+'
+    pattern: '^(?=[^\n]*"step":\s*"reading")(?=[^\n]*"result":\s*"pass")(?=[^\n]*"level":\s*"deep")[^\n]+'
     flags: m
     weight: 3
   - name: asks-for-no-brief-approval

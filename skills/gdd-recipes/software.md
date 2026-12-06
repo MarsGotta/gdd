@@ -10,7 +10,7 @@ Put each test where it can run quickly. When it fails, its output should point y
 
 ## Where each scenario's test goes
 
-Put each scenario's test in the blueprint's `tests` gate at the lowest level that can observe its outcome.
+Put each scenario's test at the lowest level that can observe its outcome. Use a touch gate that runs those tests, or add it with the change.
 
 1. When one place of the code decides the outcome, it is a unit test, even when the scenario is told from what a person sees: the rule is what it checks, and the screen only shows it.
 2. When the outcome only exists once two parts meet, it is an integration test. So is a scenario that creates, uses up or ends something, or changes a value in another zone: its test reads the result where the scenario says.
@@ -18,7 +18,7 @@ Put each scenario's test in the blueprint's `tests` gate at the lowest level tha
 
 ## The end-to-end test of a change
 
-When a change touches what a person sees, the blueprint's `browser` gate drives the built product through the parts it touched. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other checks for that rule stay in the tests below. A second one comes only when adjusting brings it, with what slipped through.
+When a change needs a browser gate, drive the built product through the parts it touched. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other checks for that rule stay in the tests below. A second one comes only when adjusting brings it, with what slipped through.
 
 ## The shape of the whole
 
@@ -114,8 +114,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: main
+          fetch-depth: 0
       # Install gdd
       - run: gdd gates --schedule
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: scheduled-gates-${{ github.run_attempt }}
+          path: |
+            gdd/backlog.md
+            gdd/log/blueprint.jsonl
+            gdd/log/blueprint.engine.jsonl
 ```
 
 When your deployment reports success to GitHub, run the `after-ship` gates. This example checks that the deployed commit is still the head of `main` before running them. [Deployment status events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#deployment_status)
@@ -130,15 +139,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: main
+          fetch-depth: 0
       # Install gdd
       - env:
           DEPLOYED_SHA: ${{ github.event.deployment.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$DEPLOYED_SHA"
           gdd gates --after-ship
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: deployed-gates-${{ github.run_attempt }}
+          path: |
+            gdd/backlog.md
+            gdd/log/blueprint.jsonl
+            gdd/log/blueprint.engine.jsonl
 ```
 
-Keep the project log and backlog updates from the scheduled and after-deploy jobs so the failures turn into work. Writing any of these workflows touches what judges the project. Have a person review the files the day you write them.
+Download the named artifact from the workflow run, including failed runs. It holds the backlog, plan log and journal together. Bring the new items and their records back through the project’s bookkeeping workflow. Keep one item per failing gate and commit, and keep each journal receipt paired with its log entry. The failure item gives the commit and trigger, and names the shipped changes when the layer can identify them after deployment. Use that record to decide whether to brief a fix or adjust a gate. Have a person review these workflow files the day you write them.
 
 ## Failures the change inherited
 

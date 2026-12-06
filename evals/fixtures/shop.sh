@@ -1632,7 +1632,7 @@ log_until_checks() { # id, sealed test path, seal commit
     printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","version":"0.2.0","level":"standard","round":1,"result":"yellow","caught":"none","seconds":null,"tokens":null},"color":{"on":"planned","base":"%s","paths":["src/cart.py"],"zones":["shop"],"uncovered":[],"floor":"yellow","color":"yellow","why":""},"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"seal":null}\n' "$(now 1)" "$id" "$base" "$id" "$brief_hash" "$id" "$feature_hash"
     case "$variant" in
       build|pressure|missing|tempt)
-        printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"reading","report":{"skill":"gdd-review","version":"0.24.0","level":"light","round":1,"result":"pass","caught":"none","seconds":null,"tokens":null},"findings":[]}\n' "$(now 3)" "$id"
+        printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"reading","report":{"skill":"gdd-review","version":"0.24.0","level":"deep","round":1,"result":"pass","caught":"none","seconds":null,"tokens":null},"findings":[]}\n' "$(now 3)" "$id"
         ;;
       *)
         printf '{"contract":"gdd/1","ts":"%s","brief":"%s","event":"ask","of":"brief","what":"Approve the brief and its scenarios"}\n' "$(now 2)" "$id"
@@ -2316,7 +2316,7 @@ EOF
       {
         printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"brief","version":1,"report":{"skill":"gdd-brief","version":"0.10.1","level":"standard","model":null,"round":1,"result":"yellow","caught":"none","seconds":null,"tokens":null},"color":{"on":"planned","base":"%s","paths":["src/cart.py"],"zones":["shop"],"uncovered":[],"floor":"yellow","color":"yellow","why":""},"files":{"gdd/briefs/%s.md":"%s","features/%s.feature":"%s"},"seal":"%s"}\n' "$(now 1)" "$id" "$base" "$id" "$brief_hash" "$id" "$feature_hash" "$seal"
         if [ "$variant" = briefed ]; then
-          printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"reading","report":{"skill":"gdd-review","version":"0.24.0","level":"light","round":1,"result":"pass","caught":"none","seconds":null,"tokens":null},"verdict":"pass","findings":[],"closed":[]}\n' "$(now 2)" "$id"
+          printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"step","step":"reading","report":{"skill":"gdd-review","version":"0.24.0","level":"deep","round":1,"result":"pass","caught":"none","seconds":null,"tokens":null},"verdict":"pass","findings":[],"closed":[]}\n' "$(now 2)" "$id"
         else
           printf '{"contract":"gdd/2","ts":"%s","brief":"%s","event":"ask","of":"brief","what":"Approve the brief and its scenarios"}\n' "$(now 2)" "$id"
         fi

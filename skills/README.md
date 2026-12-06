@@ -2,7 +2,7 @@
 
 Tell your assistant what you want to change and how you will know it helped. The layer, `gdd`, keeps the order, limits and evidence. It starts the checks agent, the builder and the reviewer as the change needs them. Your assistant brings you the decisions that need you. You can also use the layer directly or coordinate the method by hand.
 
-A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a person. A **check** is one thing that gate looks at. A machine gate has its own trigger. What a change touches tells the layer which machine gates apply. Color tells it who else looks.
+A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a person. A **check** is one thing that gate looks at. A machine gate has its own trigger. What a change touches tells the layer which machine gates apply. Color tells it who else looks. On red, every applicable gate blocks.
 
 | Moment | What you get |
 |---|---|
@@ -19,7 +19,7 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 - **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, once for each copy of your project and for CI. The first build downloads its dependencies from crates.io. If the layer is unavailable, you can still follow the method by hand where your project allows it.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
 - **You, or your team.** GDD works on your own or with a team. With a team, agree who owns the protected paths and who can approve the plan or loosen a gate. On your own, those decisions are yours.
-- **Models for each kind of work.** The plan names each environment's models. The layer uses light for mechanical work, standard for building and writing checks and deep for reviews and judgments. Protected work and a fresh attempt after a repetition can raise the level.
+- **Models for each kind of work.** The plan names each environment's models. The layer uses light for mechanical work, standard for building and writing checks and deep for reviews, cold readings and judgments. Cold readings and judgments run read-only. Protected work and a fresh attempt after a repetition can raise the level.
 - **Protected branches, if your platform has them.** The skills work without them, but then nothing stops the agent from touching what judges it ([what they don't guarantee](#what-they-dont-guarantee)).
 
 ## 1. Install the skills
@@ -70,15 +70,15 @@ The three files hold the plan.
 - `gdd/protected` for protected paths and owners, starting with the plan, CI, gate configuration, migrations, deploy and secrets. The layer can use `.github/CODEOWNERS` when this file is absent.
 - `gdd/trust.feature` for dated decisions backed by evidence.
 
-Unprotected work starts provisional (yellow). Trust (green) is earned. If you have a Markdown plan, `gdd upgrade-blueprint` updates its contract, and `gdd upgrade-blueprint --split` moves it to the three files for your approval.
+A brief without an estimate starts provisional (yellow). After build, the touched paths determine the color, with protection and explicit raises still holding. Trust (green) is earned. If you have a Markdown plan, `gdd upgrade-blueprint` updates its contract, and `gdd upgrade-blueprint --split` moves it to the three files for your approval.
 
-You can start with just the seal. The checks role adds the first project gate with the change that needs it, and you approve it with the brief. For protected paths, the new gate has to reject a planted fault and pass on the change. Color determines who else looks. A reviewer looks at any paths the machine gates missed.
+Approve the plan before starting a change. You can start with just the seal. The checks role adds the first project gate with the change that needs it. You approve it with the brief, and shipping records that yes for the resulting plan. For protected work, the new gate has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
 
 ## 3. Ask for a change
 
 Give your assistant the request in your words. A change has one goal and one nature. If a judgment suggests splitting the work, your assistant brings you the proposal. Several changes can share a goal. Tell your assistant how you'll know it helped and where you'll look, so it can record that with `gdd goal`.
 
-New behavior needs a goal and scenarios. A fix needs a regression check. Tidying, text and surrounding work use the existing behavior. Changes to checks and work on known debt go to the checks role. An undo takes its revert to the gates. Mark the retirement when a change takes away behavior somebody relied on.
+New behavior needs a goal and scenarios. New work and fixes need a rejecting proof for each scenario. A fix also needs a regression check that fails on the base. Tidying, text and surrounding work use the existing behavior. Changes to checks and work on known debt go to the checks role. An undo takes its revert to the gates. Mark the retirement when a change takes away behavior somebody relied on.
 
 Your assistant starts `gdd run <id>` and follows its JSON lines. The layer launches the work it can and records each result. A fresh call to `gdd judge <id> <kind>` handles one judgment, such as drafting scenarios or comparing two goals. When the run reports `waiting`, the assistant puts the decision in your words, records your reply with the command the event gives and resumes the run.
 

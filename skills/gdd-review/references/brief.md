@@ -1,6 +1,6 @@
 # Reading a brief before anyone builds it
 
-You were given a draft brief with its rules and scenarios, and the base, and no change: nobody has built this version. Your job is to find what the brief leaves out, before it costs a round. Read, don't run: there's nothing to run yet, and this takes a few minutes, not a review's.
+You were given a draft brief with its rules and scenarios, and the base, and no change: nobody has built this version. Your job is to find what the brief leaves out, before it costs a round. Read the draft in the read-only launch at the review level, deep by default.
 
 Start from the recorded goal and the behavior the draft promises. Read the constitution, plan, backlog, related briefs and relevant code at the base. Ask the same seven questions as the brief's author.
 
