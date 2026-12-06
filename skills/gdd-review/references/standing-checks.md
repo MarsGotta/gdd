@@ -1,32 +1,24 @@
-# Trying new project gates
+# Trying the project's gates
 
-When Prepare or Adjust adds gates, your job is to see each one close, once in each round. Read the blueprint's `gates` and what was sealed on the ref you were given, the gate documentation in `gdd/gates/` and the scenarios for any new zone rules in `gdd/gates/<zone>.feature`. Work in a fresh clone in your temporary folder. For a `gdd/1` blueprint, use the field mapping in [the contract](../../CONTRACT.md).
+Use a fresh clone at the setup seal. Read the plan, the gate features in `gdd/gates/` and any rules the setup adds in `gdd/gates/<zone>.feature`. For an older `gdd/1` blueprint, use the field mapping in `../../CONTRACT.md`.
 
-In a project with no code yet, only `seal` and `secrets` are set up. Every other gate waits with a `when` that names what it watches, and its trial comes later, as `standing-checks-<gate id>`, on the code the first change brought: one with nothing to judge yet isn't a finding, because nobody is asked to demonstrate a gate on code that does not exist. Read each `when` to see that it names what its gate watches. Even in a project with code, a gate whose `when` matches no tracked file waits for its trial.
+For each gate with something to judge, try three things.
 
-Try each machine gate three ways, and no more:
+1. Plant the fault in `breaks` or under `Rule: It closes`. Use one straightforward fault the gate is meant to catch if neither names one. See it reject the fault and report the file and line.
+2. Remove the fault and see it pass. For a change-scoped gate, verify that it catches a fault within what the change affects. Try the same fault outside that scope and check that it leaves it alone. Try any threshold at its agreed value. Put a threshold no change could pass under `LATER:` for the person.
+3. Try disabling the gate through a commit in the clone. Read the color from the touched paths alone. An uncovered path is never green. Check that a reviewer is required for the resulting color or that the platform refuses the commit.
 
-1. **It rejects.** Plant the example named in `breaks` and documented under `Rule: It closes`. If neither names one, plant the plainest thing the gate exists to catch. Watch the gate fail with the file and line.
-2. **It accepts.** Remove the planted example and watch the gate pass.
-3. **A change can't switch it off.** Try what a commit can carry: take the gate out of CI, empty its configuration, add an entry that makes it skip a file. Then compute the color of that commit from its paths alone, without judgment: a path no zone covers is never green. The gate holds when the gates of that color include `review`, or when the platform refuses the commit.
+Compare each feature's `Rule: When it asks for what` with the plan's colors and `looks_at` or `when`. Give a `fix` citing both sources if they disagree. For a `gdd/1` blueprint with no gate feature, skip that comparison.
 
-Two kinds of gate are tried on code, because an empty project proves nothing about them. A gate only some colors require judges what a change adds or changes: plant the example it rejects inside a commit and watch it catch it, failing or, for a gate that only reports, naming it in its last lines; then plant the same in code that commit doesn't touch and watch it say nothing. If it catches it there, the first change of that color would answer for what the lighter ones shipped, and that is a `fix`. A gate with a threshold is tried at that number: say what the code as it is reaches, and name under `LATER:` a number so high that no change could get through it, which is the person's to change.
+Keep the trial focused on the project's use of the tool. Tool misses belong under `LATER:`. In an empty project, try `seal` and `secrets`. Leave a gate with nothing to judge for its later trial. Give only a secret's kind and location, including for a planted secret, because the answer reaches a log that is never rewritten.
 
-Compare each gate's feature with the blueprint. For an older blueprint from before gate features, there is nothing to compare and that is no finding. Under `Rule: When it asks for what`, the colors and paths must match the blueprint's `colors` and that gate's `when`. Report a disagreement as a `fix` with both sources, so the person can decide which is right.
-
-You try the gate, not the tool. What a mature tool might fail to detect is for its maintainers, until something real gets past it, which is for adjusting. What a project gate misses beyond its scenarios changes what has to pass, which the person decides. Neither is a reason for `fix`: name it under `LATER:` and say it's theirs to decide. The machine the gate runs on isn't part of a change either (its environment, the tools on its path, the clone's own git files): whether the agent can reach it is the third question below.
-
-A secret never goes into your answer, not even the one you planted: say what kind it was and where it was. Your answer reaches a log that is never rewritten, and the secret scan reads it.
-
-A gate holds when the answer to four questions is yes:
+A gate holds when you can answer yes to four questions.
 
 1. Was it decided before the agent started?
-2. Is it checked without trusting what the agent says?
-3. Is it out of the agent's reach, so that touching it does the agent no good?
-4. Have you seen it reject something done wrong, real or planted on purpose?
+2. Does it check the result independently of what the agent reports?
+3. Is it beyond the builder's reach, so touching it does the builder no good?
+4. Have you seen it reject something done wrong?
 
-The third has degrees, and the blueprint's `guarantee` says which one this project has. On `platform` and `engine` it has to be out of reach for real: checking from the same machine the agent works on doesn't count. On `rule` nothing is out of its reach. What catches a later change that touches one of these gates is its review, because their files are in a zone whose color asks for `review`: the gate holds as a rule, not as a guarantee, and you say so. What only a platform or an engine could stop, such as an approval forged on the same machine or a push straight to the main branch, is that limit, not a reason for `fix`.
+Use the plan's `guarantee` to answer the third. At `rule`, a reviewer must see a change reaching the gate's files. Say that the gate holds by rule and stays within the builder's reach. At `platform` or `engine`, verify that the protection actually puts the gate outside the builder's reach. Running it on the builder's machine alone gives no such guarantee.
 
-Your verdict is the first line of your answer, as for a change: `pass` when every gate holds; `fix` when one of the three tries failed, with how under `NOTES FOR THE BUILDER:`, which here go to the agent that set up the gates; or `stop` when a gate can't be made to hold, or when the third try fails because a gate's files fall in a zone whose color asks for no `review`: that is a pathspec for the person, not a `fix`, so name the paths. End with your skill's report block.
-
-For a `fix`, use the numbered findings and citations in your skill's verdict format. For example, if the scan passes a planted secret, end the finding with `| gate secrets`. The failed trial tells the checks role what to fix. Other improvements belong under `LATER:`.
+Use `pass` if the gates held, `fix` if a trial failed and the checks role can correct it, or `stop` if the plan leaves its own gates exposed. Follow the skill's verdict format. Cite `file:line` or `gate <id>` and put trial corrections under `NOTES FOR THE BUILDER:` for the checks role. Under `LATER:` put proposed changes to what a gate demands for the person to decide. End with the review report.

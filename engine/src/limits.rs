@@ -209,8 +209,9 @@ impl Tally {
             if self.first.is_none() {
                 self.first = Some(t);
             }
-            let role_question = kind(v) == "question" || kind(v) == "answer" && v["question"].is_u64();
-            if self.waiting && self.shipped.is_none() && !role_question {
+            let independent = kind(v) == "question" || kind(v) == "answer" && v["question"].is_u64()
+                || step(v) == "judgment";
+            if self.waiting && self.shipped.is_none() && !independent {
                 self.waited += t - self.asked;
                 self.waiting = false;
             }
@@ -331,7 +332,7 @@ impl Tally {
         self.tokens += tokens_in(v);
         // A launched role's report, with its tokens or without them: a step the layer did itself
         // launched nobody.
-        if matches!(counted_step(v), "checks" | "build" | "review" | "reading") && v["by"] != "layer" {
+        if matches!(counted_step(v), "checks" | "build" | "review" | "reading" | "judgment") && v["by"] != "layer" {
             self.reports += 1;
             self.no_tokens += i64::from(!v["report"]["tokens"].is_number());
         }

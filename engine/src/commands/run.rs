@@ -1,0 +1,309 @@
+//! Follow the change's next command until the layer needs a decision or cannot make progress.
+
+use super::*;
+use std::io::Write;
+
+pub const AUTOMATION: &str = "GDD_AUTOMATION";
+
+pub fn automation_refusal(command: &str) -> Fail {
+    Fail::refuse(
+        "automation-guard",
+        format!("the automated process cannot run gdd {command}"),
+        "show the person what needs deciding and have them record it outside the automated run",
+    )
+}
+
+pub(super) fn waiting_event(what: &str, answer: &str) -> Value {
+    json!({"event": "waiting", "for": "person", "what": what, "answer": answer})
+}
+
+/// The same pending decision is read by the loop and the waiting overview.
+pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
+    let n = &l.state.next;
+    let p = &l.state.progress;
+    let person = n.blocked.as_deref() == Some("needs-person")
+        || n.blocked.as_deref() == Some("cap-spent") && !p.limit_deferred
+        || n.command.starts_with(&format!("gdd ask {id} "))
+        || n.step == "in-use"
+            && matches!(l.state.standing, Some(crate::closing::Standing::Waiting(_)));
+    if !person {
+        return Ok(judging::unasked_decision(l, id).or(judging::pending_question(l, id)?));
+    }
+    let version = p.version.unwrap_or(1);
+    if n.step == "in-use" {
+        let goal = p.goal.as_ref().and_then(|g| g["id"].as_str()).unwrap_or(id);
+        return Ok(Some(waiting_event(
+            &n.say,
+            &crate::closing::verdict_command(goal),
+        )));
+    }
+    let ask = p.open_ask().filter(|_| n.step == "wait");
+    let words = launch::split(&n.command).unwrap_or_default();
+    let of = ask
+        .map(|a| a.of.as_str())
+        .or_else(|| words.get(4).map(String::as_str))
+        .unwrap_or("decision");
+    let what = ask.map_or(n.say.as_str(), |a| a.what.as_str());
+    let yes = format!("gdd answer {id} \"<their words>\"");
+    let irreversible = of == "decision"
+        && (what.contains("can't be undone") || n.command.contains("can't be undone"))
+        && shipping::no_way_back(l, id).is_some();
+    let answer = match of {
+        "change" if ask.is_none() => format!(
+            "gdd approve {id} --of change --version {version} --ask <line from gdd ask> --who <person> --where \"<where they approved>\""
+        ),
+        "waiver"
+            if n.blocked.as_deref() == Some("cap-spent") || ask.is_some_and(|a| a.spent_limit) =>
+        {
+            format!(
+                "gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>"
+            )
+        }
+        "waiver" => format!(
+            "gdd waiver {id} --who <person> --gate <gate> --why \"<their words>\" --backlog <item>"
+        ),
+        "decision" if irreversible => format!(
+            "gdd waiver {id} --who <person> --gate undoing-it --why \"<their words>\" --backlog <item>"
+        ),
+        "parts" => format!("{yes} --part <id>"),
+        "decision" | "stop" | "levels" | "context" => yes.clone(),
+        _ => crate::next::follow_up(id, of, version, ask.map_or(0, |a| a.line)),
+    };
+    let mut event = waiting_event(what, &answer);
+    if ask.is_none() {
+        event["ask"] = json!(n.command);
+    }
+    if irreversible || matches!(of, "waiver" | "parts") {
+        event["decline"] = json!(yes);
+    }
+    Ok(Some(event))
+}
+
+pub fn stopped_event(why: &str, instead: &str) -> Value {
+    json!({"event": "stopped", "why": why, "instead": instead})
+}
+
+fn stopped(out: &Out, why: &str, instead: &str) -> Value {
+    let fact = |key| out.facts.get(key).and_then(Value::as_str);
+    stopped_event(
+        fact("why").unwrap_or(why),
+        fact("instead").unwrap_or(instead),
+    )
+}
+
+/// Parse only commands that can be run from next. No shell is involved, and no placeholder
+/// or second change id can become an argument of a step.
+fn runnable<'a>(
+    ctx: &'a Ctx,
+    id: &'a str,
+    words: &'a [String],
+) -> Option<impl FnOnce() -> Out + 'a> {
+    let [gdd, command, target, args @ ..] = words else {
+        return None;
+    };
+    if gdd != "gdd" || target != id {
+        return None;
+    }
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let action: Box<dyn FnOnce() -> Out> = match (command.as_str(), args.as_slice()) {
+        ("gates", []) => Box::new(move || gates_cmd(ctx, id, None, None, false)),
+        ("seal", ["--merge-main"]) => Box::new(move || seal_cmd(ctx, id, &[], true)),
+        ("seal", files)
+            if !files.is_empty()
+                && files
+                    .iter()
+                    .all(|f| !f.starts_with(['-', '<']) && !f.ends_with(';')) =>
+        {
+            Box::new(move || seal_cmd(ctx, id, &words[3..], false))
+        }
+        ("judge", [kind]) if judging::KINDS.contains(kind) => {
+            let kind = *kind;
+            Box::new(move || judge_cmd(ctx, id, kind, None))
+        }
+        ("launch", [role, flags @ ..]) => {
+            let mut a = LaunchArgs {
+                run: false,
+                command: None,
+                fresh: None,
+                level: None,
+                start_wait: Duration::from_secs(60),
+                timeout: None,
+                adapter: None,
+                part: None,
+            };
+            let mut flags = flags;
+            while let Some((flag, rest)) = flags.split_first() {
+                flags = match (*flag, rest) {
+                    ("--run", _) => {
+                        a.run = true;
+                        rest
+                    }
+                    ("--level", [level, more @ ..]) => {
+                        a.level = Some((*level).into());
+                        more
+                    }
+                    ("--env", [env, more @ ..]) if ctx.env.as_deref() == Some(*env) => more,
+                    ("--fresh", ["--why", why, more @ ..]) => {
+                        a.start_fresh(*why);
+                        more
+                    }
+                    _ => return None,
+                };
+            }
+            if !a.run {
+                return None;
+            }
+            let role = *role;
+            Box::new(move || launch_cmd(ctx, id, role, &a))
+        }
+        _ => return None,
+    };
+    Some(action)
+}
+
+fn emit(mut stream: impl Write, event: Value) -> std::io::Result<()> {
+    writeln!(stream, "{event}")?;
+    stream.flush()
+}
+
+pub fn run_cmd(
+    ctx: &Ctx,
+    id: &str,
+    max_steps: usize,
+    mut stream: impl Write,
+) -> std::io::Result<i32> {
+    for completed in 0..=max_steps {
+        let read = || -> R<_> {
+            let l = next::load_next(ctx, id)?;
+            let waiting = pending(&l, id)?;
+            let next = next::for_run(ctx, &l, id);
+            Ok((l, waiting, next))
+        };
+        let (l, waiting, n) = match read() {
+            Ok(read) => read,
+            Err(f) => {
+                let out = Out::new("next").with_fail(f);
+                eprint!("{}", out.render_human());
+                emit(
+                    &mut stream,
+                    stopped(&out, "could not read next", &format!("gdd next {id}")),
+                )?;
+                return Ok(out.code);
+            }
+        };
+        if let Some(event) = waiting {
+            eprintln!(
+                "waiting for the person: {}\nanswer: {}",
+                str_of(&event, "what"),
+                str_of(&event, "answer")
+            );
+            for (key, label) in [("ask", "record the question"), ("decline", "decline")] {
+                if let Some(command) = event[key].as_str() {
+                    eprintln!("{label}: {command}");
+                }
+            }
+            emit(&mut stream, event)?;
+            return Ok(0);
+        }
+        let words = launch::split(&n.command).unwrap_or_default();
+        let action = n
+            .blocked
+            .is_none()
+            .then(|| runnable(ctx, id, &words))
+            .flatten();
+        let Some(action) = action else {
+            let instead = if n.command.is_empty() {
+                format!("gdd next {id}")
+            } else {
+                n.command
+            };
+            eprintln!("{}\ninstead: {instead}", n.say);
+            emit(&mut stream, stopped_event(&n.say, &instead))?;
+            return Ok(i32::from(n.blocked.is_some()));
+        };
+        if completed == max_steps {
+            let why = format!("reached the run limit of {max_steps} steps");
+            eprintln!("{why}\ninstead: {}", n.command);
+            emit(&mut stream, stopped_event(&why, &n.command))?;
+            return Ok(0);
+        }
+        emit(
+            &mut stream,
+            json!({"event": "doing", "step": n.step, "command": n.command}),
+        )?;
+        let started = std::time::Instant::now();
+        let mut out = action();
+        let args = crate::journal::sanitize(&words[2..], &["--why"]);
+        crate::journal::record(
+            &ctx.root,
+            Some(id),
+            &words[1],
+            &args,
+            started.elapsed().as_millis(),
+            &out,
+        );
+        finish(ctx, &mut out);
+        eprint!("{}", out.render_human());
+        let line = written_line(&out, l.entries.len(), || l.project.read_log(id).len());
+        if let Some(line) = line {
+            emit(
+                &mut stream,
+                json!({"event": "done", "step": n.step, "line": line}),
+            )?;
+        }
+        // An ordinary failing gate wrote its result and named the next round.
+        if out.refused.is_some() || line.is_none() {
+            emit(&mut stream, blocked_step(&out, &n.step, id, line.is_none()))?;
+            return Ok(out.code.max(1));
+        }
+    }
+    unreachable!("the loop stops at its step limit")
+}
+
+fn written_line(out: &Out, before: usize, actual: impl FnOnce() -> usize) -> Option<usize> {
+    let line = out.facts.get("line")?.as_u64()? as usize;
+    (line > before && actual() >= line).then_some(line)
+}
+
+fn blocked_step(out: &Out, step: &str, id: &str, missing: bool) -> Value {
+    let why = if missing {
+        let detail = out
+            .facts
+            .get("why")
+            .and_then(Value::as_str)
+            .map_or(String::new(), |why| format!(": {why}"));
+        format!("{step} wrote no new line to the change's log{detail}")
+    } else {
+        out.facts
+            .get("why")
+            .and_then(Value::as_str)
+            .unwrap_or("the step refused")
+            .into()
+    };
+    let resume = format!("gdd next {id}");
+    let instead = out
+        .facts
+        .get("instead")
+        .and_then(Value::as_str)
+        .unwrap_or(&resume);
+    eprintln!("{why}\ninstead: {instead}");
+    stopped_event(&why, instead)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_success_without_its_own_new_log_line_stops_even_if_another_command_wrote() {
+        let mut out = Out::new("seal");
+        assert_eq!(written_line(&out, 2, || 3), None);
+        out.fact("line", 2);
+        assert_eq!(written_line(&out, 2, || 3), None);
+        out.fact("line", 3);
+        assert_eq!(written_line(&out, 2, || 2), None);
+        let event = blocked_step(&out, "seal", "coupon", true);
+        assert_eq!(event["why"], "seal wrote no new line to the change's log");
+        assert_eq!(event["instead"], "gdd next coupon");
+    }
+}

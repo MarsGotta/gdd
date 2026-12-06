@@ -35,6 +35,21 @@ struct Cli {
 enum Cmd {
     /// The single next step of a change, with the command that runs it; without an id, the project's.
     Next { id: Option<String> },
+    /// Run the next steps until a decision, refusal or step limit. Streams JSON on stdout.
+    Run {
+        id: String,
+        #[arg(long, default_value_t = 20)]
+        max_steps: usize,
+    },
+    /// Ask for one judgment with fresh context and record its result.
+    Judge {
+        id: String,
+        /// split, nature, scenarios, answer or clash.
+        kind: String,
+        /// The other open change to compare for a clash.
+        #[arg(long)]
+        with: Option<String>,
+    },
     /// Upgrade gdd/blueprint.md from gdd/1 to gdd/2 and print the diff.
     UpgradeBlueprint {
         /// Move the blueprint into gdd/gates.yaml, gdd/protected and gdd/trust.feature.
@@ -495,7 +510,34 @@ fn refused_by_clap(e: clap::Error, raw: &[String]) -> ! {
     fail.lines.push(format!("instead: {usage}"));
     fail.instead = Some(usage.into());
     let out = gdd::Out::new(command.map_or("gdd", String::as_str)).with_fail(fail);
+    if command.is_some_and(|c| c == "run") {
+        run_failure(out);
+    }
     print!("{}", out.render());
+    std::process::exit(out.code)
+}
+
+impl Cmd {
+    fn guarded(&self, mode: &str) -> bool {
+        if mode == "judge" {
+            return !matches!(self, Self::Next { .. } | Self::Waiting | Self::Limits { .. });
+        }
+        matches!(
+            self,
+            Self::Run { .. } | Self::Judge { .. } | Self::Approve { .. } | Self::Waiver { .. }
+            | Self::Seat { .. } | Self::Lower { .. } | Self::UpgradeBlueprint { .. }
+            | Self::Confirm { .. } | Self::Correct { void: true, .. } | Self::Goal { .. }
+            | Self::Close { verdict: Some(_), .. } | Self::Release { .. } | Self::Answer { .. }
+            | Self::Backlog { action: BacklogCmd::Drop { .. } } | Self::Step { .. }
+            | Self::Ship { describe: false, .. }
+        )
+    }
+}
+
+fn run_failure(out: gdd::Out) -> ! {
+    let fact = |key| out.facts.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
+    println!("{}", c::stopped_event(fact("why"), fact("instead")));
+    eprint!("{}", out.render_human());
     std::process::exit(out.code)
 }
 
@@ -504,6 +546,17 @@ fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let matches = Cli::command().try_get_matches().unwrap_or_else(|e| refused_by_clap(e, &raw));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| refused_by_clap(e, &raw));
+    if let Ok(mode) = std::env::var(c::AUTOMATION)
+        && cli.command.guarded(&mode)
+    {
+        let name = matches.subcommand_name().unwrap_or("gdd");
+        let out = gdd::Out::new(name).with_fail(c::automation_refusal(name));
+        if name == "run" {
+            run_failure(out);
+        }
+        print!("{}", out.render());
+        std::process::exit(out.code);
+    }
     if cli.no_journal {
         // SAFETY: set before any thread starts; the journal reads it once at the end.
         unsafe { std::env::set_var("GDD_NO_JOURNAL", "1") };
@@ -519,10 +572,27 @@ fn main() {
     let without_git = matches!(&cli.command, Cmd::Verify { no_git: true, .. });
     if !without_git && let Some(fail) = c::git_reads(&ctx) {
         let out = gdd::out::Out::new(matches.subcommand_name().unwrap_or("gdd")).with_fail(fail);
+        if matches!(cli.command, Cmd::Run { .. }) {
+            run_failure(out);
+        }
         print!("{}", out.render());
         std::process::exit(out.code);
     }
+    if let Cmd::Run { id, max_steps } = &cli.command {
+        // SAFETY: this binary has not started any threads. Child commands inherit the guard.
+        unsafe { std::env::set_var(c::AUTOMATION, "run") };
+        let code = c::run_cmd(&ctx, id, *max_steps, std::io::stdout().lock()).unwrap_or_else(|e| {
+            eprintln!("the event stream could not be written: {e}");
+            1
+        });
+        let mut out = gdd::Out::new("run");
+        out.code = code;
+        gdd::journal::record(&ctx.root, Some(id), "run", &gdd::journal::sanitize(&raw, &[]), started.elapsed().as_millis(), &out);
+        std::process::exit(code);
+    }
     let (name, id, out) = match &cli.command {
+        Cmd::Run { .. } => unreachable!("run streams its own output"),
+        Cmd::Judge { id, kind, with } => ("judge", Some(id.clone()), c::judge_cmd(&ctx, id, kind, with.as_deref())),
         Cmd::Next { id } => ("next", id.clone(), c::next(&ctx, id.as_deref())),
         Cmd::UpgradeBlueprint { split } => ("upgrade-blueprint", None, c::upgrade_blueprint(&ctx, *split)),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),

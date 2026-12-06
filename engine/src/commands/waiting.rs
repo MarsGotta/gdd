@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn role_questions(
+pub(super) fn role_questions(
     entries: &[Entry],
 ) -> impl Iterator<Item = (usize, &Value, Option<(usize, &Value)>)> {
     let events = log::events(entries);
@@ -19,7 +19,7 @@ fn role_questions(
         .map(move |(line, event)| (line, event, answers.get(&line).copied()))
 }
 
-fn protected_question(l: &Loaded, words: &str) -> R<bool> {
+pub(super) fn protected_question(l: &Loaded, words: &str) -> R<bool> {
     let p = &l.state.progress;
     let view = &l.state.git;
     let mut paths = p.paths.clone();
@@ -119,7 +119,7 @@ pub(super) fn show_role_questions(
     questions: &mut Vec<Value>,
 ) {
     for (line, q, _) in role_questions(entries).filter(|(_, _, answer)| answer.is_none()) {
-        let by = if q["person_required"] == true {
+        let by = if q["person_required"] == true || super::judging::answer_escalation(entries, line).is_some() {
             "person"
         } else {
             "orchestrator"
@@ -190,6 +190,7 @@ pub fn answer_role(
         if by == "orchestrator"
             && (changes_goal
                 || question["person_required"] == true
+                || super::judging::answer_escalation(&l.entries, line).is_some()
                 || protected_question(&l, words)?)
         {
             return Err(Fail::refuse(
@@ -249,9 +250,23 @@ pub fn waiting(ctx: &Ctx) -> Out {
         }
         let goals = project.blueprint().ok().or_else(|| project.blueprint_at(&git::branch_ref(&git::main_branch(&ctx.root))))
             .map_or(0, |bp| super::closing::say_open_goals(&project, &bp, now, out));
-        if open.is_empty() && goals == 0 {
+        let mut pending = Vec::new();
+        for id in project.log_ids() {
+            if let Ok(l) = super::next::load_next(ctx, &id)
+                && let Ok(Some(mut event)) = super::run::pending(&l, &id)
+            {
+                event["id"] = json!(id);
+                if !open.iter().any(|(_, logged, _, _, _)| logged == &id) {
+                    out.say(format!("{id}: {}", str_of(&event, "what")));
+                }
+                out.say(format!("Answer with {}", str_of(&event, "answer")));
+                pending.push(event);
+            }
+        }
+        if open.is_empty() && goals == 0 && pending.is_empty() {
             out.say("nothing waits for the person");
         }
+        out.fact("pending", json!(pending));
         out.fact(
             "waiting",
             json!(open.iter().map(|(t, id, line, of, what)| json!({"id": id, "line": line, "of": of, "what": what, "since": time::format(*t), "seconds": now - t})).collect::<Vec<_>>()),

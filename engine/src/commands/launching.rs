@@ -52,7 +52,7 @@ pub(super) fn model_for(
     // The reading of a brief runs nothing and writes nothing, so it takes the launch that can't,
     // where the blueprint gives one.
     // It comes from the same block as the model: another family's command wouldn't launch it.
-    let read_only = (role == "reading")
+    let read_only = matches!(role, "reading" | "judgment")
         .then(|| models.read_only.clone())
         .flatten();
     let launch = read_only
@@ -1771,4 +1771,54 @@ fn launch_once(
         return Ok(());
     }
     run_role(ctx, l, who, a, &argv, &runs, resuming, out)
+}
+
+/// A judgment uses the existing launch template and adapters, with no role session or project
+/// checkout. The command receives its inputs in the prompt.
+pub(super) fn launch_judgment(
+    ctx: &Ctx, l: &Loaded, id: &str, level: &str, prompt: &str, out: &mut Out,
+) -> R<(String, launch::Said, f64)> {
+    let (env, model, template) = model_for(&l.bp, &ctx.env, "judgment", level)?;
+    let retry = format!("configure a blueprint launch command with <model> and <prompt>, then run gdd next {id}");
+    let template = template.as_deref().filter(|t| launch::is_command(t))
+        .ok_or_else(|| Fail::refuse("not-a-command", "the blueprint has no runnable judgment launch", &retry))?;
+    let runs = runs_dir(&ctx.root, id, "judgment", out)?;
+    let prompt_file = runs.join("prompt.txt");
+    crate::runs::write_new(&prompt_file, prompt.as_bytes()).map_err(|e| crate::out::io(&prompt_file, e))?;
+    let mut argv = launch::argv(template, &model, prompt, &prompt_file.to_string_lossy())
+        .map_err(|e| Fail::refuse("bad-launch", e, &retry))?;
+    let program = Path::new(&argv[0]);
+    if program.is_relative() && program.components().count() > 1 {
+        argv[0] = ctx.root.join(program).canonicalize()
+            .map_err(|e| Fail::refuse("not-started", e.to_string(), &retry))?.to_string_lossy().into_owned();
+    }
+    let adapter = adapter_of(None, &argv[0])?;
+    let scratch = tempfile::tempdir().map_err(|e| Fail::missing("judgment working directory", e.to_string()))?;
+    let output = runs.join("output.txt");
+    let errors = runs.join("errors.txt");
+    let remaining = l.state.limits.line("minutes_per_change", "minutes")
+        .and_then(|line| line.cap.map(|cap| (cap as f64 - line.used) * 60.0))
+        .unwrap_or(15.0 * 60.0)
+        .clamp(1.0, 15.0 * 60.0);
+    out.say(format!("judgment for {id}: {env}, {level}, model {model}. Output in {}", output.display()));
+    let seen = launch::run_in(
+        &argv, scratch.path(), &output, &errors, Duration::from_secs(60),
+        Duration::from_secs_f64(remaining), Some("judge"),
+    ).map_err(|e| Fail::refuse("not-started", e, &retry))?;
+    let read = |file| std::fs::read(file).map(|data| String::from_utf8_lossy(&data).into_owned());
+    let stdout = read(&output).map_err(|e| crate::out::io(&output, e))?;
+    let stderr = read(&errors).map_err(|e| crate::out::io(&errors, e))?;
+    let raw = if stdout.trim().is_empty() { &stderr } else { &stdout };
+    let said = launch::read_output(adapter, raw, &model);
+    out.journal = Some(json!({"launch": {
+        "ran": true, "role": "judgment", "environment": env, "level": level, "model": model,
+        "adapter": adapter.name(), "started": seen.started, "first_output": seen.first_output,
+        "seconds": seen.seconds, "exit": seen.exit, "timed_out": seen.timed_out, "tokens": said.tokens(),
+    }}));
+    if seen.timed_out || !seen.started || seen.exit != Some(0) || said.error.is_some() {
+        let why = launch::limit_line(&stdout, &stderr).or_else(|| said.error.clone())
+            .unwrap_or_else(|| format!("judgment launch did not finish successfully (exit {:?}, timed out {})", seen.exit, seen.timed_out));
+        return Err(Fail::refuse("tool-unavailable", why, format!("check the launch output in {}, then retry the judgment", runs.display())));
+    }
+    Ok((model, said, seen.seconds))
 }

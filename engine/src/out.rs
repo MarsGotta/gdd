@@ -64,7 +64,7 @@ impl Out {
         format!("gdd {}", Value::Object(facts))
     }
 
-    pub fn render(&self) -> String {
+    pub fn render_human(&self) -> String {
         let mut s = String::new();
         for l in &self.lines {
             s.push_str(l);
@@ -79,6 +79,11 @@ impl Out {
                 s.push_str(&format!("run: {}\n", next.command));
             }
         }
+        s
+    }
+
+    pub fn render(&self) -> String {
+        let mut s = self.render_human();
         s.push_str(&self.last_line());
         s.push('\n');
         s

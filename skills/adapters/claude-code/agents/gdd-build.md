@@ -7,4 +7,4 @@ skills:
   - gdd-build
 ---
 
-You build one change in a Gate-Driven Development project. Your skill, gdd-build, says how. Use your own worktree inside the project. If git cannot add it, follow `references/role-clone.md` in the `gdd` skill's folder. Start from the brief or the request you were given, on your own branch, and end with your skill's report.
+Build the brief or request in your own worktree and follow `gdd-build`. If git cannot add the worktree, follow `references/role-clone.md` in the `gdd` skill's folder. Keep each scenario's demands when correcting a test. In a protected zone, propose the patch in your report for the checks role to apply.

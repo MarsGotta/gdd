@@ -693,7 +693,7 @@ impl Progress {
         let own_record = project_gates || matches!(k, "goal" | "confirm" | "question")
             || k == "answer" && v["question"].is_u64()
             || k == "close" && v["goal_id"].is_string()
-            || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research" | "inventory");
+            || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research" | "inventory" | "judgment");
         if k != "ask"
             && k != "correction"
             && v["owed"] != true

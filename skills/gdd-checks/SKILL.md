@@ -1,6 +1,6 @@
 ---
 name: gdd-checks
-description: Writes and seals the checks of a change in Gate-Driven Development (GDD), a test for each scenario of its brief, or sets up a project's gates. Loaded only by the agent the GDD orchestrator launches for it, which never builds that change. Not for writing the change itself.
+description: Writes and seals a check for each scenario of a Gate-Driven Development (GDD) change, or sets up the project's gates. Loaded only when the GDD orchestrator launches the checks role. The role leaves implementation to the builder.
 license: MIT
 user-invocable: false
 metadata:
@@ -10,106 +10,54 @@ metadata:
 
 # Writing the checks
 
-A gate that never closes is not a gate: it's a drawing on the wall. Your checks decide whether another agent's work gets through, so before anyone trusts one, you show it rejecting something done wrong, for the right reason. You never build the change, you don't launch other agents, and what you keep out of the builder's reach stays there.
+See a check for every scenario fail for the right reason and seal the checks before anyone builds. Leave product implementation and agent launches to their roles. Test only what the scenarios demand. Put gaps under `MISSING:` with their scenario ids.
 
-Save command output to a file and read only its end. Don't print unchanged files again.
+Work from `gdd-seal/<id>` in your own worktree (main for a new setup seal). If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
 
-Use your own worktree inside the project. If git cannot add it, clone the project in your temporary folder with its git name and email. Start at the project's `gdd-seal/<id>` tip (main for a new setup seal). End your report block with `clone: <its absolute path>`, and the layer brings the seal back. See `../gdd/references/role-clone.md`.
+For `debt`, give scenarios drawn from existing behavior an `@id` and `@observed`. Ask the person to confirm each intended scenario with `gdd confirm <id> <scenario>` before sealing. Seal the confirmed text. Leave the product untouched.
 
-## What you get
+If the change retires behavior, find the old tests it makes obsolete and correct them against the scenarios before the build. Report what you checked even if the sweep found nothing.
 
-Read the brief and its `features/` files at `gdd-seal/<id>`, approved by the person when the color asks for it. Use the brief's `scenarios` list, even if empty. Without one, use scenarios tagged for this change. Read each with its rule where it has one. Test `@assumed` rules through their scenarios. An `@question` has no check. For setup after preparing or adjusting, see The project's gates below. The blueprint gives each gate's id and what the color asks for, the constitution gives the commands, and `<base>` is the main branch commit the change starts from.
+## Write and prove each check
 
-When a change's color rose and you're adding checks for the gates its new color requires, work from the base and don't read what the builder already wrote: a check written with the code in sight ends up agreeing with the code.
+1. Use the project's tools first, then a proven tool, then a small project script following `references/scripts.md`. Before adopting an unproven tool, tell the person its age, maintainer, license and how it handles data. Let them decide. Where a machine cannot judge, identify what needs a reviewer or a person.
+2. Cite the scenario as `gdd:<id>` in the test. Exercise its literal inputs through the lowest real entry point that can observe the outcome. Read each effect where the scenario says it appears. Use two examples per scenario on yellow and two or three on red, all within what the scenario or rule covers. For `@property`, also exercise the rule on other inputs. Use a fixed seed when generating inputs, within the range the scenario or rule covers.
+3. Name a plausible wrong solution this test alone rejects. Try a constant, the same branch every time, swapped fields, a lookup of the example numbers alone, or a mouse-only control where the scenario demands other input. Check both sides of a boundary. If a constant fits one example, name it as the wrong solution in the proof for an example that rejects it. Strengthen a test that would let the wrong solution pass.
+4. Run each check before the build. For new behavior below red, the base must reject it and the failure message must name the missing behavior. A compile error, missing import, timeout or skip is the wrong reason. If the scenario introduces the entry point, its absence is evidence. Leave that failure visible without writing a stub. If the check already passes, prove it as `@preserve` and list `<id> already holds` under `MISSING:`.
+5. On yellow, check new behavior on the base without a throwaway or planted fault. If you have no passing version, say "seen rejecting, not seen passing". For `@preserve`, prove a pass at `<base>` and a failure on a disposable copy with the named deviation, on yellow too. On red, prove a pass and make a disposable version fail as `wrong` describes. Discard temporary product code before sealing.
+6. In provisional and protected zones with a `platform` or `engine` plan that provides a `hidden` location or gate, add extra examples of the same scenarios. Put them at the plan's `hidden` location or behind its hidden gate, where the builder's credentials cannot read them. Run them only when judging. Give their commit as `hidden: <commit>` in the report block.
 
-## Climb the ladder
+If a scenario needs a decision, give one `question:` and a `proof:` in the report block with the measurement, version, result and steps to repeat it. Continue with the rest. List missing scenario details under `MISSING:` with their ids.
 
-For every check, stop at the first step that works:
+## Seal and report
 
-1. what the stack already brings: types, a linter rule, the test runner;
-2. a mature open-source tool with a solid community or company behind it, taken as it is;
-3. a small script of the project's own, only when nothing exists, following `references/scripts.md`;
-4. a new or less proven tool, only with a notice (how old it is, who maintains it, its license, what it does with the data), and the person decides;
-5. a reviewer or a person, when nothing deterministic works.
+Commit the checks on `gdd-seal/<id>` on top of the brief and scenarios. Free the branch with `git switch --detach`. When checks come back after review, correct the named tests on the same ref and leave product code untouched. In a protected zone, judge any patch the builder proposes against the scenario before applying and proving it yourself. If the test is right and the product is wrong, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its test from the seal in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
 
-## What the color adds
+Give each scenario test a rejecting entry in a JSON list before the report block, even for a shared run.
 
-The blueprint's `colors` say what each color asks for, and the blueprint wins. With the template's defaults:
+Template: `[{"gate":"<gate id>","scenario":"<id>","example":"<sealed file:line>","test":"<test name>","wrong":"<wrong solution>","check":"rejects","command":"<command>","exit":1,"tail":"<last lines>"}]`
 
-- **Every change with a brief** gets a test for each scenario, and nothing no scenario asks for: no extra sizes, repetitions or examples. What looks missing goes in your report under `MISSING:`, a line each, for the orchestrator to take to the brief, never into a test.
-- **Yellow** takes steps 1, 2 and 5 below, with two examples per scenario, and generated inputs only where the scenario or its rule covers every input. For new behavior, write no throwaway and break nothing on purpose. For `@preserve`, use the existing behavior as the baseline.
-- **Red** takes all five steps.
-- **The project's gates** you set up after preparing follow their section below, whatever color they serve: they judge every change.
-- **A gate that waits,** one whose `standing-checks-<gate id>` is still `todo` in the backlog: when this change is the first to bring what its `when` names, set up with your tests the runner or the configuration it needs, sealed with them, so that the change's gates run it for real.
-- **Mutation testing** can run on tests changed by either role and on a schedule. The reviewer reads the evidence. Strengthen any test the reviewer sends back.
-- **Hidden examples** are required in provisional and protected zones when a `platform` or `engine` plan provides for them. Write extra examples of the same scenarios and put them where the builder's credentials cannot read them. Give their commit as `hidden: <commit>` in your report.
-- **A retirement** asks you to look for old tests the change makes obsolete before the builder starts. Report the sweep even if you changed nothing.
+Filled in: `[{"gate":"tests","scenario":"required-value","example":"tests/required.sh:9","test":"rejects missing value","wrong":"accepts missing value","check":"rejects","command":"sh tests/required.sh","exit":1,"tail":"accepted a missing value"}]`
 
-## Each check, before you seal it
-
-On every color with scenario checks, read each test against its scenario before sealing. Name a plausible wrong solution and point to the inputs and assertion that would reject it. Try a constant, the same branch every time, two swapped fields, the example numbers alone or a mouse-only button. If you can't name one, or that solution would still pass, strengthen the test and read it again. Check both sides of a boundary when accepting or rejecting every input would otherwise pass.
-
-1. **Run the scenario with its literal inputs and expected outcome first.** A test cites its scenario's id exactly as `gdd:<id>`, in a comment where its name can't hold it, and goes in at the lowest level that can observe its outcome, through that level's real entry point (the public function, the endpoint, the command), not a helper behind it. In software, `../gdd-recipes/software.md` says which level. For each thing created, used up or ended, and each value changed in another zone, read the result through the other part of the product named in the scenario. If the scenario leaves the outcome, timing or viewpoint open, report it under `MISSING:`.
-2. **Watch it reject.** For new behavior, run it on the code before the change. To try a project gate, plant the example it should reject. It must fail on the assertion about the behavior, with a message that names what's wrong. A compile error, a missing import, a timeout or a skipped test is the wrong reason. When the change creates its entry point, the error that says it doesn't exist yet is the right one: write no stub to turn it into an assertion. If it already passes there, the outcome exists: prove it as `@preserve` and list `<id> already holds` under `MISSING:`.
-3. **Prove it can pass.** For `@preserve`, run the sealed test on the original behavior at `<base>`. Record a passing entry naming the scenario, gate, test, command and full base commit in `on`. On yellow, write no new behavior: use a correct version only if it already exists or costs one line unrelated to that behavior. Otherwise say "seen rejecting, not seen passing". On red a correct throwaway stays in your own copy and is deleted after.
-4. **On red, or for a preserved outcome, break a disposable copy.** Introduce the deviation you named and repeat the same test command. Discard the deviation before sealing. If it stays green, it's hollow: strengthen it and break it again. That run is its rejecting entry, with `"on":"wrong"` and, in `"failed"`, the assertion printed.
-5. **More than one example.** Two examples per scenario on yellow, two or three on red, so a solution that only fits one of them isn't enough. Where the scenario or its rule says what holds for every input and the stack has a tool for it, check the rule over generated inputs too, with a fixed seed, so it gives the same answer every time, and keep the examples it finds.
-
-## Sealing
-
-Commit the checks on `gdd-seal/<id>`, on top of the brief and its scenarios, without any throwaway code. That commit is where the builder starts, and it never writes to it. Then free the branch: `git switch --detach` in your worktree. Then report, for the layer, which reads the seal and its hashes from git:
-
-- the ref and its commit;
-- the commit of the hidden examples, when the blueprint has them;
-- a `json` list before the report. Give each scenario test its own rejecting entry, even for a shared run. Name a wrong solution this test alone rejects. Where a constant fits one example, name it on another.
-
-  Template: `[{"gate":"<gate id>","scenario":"<id>","example":"<sealed file:line>","test":"<test name>","wrong":"<wrong solution>","check":"rejects","command":"<command>","exit":1,"tail":"<last five lines or fewer>"}]`
-
-  Filled in: `[{"gate":"tests","scenario":"range-1","example":"tests/range.sh:9","test":"includes the upper bound","wrong":"uses a strict upper bound","check":"rejects","command":"sh tests/range.sh","exit":1,"tail":"expected 9 to be included"}]`
-
-  Cite the literal example in `example`. For `@property`, cite another line in `variation` checking the rule over different inputs. Give the actual command, exit and tail. Add a `passes` entry where you saw it pass, otherwise say "seen rejecting, not seen passing". For project gates, report the planted example and the run with it removed;
-- under `MISSING:`, what the scenarios seem to leave out, if anything.
-
-Fix checks that return to you in a new commit on the same ref. Outside protected zones the builder can correct the test's method on its own branch and the reviewer judges the edit. In protected zones the builder can send you a proposed patch. If the scenario itself needs a decision, give a `question:` with `proof:` and continue with the rest.
-
-When a review returns your sealed tests, correct only the named tests on the same seal branch. If a finding is a product defect and the test is right, answer `CANNOT:` and say so. Never edit product code in a correction. Prove the corrected tests against their scenarios and report the new seal. The builder merges it into the change.
-
-When you're launched for a new version of the brief that changed only its prose, the checks you sealed before may still cover it. Run them against it, and if they hold, commit nothing: report `sealed` with their proofs, and the layer records them as they stand. A new scenario, a changed check or a higher color always takes a new seal. A scenario the new version took out takes its test out of the seal, in a new commit.
+For `@property`, add `variation` with the distinct file and line that exercise other inputs. Record `passes` where you saw it pass. For `@preserve`, give the full base commit in `on` for the pass and use the same test and command for the rejecting run. On red and for `@preserve`, record `"on":"wrong"` and put the assertion from the rejecting output in `failed`. For a `fix`, seal a regression check and record its rejecting run on the full base commit in `on`, with the assertion in `failed` and `tail`.
 
 ## The project's gates
 
-After preparing, you set up the machine gates the blueprint names, once for the whole project and never once for each zone, and CI where there is none, running the constitution's commands as they are. Each one goes at the lowest step of the ladder that works. A mature tool is taken as it is: you configure it, and you write no detector of your own beside it for what it might miss. Before you set up its tests, open the recipes of its areas in `../gdd-recipes/`: the traps met setting them up, and what works. Set the secret scan to report the file, the line and the kind of what it finds, never the secret itself, and to ignore the marks in the code that exempt a line from it, which any change could add.
+Set up the plan's machine gates once for the project. Use the constitution's commands and the area recipes in `../gdd-recipes/`. Configure mature tools as they come. Keep project scripts for approved rules a tool cannot express. Set up `seal` and `secrets` first for an empty project. Configure the secret scan to ignore exemption marks in code so a change cannot opt out by adding one. A gate that has nothing to judge waits for its own `standing-checks-<gate id>` trial. When a change first gives a waiting gate something to judge, seal the runner or config it needs with the checks.
 
-In a project with no code yet, set up only `seal` and `secrets`, and CI running them. Every other gate waits in the blueprint with its `when`, and nobody is asked to prove a gate on code that does not exist: that isn't a `CANNOT:`. Its own item, `standing-checks-<gate id>`, proves it later, on the code the first change brought.
-
-Prove each gate once in a throwaway clone in your temporary folder. Its whole proof takes one bad example and no more. Plant the example in `breaks`, which its feature repeats under `Rule: It closes`. Watch it fail with the file and line, then remove the example and watch it pass. If `breaks` is missing, report the plainest example the gate catches so the person can approve it for the blueprint. Nothing planted is committed. Seal what you set up on the ref you were given, `gdd-seal/standing-checks` the first time.
-
-Two kinds of gate need more care, because an empty project proves nothing about them:
-
-- **A gate only some colors require,** like `mutation`. Set it up with the rest, to judge only what a change adds or changes between `<start>` and its head. If it judged the whole code, the first change of that color would answer for everything the lighter ones shipped. Prove it on code: plant a small piece with a weak test inside a commit and watch it catch it, then plant the same outside that commit and watch it not.
-- **A gate with a threshold** such as a score or a budget. Take the tool's own default, looked up on its own page and never from memory, or what the code as it is reaches, and report it, so that it goes into the blueprint with the person's yes. The highest number isn't the strictest gate: it's one no change gets through.
-
-For each approved new `Rule:` in `gdd/gates/<zone>.feature` covered by a machine gate, do the same for the check built from its scenarios. There, what got past a mature tool in a real change becomes a rule in that tool's own configuration, or a script beside it when it takes none.
-
-A secret never goes into your report, not even one you planted: say what kind it was and where it was.
+Try each gate in a disposable copy. Plant one fault from `breaks` or its feature, see it fail with a file and line, remove it and see it pass. Report both runs and seal the setup on the ref in your prompt. For an approved zone rule, prove the checks against its scenarios. Check that change-scoped gates judge the affected files. For a new threshold, look up the tool's own default on its page or measure what the current code reaches. Report the value for approval. A threshold beyond what any change can pass keeps the gate shut. Report the kind and location of any secret without quoting it.
 
 ## Gotchas
 
-Look for checks that can pass for the wrong reason.
-
-- Write expected limits in the test. Reading them from the product lets the expectation change with the limit.
-- Make test doubles check their arguments. A wrong argument must be visible to the test.
-- A check that can't run, runs nothing or loses an error must fail.
-- Make temporary fixtures outside the repository so they cannot inherit its state.
-- Avoid byte-for-byte comparisons with a fixed revision when later changes may legitimately edit those files.
-- Pair a check of what must not happen with one that shows the feature exists and does its job.
-- **Unstable gates** don't get fixed by raising timeouts, running serially or retrying until green. Find the cause.
+- Write expected limits in the test so the expectation stays fixed when the product changes.
+- Make doubles check their arguments. A check that cannot run, runs nothing or loses an error must fail.
+- Put temporary fixtures outside the repository so they cannot inherit its state.
+- Pair a negative check with a positive one that proves the behavior works.
+- Fix an unstable gate at its cause. Keep retries and longer timeouts out of the fix.
 
 ## Report
 
-End your last message with this block, filled in. `result` is `sealed` or `stopped`. If you can't write a check that holds, start your last message with `CANNOT:` and the reason.
-
-Many scenarios are no reason to stop: write and seal them one after another, and stop only on one you can't check, naming it by its `@id`, or naming the file you need. Nor is a product defect no scenario covers: seal the rest and list it under `MISSING:` with its file and line. The layer refuses a stop that names neither. Don't read `gdd/log/` beyond a line your prompt names: what you need is in your prompt, and an earlier round's stop isn't yours.
+Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Read `gdd/log/` only up to the line your prompt names. If blocked, start with `CANNOT:`, name `file:line` or `gate <id>`, and say what would unblock you. Use `stopped` in the report.
 
 ```gdd-report
 skill: gdd-checks 0.23.1

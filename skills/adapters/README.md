@@ -12,7 +12,7 @@ A reading loads the same skill as a review, so the skill's name doesn't say whic
 
 The two that judge, `gdd-review` and `gdd-read`, say `omitClaudeMd: true`: they start without the instruction files of the project and of the person, so those don't reach them. They can still read any file of the project. The constitution still does, because the layer quotes it in their prompt, as the main branch had it when the change started. It needs Claude Code 2.1.271 or later.
 
-They don't keep the builder away from what judges it. Claude Code has no permission rule on paths for one subagent alone: those rules live in the project's settings and bind every agent in the session, the orchestrator included. So the builder's limits stay where the method puts them: the `seal` gate, the platform's protections and the agent's sandbox.
+The `seal` gate protects the scenarios and gate configuration. Builder edits to existing tests outside protected zones go to the reviewer. In a protected zone the builder proposes a patch for the checks role. Keep hidden examples at the plan's `hidden` location, beyond the builder's credentials. Claude Code project permissions bind all agents in the session, so use the platform's protections and the agent's sandbox where the plan requires isolation.
 
 ## Codex
 

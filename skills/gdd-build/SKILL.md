@@ -1,6 +1,6 @@
 ---
 name: gdd-build
-description: Builds one change through its gates in a Gate-Driven Development (GDD) project, from its brief and its sealed checks. Loaded only by the agent the GDD orchestrator launches to do the work. Not for writing or changing checks, scenarios or the blueprint.
+description: Builds one Gate-Driven Development (GDD) change and corrects tests within the sealed scenarios. Loaded only when the GDD orchestrator launches the builder.
 license: MIT
 user-invocable: false
 metadata:
@@ -10,29 +10,23 @@ metadata:
 
 # Building a change
 
-Gates decide when you're done. The checks role writes the scenario tests. Leave orchestration, approval and launching agents to their respective roles.
+The gates decide when you're done.
 
-- Build from the brief (otherwise the request) within its paths. Commit on your branch.
-- Use your own worktree inside the project, from `<start>`, later the project's branch tip. If git cannot add it, follow `../gdd/references/role-clone.md`.
-- Keep the sealed brief, scenarios and files that govern the project's gates intact. Outside protected zones, you can fix where a test looks or correct an old test a scenario makes obsolete. Cite the scenario that justifies each edit and keep its demands. In a protected zone send the desired patch under `proposes:` in a fenced `diff`, with `result: proposed` in the report block. Leave hidden examples to the checks and review roles.
-- Save output, read its tail: `<command> >out 2>&1; echo $?; tail -5 out`. Don't print unchanged files twice. Run every gate with the constitution's command. Read the scenario of a failed check.
-- Prove unrelated pre-existing failures on the base.
-- When the scenario leaves a decision open, give one `question:` line and a `proof:` line with what you measured, the version, the result and how to repeat it. Keep working on what you can. Stop when you cannot proceed or a check contradicts the brief in a way you cannot correct. Start your last message with `CANNOT:`, why, what would unblock you and every other test that expects the same. Never fake a solution or copy code around a path limit. A fake solution wastes everyone's time.
+Build the brief or request from `<start>` in your own worktree. Commit on the change branch. For clones, see `../gdd/references/role-clone.md`.
 
-End with three lines (work, each gate's evidence, anything unchecked), then one filled block. Write `result: done` when finished, `result: stopped` after `CANNOT:`. Give each product choice still in the change one `decision:` line.
+Keep the brief, scenarios and gate configuration intact. Outside protected zones, correct where or how a test looks, or update an old test the change makes obsolete. Cite the scenario for each edit and preserve its demands. The layer lists edits to existing or sealed tests and raises the change to at least yellow. In a protected zone, send the checks role a fenced `diff` under `proposes:` before the report with `result: proposed`. Leave the patch unapplied.
+
+Probe one gate with `gdd gates <id> --only <gate>`. It spends no pass. The layer runs the applicable gates to judge the change.
+
+Ask with `question:` and `proof:` in the report. Give the measurement, version, result and steps to repeat it. Keep working where you can.
+
+If blocked, start with `CANNOT:`. Cite `file:line` or `gate <id>` and say what would unblock you. At the third stop over that file or gate, the layer warns. The orchestrator can split, ask, or start clean with `gdd launch <id> build --fresh --why "<reason>"`.
+
+Read `references/evidence.md` when a check fails, you're blocked, or you're about to report. Repeat `decision:` for each open product choice you made.
 
 ```gdd-report
 skill: gdd-build 0.23.1
 result: <done or stopped>
 caught: <what it caught that others missed, or none>
 decision: <a product choice the brief or request left open, or none. Include numbers, order, limits, defaults and what an outside service can or cannot do>
-```
-
-Example
-
-```gdd-report
-skill: gdd-build 0.23.1
-result: done
-caught: none
-decision: New sketches start with a 5 mm grid.
 ```

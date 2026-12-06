@@ -150,6 +150,37 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
     Ok(l)
 }
 
+/// The next command for the loop, with judgments taking their own turn before a new role.
+pub(super) fn for_run(ctx: &Ctx, l: &Loaded, id: &str) -> state::Next {
+    let n = &l.state.next;
+    if n.blocked.is_none()
+        && matches!(n.step.as_str(), "brief" | "reading" | "checks" | "build" | "gates" | "review")
+        && let Some(judgment) = super::judging::next_judgment(l, id)
+    {
+        return judgment;
+    }
+    let mut n = n.clone();
+    if n.step == "review" && !n.command.ends_with(" --run")
+        && matches!(super::layer_review::judged(ctx, l), Some(Ok(_)))
+    {
+        n.command.push_str(" --run");
+    }
+    if n.blocked.is_none()
+        && n.command.starts_with(&format!("gdd launch {id} {}", n.step))
+        && n.command.ends_with(" --run")
+        && let Some((_, last)) = log::events(&l.entries).into_iter().rfind(|(_, v)| {
+            matches!(step(v), "brief" | "checks" | "build" | "gates" | "review" | "reading")
+        })
+        && step(last) == n.step
+        && (matches!(log::result(last), "stopped" | "stop") || last["verdict"] == "stop" || last["stop"].is_object())
+        && let Some(warning) = report::repeats(id, &l.entries, None, &l.bp)
+        && warning.contains(&format!("gdd launch {id} {} --fresh", n.step))
+    {
+        n.command.push_str(&format!(" --fresh --why {}", gates::quote(&warning)));
+    }
+    n
+}
+
 pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
     run("next", |out| {
         let Some(id) = id else {
@@ -256,6 +287,13 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
                 out.say(said);
                 out.fact("approvals_missing", fact);
             }
+        }
+        let automated = for_run(ctx, &l, id);
+        if let Some(mut pending) = super::run::pending(&l, id)? {
+            pending["id"] = json!(id);
+            out.fact("pending", pending);
+        } else if automated.command != s.next.command {
+            out.fact("orchestration", json!({"step": automated.step, "command": automated.command, "what": automated.say}));
         }
         out.next = Some(s.next.clone());
         out.fact("state", s.facts());

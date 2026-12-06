@@ -360,9 +360,9 @@ pub const EVENTS: [&str; 13] = [
     "confirm",
     "question",
 ];
-pub const STEPS: [&str; 14] = [
+pub const STEPS: [&str; 15] = [
     "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
-    "explore", "release", "research", "inventory",
+    "explore", "release", "research", "inventory", "judgment",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
 pub const ASK_OF: [&str; 12] = [
@@ -525,6 +525,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             // Of a change set aside with a message to the person: how many words it had.
             ("words", Int, May),
         ],
+        ("step", "judgment") => vec![("kind", Str, Must), ("judgment", Obj, Must)],
         ("step", "checks") => vec![("seal", Obj, Must), ("color", Obj, May), ("setup_gates", Arr, May)],
         ("step", "build") => vec![("claims", Arr, Writes), ("decisions", Arr, May)],
         ("step", "gates") => vec![

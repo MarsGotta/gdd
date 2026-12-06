@@ -52,6 +52,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
             "gdd goal <goal-id> \"<what for>\" --know \"<how you will know it helped>\" --where \"<where you will look>\"".into(),
         ),
         ("confirm", _) => ("an observed scenario confirmation".into(), format!("gdd confirm {id} <scenario>")),
+        ("step", "judgment") => ("a judgment".into(), format!("gdd judge {id} <kind>")),
         ("step", "inventory") => ("an inventory step".into(), "gdd inventory [--command '<id>=<cmd>']".into()),
         ("seal", _) => (
             "a move of the seal".into(),

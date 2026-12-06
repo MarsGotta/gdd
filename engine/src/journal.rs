@@ -187,7 +187,7 @@ fn attempts(journal: &str) -> impl Iterator<Item = Value> + '_ {
                     )
                     && !matches!(
                         j["command"].as_str(),
-                        Some("next" | "limits" | "verify" | "metrics" | "color")
+                        Some("next" | "run" | "limits" | "verify" | "metrics" | "color")
                     ))
         })
 }

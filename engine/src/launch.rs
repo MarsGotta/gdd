@@ -512,6 +512,19 @@ pub fn run(
     start_wait: Duration,
     timeout: Duration,
 ) -> Result<Seen, String> {
+    run_in(argv, cwd, out, err, start_wait, timeout, None)
+}
+
+/// Use the same launch transport with a process guard for a judgment.
+pub(crate) fn run_in(
+    argv: &[String],
+    cwd: &Path,
+    out: &Path,
+    err: &Path,
+    start_wait: Duration,
+    timeout: Duration,
+    automation: Option<&str>,
+) -> Result<Seen, String> {
     if argv.is_empty() {
         return Err("an empty command".into());
     }
@@ -524,6 +537,9 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(file)
         .stderr(errors);
+    if let Some(mode) = automation {
+        c.env(crate::commands::AUTOMATION, mode);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

@@ -1041,6 +1041,16 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 252. **Bring the gate numbers to one sitting.** Sapphik's log could tell us that a run failed, but the project's owner had to piece together what the gate caught and how much it cost. Show the run counts, failure causes and times beside what reviews and hidden examples found in each zone. Use that record to propose where to extend trust, where to reconsider a gate and which goals to close.
 
+253. **Run the next step from the layer.** On Sapphik the orchestrator needed 35 scripts to ask for the next step, run it and see whether it happened. The layer now does that in a bounded loop. A step has happened when its command writes a line to the change's log. A refusal or a decision only a person can make ends the loop.
+
+254. **Give every interface the same stream.** Sapphik's orchestrator had to piece together what the tool was doing from each command's output. `gdd run` streams the step it starts, the line it wrote, what waits for a decision and where it stopped. Terminal messages go to standard error. `gdd waiting` reads the same pending decisions.
+
+255. **Give each judgment its own short call.** The Sapphik session rewrote the brief 16 times. Each judgment gets the words and evidence it needs for that call. The layer records the result and cost. A draft for a protected zone or an answer that changes what is asked goes to the person.
+
+256. **Keep the person's commands out of automated runs.** On Sapphik the orchestrator raised its caps seven times. The layer refuses attempts to raise a cap, give an approval, lower a color, void a line or edit the plan from an automated run. When a judgment asks for one of those decisions, it waits for the person.
+
+257. **Let the skill guide the person.** Once the layer carries the work from one step to the next, `gdd` can start the loop, explain what waits and record the person's answer with the command the tool gives it. The assistant is optional. Where the layer is unavailable, the person or assistant can coordinate by hand.
+
 258. **The first gate is born with the first change.** Sapphik spent 500 minutes setting up gates before its first real change. The design gate was wrong three times once that change arrived. Prepare takes minutes to mark protected paths, keep the default caps and inventory the gates an existing project already runs. In a `gdd/2` plan the checks role sets up missing coverage in the change that needs it, and the person approves the gate with the brief. A protected change can ship once the new gate has failed on a planted fault and passed on the change. A `gdd/1` blueprint keeps its setup workflow.
 
 259. **The sitting reads the same zones as color.** The sitting could propose trust from a Markdown blueprint, but missed provisional paths in a split plan. It now reads the project plan and uses the same protection and trust rules as color. For a provisional zone with enough evidence, it proposes a dated rule for `gdd/trust.feature` with the paths and the numbers behind the proposal.
