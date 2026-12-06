@@ -180,6 +180,9 @@ impl Fail {
 
 /// A file this command couldn't read or write, named.
 pub fn io(path: &std::path::Path, e: std::io::Error) -> Fail {
+    if let Some(fail) = crate::project::write_refusal(&e) {
+        return fail;
+    }
     Fail::missing(
         path.display().to_string(),
         format!("{}: {e}", path.display()),

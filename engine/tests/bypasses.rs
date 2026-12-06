@@ -1561,3 +1561,111 @@ fn a_squashed_change_whose_branch_is_gone_still_verifies() {
     assert_eq!(v.code, 1, "{}", v.out);
     assert!(v.has("(not-merged)"), "{}", v.out);
 }
+
+#[cfg(unix)]
+fn assert_unsafe_write(run: &Run, path: &str) {
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert_eq!(run.facts["refused"], "unsafe-path", "{}", run.out);
+    assert!(run.facts["why"].as_str().unwrap().contains(path), "{}", run.out);
+    assert!(run.facts["instead"].as_str().unwrap().contains("regular"), "{}", run.out);
+}
+
+#[cfg(unix)]
+#[test]
+fn log_and_journal_writes_refuse_linked_directories_and_files() {
+    use std::{fs, os::unix::fs::symlink};
+    for linked in ["gdd/log", "gdd/log/blueprint.jsonl", "gdd/log/blueprint.engine.jsonl"] {
+        let r = Repo::new();
+        r.approve_fixture_plan();
+        // An in-project target is still a link. For a file, keep its original contents.
+        let at = r.path(linked);
+        let target = r.path("moved");
+        fs::rename(&at, &target).unwrap();
+        symlink(&target, &at).unwrap();
+        let log = r.path("gdd/log/blueprint.jsonl");
+        let before = fs::read(&log).unwrap();
+        let journal = r.path("gdd/log/blueprint.engine.jsonl");
+        let receipts = fs::read(&journal).unwrap();
+        let run = r.gdd(&["goal", "extra", "Record a goal", "--know", "It worked", "--where", "A pilot"]);
+        assert_unsafe_write(&run, linked);
+        assert!(fs::read(&log).unwrap() == before, "the log changed through {linked}");
+        if linked != "gdd/log/blueprint.jsonl" {
+            assert!(fs::read(&journal).unwrap() == receipts, "the journal changed through {linked}");
+        }
+        if linked == "gdd/log/blueprint.engine.jsonl" {
+            assert_unsafe_write(&r.gdd(&["next"]), linked);
+            assert_eq!(fs::read(&journal).unwrap(), receipts);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn usage_refuses_links_in_one_quiet_receipt() {
+    use std::{fs, os::unix::fs::symlink};
+    for linked in ["gdd", "gdd/log", "gdd/log/blueprint.engine.jsonl"] {
+        let r = Repo::new();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("elsewhere");
+        let at = r.path(linked);
+        let expected = if at.is_dir() {
+            fs::rename(&at, &target).unwrap();
+            target.join(if linked == "gdd" { "log/blueprint.engine.jsonl" } else { "blueprint.engine.jsonl" })
+        } else {
+            // A dangling link must not create its target.
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            target.clone()
+        };
+        let before = fs::read(&expected).ok();
+        symlink(&target, &at).unwrap();
+        let run = r.gdd(&["usage", "--environment", "hook", "--session", "sample",
+            "--from", "2026-12-06T09:00:00Z", "--to", "2026-12-06T09:01:00Z", "--input", "5"]);
+        assert_eq!(run.code, 0, "{} {}", run.out, run.err);
+        assert_eq!(run.out.lines().count(), 1, "{}", run.out);
+        assert!(run.err.is_empty(), "{}", run.err);
+        assert_eq!(run.facts["recorded"], false, "{}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().contains(linked), "{}", run.out);
+        assert!(run.facts["instead"].as_str().unwrap().contains("regular"), "{}", run.out);
+        assert_eq!(fs::read(expected).ok(), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn backlog_and_reports_do_not_write_through_links() {
+    use std::{fs, os::unix::fs::symlink};
+    let r = Repo::new();
+    r.approve_fixture_plan();
+    let outside = tempfile::tempdir().unwrap();
+    let saved = outside.path().join("backlog.md");
+    let backlog = r.path("gdd/backlog.md");
+    fs::rename(&backlog, &saved).unwrap();
+    let original = fs::read(&saved).unwrap();
+    symlink(&saved, &backlog).unwrap();
+    let run = r.gdd(&["backlog", "add", "new-item", "--what", "Record a fixture item", "--color", "yellow"]);
+    assert_unsafe_write(&run, "gdd/backlog.md");
+    assert_eq!(fs::read(&saved).unwrap(), original);
+    fs::remove_file(backlog).unwrap();
+    r.write("gdd/backlog.md", &String::from_utf8(original).unwrap());
+
+    symlink(outside.path(), r.path("exports")).unwrap();
+    let out = r.path("exports/new/tables");
+    assert_unsafe_write(&r.gdd(&["metrics", "--out", out.to_str().unwrap()]), "exports");
+    assert!(!outside.path().join("new").exists());
+    let brief = r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let launch = run_gdd(&r.root, &["launch", "page", "build"], &[("GDD_RUNS_DIR", out.to_str().unwrap())]);
+    assert_unsafe_write(&launch, "exports");
+    assert!(!outside.path().join("new").exists());
+
+    let reports = r.path("reports");
+    fs::create_dir(&reports).unwrap();
+    let first_table = gdd::metrics::TABLES[0];
+    let victim = outside.path().join("table");
+    fs::write(&victim, "keep this").unwrap();
+    symlink(&victim, reports.join(format!("{first_table}.json"))).unwrap();
+    assert_unsafe_write(
+        &r.gdd(&["metrics", "--format", "json", "--out", reports.to_str().unwrap()]), first_table,
+    );
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep this");
+}

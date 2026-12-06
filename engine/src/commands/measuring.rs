@@ -229,15 +229,32 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             .collect();
         match (a.format, a.out) {
             (f, Some(dir)) => {
-                std::fs::create_dir_all(dir).map_err(|e| crate::out::io(dir, e))?;
+                use std::io::Write;
+                let local = crate::project::output_project(&ctx.root, dir).map_err(|e| crate::out::io(dir, e))?;
+                if local.is_none() {
+                    std::fs::create_dir_all(dir).map_err(|e| crate::out::io(dir, e))?;
+                }
+                let root = local.as_deref().unwrap_or(dir);
+                let extension = match f { "csv" => "csv", "jsonl" => "jsonl", _ => "json" };
                 for name in metrics::TABLES {
-                    let (file, text) = match f {
-                        "csv" => (format!("{name}.csv"), metrics::csv(t.get(name))),
-                        "jsonl" => (format!("{name}.jsonl"), metrics::jsonl(&t, name)),
-                        _ => (format!("{name}.json"), serde_json::to_string_pretty(&json!({"schema": metrics::SCHEMA, "table": name, "rows": t.get(name)})).unwrap_or_default()),
+                    let path = dir.join(format!("{name}.{extension}"));
+                    crate::project::write_path(root, &path, false).map_err(|e| crate::out::io(&path, e))?;
+                }
+                for name in metrics::TABLES {
+                    let path = dir.join(format!("{name}.{extension}"));
+                    let text = match f {
+                        "csv" => metrics::csv(t.get(name)),
+                        "jsonl" => metrics::jsonl(&t, name),
+                        _ => serde_json::to_string_pretty(&json!({"schema": metrics::SCHEMA, "table": name, "rows": t.get(name)})).unwrap_or_default(),
                     };
-                    std::fs::write(dir.join(&file), text)
-                        .map_err(|e| crate::out::io(&dir.join(&file), e))?;
+                    let options = &mut std::fs::OpenOptions::new();
+                    options.write(true).create(true).truncate(false);
+                    crate::project::open_write(root, &path, options, true)
+                        .and_then(|mut file| {
+                            file.set_len(0)?;
+                            file.write_all(text.as_bytes())
+                        })
+                        .map_err(|e| crate::out::io(&path, e))?;
                 }
                 out.say(format!(
                     "wrote {} tables as {f} in {}",

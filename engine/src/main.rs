@@ -672,6 +672,10 @@ fn main() {
         _ => None,
     };
     if let Cmd::Run { id, max_steps } = &cli.command {
+        if let Err(fail) = gdd::journal::check_path(&ctx.root, Some(id)) {
+            drop(automation);
+            run_failure(gdd::Out::new("run").with_fail(fail));
+        }
         // SAFETY: this binary has not started any threads. Child commands inherit the guard.
         unsafe { std::env::set_var(c::AUTOMATION, "run") };
         let mut out = gdd::Out::new("run");
@@ -680,12 +684,15 @@ fn main() {
             1
         });
         out.code = code;
-        gdd::journal::record(&ctx.root, Some(id), "run", &gdd::journal::sanitize(&raw, &[]), started.elapsed().as_millis(), &out);
+        if let Err(fail) = gdd::journal::record(&ctx.root, Some(id), "run", &gdd::journal::sanitize(&raw, &[]), started.elapsed().as_millis(), &out) {
+            drop(automation);
+            run_failure(out.with_fail(fail));
+        }
         eprint!("{}", c::finish_run_ship(&ctx, &mut out));
         drop(automation);
         std::process::exit(code);
     }
-    let (name, id, out) = match &cli.command {
+    let (name, id, mut out) = match &cli.command {
         Cmd::Run { .. } => unreachable!("run streams its own output"),
         Cmd::Judge { id, kind, with, stories } => (
             "judge", Some(id.clone()), c::judge_cmd(&ctx, id, kind, with.as_deref(), stories.as_deref()),
@@ -1087,18 +1094,20 @@ fn main() {
             "--from",
         ],
     );
-    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. }) {
-        gdd::journal::record(
+    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. })
+        && let Err(fail) = gdd::journal::record(
             &ctx.root,
             if out.facts.get("goal_id").is_some_and(serde_json::Value::is_string) && name == "close" { None } else { id.as_deref() },
             name,
             &args,
             started.elapsed().as_millis(),
             &out,
-        );
+        )
+        && out.refused.as_deref() != Some("unsafe-path")
+    {
+        out = out.with_fail(fail);
     }
     // What waits for the journal, such as the commit of a ship's bookkeeping, then the output.
-    let mut out = out;
     gdd::commands::finish(&ctx, &mut out);
     match out.data.take() {
         Some(data) => {

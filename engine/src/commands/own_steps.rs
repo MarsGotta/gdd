@@ -388,7 +388,8 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str, who: &str) -> Out {
         };
         use std::io::Write;
         let io = |e| crate::out::io(path, e);
-        let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(io)?;
+        let checked = crate::project::write_path(&ctx.root, path, false).map_err(io)?;
+        let mut temp = tempfile::NamedTempFile::new_in(checked.parent().unwrap()).map_err(io)?;
         temp.write_all(confirmed.as_bytes()).map_err(io)?;
         temp.as_file().set_permissions(std::fs::metadata(path).map_err(io)?.permissions()).map_err(io)?;
         let event = new_event(id, "confirm", &time::now_string(), obj(vec![
@@ -399,7 +400,7 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str, who: &str) -> Out {
                 format!("review its current text and run gdd confirm {id} {scenario} --who <person>")));
         }
         let line = write(&l, id, &event)?;
-        temp.persist(path).map_err(|e| io(e.error))?;
+        temp.persist(crate::project::write_path(&ctx.root, path, false).map_err(io)?).map_err(|e| io(e.error))?;
         out.say(format!("Confirmed @id:{scenario} in {file}. The log records it at line {line}."));
         out.act(format!("Seal the confirmed scenario with gdd seal {id} {file} when its checks are ready."));
         out.fact("line", line);

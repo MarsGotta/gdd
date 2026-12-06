@@ -33,7 +33,8 @@ impl Place {
 pub(super) fn runs_dir(root: &Path, id: &str, what: &str, out: &mut Out) -> R<PathBuf> {
     let stamp = time::now_string().replace(':', "");
     let (dir, note) = crate::runs::for_run(root, id, what, &stamp)
-        .map_err(|e| Fail::missing("a private folder for the outputs", e.to_string()))?;
+        .map_err(|e| crate::project::write_refusal(&e)
+            .unwrap_or_else(|| Fail::missing("a private folder for the outputs", e.to_string())))?;
     if let Some(n) = note {
         out.say(n);
     }

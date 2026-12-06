@@ -306,6 +306,7 @@ fn run_one(
     let mut showed_cap = false;
     loop {
         let read = || -> R<_> {
+            crate::journal::check_path(&ctx.root, Some(id))?;
             let l = next::load_next(ctx, id)?;
             l.project.require_change_approval(id, &l.state.progress)?;
             if l.state.progress.shipped.is_none() {
@@ -396,14 +397,16 @@ fn run_one(
         let started = std::time::Instant::now();
         let mut out = action();
         let args = crate::journal::sanitize(&words[2..], &["--why"]);
-        crate::journal::record(
+        if let Err(fail) = crate::journal::record(
             &ctx.root,
             Some(id),
             &words[1],
             &args,
             started.elapsed().as_millis(),
             &out,
-        );
+        ) && out.refused.as_deref() != Some("unsafe-path") {
+            out = out.with_fail(fail);
+        }
         if out.commit_log.is_some() {
             receipt.commit_log = out.commit_log.take();
         }
@@ -450,8 +453,12 @@ fn ask_approval(
     lines.push(what.into());
     std::fs::write(&message, lines.join("\n"))?;
     let what = what.split_whitespace().collect::<Vec<_>>().join(" ");
-    let answer = events::ask(ctx, id, of, &what, Some(&message.to_string_lossy()));
-    crate::journal::record(&ctx.root, Some(id), "ask", &[id.into(), "--of".into(), of.into()], 0, &answer);
+    let mut answer = events::ask(ctx, id, of, &what, Some(&message.to_string_lossy()));
+    if let Err(fail) = crate::journal::record(&ctx.root, Some(id), "ask", &[id.into(), "--of".into(), of.into()], 0, &answer)
+        && answer.refused.as_deref() != Some("unsafe-path")
+    {
+        answer = answer.with_fail(fail);
+    }
     if answer.code != 0 {
         eprint!("{}", answer.render_human());
         emit(&mut stream, stopped_from(&answer, "could not record the approval question", &format!("gdd next {id}")))?;

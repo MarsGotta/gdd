@@ -252,7 +252,9 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
     };
     if !files.is_empty() {
         let seal = seal_cmd(ctx, id, &files, false);
-        record_inner(ctx, id, "seal", &seal);
+        if let Err(fail) = record_inner(ctx, id, "seal", &seal) {
+            return seal.with_fail(fail);
+        }
         if seal.code != 0 {
             return seal;
         }
@@ -332,16 +334,7 @@ fn one_line(text: &str) -> String {
 fn draft_file(l: &Loaded, file: &str, text: &str) -> R<()> {
     let root = &l.project.root;
     let path = root.join(file);
-    let mut dir = root.to_path_buf();
-    for component in Path::new(file).parent().into_iter().flat_map(Path::components) {
-        dir.push(component);
-        match std::fs::create_dir(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists
-                && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) => {}
-            Err(e) => return Err(crate::out::io(&dir, e)),
-        }
-    }
+    let path = crate::project::write_path(root, &path, true).map_err(|e| crate::out::io(&path, e))?;
     match crate::runs::write_new(&path, text.as_bytes()) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
@@ -353,7 +346,7 @@ fn draft_file(l: &Loaded, file: &str, text: &str) -> R<()> {
             if l.state.progress.drafted && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
                 && previous.is_some() && git::hash_object(root, file).ok().as_ref() == previous
             {
-                return update_draft(&path, text);
+                return update_draft(root, &path, text);
             }
             Err(Fail::refuse("draft-exists", format!("{file} already holds a different draft"),
                 format!("keep that draft elsewhere and rerun, or seal and brief {file} by hand")))
@@ -362,13 +355,14 @@ fn draft_file(l: &Loaded, file: &str, text: &str) -> R<()> {
     }
 }
 
-pub(super) fn update_draft(path: &Path, text: &str) -> R<()> {
+pub(super) fn update_draft(root: &Path, path: &Path, text: &str) -> R<()> {
     use std::io::Write;
     let update = (|| -> std::io::Result<()> {
+        let path = crate::project::write_path(root, path, false)?;
         let mut file = tempfile::NamedTempFile::new_in(path.parent().expect("draft has a parent"))?;
-        file.as_file().set_permissions(std::fs::metadata(path)?.permissions())?;
+        file.as_file().set_permissions(std::fs::symlink_metadata(&path)?.permissions())?;
         file.write_all(text.as_bytes())?;
-        file.persist(path)?;
+        file.persist(crate::project::write_path(root, &path, false)?)?;
         Ok(())
     })();
     update.map_err(|e| crate::out::io(path, e))
@@ -1063,7 +1057,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
                 run::ask_command(id, of, &what),
             ));
         }
-        record_inner(ctx, id, "ask", &ask);
+        record_inner(ctx, id, "ask", &ask)?;
         show_wait(out, decision_waiting(id, of, &what, None));
         Ok(())
     })
@@ -1078,8 +1072,8 @@ fn show_wait(out: &mut Out, event: Value) {
     out.fact("waiting", event);
 }
 
-fn record_inner(ctx: &Ctx, id: &str, command: &str, out: &Out) {
-    crate::journal::record(&ctx.root, Some(id), command, &[id.into()], 0, out);
+fn record_inner(ctx: &Ctx, id: &str, command: &str, out: &Out) -> R<()> {
+    crate::journal::record(&ctx.root, Some(id), command, &[id.into()], 0, out)
 }
 
 fn record_answer(
@@ -1092,7 +1086,7 @@ fn record_answer(
 ) -> R<()> {
     let answer = waiting::answer_with_correction(ctx, id, question, str_of(result, "text"),
         Some("orchestrator"), false, result.get("correction"));
-    record_inner(ctx, id, "answer", &answer);
+    record_inner(ctx, id, "answer", &answer)?;
     if let Some(line) = answer.facts.get("line").and_then(Value::as_u64) {
         out.say(format!(
             "answered question {question} on line {line} from judgment {judgment}"

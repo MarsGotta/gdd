@@ -103,7 +103,7 @@ fn follow_main(ctx: &Ctx, id: &str, main: &str, from: &str, tip: &str, out: &mut
         }
     };
     let merged = git::out(&ctx.root, &git::guarded(&["merge", "--ff-only", "--quiet", tip]));
-    aside.put_back(ctx, merged.is_err());
+    aside.put_back(ctx, merged.is_err(), out);
     match merged {
         Ok(_) => out.say(format!("brought this copy's {main} up to {from}, keeping the copy's logs and backlog")),
         Err(e) => out.act(format!("this copy's {main} stays behind {from}: {}. Settle that, then {by_hand}", e.lines().last().unwrap_or(""))),
@@ -551,6 +551,10 @@ impl Aside {
                 "set other pending work aside. For a brief file, never commit it on main yourself: compare your copy with the seal, seal any correction as a new version, then git restore it if main has it (its index too if staged) or remove it if it is new",
             ));
         }
+        for path in &files {
+            let path = ctx.root.join(path);
+            crate::project::write_path(&ctx.root, &path, false).map_err(|e| crate::out::io(&path, e))?;
+        }
         let keep = runs_dir(&ctx.root, id, "merge", out)?.join("aside");
         for p in &files {
             let from = ctx.root.join(p);
@@ -571,7 +575,7 @@ impl Aside {
     }
 
     /// Put back what the merge didn't bring, or all of it when nothing merged.
-    fn put_back(&self, ctx: &Ctx, all: bool) -> Vec<String> {
+    fn put_back(&self, ctx: &Ctx, all: bool, out: &mut Out) -> Vec<String> {
         let mut back = vec![];
         let head = git::commit_of(&ctx.root, "HEAD");
         for p in &self.files {
@@ -583,11 +587,24 @@ impl Aside {
                 .is_some_and(|(a, b)| a == b);
             if all || !brought {
                 let to = ctx.root.join(p);
-                if let Some(d) = to.parent() {
-                    let _ = std::fs::create_dir_all(d);
+                let restore = || -> std::io::Result<()> {
+                    let mut source = std::fs::File::open(&saved)?;
+                    let options = &mut std::fs::OpenOptions::new();
+                    options.write(true).create(true).truncate(false);
+                    let mut dest = crate::project::open_write(&ctx.root, &to, options, true)?;
+                    dest.set_len(0)?;
+                    std::io::copy(&mut source, &mut dest)?;
+                    dest.set_permissions(source.metadata()?.permissions())?;
+                    Ok(())
+                };
+                match restore() {
+                    Ok(()) => back.push(p.clone()),
+                    Err(error) => {
+                        let fail = crate::out::io(&to, error);
+                        out.act(format!("{}. Restore the saved copy from {} to a regular project path",
+                            fail.why, saved.display()));
+                    }
                 }
-                let _ = std::fs::copy(&saved, &to);
-                back.push(p.clone());
             }
         }
         back
@@ -608,7 +625,7 @@ fn merge_judged(
 ) -> R<()> {
     let now = git::commit_of(&ctx.root, &format!("refs/heads/{branch}"));
     if now.as_deref() != Some(tip) {
-        aside.put_back(ctx, true);
+        aside.put_back(ctx, true, out);
         return Err(branch_moved(
             branch,
             now.as_deref().unwrap_or("nothing"),
@@ -647,7 +664,7 @@ fn merge_judged(
             ));
         } else {
             let _ = git::out(&ctx.root, &["merge", "--abort"]);
-            aside.put_back(ctx, true);
+            aside.put_back(ctx, true, out);
             return Err(Fail::refuse(
                 "conflict",
                 format!(
@@ -726,7 +743,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
         let tip = bookkeeping_on_branch(ctx, &l, id, &head, &judged, &branch, out)?;
         let aside = Aside::take(ctx, id, &tip, out)?;
         merge_judged(ctx, id, &branch, &main, &tip, &aside, out)?;
-        let back = aside.put_back(ctx, false);
+        let back = aside.put_back(ctx, false, out);
         if !back.is_empty() {
             out.say(format!(
                 "put back what the merge didn't bring: {}",
@@ -804,7 +821,9 @@ fn carry_plan_approval(ctx: &Ctx, l: &Loaded, id: &str, landed: &str, ship: usiz
             let mut receipt = Out::new("ship");
             receipt.fact("line", line);
             receipt.journal = Some(json!({"plan_approval": event}));
-            crate::journal::record(&ctx.root, Some("blueprint"), "ship", &[id.into()], 0, &receipt);
+            if let Err(fail) = crate::journal::record(&ctx.root, Some("blueprint"), "ship", &[id.into()], 0, &receipt) {
+                out.act(format!("{}. {}", fail.why, fail.instead.as_deref().unwrap_or_default()));
+            }
             out.say(format!("recorded the plan approval, line {line}, from {id}'s brief approval, line {source}"));
         }
         Err(fail) => out.act(format!("Could not record the shipped gate's plan approval ({}). {}", fail.why, l.project.approval_command())),

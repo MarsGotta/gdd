@@ -116,7 +116,14 @@ pub fn usage(ctx: &Ctx, a: &UsageArgs) -> Out {
             return Err(Fail::refuse("usage", "from and to must be UTC times in chronological order",
                 "pass --from and --to in YYYY-MM-DDTHH:MM:SSZ form, with optional fractional seconds"));
         }
-        out.fact("recorded", crate::journal::record_usage(&ctx.root, &reading));
+        match crate::journal::record_usage(&ctx.root, &reading) {
+            Ok(recorded) => out.fact("recorded", recorded),
+            Err(fail) => {
+                out.fact("recorded", false);
+                out.fact("why", &*fail.why);
+                out.fact("instead", fail.instead.as_deref());
+            }
+        }
         Ok(())
     })
 }
@@ -136,12 +143,8 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
             out.fact("upgraded", false);
             return Ok(());
         }
+        let path = crate::project::write_path(&ctx.root, &path, false).map_err(|e| crate::out::io(&path, e))?;
         let metadata = std::fs::symlink_metadata(&path).map_err(|e| crate::out::io(&path, e))?;
-        let parent = path.parent().unwrap().canonicalize().map_err(|e| crate::out::io(&path, e))?;
-        let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
-        if !metadata.is_file() || !parent.starts_with(root) {
-            return Err(repair("use a regular file inside the project".into()));
-        }
         let old = std::fs::read_to_string(&path).map_err(|e| crate::out::io(&path, e))?;
         let before = Blueprint::parse(&old).map_err(&repair)?;
         if let Some((why, instead)) = before.gate_problem() {
@@ -155,6 +158,11 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
                     "keep gdd/blueprint.md, or have the person write a protected catch-all line and its owner when preparing a split plan by hand",
                 ));
             }
+            for file in crate::blueprint::PLAN_FILES {
+                let to = ctx.root.join(file);
+                crate::project::write_path(&ctx.root, &to, false).map_err(|e| crate::out::io(&to, e))?;
+            }
+            prepare_upgrade_journal(ctx)?;
             return zones::split_blueprint(ctx, &path, &old, &before, out).map_err(repair);
         }
         let Some(new) = crate::blueprint::upgrade(&old).map_err(repair)? else {
@@ -180,21 +188,19 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
                 "check that git diff --no-index works, then run gdd upgrade-blueprint again",
             ));
         }
+        prepare_upgrade_journal(ctx)?;
         let write = || -> std::io::Result<()> {
             use std::io::Write;
-            let mut file = tempfile::NamedTempFile::new_in(&parent)?;
+            let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
             file.write_all(new.as_bytes())?;
             file.as_file().set_permissions(metadata.permissions())?;
             if std::fs::read_to_string(&path)? != old {
                 return Err(std::io::Error::other("the blueprint changed while it was being upgraded"));
             }
-            file.persist(&path)?;
+            file.persist(crate::project::write_path(&ctx.root, &path, false)?)?;
             Ok(())
         };
         write().map_err(|e| crate::out::io(&path, e))?;
-        if !crate::journal::disabled() {
-            let _ = std::fs::create_dir_all(ctx.root.join("gdd/log"));
-        }
         let diff = String::from_utf8_lossy(&diff.stdout);
         out.say(diff.strip_suffix('\n').unwrap_or(&diff));
         show_upgrade_gates(ctx, &before, &after, out);
@@ -202,6 +208,19 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
         out.fact("upgraded", true);
         Ok(())
     })
+}
+
+fn prepare_upgrade_journal(ctx: &Ctx) -> R<()> {
+    if !crate::journal::disabled() {
+        crate::journal::check_path(&ctx.root, None)?;
+        let path = ctx.root.join("gdd/log");
+        if let Err(error) = crate::project::write_dir(&ctx.root, &path, true)
+            && let Some(fail) = crate::project::write_refusal(&error)
+        {
+            return Err(fail);
+        }
+    }
+    Ok(())
 }
 
 fn show_upgrade_gates(ctx: &Ctx, before: &Blueprint, after: &Blueprint, out: &mut Out) {
@@ -660,12 +679,13 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
     // Read, check and append with nothing between: under a lock on the log, which must still be
     // the one this command read. Of two commands at once, the second would have passed a check
     // only one of them should, and reported the first one's line.
+    crate::journal::check_path(&l.project.root, Some(id))?;
     let path = l.project.log_path(id);
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let held = std::fs::OpenOptions::new().create(true).append(true).open(&path);
-    let _lock = held.and_then(|log| log.lock().map(|()| log));
+    let options = &mut std::fs::OpenOptions::new();
+    options.read(true).create(true).append(true);
+    let mut file = crate::project::open_write(&l.project.root, &path, options, true)
+        .map_err(|e| crate::out::io(&path, e))?;
+    file.lock().map_err(|e| crate::out::io(&path, e))?;
     let project_pass = id == "blueprint" && log::is_step(event, "gates") && event["trigger"].is_string();
     if !project_pass && l.project.read_log(id).len() != l.entries.len() {
         return Err(Fail::refuse(
@@ -693,7 +713,7 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         named["main"] = json!(main);
     }
     let event = &named;
-    log::append_event(&path, event).map_err(|e| {
+    log::append_event(&mut file, event).map_err(|e| {
         if log::is_step(event, "adjust") && e.kind() == std::io::ErrorKind::InvalidInput {
             return Fail::usage(e.to_string());
         }
@@ -773,11 +793,10 @@ fn change_backlog(root: &Path, change: impl FnOnce(&str) -> R<Option<String>>) -
 fn locked_backlog(root: &Path) -> R<(std::fs::File, String)> {
     use std::io::Read;
     let path = root.join("gdd/backlog.md");
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .map_err(|_| Fail::missing("gdd/backlog.md", "gdd/backlog.md is missing"))?;
+    let options = &mut std::fs::OpenOptions::new();
+    options.read(true).write(true);
+    let mut file = crate::project::open_write(root, &path, options, false)
+        .map_err(|e| crate::out::io(&path, e))?;
     let io = |e| crate::out::io(&path, e);
     file.lock().map_err(io)?;
     let mut text = String::new();

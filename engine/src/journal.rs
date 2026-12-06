@@ -4,7 +4,7 @@
 
 use crate::out::Out;
 use serde_json::{Map, Value, json};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 
 pub const SCHEMA: &str = "gdd-engine/1";
@@ -108,15 +108,29 @@ pub fn disabled() -> bool {
     std::env::var("GDD_NO_JOURNAL").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Append one invocation to the journal of `id`. Nothing is written when the project has no
-/// `gdd/log` folder or the journal is turned off; a journal that can't be written fails nothing.
-pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms: u128, out: &Out) {
-    if disabled() {
-        return;
+fn receipt_path(root: &Path, id: Option<&str>) -> std::path::PathBuf {
+    let id = id.filter(|id| crate::valid_id(id)).unwrap_or("blueprint");
+    root.join(crate::project::Project::journal_rel(id))
+}
+
+#[doc(hidden)]
+pub fn check_path(root: &Path, id: Option<&str>) -> crate::out::R<()> {
+    if !disabled()
+        && let Err(error) = crate::project::write_path(root, &receipt_path(root, id), false)
+        && let Some(fail) = crate::project::write_refusal(&error)
+    {
+        return Err(fail);
     }
-    let dir = root.join("gdd/log");
-    if !dir.is_dir() {
-        return;
+    Ok(())
+}
+
+/// Append one invocation to the journal. Ordinary I/O failures remain best effort.
+pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms: u128, out: &Out) -> crate::out::R<()> {
+    if disabled() {
+        return Ok(());
+    }
+    if !root.join("gdd/log").is_dir() {
+        return check_path(root, id);
     }
     let id = id.filter(|i| crate::valid_id(i)).unwrap_or("blueprint");
     let mut m = Map::new();
@@ -178,19 +192,18 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
             }
         }
     }
-    let path = dir.join(format!("{id}.engine.jsonl"));
-    append(&path, &Value::Object(m));
+    append(root, &receipt_path(root, Some(id)), &Value::Object(m), false).map(|_| ())
 }
 
-fn append(path: &Path, event: &Value) -> bool {
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        return f.write_all(format!("{event}\n").as_bytes()).is_ok();
+fn append(root: &Path, path: &Path, event: &Value, create_parents: bool) -> crate::out::R<bool> {
+    let options = &mut std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    let result: io::Result<()> = crate::project::open_write(root, path, options, create_parents)
+        .and_then(|mut file| file.write_all(format!("{event}\n").as_bytes()));
+    match result {
+        Ok(()) => Ok(true),
+        Err(error) => crate::project::write_refusal(&error).map_or(Ok(false), Err),
     }
-    false
 }
 
 fn usage_time(value: &Value) -> Option<(i64, &str)> {
@@ -213,23 +226,20 @@ pub(crate) fn usage_window(usage: &Value) -> Option<(i64, i64)> {
     (from <= to).then_some((from.0, to.0))
 }
 
-pub(crate) fn record_usage(root: &Path, usage: &Value) -> bool {
+pub(crate) fn record_usage(root: &Path, usage: &Value) -> crate::out::R<bool> {
     if disabled() || std::env::var(ROLE_ORIGIN).is_ok_and(|origin| matches!(origin.as_str(), "role" | "judge")) {
-        return false;
+        return Ok(false);
     }
-    let Ok(root) = root.canonicalize() else { return false };
+    let Ok(root) = root.canonicalize() else { return Ok(false) };
     let Some(project) = root.ancestors().map(crate::project::Project::open)
         .find(|project| project.has_blueprint() || project.path(".git").exists())
         .filter(crate::project::Project::has_blueprint)
-    else { return false };
+    else { return Ok(false) };
     let path = project.journal_path("blueprint");
-    if !path.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok()) {
-        return false;
-    }
-    append(&path, &json!({
+    append(&project.root, &path, &json!({
         "schema": SCHEMA, "command": "usage", "brief": "blueprint", "exit": 0,
         "ts": crate::time::now_string(), "usage": usage,
-    }))
+    }), true)
 }
 
 /// A missing branch or seal is a known state too. Older journal lines lack this whole object.

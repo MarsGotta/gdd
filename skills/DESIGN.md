@@ -1251,6 +1251,8 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 322. **A form gate looks at paths that changed form.** A dependency map can report a header when only its button changed. A touch gate scoped solely to form selects and receives the paths that actually changed. Gates that exercise behavior still receive the mapped paths.
 
+323. **The layer writes through real project paths.** A clone could put a link where GDD writes its log, journal, backlog or reports and send the write outside the project. The layer checks each component from the canonical project root and refuses links, including ones whose target is still inside the project. It opens files without following a final link on Unix and Windows. A refused write names the path and the way on. Usage returns that information in its single receipt and exits zero.
+
 326. **Build the dependency index where the gates judge.** The judgment copy doesn't carry the developer's local index. When the person chooses indexing, the map command or the plan's install builds it in that copy, from the files being judged. This applies decision 303. With no current, usable map, the layer runs every touch gate.
 
 What the three reviews of 6 December 2026 fixed in decisions already taken:

@@ -949,11 +949,18 @@ pub fn new_event(brief: &str, event: &str, ts: &str, rest: Map<String, Value>) -
 }
 
 /// Append one event to a log, as one line. Refuses an event whose shape isn't the contract's.
-pub fn append(path: &Path, event: &Value) -> Result<usize, String> {
-    append_event(path, event).map_err(|e| e.to_string())
+pub fn append(root: &Path, path: &Path, event: &Value) -> Result<usize, String> {
+    let result = (|| {
+        let options = &mut std::fs::OpenOptions::new();
+        options.read(true).append(true).create(true);
+        let mut file = crate::project::open_write(root, path, options, true)?;
+        file.lock()?;
+        append_event(&mut file, event)
+    })();
+    result.map_err(|e| e.to_string())
 }
 
-pub(crate) fn append_event(path: &Path, event: &Value) -> std::io::Result<usize> {
+pub(crate) fn append_event(f: &mut std::fs::File, event: &Value) -> std::io::Result<usize> {
     use std::io::{Error, ErrorKind::InvalidInput};
     let (errors, _) = shape(event, true);
     if !errors.is_empty() {
@@ -969,15 +976,11 @@ pub(crate) fn append_event(path: &Path, event: &Value) -> std::io::Result<usize>
     if line.contains('\n') {
         return Err(Error::new(InvalidInput, "an event must fit on one line"));
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     // A log that doesn't end with a newline gets one first, so the new event is a line of its own.
-    let existing = std::fs::read(path).unwrap_or_default();
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    use std::io::{Read, Seek};
+    let mut existing = Vec::new();
+    f.rewind()?;
+    f.read_to_end(&mut existing)?;
     if !existing.is_empty() && !existing.ends_with(b"\n") {
         f.write_all(b"\n")?;
     }
@@ -1118,11 +1121,11 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, "{\"a\":1}").unwrap();
         let ev = json!({"contract":"gdd/1","ts":"2026-11-10T10:00:00Z","brief":"x","event":"ask","of":"brief","what":"y"});
-        assert_eq!(append(&p, &ev).unwrap(), 2);
+        assert_eq!(append(dir.path(), &p, &ev).unwrap(), 2);
         let text = std::fs::read_to_string(&p).unwrap();
         assert_eq!(text.lines().count(), 2);
         assert!(text.ends_with("}\n"));
         let bad = json!({"contract":"gdd/1","ts":"2026-11-10T10:00:00Z","brief":"x","event":"ask"});
-        assert!(append(&p, &bad).is_err());
+        assert!(append(dir.path(), &p, &bad).is_err());
     }
 }

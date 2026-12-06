@@ -26,6 +26,9 @@ pub fn for_run(
     };
     let project = base.join(project_folder(root));
     let change = project.join(id);
+    if let Some(project_root) = crate::project::output_project(root, &base)? {
+        crate::project::write_dir(&project_root, &change, false)?;
+    }
     let mut note = None;
     let parent = match private(&base)
         .and_then(|_| private(&project))

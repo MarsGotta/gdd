@@ -6,7 +6,137 @@ use crate::out::{Fail, R};
 use crate::state::{Left, Progress};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug)]
+struct UnsafeWrite(String);
+
+impl std::fmt::Display for UnsafeWrite {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsafeWrite {}
+
+fn unsafe_write(path: &Path, why: &str) -> io::Error {
+    io::Error::other(UnsafeWrite(format!("cannot write through {}: {why}", path.display())))
+}
+
+fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+pub(crate) fn write_refusal(error: &io::Error) -> Option<Fail> {
+    let why = error.get_ref()?.downcast_ref::<UnsafeWrite>()?;
+    let why = why.0.replace(['\r', '\n'], " ");
+    Some(Fail::refuse("unsafe-path", why,
+        "use regular files and directories inside the project, then retry the command"))
+}
+
+/// Check the destination from the canonical project root before creating any missing parents.
+pub(crate) fn write_path(root: &Path, path: &Path, create_parents: bool) -> io::Result<PathBuf> {
+    checked_destination(root, path, create_parents, false)
+}
+
+pub(crate) fn write_dir(root: &Path, path: &Path, create: bool) -> io::Result<PathBuf> {
+    checked_destination(root, path, create, true)
+}
+
+fn checked_destination(root: &Path, path: &Path, create: bool, directory: bool) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(root)?;
+    let root = absolute.canonicalize()?;
+    let path = std::path::absolute(path)?;
+    let relative = path.strip_prefix(&absolute).or_else(|_| path.strip_prefix(&root))
+        .map_err(|_| unsafe_write(&path, "the destination is outside the project"))?;
+    let mut parts = relative.components().peekable();
+    if (!directory && parts.peek().is_none()) || relative.components().any(|part| !matches!(part, Component::Normal(_))) {
+        return Err(unsafe_write(&path, "the destination must be a file below the project root"));
+    }
+
+    let mut current = root.clone();
+    while let Some(part) = parts.next() {
+        current.push(part);
+        let is_dir = directory || parts.peek().is_some();
+        let metadata = match fs::symlink_metadata(&current) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && is_dir && create => {
+                match fs::create_dir(&current) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error),
+                }
+                fs::symlink_metadata(&current)?
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            result => result?,
+        };
+        if is_link(&metadata) {
+            return Err(unsafe_write(&current, "it is a symbolic link"));
+        }
+        let regular = if is_dir { metadata.is_dir() } else { metadata.is_file() };
+        if !regular {
+            return Err(unsafe_write(&current, "expected a regular file or directory"));
+        }
+        if !current.canonicalize()?.starts_with(&root) {
+            return Err(unsafe_write(&current, "the destination resolves outside the project"));
+        }
+    }
+    Ok(current)
+}
+
+/// An explicit output may be outside the project. Find the project root as spelled by
+/// the path, including aliases of the root itself.
+pub(crate) fn output_project(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
+    let root = std::path::absolute(root)?;
+    let path = std::path::absolute(path)?;
+    if path.starts_with(&root) {
+        return Ok(Some(root));
+    }
+    let root = root.canonicalize()?;
+    if path.starts_with(&root) {
+        return Ok(Some(root));
+    }
+    Ok(path.ancestors().find(|ancestor| ancestor.canonicalize().is_ok_and(|at| at == root))
+        .map(Path::to_path_buf))
+}
+
+pub(crate) fn open_write(
+    root: &Path, path: &Path, options: &mut OpenOptions, create_parents: bool,
+) -> io::Result<File> {
+    let path = write_path(root, path, create_parents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(&path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return unsafe_write(&path, "it is a symbolic link");
+        }
+        error
+    })?;
+    let metadata = file.metadata()?;
+    if is_link(&metadata) || !metadata.is_file() {
+        return Err(unsafe_write(&path, "expected a regular file"));
+    }
+    Ok(file)
+}
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum WaiverApproval<'a> {

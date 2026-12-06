@@ -25,7 +25,7 @@ pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, before: &Bluepr
     let mut created = Vec::new();
     let publish = || -> std::io::Result<()> {
         for (file, path) in staged.into_iter().zip(&paths) {
-            file.persist_noclobber(path)?;
+            file.persist_noclobber(crate::project::write_path(&ctx.root, path, false)?)?;
             created.push(path);
         }
         if std::fs::read_to_string(old)? != text {
@@ -38,9 +38,6 @@ pub(super) fn split_blueprint(ctx: &Ctx, old: &Path, text: &str, before: &Bluepr
             let _ = std::fs::remove_file(path);
         }
         return Err(error.to_string());
-    }
-    if !crate::journal::disabled() {
-        let _ = std::fs::create_dir_all(ctx.root.join("gdd/log"));
     }
     out.say(format!("replaced gdd/blueprint.md with {}", PLAN_FILES.join(", ")));
     show_upgrade_gates(ctx, before, &after, out);
