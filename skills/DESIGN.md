@@ -1179,6 +1179,24 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 **Decisions 258 and 290, keep a gate with its change until ship.** Bringing a checks role's seal into the build branch made the plan guard stop the same change that added the gate. The open change can use the copy whose only plan edit is the recorded gate on its seal. The brief approval covers the gate, and shipping records the approval of the resulting plan.
 
+293. **Check Git hooks after a role runs.** A builder left a post-commit hook in the shared Git directory. At the person's next commit it signed a cap waiver in their name. Compare the hooks and hook configuration before and after each role, and refuse its step when they change. Verify reports a cap waiver when its journal identifies a Git hook as the caller.
+
+- Decisions 240 and 247. Hidden examples accompany a change's sealed checks. A change that sealed no checks can reach judgment without asking the checks role for a hidden commit.
+- Decisions 100, 253 and 254. The run loop records the brief approval message in an ask, with the same evidence and word count as the manual command.
+- Decisions 258 and 290. The exact plan edit on the change's own seal can judge it without a warning about an uncommitted edit.
+- Decisions 211 and 253. The run loop and manual ship leave the same clean checkout after merging.
+- Decisions 245 and 278. A test that serves as a gate command goes to the checks role as a proposal if the builder needs to correct it.
+- Decisions 250 and 283. Write an observed scenario in the debt change, have the person confirm it, then seal the confirmation and its checks.
+- Decisions 242 and 283. Protecting a path takes a reason. Earning trust also takes a measurement.
+- Decision 251. Each negative goal verdict names the missing gate or records that there was none. A repeated not-yet verdict leaves one follow-up item.
+- Decisions 249, 279 and 282. Inventory reports the debt it can identify per piece, including the path of a unittest failure.
+- Decision 258. The refusal for an inserted gate tells the checks role to append it.
+- Decision 252. The sitting counts approvals in the person review row.
+- Decisions 235 and 261. Next warns when changes touch the same path, and the person's message names the gates chosen from actual paths.
+- Decision 289. The build prompt says what the change retires.
+- Decision 264. Verify counts each token cap warning it prints.
+- Decisions 107 and 112. An empty reviewer evidence array still counts as a JSON block.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

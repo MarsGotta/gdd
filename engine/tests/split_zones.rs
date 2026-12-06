@@ -568,7 +568,7 @@ fn a_no_way_back_declaration_starts_red_without_a_path_estimate() {
 }
 
 #[test]
-fn the_first_protected_paths_need_no_measurement_but_later_moves_do() {
+fn adding_protection_after_the_first_plan_needs_a_reason_without_a_measurement() {
     let r = split_repo(Some("/src/pay/ @owner\n"), "Feature: Trusted zones\n");
     r.context_answered();
     let args = ["approve", "blueprint", "--of", "blueprint", "--who", "Person",
@@ -578,5 +578,11 @@ fn the_first_protected_paths_need_no_measurement_but_later_moves_do() {
     assert_eq!(first.facts["zone_moves"][0]["move"], "protected");
     r.write("gdd/protected", "/src/pay/ @owner\n/.github/ @owner\n");
     let later = r.gdd(&args);
-    assert_eq!(later.facts["refused"], "measurement", "{}", later.out);
+    assert_eq!(later.facts["refused"], "protection-reason", "{}", later.out);
+    let mut args = args.to_vec();
+    args.extend(["--why", "CI deploys production"]);
+    let raised = r.gdd(&args);
+    assert_eq!(raised.code, 0, "{}", raised.out);
+    assert_eq!(raised.facts["zone_moves"][0]["reason"], "CI deploys production");
+    assert!(r.log_lines("blueprint").last().unwrap()["proof"].is_null());
 }

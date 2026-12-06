@@ -350,7 +350,7 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str, who: &str) -> Out {
         }
         if l.state.progress.nature() != "debt" {
             return Err(Fail::refuse("observed", format!("{id} is not a debt change recording existing behavior"),
-                format!("open the debt change first with gdd brief {id} --nature debt")));
+                super::brief::observed_order(id, scenario, false)));
         }
         super::thresholds::check_own_decision(&l, id, &who)?;
         if l.state.progress.seat.as_ref().is_some_and(|(_, agent, _)| log::same_name(agent, &who))
@@ -508,6 +508,12 @@ pub fn sitting(ctx: &Ctx) -> Out {
                 }
             }
             if log_kind(&id) == LogKind::Change {
+                for (_, approval) in log::events(&entries).into_iter().filter(|(_, event)| {
+                    log::kind(event) == "approval" && event["of"] == "change"
+                }) {
+                    gates.entry("person-review".into()).or_default()
+                        .push(obj(vec![("ts", approval["ts"].clone())]));
+                }
                 let (crossed, paths) = metrics::no_gate(&log::events(&entries));
                 if crossed == Some(true) || !paths.is_empty() {
                     no_gate.insert(id.clone(), (crossed.unwrap_or(false), paths));
@@ -551,7 +557,7 @@ pub fn sitting(ctx: &Ctx) -> Out {
                 let cause = row["failure_cause"].as_str().unwrap_or("open");
                 *causes.entry(cause).or_default() += 1;
             }
-            let seconds: Vec<_> = runs.iter().filter_map(|row| row["seconds"].as_f64()).collect();
+            let seconds: Vec<_> = runs.iter().filter_map(|row| row.get("seconds").and_then(Value::as_f64)).collect();
             let median = (!seconds.is_empty()).then(|| metrics::median(seconds));
             let last_product = runs.iter().rposition(|row| row.get("failure_cause").is_some_and(|cause| cause == "product"));
             let last_caught = last_product.and_then(|i| runs[i].get("ts")).and_then(Value::as_str);

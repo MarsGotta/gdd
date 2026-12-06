@@ -188,7 +188,12 @@ fn judged_from_start(l: Loaded, start: &str, out: &mut Out) -> R<Loaded> {
         return Ok(l);
     };
     let copy = l.project.blueprint().ok().and_then(|copy| l.project.config_blob_in_copy(&copy).ok());
-    if copy != l.project.config_blob_at(start) {
+    let on_seal = l.state.progress.gate_plan().is_some_and(|(file, hash)| {
+        git::blob_at(&l.project.root, start, file).as_deref() == Some(hash)
+            && copy.is_some() && copy == l.state.progress.base.as_deref()
+                .and_then(|base| l.project.config_blob_at(base))
+    });
+    if copy != l.project.config_blob_at(start) && !on_seal {
         out.say("the gates read the blueprint as <start> holds it, and the copy's differs: an edit nobody committed judges nothing, and what the main branch holds reaches the change when it takes the main branch in");
     }
     Ok(Loaded { bp, ..l })
@@ -280,9 +285,13 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         let paths = touched(ctx, &start, &head)?;
         l.project.check_gate_coverage(&l.bp, || Ok(paths.clone()))?;
-        let hidden_required = !list && super::sealing::hidden_examples(&l).map_err(Fail::usage)?;
+        let p = &l.state.progress;
         let hidden_commit = if list { None } else { sealed_hidden_commit(&l) };
-        let include_hidden = !list && (hidden_required || hidden_commit.is_some()
+        let checks = p.checks_done || hidden_commit.is_some()
+            || l.bp.gate_key() == "checks" && log_kind(id) == LogKind::Change
+                && !matches!(p.nature(), "tidy" | "text" | "around" | "undo");
+        let hidden_required = !list && checks && super::sealing::hidden_examples(&l).map_err(Fail::usage)?;
+        let include_hidden = !list && checks && (hidden_required || hidden_commit.is_some()
             || !matches!(l.bp.front["guarantee"].as_str(), Some("platform" | "engine")));
         let selected = gate_touch_paths(&l, &paths)?;
         let mut plan = plan_for(ctx, &l, id, &start, (&paths, &selected), include_hidden)?;

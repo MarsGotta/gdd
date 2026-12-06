@@ -14,7 +14,7 @@ Prove a check for each scenario and seal the checks before build. Leave product 
 
 Work from `gdd-seal/<id>` in your own worktree (main for a new setup seal). If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
 
-Start from a recorded debt brief before adding observed scenario files. Start with scenarios for the piece's existing behavior. Give each an `@id` and `@observed`. The person confirms the exact text with `gdd confirm <id> <scenario> --who <person>` before you seal it and its checks. Leave the product untouched. Use ordinary scenario tags for intended behavior, such as a fix.
+Start with `gdd brief <id> --nature debt` without feature files. Write what the piece does today in the project copy that holds the change log, with an `@id` and `@observed` on each scenario. Have the person run `gdd confirm <id> <scenario> --who <person>`, then seal the confirmed scenario and its checks. Leave the product untouched. Use ordinary scenario tags for intended behavior, such as a fix.
 
 If the change retires behavior, use the retirement in your prompt to find the old tests it makes obsolete and correct them against the scenarios before the build. Report what you checked even if the sweep found nothing.
 
@@ -31,7 +31,7 @@ If a scenario needs a decision, [ask with proof](../gdd-build/references/evidenc
 
 ## Seal and report
 
-Commit the checks on `gdd-seal/<id>` on top of the brief and scenarios. Free the branch with `git switch --detach`. When checks come back after review, correct the named tests on the same ref and leave product code untouched. In a protected zone, judge any patch the builder proposes against the scenario before applying and proving it yourself. If the test is right and the product is wrong, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its test from the seal in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
+Commit the checks on `gdd-seal/<id>` on top of the brief and scenarios. Free the branch with `git switch --detach`. When checks come back after review, correct the named tests on the same ref and leave product code untouched. Judge any protected test patch the builder proposes against the scenario before applying and proving it yourself. If the test is right and the product is wrong, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its test from the seal in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
 
 For `new` and `fix`, give each scenario its own rejecting entry in a JSON list before the report block, even for a shared run or a brief without a path estimate. Name the gate that runs it.
 

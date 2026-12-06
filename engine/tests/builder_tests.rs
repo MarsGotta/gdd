@@ -157,6 +157,8 @@ fn the_mutation_gate_receives_tests_from_the_whole_change() {
         &sealed_case("mutation"),
         &[],
     ));
+    let prompt = assert_ok(r.gdd(&["launch", "mutation", "build"]));
+    assert!(prompt.facts["prompt"].as_str().unwrap().contains("What stops being true: \"Remove the previous widget selector\""), "{}", prompt.out);
     r.commit_on(
         "work/mutation",
         Some(&sealed),
@@ -336,4 +338,24 @@ fn an_around_change_that_only_edits_tests_goes_to_checks() {
     assert_ok(r.report("tests-only", "checks", &report_block("gdd-checks", "sealed"), &[]));
     assert_ok(r.gdd(&["gates", "tests-only"]));
     assert_eq!(r.log_lines("tests-only").last().unwrap()["head"], seal);
+}
+
+#[test]
+fn a_gate_runner_correction_goes_to_the_checks_role_as_a_patch() {
+    let r = repo(false);
+    assert_ok(r.gdd(&["brief", "runner", "--nature", "tidy", "--paths", "src/ui/page.txt"]));
+    let before = r.read("tests/run.sh");
+    let changed = format!("{}\n# corrected runner\n", before.trim_end());
+    r.commit_on("work/runner", Some("main"), &[("src/ui/page.txt", "Tidy the page\n"), ("tests/run.sh", &changed)], "Edit the gate runner");
+    let denied = r.report("runner", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(denied.facts["refused"], "test-proposal", "{}", denied.out);
+    assert!(denied.facts["instead"].as_str().unwrap().contains("proposes:"));
+    let patch = r.git(&["diff", "main", "work/runner", "--", "tests/run.sh"]);
+    r.commit_on("work/runner", None, &[("tests/run.sh", &before)], "Leave the runner correction to the checks role");
+    let msg = format!("proposes:\n```diff\n{patch}\n```\n{}", report_block("gdd-build", "proposed"));
+    let proposed = assert_ok(r.report("runner", "build", &msg, &[]));
+    assert_eq!(proposed.facts["next"], "checks", "{}", proposed.out);
+    assert!(r.gdd(&["launch", "runner", "checks"]).has("corrected runner"));
+    r.commit_on("gdd-seal/runner", Some("main"), &[("tests/run.sh", &changed)], "Seal the corrected gate runner");
+    assert_ok(r.report("runner", "checks", &report_block("gdd-checks", "sealed"), &[]));
 }

@@ -105,6 +105,8 @@ fn ci_and_tidy_changes_use_the_existing_row_and_warn_on_actual_overlap() {
                 "{}",
                 report.out
             );
+            let next = r.gdd(&["next", id]);
+            assert!(next.has("open change one") && next.has(TIDY), "{}", next.out);
         }
         let gates = r.gdd(&["gates", id]);
         assert_eq!(gates.code, 0, "{}", gates.out);
@@ -276,6 +278,7 @@ fn a_rise_with_unconfirmed_scenarios_requests_only_confirmation_then_judges() {
     let files = checked_new_change(&r, "rates", &[]);
     build(&r, "rates", "gdd-seal/rates", PAY);
     let next = step(&r, "rates", "ask");
+    assert!(next.has("gates: tests looks at what it touches"), "{}", next.out);
     let refused = r.gdd(&["gates", "rates"]);
     assert_eq!(
         refused.facts["refused"], "needs-approval",

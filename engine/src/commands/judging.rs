@@ -632,29 +632,71 @@ fn snapshot_text(root: &Path, args: &[&str]) -> Result<String, String> {
     snapshot_git(root, args).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
 }
 
-struct GitSettings {
+pub(super) struct GitSettings {
     git_dir: PathBuf,
     common_dir: PathBuf,
+    before: (LocalFiles, Vec<Vec<u8>>),
+    hooks_path: Option<PathBuf>,
+    hooks_before: (LocalFiles, Vec<Vec<u8>>),
 }
 
 impl GitSettings {
-    fn locate(root: &Path) -> Result<Self, String> {
-        Ok(Self {
-            git_dir: snapshot_text(root, &["rev-parse", "--absolute-git-dir"])?.into(),
-            common_dir: snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.into(),
-        })
+    pub(super) fn read(root: &Path, id: &str, role: &str) -> R<Self> {
+        Self::capture(root).map_err(|why| Fail::refuse(
+            &format!("{role}-checkout"), format!("cannot read Git settings before the {role}: {why}"),
+            format!("inspect the Git config and hooks, then relaunch {role} for {id}"),
+        ))
     }
 
-    fn read(&self, root: &Path) -> Result<(LocalFiles, Vec<Vec<u8>>), String> {
-        let mut files = LocalFiles::new();
-        for (path, recurse) in [
+    fn capture(root: &Path) -> Result<Self, String> {
+        let git_dir = PathBuf::from(snapshot_text(root, &["rev-parse", "--absolute-git-dir"])?);
+        let common_dir = PathBuf::from(snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
+        let before = Self::shared_settings(root, &git_dir, &common_dir)?;
+        let hooks_path = Self::hooks_path(root)?;
+        let hooks_before = Self::read_paths(hooks_path.iter().map(|path| (path.clone(), true)))?;
+        Ok(Self { git_dir, common_dir, before, hooks_path, hooks_before })
+    }
+
+    fn hooks_path(root: &Path) -> Result<Option<PathBuf>, String> {
+        let values = snapshot_git(root, &["config", "--null", "--path", "--get-all", "core.hooksPath"])?;
+        let values = String::from_utf8(values).map_err(|e| e.to_string())?;
+        // The last value is the override that disables hooks on every Git call the layer makes.
+        Ok(values.split_terminator('\0').rev().nth(1)
+            .filter(|path| !path.is_empty() && !matches!(*path, "/dev/null" | "NUL"))
+            .map(|path| root.join(path)))
+    }
+
+    fn shared_settings(root: &Path, git_dir: &Path, common_dir: &Path) -> Result<(LocalFiles, Vec<Vec<u8>>), String> {
+        Self::read_paths([
             (root.join(".git"), false),
-            (self.git_dir.join("commondir"), false),
-            (self.git_dir.join("config.worktree"), false),
-            (self.common_dir.join("config"), false),
-            (self.common_dir.join("hooks"), true),
-            (self.common_dir.join("info"), true),
-        ] {
+            (git_dir.join("commondir"), false),
+            (git_dir.join("config.worktree"), false),
+            (common_dir.join("config"), false),
+            (common_dir.join("hooks"), true),
+            (common_dir.join("info"), true),
+        ])
+    }
+
+    fn unchanged(&self, root: &Path) -> Result<bool, String> {
+        // Check the settings on disk before asking Git anything.
+        Ok(Self::shared_settings(root, &self.git_dir, &self.common_dir)? == self.before
+            && Self::hooks_path(root)? == self.hooks_path
+            && Self::read_paths(self.hooks_path.iter().map(|path| (path.clone(), true)))? == self.hooks_before)
+    }
+
+    pub(super) fn check(&self, root: &Path, id: &str, role: &str) -> R<()> {
+        let why = match self.unchanged(root) {
+            Ok(true) => return Ok(()),
+            Ok(false) => format!("Git config, hooks or info files changed during the {role}"),
+            Err(error) => format!("cannot verify Git config or hooks after the {role}: {error}"),
+        };
+        Err(Fail::refuse("role-changed-git-settings", why,
+            format!("tell the person, have them inspect and restore the Git settings, then relaunch {role} for {id}")))
+    }
+
+    fn read_paths(paths: impl IntoIterator<Item = (PathBuf, bool)>) -> Result<(LocalFiles, Vec<Vec<u8>>), String> {
+        let mut files = LocalFiles::new();
+        for (path, recurse) in paths {
             match std::fs::symlink_metadata(&path) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 _ => Checkout::read_local(&path, recurse, &mut files)?,
@@ -737,7 +779,6 @@ impl Checkout {
 
 pub(super) struct ReadOnly {
     settings: GitSettings,
-    settings_before: (LocalFiles, Vec<Vec<u8>>),
     before: Checkout,
 }
 
@@ -747,16 +788,15 @@ impl ReadOnly {
             &format!("{role}-checkout"), format!("cannot read the project before the {role}: {why}"),
             format!("check git status and HEAD, then rerun the {role} for {id}"),
         );
-        let settings = GitSettings::locate(root).map_err(&before_error)?;
-        let settings_before = settings.read(root).map_err(&before_error)?;
+        let settings = GitSettings::read(root, id, role)?;
         let before = Checkout::read(root).map_err(before_error)?;
-        Ok(Self { settings, settings_before, before })
+        Ok(Self { settings, before })
     }
 
     pub(super) fn check(&self, root: &Path, id: &str, role: &str) -> R<()> {
         // Read Git's settings from the filesystem before asking Git anything.
-        let after = self.settings.read(root).and_then(|current| {
-            if current != self.settings_before {
+        let after = self.settings.unchanged(root).and_then(|unchanged| {
+            if !unchanged {
                 return Err(format!("Git config, hooks or info files changed during the {role}"));
             }
             Checkout::read(root)

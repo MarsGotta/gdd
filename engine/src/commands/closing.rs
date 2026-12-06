@@ -98,6 +98,9 @@ fn verdict_fields(verdict: &str, a: &CloseArgs) -> R<Vec<(&'static str, Value)>>
     }
     if let Some(gate) = one_line("--missing-gate", a.missing_gate)? {
         fields.push(("missing_gate", json!(gate)));
+    } else if verdict != "yes" {
+        return Err(Fail::refuse("missing-gate", format!("a {verdict} verdict needs the person's answer about which gate was missing"),
+            "repeat gdd close with --missing-gate <their answer>. Use --missing-gate none if no gate was missing"));
     }
     if let Some(then) = one_line("--then", a.then)? {
         fields.push(("then", json!(then)));

@@ -779,19 +779,30 @@ fn confirmation(scenario: &Scenario<'_>) -> String {
         .collect::<Vec<_>>().join("\n")
 }
 
+pub(super) fn observed_order(id: &str, scenario: &str, started: bool) -> String {
+    let confirm = format!("have the person run gdd confirm {id} {scenario} --who <person>, then seal the confirmed scenario");
+    if started {
+        confirm
+    } else {
+        format!("start with gdd brief {id} --nature debt without feature files, then {confirm}")
+    }
+}
+
 pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, confirmations: Option<&[Entry]>) -> R<()> {
     let changed = changed_feature(text, original);
     for s in &changed.scenarios {
         if s.tags().any(|tag| tag == "@observed") {
-            if confirmations.is_none() {
-                return Err(Fail::refuse("observed", format!("{file}:{} uses @observed outside an existing-behavior debt change", s.line),
-                    format!("remove the tag for a scenario that describes intended behavior, or open a debt change with gdd brief {id} --nature debt")));
-            }
             let scenario = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
-            let instead = scenario.map_or_else(
-                || format!("give the scenario an @id, then have the person run gdd confirm {id} <scenario> --who <person>"),
-                |case| format!("have the person run gdd confirm {id} {case} --who <person>, then seal the confirmed scenario"),
-            );
+            let started = confirmations.is_some_and(|entries| log::events(entries).into_iter()
+                .rfind(|(_, event)| log::is_step(event, "brief")).is_some_and(|(_, event)| event["nature"] == "debt"));
+            let confirm = observed_order(id, scenario.unwrap_or("<scenario>"), started);
+            let instead = if scenario.is_none() {
+                format!("give the observed scenario a unique @id. Then {confirm}")
+            } else if confirmations.is_none() {
+                format!("use ordinary tags for intended behavior. To record existing behavior, {confirm}")
+            } else {
+                confirm
+            };
             return Err(Fail::refuse("observed", format!("{file}:{} still has an observed scenario", s.line), instead));
         }
     }
@@ -806,7 +817,7 @@ pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, c
             });
             if !confirmed {
                 return Err(Fail::refuse("observed", format!("{file}:{} needs the person's confirmation of the scenario as written", s.line),
-                    format!("tag the scenario @observed with its @id, then have the person run gdd confirm {id} {} --who <person>", case.unwrap_or("<scenario>"))));
+                    format!("tag the scenario @observed with its @id, then {}", observed_order(id, case.unwrap_or("<scenario>"), true))));
             }
         }
     }
@@ -1080,7 +1091,8 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     }
     // Which checks judge it by what it touches, where the blueprint has checks that look only at
     // some paths: kept by its brief step, said first.
-    let paths_unknown = brief["color"]["paths"].as_array().is_some_and(Vec::is_empty);
+    let paths_unknown = brief["color"]["paths"].as_array().is_some_and(Vec::is_empty)
+        && !(l.state.git.head.is_some() && (p.built_since_brief() || p.nature() == "undo"));
     let by_what = checks_by_what(l, brief, paths_unknown);
     if let Some(line) = &by_what {
         lines.insert(0, line.clone());

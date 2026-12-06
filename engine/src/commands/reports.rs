@@ -741,7 +741,7 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     {
         return Ok(BTreeSet::new());
     }
-    let remedy = format!("add the machine gate in {file} on gdd-seal/{id}, or restore {file} and report the checks: gdd report {id} checks <file>");
+    let remedy = format!("append the machine gate to the end of the gates list in {file} on gdd-seal/{id}, or restore {file} and report the checks: gdd report {id} checks <file>");
     let refuse = |why: String| Fail::refuse("invalid-gate-addition", why, &remedy);
     let candidate = l.project.checked_blueprint_at(tip)?
         .filter(|bp| bp.config_path() == file)
@@ -1295,24 +1295,39 @@ fn report_build(
     if let Some(head) = head {
         m.insert("head".into(), json!(head));
     }
-    if proposal || l.bp.gate_key() == "gates" && !edits.is_empty() {
-        let paths = super::brief::touched_color(ctx, l)?.map(|(paths, _)| paths).unwrap_or_default();
-        let protected = super::sealing::protected(l, &paths).map_err(Fail::usage)?
-            || super::sealing::protected(l, &p.paths).map_err(Fail::usage)?;
-        if protected && !edits.is_empty() {
+    if proposal || l.bp.gate_key() == "gates" {
+        let start = p.start.as_deref().or(l.state.git.main_tip.as_deref());
+        let sealed = start.map(|start| l.project.checked_blueprint_at(start)).transpose()?.flatten();
+        let bp = sealed.as_ref().unwrap_or(&l.bp);
+        let tools = gates::judge_paths(&ctx.root, bp, start).map_err(Fail::usage)?;
+        let tools = super::sealing::test_files(l, bp, tools.into_iter().collect())?;
+        let (paths, _) = super::brief::touched_color(ctx, l)?.unwrap_or_default();
+        let gate_edits: Vec<_> = paths.iter().filter(|path| tools.iter().any(|tool| tool.eq_ignore_ascii_case(path)))
+            .cloned().collect();
+        let protected = (proposal || !edits.is_empty()) && (
+            super::sealing::protected(l, &paths).map_err(Fail::usage)?
+                || super::sealing::protected(l, &p.paths).map_err(Fail::usage)?
+        );
+        if !gate_edits.is_empty() || protected && !edits.is_empty() {
+            let why = if gate_edits.is_empty() {
+                format!("the protected change edits existing tests: {}", edits.join(", "))
+            } else {
+                format!("the build edits tests that judge a gate: {}", gate_edits.join(", "))
+            };
             return Err(Fail::refuse(
-                "test-proposal",
-                format!("the protected change edits existing tests: {}", edits.join(", ")),
-                format!("save the patch, restore the tests on the build branch, and send the fenced diff under `proposes:`: gdd report {id} build <file>"),
+                "test-proposal", why,
+                format!("save the patch, restore the tests on the build branch, and send the fenced diff under `proposes:` to the checks role: gdd report {id} build <file>"),
             ));
         }
         if proposal {
             let diff = r.proposes.as_deref().filter(|diff| diff.starts_with("diff --git ") || diff.starts_with("--- "));
-            if !protected || diff.is_none() || !super::sealing::test_files(l, &l.bp, paths)?.is_empty() {
+            let gate_patch = !protected && !tools.is_empty()
+                && diff.is_some_and(|diff| proposes_gate_test(&ctx.root, diff, &tools));
+            if !(protected || gate_patch) || diff.is_none() || !super::sealing::test_files(l, bp, paths)?.is_empty() {
                 return Err(Fail::refuse(
                     "test-proposal",
-                    "a proposal needs a fenced diff for a protected change, with its test edits kept off the build branch",
-                    format!("restore any test edits on the branch and report the proposed diff, or report a normal build outside protected zones: gdd report {id} build <file>"),
+                    "a proposal needs a fenced diff for a protected change or a test that judges a gate, with its test edits kept off the build branch",
+                    format!("restore any test edits on the branch and report the proposed diff, or report a normal build: gdd report {id} build <file>"),
                 ));
             }
             m.insert("proposes".into(), json!(diff));
@@ -1325,6 +1340,20 @@ fn report_build(
     }
     m.insert("test_edits".into(), json!(edits));
     Ok(())
+}
+
+fn proposes_gate_test(root: &Path, diff: &str, tests: &[String]) -> bool {
+    use std::io::Write;
+    let Ok(mut patch) = tempfile::NamedTempFile::new() else { return false };
+    if writeln!(patch, "{diff}").is_err() {
+        return false;
+    }
+    let Some(path) = patch.path().to_str() else { return false };
+    let Ok(list) = git::run(root, &["apply", "--numstat", "-z", "--", path]) else { return false };
+    list.status.success() && String::from_utf8_lossy(&list.stdout).split_terminator('\0').any(|entry| {
+        let path = entry.splitn(3, '\t').last().unwrap_or_default();
+        tests.iter().any(|test| test == path)
+    })
 }
 
 /// What a role ran, from the json block of its last message: its commands, as it gave them.
@@ -1580,7 +1609,7 @@ fn report_review(
     }
     m.insert("color".into(), colorobj);
     m.insert("verdict".into(), json!(verdict));
-    if ran.is_empty() {
+    if r.list.is_none() {
         out.say("its last message has no json block of what it ran: the log can't show it");
     }
     m.insert("ran".into(), json!(ran));

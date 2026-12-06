@@ -117,6 +117,7 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
     assert!(seal["command"].as_str().unwrap().contains(&format!(":(literal){TEST}")), "{}", listed.out);
     let gates = r.gdd(&["gates", ID]);
     assert_eq!(gates.code, 0, "{}", gates.out);
+    assert!(!gates.has("an edit nobody committed"), "{}", gates.out);
     assert!(gates.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page" && g["result"] == "pass"));
     assert!(r.log_lines("standing-checks").is_empty());
 }
@@ -355,4 +356,22 @@ fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
     let gates = r.gdd(&["gates", ID]);
     assert_eq!(gates.code, 0, "{}", gates.out);
     assert_eq!(gates.facts["gates"][1]["result"], "pass", "{}", gates.out);
+}
+
+#[test]
+fn the_checks_role_is_told_to_append_a_new_gate() {
+    let r = project("");
+    let review = "  - id: review\n    type: reviewer\n";
+    r.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
+    r.commit("Prepare the existing reviewer gate");
+    start(&r, false);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    let new = format!("  - id: page\n    type: machine\n    command: sh {TEST}\n");
+    r.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")],
+        "Insert the first machine gate before the reviewer");
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_eq!(checks.facts["refused"], "invalid-gate-addition", "{}", checks.out);
+    assert!(checks.has("append the machine gate to the end"), "{}", checks.out);
 }

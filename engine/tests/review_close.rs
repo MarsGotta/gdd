@@ -775,6 +775,8 @@ fn a_goal_verdict_leaves_an_undone_member_open() {
         "coupon-help",
         "--verdict",
         "no",
+        "--missing-gate",
+        "none",
         "--who",
         "Person",
         "--where",

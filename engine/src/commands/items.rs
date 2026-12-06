@@ -1,6 +1,7 @@
 //! The backlog's items.
 
 use super::*;
+use std::collections::BTreeSet;
 
 pub fn backlog_list(ctx: &Ctx) -> Out {
     run("backlog", |out| {
@@ -384,7 +385,21 @@ pub(super) fn goal_follow_up(project: &Project, goal: &str, line: usize, event: 
     };
     let opened = change_backlog(&project.root, |text| {
         let items = backlog::items(text);
-        if let Some(existing) = items.iter().find(|i| i.id == then || i.id == id) {
+        let existing = items.iter().find(|i| i.id == then || i.id == id).or_else(|| {
+            if event["verdict"] != "not-yet" {
+                return None;
+            }
+            // Read the related verdicts while holding the backlog lock. Another verdict may
+            // have recorded its item first, even if its log line is later than this one.
+            let entries = project.read_log("blueprint");
+            let related = log::events(&entries).into_iter()
+                .filter(|(_, v)| log::kind(v) == "close" && v["goal_id"] == goal
+                    && v["verdict"] == "not-yet" && v["then"] != "none")
+                .flat_map(|(line, v)| [format!("goal-follow-up-{line}"), str_of(v, "then").to_owned()])
+                .collect::<BTreeSet<_>>();
+            items.iter().find(|item| related.contains(&item.id))
+        });
+        if let Some(existing) = existing {
             out.fact("follow_up", existing.id.as_str());
             return Ok(None);
         }

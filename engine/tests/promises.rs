@@ -386,7 +386,7 @@ fn a_weaker_higher_color_and_a_missing_cap_are_warnings_that_stop_nothing() {
     assert!(v.has("warning gdd/blueprint.md: red leaves out slow, which a lower color asks for"), "{}", v.out);
     assert!(v.has("warning gdd/blueprint.md: green, yellow and red have no cap on tokens (tokens_per_change)"), "{}", v.out);
     assert_eq!(v.facts["blueprint_warnings"].as_array().unwrap().len(), 2, "{}", v.out);
-    assert_eq!(v.facts["warnings"], 0, "they are the blueprint's, not a log's: {}", v.out);
+    assert_eq!(v.facts["warnings"], 2, "{}", v.out);
     // The person hears them with the question about the blueprint, before their yes.
     r.proposed();
     // At the first approval they wait: its message is counted, and the blueprint says them.

@@ -61,7 +61,8 @@ fn proposing_and_approving_wait_for_what_was_looked_up() {
         assert_eq!(taken.code, 0, "{args:?}: {}", taken.out);
     }
     let v = r.gdd(&["verify", "blueprint"]);
-    assert_eq!((v.facts["errors"].clone(), v.facts["warnings"].clone()), (json!(0), json!(0)), "{}", v.out);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert_eq!(v.facts["warnings"], v.facts["blueprint_warnings"].as_array().unwrap().len(), "{}", v.out);
 }
 
 #[test]

@@ -131,3 +131,28 @@ fn tidy_is_done_at_ship_and_the_open_goal_cap_only_warns() {
         assert!(run.has("open_goals cap is 1"), "{}", run.out);
     }
 }
+
+#[test]
+fn negative_goal_verdicts_name_the_missing_gate_and_keep_one_open_follow_up() {
+    let r = Repo::new();
+    goal(&r, "coupon-help");
+    ship(&r, "coupon-form", &["--goal", "coupon-help", "--nature", "around"]);
+    let close = |verdict, extra: &[&str]| {
+        let mut args = vec!["close", "coupon-help", "--verdict", verdict, "--who", "Person",
+            "--where", "Support inbox", "--saw", "No change in coupon questions"];
+        args.extend(extra);
+        r.gdd(&args)
+    };
+    for verdict in ["not-yet", "no"] {
+        let missing = close(verdict, &[]);
+        assert_eq!(missing.facts["refused"], "missing-gate", "{}", missing.out);
+        assert!(missing.facts["instead"].as_str().unwrap().contains("--missing-gate"));
+    }
+    let first = close("not-yet", &["--missing-gate", "none"]);
+    let second = close("not-yet", &["--missing-gate", "Expired coupons"]);
+    assert_eq!(first.code, 0, "{}", first.out);
+    assert_eq!(second.code, 0, "{}", second.out);
+    assert!(first.facts["follow_up"].is_string());
+    assert_eq!(first.facts["follow_up"], second.facts["follow_up"]);
+    assert_eq!(r.read("gdd/backlog.md").matches("goal-follow-up-").count(), 1);
+}

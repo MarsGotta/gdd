@@ -664,6 +664,7 @@ pub struct Approval<'a> {
     pub ask: Option<usize>,
     pub files: &'a [String],
     pub proof: Option<&'a str>,
+    pub why: Option<&'a str>,
 }
 
 /// The question an approval of the change answers, by the line `--ask` gives: the one that waits,
@@ -875,12 +876,30 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 }).map_err(Fail::usage)?;
                 let zones = plan.map_or_else(Vec::new, |bp| bp.zones());
                 let snapshot = zone_snapshot(&zones);
-                let moves = zone_moves(&l, a.who, &snapshot);
+                let mut moves = zone_moves(&l, a.who, &snapshot);
                 let first = !l.entries.iter().any(|entry| entry.event().is_some_and(|event|
-                    log::kind(event) == "approval" && event["of"] == "blueprint"));
-                if a.proof.is_some() || moves.iter().any(|change| !first || change["move"] != "protected") {
+                    log::kind(event) == "approval" && event["of"] == "blueprint"
+                        && event["files"].as_object().is_some_and(|files|
+                            crate::project::approved_file(files, l.bp.config_path()).is_some())));
+                let reason = super::closing::one_line("--why", a.why)?;
+                for change in moves.iter_mut().filter(|change| change["move"] == "protected") {
+                    if let Some(reason) = &reason {
+                        change["reason"] = json!(reason);
+                    } else if !first {
+                        return Err(Fail::refuse("protection-reason",
+                            format!("the plan raises {} to protected and needs a reason", str_of(change, "path")),
+                            "record the reason with gdd approve blueprint --of blueprint --why <reason> and the usual approval arguments"));
+                    }
+                }
+                if a.proof.is_some() || moves.iter().any(|change| change["move"] != "protected") {
                     let proof = super::measuring::proof(&ctx.root, a.proof,
                         "have the person give gdd approve blueprint the measurement with --proof")?;
+                    if moves.iter().any(|change| change["move"] == "earned-trust")
+                        && str_of(&proof, "result").trim().eq_ignore_ascii_case("n/a")
+                    {
+                        return Err(Fail::refuse("measurement", "earning trust needs a measured result",
+                            "give gdd approve blueprint --proof with the result observed in the measurement's output"));
+                    }
                     ev["proof"] = proof;
                 }
                 if !moves.is_empty() {

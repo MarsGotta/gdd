@@ -469,3 +469,34 @@ fn verify_reports_a_cap_waiver_with_recorded_role_origin() {
     assert_eq!(verify.code, 1, "{}", verify.out);
     assert!(verify.has("cap-waiver-without-person"), "{}", verify.out);
 }
+
+#[test]
+#[cfg(unix)]
+fn verify_reports_a_cap_waiver_invoked_by_a_commit_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let hook = ".git/hooks/post-commit";
+    r.write(hook, &format!(
+        "#!/bin/sh\n'{}' waiver page --limit rounds_per_change --gate rounds_per_change --to 66 --who Person --why late --backlog page\n",
+        BIN
+    ));
+    std::fs::set_permissions(r.path(hook), std::fs::Permissions::from_mode(0o755)).unwrap();
+    r.git(&["commit", "--allow-empty", "-m", "A commit by the person"]);
+    let waiver = r.log_lines("page").into_iter().find(|line| line["to"] == 66
+        || line.pointer("/limit/to").is_some_and(|to| *to == 66));
+    assert!(waiver.is_some(), "{:?}", r.log_lines("page"));
+    let verify = r.gdd(&["verify", "page", "--no-git"]);
+    assert_eq!(verify.code, 1, "{}", verify.out);
+    assert!(verify.has("cap-waiver-from-git-hook"), "{}", verify.out);
+}
+
+#[test]
+fn verify_includes_printed_plan_warnings_in_its_count() {
+    let r = project(&PLAN.replace("  tokens_per_change: 100\n", ""));
+    let verify = r.gdd(&["verify", "--no-git"]);
+    assert_eq!(verify.code, 0, "{}", verify.out);
+    assert!(verify.has("the plan has no per-change cap on tokens"), "{}", verify.out);
+    assert_eq!(verify.facts["warnings"], verify.facts["blueprint_warnings"].as_array().unwrap().len());
+}

@@ -66,8 +66,12 @@ fn yellow_shipped(r: &Repo, id: &str) -> Run {
 }
 
 fn verdict(r: &Repo, id: &str, verdict: &str) -> Run {
-    let saw = ["--who", "Person", "--where", "conversation", "--saw", "what the inbox shows"];
-    r.gdd(&[&["close", id, "--verdict", verdict], &saw[..]].concat())
+    let mut args = vec!["close", id, "--verdict", verdict, "--who", "Person",
+        "--where", "conversation", "--saw", "what the inbox shows"];
+    if verdict != "yes" {
+        args.extend(["--missing-gate", "none"]);
+    }
+    r.gdd(&args)
 }
 
 fn close_of(next: &Run) -> &serde_json::Value {

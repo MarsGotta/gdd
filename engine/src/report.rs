@@ -674,7 +674,7 @@ pub(crate) fn parse_with_blueprint(
     match json_block(text) {
         Some(Ok(v)) => {
             if v.as_array()
-                .is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_object()))
+                .is_some_and(|a| a.iter().all(Value::is_object))
             {
                 r.list = Some(v.clone());
             }

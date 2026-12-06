@@ -242,14 +242,17 @@ pub fn run_cmd(
     id: &str,
     max_steps: usize,
     mut stream: impl Write,
+    receipt: &mut Out,
 ) -> std::io::Result<i32> {
     let mut remaining = max_steps;
     let parts = load(ctx, id).ok().and_then(|l| judging::agreed_parts(&l).map(<[String]>::to_vec));
     let Some(parts) = parts else {
-        return run_one(ctx, id, &mut remaining, max_steps, false, stream);
+        return run_one(ctx, id, &mut remaining, max_steps, false, stream, receipt);
     };
     let child = Ctx { branch: None, head: None, ..ctx.clone() };
     for part in &parts {
+        // Finish each earlier merge before starting work on the next part.
+        eprint!("{}", finish_run_ship(ctx, receipt));
         let part_ctx = if part == id { ctx } else { &child };
         let _lock = if part == id {
             None
@@ -264,19 +267,26 @@ pub fn run_cmd(
                 }
             }
         };
-        let code = run_one(part_ctx, part, &mut remaining, max_steps, true, &mut stream)?;
+        let code = run_one(part_ctx, part, &mut remaining, max_steps, true, &mut stream, receipt)?;
         if code != 0 || !load(part_ctx, part).is_ok_and(|l| l.state.progress.shipped.is_some()) {
             return Ok(code);
         }
     }
     let last = parts.last().expect("the agreed parts are nonempty");
     let last_ctx = if last == id { ctx } else { &child };
-    run_one(last_ctx, last, &mut remaining, max_steps, false, stream)
+    run_one(last_ctx, last, &mut remaining, max_steps, false, stream, receipt)
+}
+
+pub fn finish_run_ship(ctx: &Ctx, receipt: &mut Out) -> String {
+    let mut ship = Out::new("ship");
+    ship.commit_log = receipt.commit_log.take();
+    finish(ctx, &mut ship);
+    ship.render_human()
 }
 
 fn run_one(
     ctx: &Ctx, id: &str, remaining: &mut usize, max_steps: usize, part: bool,
-    mut stream: impl Write,
+    mut stream: impl Write, receipt: &mut Out,
 ) -> std::io::Result<i32> {
     let mut last_warning = None;
     loop {
@@ -363,7 +373,9 @@ fn run_one(
             started.elapsed().as_millis(),
             &out,
         );
-        finish(ctx, &mut out);
+        if out.commit_log.is_some() {
+            receipt.commit_log = out.commit_log.take();
+        }
         eprint!("{}", out.render_human());
         let line = written_line(&out, l.entries.len(), || l.project.read_log(id).len());
         if let Some(line) = line {
@@ -384,13 +396,14 @@ fn run_one(
 }
 
 fn approval_question(l: &Loaded, id: &str) -> Option<(&'static str, String)> {
-    if !l.state.progress.drafted || l.state.next.step != "ask" {
+    if l.state.next.step != "ask" {
         return None;
     }
     if l.state.next.command.starts_with(&format!("gdd ask {id} --of brief ")) {
         let files = l.state.progress.brief_files.keys().cloned().collect::<Vec<_>>().join(", ");
-        Some(("brief", format!("Do you approve what the sealed brief and scenarios say for {id}? Read {files} on gdd-seal/{id}.")))
-    } else if l.state.next.command.starts_with(&format!("gdd ask {id} --of change ")) {
+        let read = if files.is_empty() { String::new() } else { format!(" Read {files} on gdd-seal/{id}.") };
+        Some(("brief", format!("Do you approve the brief for {id}?{read}")))
+    } else if l.state.progress.drafted && l.state.next.command.starts_with(&format!("gdd ask {id} --of change ")) {
         Some(("change", format!("Do you approve the reviewed change {id}? {}", l.state.next.say)))
     } else {
         None

@@ -117,9 +117,12 @@ enum Cmd {
         /// For an approval of the change: the line of the question it answers, as gdd ask printed it.
         #[arg(long)]
         ask: Option<usize>,
-        /// The measurement supporting a change of zones in the plan.
+        /// The measurement supporting a change to trust in the plan.
         #[arg(long)]
         proof: Option<String>,
+        /// Why the plan raises a path to protected.
+        #[arg(long)]
+        why: Option<String>,
         files: Vec<String>,
     },
     /// Record the person's delegation to an independent agent for this change.
@@ -179,7 +182,7 @@ enum Cmd {
         /// What they saw: their words, or what you showed them when they only answered.
         #[arg(long)]
         saw: Option<String>,
-        /// The person's answer about which gate was missing.
+        /// Which gate was missing, or none. Required for not-yet and no.
         #[arg(long, requires = "verdict")]
         missing_gate: Option<String>,
         /// What comes next, when they already said it: a backlog item, adjust or none.
@@ -640,13 +643,14 @@ fn main() {
     if let Cmd::Run { id, max_steps } = &cli.command {
         // SAFETY: this binary has not started any threads. Child commands inherit the guard.
         unsafe { std::env::set_var(c::AUTOMATION, "run") };
-        let code = c::run_cmd(&ctx, id, *max_steps, std::io::stdout().lock()).unwrap_or_else(|e| {
+        let mut out = gdd::Out::new("run");
+        let code = c::run_cmd(&ctx, id, *max_steps, std::io::stdout().lock(), &mut out).unwrap_or_else(|e| {
             eprintln!("the event stream could not be written: {e}");
             1
         });
-        let mut out = gdd::Out::new("run");
         out.code = code;
         gdd::journal::record(&ctx.root, Some(id), "run", &gdd::journal::sanitize(&raw, &[]), started.elapsed().as_millis(), &out);
+        eprint!("{}", c::finish_run_ship(&ctx, &mut out));
         drop(automation);
         std::process::exit(code);
     }
@@ -700,6 +704,7 @@ fn main() {
             place,
             ask,
             proof,
+            why,
             files,
         } => (
             "approve",
@@ -715,6 +720,7 @@ fn main() {
                     ask: *ask,
                     files,
                     proof: proof.as_deref(),
+                    why: why.as_deref(),
                 },
             ),
         ),

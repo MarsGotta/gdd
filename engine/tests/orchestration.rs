@@ -126,6 +126,7 @@ esac
         &format!("sh .gdd/role <model> <prompt>\n    read_only: sh '{}' <model> <prompt file>", r.path(".gdd/judge").display()),
     ));
     r.write("tests/run.sh", "sh tests/green.sh\n");
+    r.write(".gitignore", ".gdd/\n");
     r.commit("Configure the scripted model");
     let goal = r.gdd(&["goal", "green", "Show the app status", "--know", "People find the status", "--where", "Support inbox"]);
     assert_eq!(goal.code, 0, "{}", goal.out);
@@ -139,6 +140,9 @@ esac
         assert!(log.iter().any(|entry| entry["step"] == step), "{step}: {stream:?}\n{}", run.err);
     }
     assert_eq!(git(&r.root, &["show", "main:src/ui/page.txt"]).trim(), "built");
+    assert_eq!(r.git(&["status", "--short", "--", "gdd/log"]), "");
+    let receipts = r.git(&["show", "main:gdd/log/green.engine.jsonl"]);
+    assert!(receipts.lines().any(|line| serde_json::from_str::<Value>(line).unwrap()["command"] == "run"));
 }
 
 fn judgment_repo() -> Repo {
@@ -760,4 +764,46 @@ esac
     let records = r.log_lines("search");
     assert!(records.iter().any(|entry| entry["kind"] == "clash" && entry["with"] == "old-search"));
     assert!(records.iter().all(|entry| !matches!(entry["step"].as_str(), Some("checks" | "build"))));
+}
+
+#[test]
+fn a_role_cannot_leave_changes_to_shared_git_settings() {
+    for edit in [
+        "printf '%s\\n' '#!/bin/sh' > .git/hooks/post-commit",
+        "git config core.hooksPath .gdd/other-hooks",
+        "git config alias.example status",
+        "printf '%s\\n' '#!/bin/sh' > .gdd/hooks/post-commit",
+    ] {
+        let r = fake_repo();
+        r.git(&["config", "core.hooksPath", ".gdd/hooks"]);
+        r.write(".gdd/hooks/.keep", "");
+        brief(&r, "search");
+        r.commit_on("work/search", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+        r.write(".gdd/fake-launch", &format!(r#"
+{edit}
+cat <<'REPORT'
+{}
+REPORT
+"#, report_block("gdd-build", "done")));
+        let run = r.gdd(&["launch", "search", "build", "--run"]);
+        assert_eq!(run.facts["refused"], "role-changed-git-settings", "{edit}: {}", run.out);
+        assert!(run.has("tell the person"), "{}", run.out);
+        assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "build"));
+    }
+}
+
+#[test]
+fn run_records_one_counted_ask_for_a_manually_sealed_brief() {
+    let r = Repo::new();
+    yellow_brief(&r, "approval", "src/core/a.txt");
+    let run = r.gdd(&["run", "approval"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let stream = events(&run);
+    assert_eq!(stream[0]["event"], "waiting");
+    let ask = r.log_lines("approval").pop().unwrap();
+    assert_eq!(ask["event"], "ask", "{}", run.err);
+    assert_eq!(ask["of"], "brief");
+    assert_eq!(ask["words"], stream[0]["what"].as_str().unwrap().split_whitespace().count());
+    assert_eq!(r.gdd(&["run", "approval"]).code, 0);
+    assert_eq!(r.log_lines("approval").iter().filter(|v| v["event"] == "ask").count(), 1);
 }

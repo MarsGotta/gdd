@@ -184,11 +184,24 @@ fn path_in(text: &str) -> Option<&str> {
         .then_some(path)
 }
 
-fn inventory_pieces(l: &Loaded, head: &str, candidates: &[Value], failures: &[Value]) -> R<Vec<Value>> {
+fn unittest_path<'a>(id: &str, tracked: &'a [&str]) -> Option<&'a str> {
+    let (class, _) = id.rsplit_once('.')?;
+    let (module, _) = class.rsplit_once('.')?;
+    let module = module.replace('.', "/");
+    let file = format!("{module}.py");
+    let package = format!("{module}/__init__.py");
+    let mut matched = tracked.iter().copied().filter(|path| [file.as_str(), package.as_str()].iter()
+        .any(|suffix| path.strip_suffix(suffix).is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'))));
+    let path = matched.next()?;
+    matched.next().is_none().then_some(path)
+}
+
+fn inventory_pieces(l: &Loaded, head: &str, tracked: &[String], candidates: &[Value], failures: &[Value]) -> R<Vec<Value>> {
     let root = &l.project.root;
     let mut scopes: BTreeMap<String, Vec<String>> = l.bp.checks().into_iter()
         .filter(|gate| gate.id != "seal" && gate.command.is_some())
         .map(|gate| (gate.id, gate.when)).collect();
+    let has_scopes = !scopes.is_empty();
     for gate in candidates {
         scopes.entry(str_of(gate, "id").into()).or_default();
     }
@@ -199,14 +212,12 @@ fn inventory_pieces(l: &Loaded, head: &str, candidates: &[Value], failures: &[Va
     debt.extend(failures.iter().filter(|row| row["piece"].is_string()).cloned());
     pieces.extend(debt.iter().filter_map(|row| row["piece"].as_str().map(str::to_owned)));
     pieces.extend(scopes.values().flatten().filter(|path| !color::excludes(path)).cloned());
-    if pieces.is_empty() && !scopes.is_empty() {
+    if pieces.is_empty() && has_scopes {
         pieces.insert(".".into());
     }
-    let tree = git::out(root, &["ls-tree", "-r", "--name-only", "-z", head]).map_err(Fail::usage)?;
-    let tracked: Vec<_> = tree.split_terminator(char::from(0)).map(str::to_owned).collect();
     let mut result = Vec::new();
     for piece in pieces {
-        let paths = git::match_paths(root, &tracked, std::slice::from_ref(&piece)).map_err(Fail::usage)?;
+        let paths = git::match_paths(root, tracked, std::slice::from_ref(&piece)).map_err(Fail::usage)?;
         let mut looks = Vec::new();
         for (gate, scope) in &scopes {
             if scope.is_empty() || !gates::paths_for(root, &paths, scope).map_err(Fail::usage)?.is_empty() {
@@ -260,12 +271,16 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             fresh_launch: None,
         };
 
+        let tree = git::out(&ctx.root, &["ls-tree", "-r", "--name-only", "-z", &head]).map_err(Fail::usage)?;
+        let tracked: Vec<_> = tree.split_terminator('\0').map(str::to_owned).collect();
+        let paths: Vec<_> = tracked.iter().map(String::as_str).collect();
         let outputs = super::gating::runs_dir(&ctx.root, "blueprint", "inventory", out)?;
         let mut proposals = Vec::new();
         let mut debt = Vec::new();
         for (id, command) in candidates {
             let mut attempts = Vec::new();
             let mut named_paths = BTreeSet::new();
+            let mut unittest_paths = BTreeMap::new();
             for attempt in 1..=2 {
                 let tmp = tempfile::Builder::new()
                     .prefix("gdd-inventory-")
@@ -299,6 +314,10 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     let (ids, unknown) = failure_lines(&text, custom_ids);
                     failures.extend(ids);
                     details.extend(unknown);
+                    for id in text.lines().filter_map(|line| unittest_id(line.trim())) {
+                        let path = unittest_path(&id, &paths);
+                        unittest_paths.insert(id, path);
+                    }
                     named_paths.extend(text.split_whitespace().filter_map(path_in)
                         .filter(|path| git::blob_at(&ctx.root, &head, path).is_some())
                         .map(str::to_owned));
@@ -330,7 +349,8 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             if !passes {
                 proposal["state"] = json!("reports");
                 debt.extend(first.union(second).map(|failure| {
-                    let path = path_in(failure).filter(|path| !path.contains(' '))
+                    let path = unittest_paths.get(failure).copied()
+                        .unwrap_or_else(|| path_in(failure).filter(|path| !path.contains(' ')))
                         .or_else(|| (named_paths.len() == 1).then(|| named_paths.first().unwrap().as_str()));
                     json!({
                         "piece": path.map(|path| format!(":(literal){path}")),
@@ -340,7 +360,7 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             }
             proposals.push(proposal);
         }
-        let pieces = inventory_pieces(&l, &head, &proposals, &debt)?;
+        let pieces = inventory_pieces(&l, &head, &tracked, &proposals, &debt)?;
         let baselines = backlog::debt_baselines(&git::show(&ctx.root, &head, "gdd/debt.md").unwrap_or_default());
         let ev = new_event(
             "blueprint",

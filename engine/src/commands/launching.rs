@@ -437,21 +437,23 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     if let Some(nature) = &p.nature {
         s.push(format!("Change nature: {nature}."));
     }
+    if (role == "build" || role == "checks" && !p.checks_done)
+        && let Some(what) = retirement(l)
+    {
+        s.push(format!("What stops being true: \"{what}\""));
+    }
     if role == "checks" {
         if !p.scenario_checks.is_empty() {
             s.push(format!("Redo the tests and proof for these corrected scenarios: {}. Keep the other scenarios' checks.",
                 p.scenario_checks.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
         if p.retires && !p.checks_done {
-            if let Some(what) = retirement(l) {
-                s.push(format!("What stops being true: \"{what}\""));
-            }
             s.push("Look for the old checks the retirement leaves wrong and correct them before building. Report the sweep even if no test had to change.".into());
         }
         match p.nature() {
             "fix" => s.push("Write and seal a regression check without adding scenarios. Run it on the pre-fix product and give a rejects proof naming its machine gate and test, the base commit in on, and the failed assertion in failed and in the output tail. The gates run it on the fix.".into()),
             "checks" => s.push("Make the change to the checks and seal it. The product stays as it is.".into()),
-            "debt" => s.push("Write and seal both scenarios and checks for what the product already does. The product stays as it is.".into()),
+            "debt" => s.push("Write scenarios for what the product already does in the checkout that holds the change log. Tag them @observed with an @id. Have the person run gdd confirm for each scenario before you seal the confirmed text and its checks. The product stays as it is.".into()),
             _ => {}
         }
     }
@@ -1081,7 +1083,7 @@ fn prompt_for(
         && let Some(event) = l.entries.get(fix.line - 1).and_then(Entry::event)
     {
         if let Some(diff) = event["proposes"].as_str() {
-            s.push(format!("The builder proposes this test patch for the protected change. Review it against the scenarios and seal the correction yourself. Proposed diff (quoted): {}", json!(diff)));
+            s.push(format!("The builder proposes this patch for a protected test correction. Review it against the scenarios and seal the correction yourself. Proposed diff (quoted): {}", json!(diff)));
         }
         if let Some(edits) = event["test_edits"].as_object() {
             let files: Vec<_> = edits.iter().filter(|(_, answer)| *answer == "loosened").map(|(path, _)| path.as_str()).collect();
@@ -1417,9 +1419,14 @@ fn run_role(
     };
     let reading = role == "reading";
     let before = reading.then(|| super::judging::ReadOnly::read(&ctx.root, id, role)).transpose()?;
+    let settings = (!reading).then(|| super::judging::GitSettings::read(&ctx.root, id, role)).transpose()?;
     let guard = if reading { "judge" } else { "role" };
     let launched = launch::run_in(argv, &ctx.root, &output, &errors, a.start_wait, timeout, Some(guard));
-    let unchanged = before.map(|before| before.check(&ctx.root, id, role)).transpose();
+    let unchanged = match (before, settings) {
+        (Some(before), _) => before.check(&ctx.root, id, role),
+        (_, Some(settings)) => settings.check(&ctx.root, id, role),
+        _ => unreachable!("a role always checks its Git settings"),
+    };
     let seen = match launched {
         Ok(seen) => seen,
         Err(error) => {

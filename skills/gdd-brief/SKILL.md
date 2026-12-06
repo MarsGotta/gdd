@@ -74,6 +74,8 @@ When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<
 
 Seal the brief, its scenarios and the files they depend on with `gdd seal <id> <files>`. Record it with `gdd brief` using the sealed files, nature and goal as applicable. Mention the oldest goals awaiting a verdict and keep the new work moving. Compare overlapping scenarios and goals for disagreements to take to the person before building. Overlapping files can wait until merge.
 
+For observed behavior, start with `gdd brief <id> --nature debt` without feature files. Give each observed scenario an `@id` and `@observed` in the project copy that holds the change log. Have the person run `gdd confirm <id> <scenario> --who <person>` before sealing the confirmed scenario.
+
 ### Reading the brief
 
 Follow `gdd next <id>`. Give unprotected scenarios an independent, read-only reading against the goal before checks. Use the review level, deep by default. Bring protected scenarios to the person for confirmation. The plan can reserve brief approval for any color. A new gate also needs brief approval. Older plans keep their reading rules.

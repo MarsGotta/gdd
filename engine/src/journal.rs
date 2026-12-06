@@ -147,6 +147,13 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
             }
             if command == "waiver" && crate::limits::is_cap_waiver(&ev) {
                 m.insert("cap_waiver".into(), ev);
+                // Commit hooks inherit the repository index and the author environment from Git.
+                // Keep the marker only, never the values from the caller's environment.
+                if ["GIT_EXEC_PATH", "GIT_PREFIX", "GIT_INDEX_FILE", "GIT_AUTHOR_DATE"]
+                    .iter().all(|key| std::env::var_os(key).is_some())
+                {
+                    m.insert("git_hook_origin".into(), json!(true));
+                }
                 if let Ok(origin) = std::env::var(ROLE_ORIGIN)
                     && matches!(origin.as_str(), "role" | "judge")
                 {

@@ -251,6 +251,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             && let Some((paths, color)) = brief::touched_color(ctx, &l)?
         {
             backlog::show_debt(&l.project, &paths, out);
+            super::alongside::warn_touched(ctx, id, &paths, out);
             out.fact("touched", json!(paths));
             out.fact("touched_color", color);
         } else if s.progress.shipped.is_none() {

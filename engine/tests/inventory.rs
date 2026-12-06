@@ -70,3 +70,19 @@ fn inventory_without_a_plan_or_candidates_has_no_empty_piece() {
     assert_eq!(inventory.code, 0, "{}", inventory.out);
     assert_eq!(inventory.facts["pieces"], serde_json::json!([]));
 }
+
+#[test]
+fn inventory_without_a_plan_omits_unspecified_pieces_and_places_unittest_failures() {
+    let r = Repo::new();
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.write("tests/test_cart.py", "# existing unittest module\n");
+    r.commit("Start with existing tests and no plan");
+    let good = r.gdd(&["inventory", "--command", "good=true"]);
+    assert_eq!(good.facts["pieces"], serde_json::json!([]), "{}", good.out);
+    let fail = r.gdd(&["inventory", "--command",
+        "unit=printf 'FAIL: test_discount (test_cart.CartTest.test_discount)\nFAILED (failures=1)\n'; exit 1"]);
+    assert_eq!(fail.code, 0, "{}", fail.out);
+    assert_eq!(fail.facts["debt"][0]["piece"], ":(literal)tests/test_cart.py", "{}", fail.out);
+    assert_eq!(fail.facts["pieces"][0]["failures"][0]["what"], "test_cart.CartTest.test_discount");
+    assert!(!fail.has("failed without a path"), "{}", fail.out);
+}

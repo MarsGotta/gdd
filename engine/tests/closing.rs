@@ -133,7 +133,7 @@ fn green_shipped(r: &Repo, id: &str) {
 }
 
 fn verdict(r: &Repo, id: &str, verdict: &str, saw: &str) -> Run {
-    r.gdd(&[
+    let mut args = vec![
         "close",
         id,
         "--verdict",
@@ -144,7 +144,11 @@ fn verdict(r: &Repo, id: &str, verdict: &str, saw: &str) -> Run {
         "conversation",
         "--saw",
         saw,
-    ])
+    ];
+    if verdict != "yes" {
+        args.extend(["--missing-gate", "none"]);
+    }
+    r.gdd(&args)
 }
 
 /// The clock, this many days from now.
@@ -316,6 +320,8 @@ fn a_no_closes_and_names_its_two_ways_out() {
         "y1",
         "--verdict",
         "no",
+        "--missing-gate",
+        "none",
         "--who",
         "Person",
         "--where",
@@ -392,6 +398,8 @@ fn what_promised_nothing_closes_by_itself_after_the_blueprints_days() {
             "g1",
             "--verdict",
             "no",
+            "--missing-gate",
+            "none",
             "--who",
             "Person",
             "--where",
@@ -437,6 +445,8 @@ fn an_adjustment_record_keeps_it_from_closing_by_itself() {
             "g1",
             "--verdict",
             "no",
+            "--missing-gate",
+            "none",
             "--who",
             "Person",
             "--where",
@@ -729,6 +739,8 @@ fn what_promised_nothing_waits_once_someone_looked_or_asked() {
             "g2",
             "--verdict",
             "no",
+            "--missing-gate",
+            "none",
             "--who",
             "Person",
             "--where",
@@ -831,6 +843,8 @@ fn only_a_yes_or_a_no_closes_and_the_flags_say_what_they_hold() {
         "y1",
         "--verdict",
         "no",
+        "--missing-gate",
+        "none",
         "--who",
         "Person",
         "--where",

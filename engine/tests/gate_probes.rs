@@ -230,3 +230,18 @@ fn a_handwritten_checks_event_cannot_supply_the_hidden_commit() {
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(run.facts["gates"].as_array().unwrap().iter().any(|gate| gate["gate"] == "hidden"));
 }
+
+#[test]
+fn a_tidy_with_no_sealed_checks_skips_hidden_examples() {
+    for guarantee in ["rule", "platform"] {
+        let r = Repo::with(&with_hidden(Some("judge-only")).replace("guarantee: rule", &format!("guarantee: {guarantee}")));
+        let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+        assert_eq!(brief.code, 0, "{}", brief.out);
+        r.commit_on("work/probe", Some("main"), &[(PAGE, "new page\n")], "Tidy the page");
+        let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+        assert_eq!(build.code, 0, "{}", build.out);
+        let judge = r.gdd(&["gates", ID]);
+        assert_eq!(judge.code, 0, "{}", judge.out);
+        assert!(!judge.facts["gates"].as_array().unwrap().iter().any(|gate| gate["gate"] == "hidden"));
+    }
+}

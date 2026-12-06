@@ -60,7 +60,7 @@ pub use next::*;
 pub use own_steps::*;
 pub use reports::*;
 pub use run::{
-    AUTOMATION, automation_guard, automation_refusal, begin_automation, run_cmd, stopped_event,
+    AUTOMATION, automation_guard, automation_refusal, begin_automation, finish_run_ship, run_cmd, stopped_event,
     stopped_from,
 };
 pub use sealing::*;

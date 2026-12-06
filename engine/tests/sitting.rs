@@ -65,9 +65,11 @@ fn sitting_reports_the_runs_and_proposes_changes_for_the_person() {
         "2026-12-01T14:00:00Z",
         json!({"where": "main", "in": head}),
     );
+    let approval = json!({"brief": id, "contract": "gdd/2", "event": "approval", "of": "change",
+        "who": "Person", "ts": "2026-12-01T13:30:00Z"});
     r.write_as_it_is(
         "gdd/log/coupon.jsonl",
-        &[brief, run1, run2, review, ship].concat(),
+        &[brief, run1, run2, review, format!("{approval}\n"), ship].concat(),
     );
     let board = r.read("gdd/backlog.md");
     let got = r.gdd(&["sitting"]);
@@ -80,6 +82,7 @@ fn sitting_reports_the_runs_and_proposes_changes_for_the_person() {
             .unwrap()
             .contains(&json!("slow"))
     );
+    assert_eq!(got.facts["gates"]["person-review"]["runs"], 1, "{}", got.out);
     assert_eq!(got.facts["gates"]["slow"]["median_seconds"], 3.0);
     assert_eq!(got.facts["gates"]["tests"]["failures"]["environment"], 1);
     assert_eq!(got.facts["zones"]["ui"]["hidden_first_pass"], 1);
@@ -143,4 +146,18 @@ fn sitting_counts_a_started_reviewer_even_when_its_report_is_refused() {
     assert_eq!(r.report("review-count", "review", &report, &[]).code, 0);
     let sitting = r.gdd(&["sitting"]);
     assert_eq!(sitting.facts["gates"]["review"]["runs"], 2, "{}", sitting.out);
+}
+
+#[test]
+fn an_empty_reviewer_array_is_still_a_json_block() {
+    let r = Repo::new();
+    let id = "empty-review";
+    assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/empty-review", Some("main"), &[("src/ui/page.txt", "a new page\n")], "Build the page");
+    assert_eq!(r.report(id, "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", id]).code, 0);
+    let review = r.report(id, "review", &r.review_pass(id, "green", "```json\n[]\n```"), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    assert!(!review.has("no json block of what it ran"), "{}", review.out);
+    assert_eq!(r.log_lines(id).last().unwrap()["ran"], json!([]));
 }

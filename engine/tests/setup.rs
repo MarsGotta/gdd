@@ -180,7 +180,7 @@ fn the_standing_checks_of_the_prepared_shop_from_start_to_ship() {
     assert_eq!(p.facts["backlog_next"], "discount-code", "{}", p.out);
     let v = gdd(&["verify", "--all"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
-    assert_eq!(v.facts["warnings"], 0, "{}", v.out);
+    assert_eq!(v.facts["warnings"], v.facts["blueprint_warnings"].as_array().unwrap().len(), "{}", v.out);
 }
 
 #[test]

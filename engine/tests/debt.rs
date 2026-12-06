@@ -74,11 +74,20 @@ fn a_failure_that_disappeared_blocks_if_it_comes_back() {
 #[test]
 fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
     let r = Repo::new();
-    let brief = r.gdd_as_is(&["brief", "a1", "--nature", "debt"]);
-    assert_eq!(brief.code, 0, "{}", brief.out);
     let path = "features/coupon.feature";
     let observed = "Feature: Coupon\n  @id:valid-coupon @brief:a1 @observed\n  Scenario: A valid coupon\n    Given a valid coupon\n    When a customer uses it\n    Then the cart applies the discount\n";
     r.write(path, observed);
+    for refused in [
+        r.gdd_as_is(&["brief", "a1", "--nature", "debt", path]),
+        r.gdd_as_is(&["seal", "a1", path]),
+        r.gdd_as_is(&["confirm", "a1", "valid-coupon", "--who", "Person"]),
+    ] {
+        assert_eq!(refused.facts["reason"], "observed", "{}", refused.out);
+        assert!(refused.facts["instead"].as_str().unwrap().contains("gdd brief a1 --nature debt"), "{}", refused.out);
+        assert!(refused.facts["instead"].as_str().unwrap().contains("gdd confirm a1"), "{}", refused.out);
+    }
+    let brief = r.gdd_as_is(&["brief", "a1", "--nature", "debt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
     let seal = r.gdd_as_is(&["seal", "a1", path]);
     assert_eq!(seal.facts["reason"], "observed", "{}", seal.out);
     r.write(path, &observed.replace(" @observed", ""));
@@ -95,6 +104,13 @@ fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
     assert!(!r.read(path).contains("@observed"));
     let seal = r.gdd_as_is(&["seal", "a1", path]);
     assert_eq!(seal.code, 0, "{}", seal.out);
+    r.commit_on("gdd-seal/a1", None, &[("tests/coupon.sh", "grep -q . src/ui/page.txt
+")], "Seal the coupon check");
+    let checks = r.report("a1", "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let gates = r.gdd(&["gates", "a1"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert!(r.git(&["show", "gdd-seal/a1:features/coupon.feature"]).contains("@id:valid-coupon"));
 }
 
 #[test]

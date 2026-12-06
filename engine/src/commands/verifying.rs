@@ -50,13 +50,21 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             found.extend(verify::check_log(id, bp.as_ref(), &entries, &layer));
             for entry in &entries {
                 let Some(event) = entry.event().filter(|event| crate::limits::is_cap_waiver(event)) else { continue };
-                if journal.iter().any(|call| call["command"] == "waiver"
-                    && matches!(call["role_origin"].as_str(), Some("role" | "judge"))
+                let origin = journal.iter().filter(|call| call["command"] == "waiver"
                     && call["cap_waiver"] == *event && crate::journal::wrote(call, entry.line, event))
-                {
+                    .find_map(|call| {
+                        if call["git_hook_origin"] == true {
+                            Some(("cap-waiver-from-git-hook", "a Git commit hook"))
+                        } else if matches!(call["role_origin"].as_str(), Some("role" | "judge")) {
+                            Some(("cap-waiver-without-person", "a role process without a person present"))
+                        } else {
+                            None
+                        }
+                    });
+                if let Some((code, origin)) = origin {
                     found.push(verify::Finding {
-                        log: id.clone(), line: entry.line, level: "error", code: "cap-waiver-without-person",
-                        what: "the journal records a cap increase from a role process without a person present. Have the person review the increase and correct the log with gdd correct".into(),
+                        log: id.clone(), line: entry.line, level: "error", code,
+                        what: format!("the journal records a cap increase from {origin}. Have the person review the increase and correct the log with gdd correct"),
                     });
                 }
             }
@@ -96,7 +104,6 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             }
         }
         let errors = found.iter().filter(|f| f.level == "error").count();
-        let warnings = found.len() - errors;
         for f in &found {
             out.say(format!(
                 "{} gdd/log/{}.jsonl:{}: {} ({})",
@@ -112,6 +119,7 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
                 out.say(format!("warning {}: {w} (blueprint)", bp.config_path()));
             }
         }
+        let warnings = found.len() - errors + about_blueprint.len();
         out.fact("blueprint_warnings", json!(about_blueprint));
         out.say(format!(
             "{} logs, {errors} errors, {warnings} warnings{}",

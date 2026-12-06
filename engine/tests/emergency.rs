@@ -98,7 +98,11 @@ fn shipped_owing(r: &Repo, id: &str) {
 }
 
 fn verdict(r: &Repo, id: &str, verdict: &str) -> Run {
-    r.gdd(&["close", id, "--verdict", verdict, "--who", "Person", "--where", "conversation", "--saw", "The page loads"])
+    let mut args = vec!["close", id, "--verdict", verdict, "--who", "Person", "--where", "conversation", "--saw", "The page loads"];
+    if verdict != "yes" {
+        args.extend(["--missing-gate", "none"]);
+    }
+    r.gdd(&args)
 }
 
 fn steps(r: &Repo, id: &str, step: &str) -> Vec<Value> {
