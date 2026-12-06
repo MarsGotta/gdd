@@ -116,6 +116,7 @@ pub(super) fn level_of(
     work: &str,
     protected: bool,
     fresh_after_repeat: bool,
+    floor: bool,
     asked: Option<&str>,
 ) -> String {
     if let Some(a) = asked {
@@ -133,7 +134,17 @@ pub(super) fn level_of(
         "build" | "checks" => 1,
         _ => 0,
     };
-    ["light", "standard", "deep"][(level + usize::from(protected) + usize::from(fresh_after_repeat)).min(2)].into()
+    // Setting up the floor is the checks role's hardest launch: one level more, once per project.
+    let floor = work == "checks" && floor;
+    ["light", "standard", "deep"][(level + usize::from(protected) + usize::from(fresh_after_repeat) + usize::from(floor)).min(2)].into()
+}
+
+/// A new change whose checks role has to set the floor up: the project has shipped no new change
+/// yet, and the plan the change reads, main's or its seal's, has no complete floor.
+pub(super) fn floor_due(l: &Loaded, id: &str) -> bool {
+    l.bp.gate_key() == "gates" && l.state.progress.nature() == "new"
+        && !crate::ship::floor_complete(&crate::ship::floor_gates(&l.bp))
+        && !crate::ship::has_shipped_new(&l.project, Some(id))
 }
 
 pub(super) fn protected_work(ctx: &Ctx, bp: &Blueprint, state: &State) -> R<bool> {
@@ -227,7 +238,8 @@ pub(super) fn write_report(
         }
     }
     let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
-    let level = level_of(&l.bp, &l.state.progress, st, protected, false, a.level.as_deref());
+    let floor = st == "checks" && floor_due(l, id);
+    let level = level_of(&l.bp, &l.state.progress, st, protected, false, floor, a.level.as_deref());
     let configured = model_for(&l.bp, &ctx.env, st, &level).ok();
     let model = a.model.clone().or_else(|| configured.as_ref().map(|(_, model, _)| model.clone()));
     let environment = configured.as_ref().map(|(env, _, _)| env);
@@ -745,7 +757,9 @@ fn report_checks(
     Ok(())
 }
 
-/// A checks round can add coverage to this change's seal. The rest of the plan stays as read.
+/// A checks round can add coverage to this change's seal, and set the `install` its gates need
+/// in a fresh copy, which the person sees when they approve the gates. The rest of the plan stays
+/// as read.
 fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTreeSet<String>> {
     let file = l.bp.config_path();
     if l.bp.gate_key() != "gates" || log_kind(id) != LogKind::Change
@@ -762,9 +776,12 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     let old = old.as_array().map(Vec::as_slice).unwrap_or_default();
     let rows = candidate.front["gates"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut same_config = candidate.front.clone();
-    same_config.as_object_mut().unwrap().shift_remove("gates");
     let mut existing = l.bp.front.clone();
-    existing.as_object_mut().unwrap().shift_remove("gates");
+    for config in [&mut same_config, &mut existing] {
+        let config = config.as_object_mut().unwrap();
+        config.shift_remove("gates");
+        config.shift_remove("install");
+    }
     if same_config != existing || !rows.starts_with(old)
         || candidate.split_zones != l.bp.split_zones || candidate.body != l.bp.body
     {
@@ -847,6 +864,9 @@ pub(super) fn gate_launch_note(l: &Loaded, adding_gate: bool, prompt: &mut Strin
             "If no touch gate looks at the checks you seal or the paths they test, add a touch gate"
         };
         prompt.push_str(&format!("\nGive a rejecting proof for each scenario. {action} in {file} on the seal. The person approves it with the brief."));
+    }
+    if floor_due(l, &l.state.id) {
+        prompt.push_str(&format!("\nThe plan has no complete floor yet: a form gate and a separate whole gate that starts the product and shows real data, both `why: floor`. Look first at what the project already has, such as the commands in gdd/constitution.md, its tools and its CI, and reuse what works. Where nothing can judge yet, install the judges' tools apart from the product and have each gate call its tool with its configuration. If a fresh copy needs setting up, set `install` in {file} on the seal with the gates."));
     }
     if let Some(answer) = super::events::plan_context_answer(&l.project) {
         prompt.push_str(&format!("\nThe person said the gates should read this context:\n{answer}\n"));

@@ -76,7 +76,7 @@ pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
     }
     let p = &state.progress;
     let role = next.step.as_str();
-    let level = level_of(bp, p, role, protected, false, None);
+    let level = level_of(bp, p, role, protected, false, false, None);
     let Ok((_, _, Some(template))) = model_for(bp, &ctx.env, role, &level) else { return };
     if launch::is_command(&template) {
         next.command.push_str(" --run");
@@ -1725,7 +1725,8 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let returned = returned_role(&l.state.progress, role, sent_back.is_some());
         let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
         let fresh_after_repeat = fresh.is_some() && l.state.limits.repetition_notice.is_some();
-        let level = level_of(&l.bp, &l.state.progress, role, protected, fresh_after_repeat, a.level.as_deref());
+        let floor = role == "checks" && super::reports::floor_due(&l, id);
+        let level = level_of(&l.bp, &l.state.progress, role, protected, fresh_after_repeat, floor, a.level.as_deref());
         let (env, model, launch_text) = model_for(&l.bp, &ctx.env, role, &level)?;
         for participant in [&env, &model] {
             super::thresholds::leave_seated_out_of_work(&l, id, participant)?;

@@ -519,3 +519,70 @@ fn the_build_handoff_names_the_plans_guarantee() {
         assert!(built.has(wording), "{}", built.out);
     }
 }
+
+fn launch_checks(r: &Repo) -> Run {
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "What should the gates read?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", ID, "Nothing yet."]).code, 0);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    launch
+}
+
+#[test]
+fn a_new_change_without_the_floor_launches_its_checks_higher_and_asks_to_reuse_first() {
+    let r = project("");
+    approve_plan_without_context(&r);
+    start(&r, true);
+    let launch = launch_checks(&r);
+    assert_eq!(launch.facts["level"], "deep", "{}", launch.out);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("no complete floor yet") && prompt.contains("Look first at what the project already has"), "{prompt}");
+
+    // A plan that has its floor keeps the usual level and says nothing of it.
+    let r = project("");
+    let floor = "  - {id: form, type: machine, command: 'true', scope: form, why: floor}\n  - {id: start, type: machine, command: 'true', scope: whole, why: floor}\n";
+    r.write(PLAN, &format!("{CONFIG}gates:\n{floor}"));
+    r.commit("Prepare the floor");
+    approve_plan_without_context(&r);
+    start(&r, true);
+    let launch = launch_checks(&r);
+    assert_eq!(launch.facts["level"], "standard", "{}", launch.out);
+    assert!(!launch.facts["prompt"].as_str().unwrap().contains("no complete floor"), "{}", launch.out);
+}
+
+#[test]
+fn the_checks_role_sets_install_with_its_gates_and_the_approval_shows_it() {
+    let r = project("");
+    approve_plan_without_context(&r);
+    let files = start(&r, true);
+    launch_checks(&r);
+    let plan = r.read(PLAN);
+    // An install with no gate is no addition of gates.
+    r.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{plan}install: npm ci\n"))], "Set the install alone");
+    let alone = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_eq!(alone.facts["refused"], "invalid-gate-addition", "{}", alone.out);
+    let gate = format!("  - id: page\n    type: machine\n    scope: piece\n    why: scenario:{ID}-1\n    looks_at: [{PAGE}]\n    command: sh {TEST}\n");
+    r.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{}{gate}install: npm ci\n", plan.replace("gates: []\n", "gates:\n"))),
+          (TEST, "grep -qx 'new page' src/ui/page.txt || { echo 'expected new page'; exit 1; }\n")],
+        "Set up the gate and what a fresh copy needs");
+    r.write("proofs.json", &json!([reject_proof()]).to_string());
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let question = r.gdd(&["next", ID]);
+    assert!(checks.has("install: npm ci.") || question.has("install: npm ci."), "{}\n{}", checks.out, question.out);
+    // A later round that adds a gate and takes the install back: the approval stops naming it.
+    let more = gate.replace("id: page", "id: page-again");
+    r.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{}{gate}{more}", plan.replace("gates: []\n", "gates:\n")))], "Add a gate, drop the install");
+    let again = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(again.code, 0, "{}", again.out);
+    let question = r.gdd(&["next", ID]);
+    assert!(!again.has("install:") && !question.has("install:"), "{}\n{}", again.out, question.out);
+    approve(&r, &files, "Mars");
+}

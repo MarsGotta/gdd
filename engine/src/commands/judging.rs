@@ -962,7 +962,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             "deep".into()
         } else {
             let protected = protected_work(ctx, &l.bp, &l.state)?;
-            level_of(&l.bp, &l.state.progress, "judgment", protected, false, None)
+            level_of(&l.bp, &l.state.progress, "judgment", protected, false, false, None)
         };
         let before = ReadOnly::read(&ctx.root, id, "judgment")?;
         let launched = launching::launch_judgment(ctx, &l, id, &level, &prompt, out);

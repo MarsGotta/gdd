@@ -1100,6 +1100,14 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
             "gate: {}. Show what it looks at and how it judges the change.",
             p.setup_gates.iter().cloned().collect::<Vec<_>>().join(", ")
         ));
+        // The seal's plan is the one the change reads: say how its install differs from main's.
+        let main = git::branch_ref(&git::main_branch(&l.project.root));
+        let on_main = l.project.checked_blueprint_at(&main).ok().flatten().and_then(|bp| bp.install());
+        match l.bp.install() {
+            install if install == on_main => {}
+            Some(install) => lines.push(format!("install: {install}. It runs in every fresh copy before the gates.")),
+            None => lines.push("install: taken away. Fresh copies get nothing set up before the gates.".into()),
+        }
         lines.push(format!("read: {file} from the seal (git cat-file blob {hash})"));
     }
     if !found {
