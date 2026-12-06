@@ -156,3 +156,17 @@ fn the_build_report_keeps_its_round_when_it_also_asks() {
     assert_eq!(next.facts["questions"][0]["role"], "build");
     assert_eq!(r.gdd(&["gates", "label"]).code, 0);
 }
+
+#[test]
+fn a_protected_path_in_any_proof_field_sends_the_question_to_the_person() {
+    let r = Repo::new();
+    brief(&r, "hidden-path");
+    let commit = r.git(&["rev-parse", "main"]);
+    let proof = format!("proof: {}", serde_json::json!({"what": "accessibility label", "commit": commit,
+        "result": "found two labels", "command": "sh tests/a11y.sh", "output": "src/pay/pay.txt"}));
+    let report = r.report("hidden-path", "build", &question(&proof), &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let line = report.facts["line"].as_u64().unwrap().to_string();
+    let answer = r.gdd(&["answer", "hidden-path", "--question", &line, "Use Search.", "--by", "orchestrator"]);
+    assert_eq!(answer.facts["refused"], "question-needs-person", "{}", answer.out);
+}

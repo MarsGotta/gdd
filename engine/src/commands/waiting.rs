@@ -94,8 +94,11 @@ fn person_owns_scenario(l: &Loaded, file: &str, blob: &str, case: Option<&str>) 
 pub(super) fn question_needs_person(l: &Loaded, q: &Value) -> R<bool> {
     let (what, proof) = (str_of(q, "what"), str_of(q, "proof"));
     // The command used to measure a result can name a gate tool without asking to change it.
-    let evidence = serde_json::from_str::<Value>(proof).ok().filter(Value::is_object)
-        .map(|value| format!("{} {}", str_of(&value, "what"), str_of(&value, "result")));
+    // Every other field is read, so a protected path can't hide in the output or an extra key.
+    let evidence = serde_json::from_str::<Value>(proof).ok().and_then(|value| value.as_object().map(|fields| {
+        fields.iter().filter(|(key, _)| key.as_str() != "command")
+            .filter_map(|(_, value)| value.as_str()).collect::<Vec<_>>().join(" ")
+    }));
     let proof = evidence.as_deref().unwrap_or(proof);
     if q["person_required"] == true || protected_question(l, what)? || protected_question(l, proof)? {
         return Ok(true);
