@@ -1,6 +1,6 @@
 # The GDD skills
 
-You ask your agent for a change and tell it how you will know it helped. It writes the scenarios with you and hands off the work. Another agent writes the checks, the builder makes the change and a reviewer reads it with a clean context. Eight skills give the agents their instructions. The layer, `gdd`, keeps the order, limits and evidence.
+Tell your assistant what you want to change and how you will know it helped. The layer, `gdd`, keeps the order, limits and evidence. It starts the checks agent, the builder and the reviewer as the change needs them. Your assistant brings you the decisions that need you. You can also use the layer directly or coordinate the method by hand.
 
 A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a person. A **check** is one thing that gate looks at. A machine gate has its own trigger. What a change touches tells the layer which machine gates apply. Color tells it who else looks.
 
@@ -16,10 +16,10 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 
 - **A git repository,** with git 2.38 or later. The skills use what it already has, such as its tests, its linter or its CI.
 - **An agent that loads skills.** Claude Code, Codex or Antigravity.
-- **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, once in each copy of your project and in your CI. Without it nothing gets built, and your agent tells you so in one line. The first build downloads what the layer depends on from crates.io, so it needs the network that once.
+- **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, once for each copy of your project and for CI. The first build downloads its dependencies from crates.io. If the layer is unavailable, you can still follow the method by hand where your project allows it.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
 - **You, or your team.** GDD works on your own or with a team. With a team, the team approves the blueprint and anything that loosens it, as its `CODEOWNERS` say, and the author of a change approves what has to pass for it. On your own, you are both.
-- **Your agent's deepest model, for Prepare, Adjust and the brief of a red change.** If it can't tell it is on it, the orchestrator says so once and goes on with your yes.
+- **Your agent's deepest model, for Prepare, Adjust and the brief of a red change.** If your assistant can't verify the setting, it tells you once. The plan selects the models for calls launched by the layer.
 - **Protected branches, if your platform has them.** The skills work without them, but then nothing stops the agent from touching what judges it ([what they don't guarantee](#what-they-dont-guarantee)).
 
 ## 1. Install the skills
@@ -56,13 +56,13 @@ Then check it's there:
 | Codex | `codex plugin list` | `gdd@gdd`, installed and enabled |
 | Antigravity | `agy plugin list` | `gdd`, enabled, with 8 skills |
 
-From a plugin, the names carry its prefix on Claude Code and Codex: `gdd:gdd`, `gdd:gdd-build` and so on. You rarely type them, because `gdd` loads by itself and launches the rest.
+From a plugin, the names carry its prefix on Claude Code and Codex, as in `gdd:gdd` and `gdd:gdd-build`. Your agent can load the assistant skill when you ask for a change. The layer starts the roles the plan can launch.
 
 To get a newer version later, the [commands to update](../README.md#install) are next to the ones that install.
 
 ## 2. Prepare your project
 
-Ask the orchestrator to set up GDD. Together you mark what needs protection and who owns it. Keep the default caps. An existing project starts with `gdd inventory`, then records existing failures by piece. Write the project's known rules in the constitution.
+Ask your assistant to set up GDD. Together you mark what needs protection and who owns it. Keep the default caps. An existing project starts with `gdd inventory`, then records existing failures by piece. Write the project's known rules in the constitution.
 
 The plan has three files:
 
@@ -76,17 +76,17 @@ The first project gate comes with the first change that needs it. A protected ch
 
 ## 3. Ask for a change
 
-Give the orchestrator the request in your words. A change has one goal and one nature. If your request mixes them, the orchestrator proposes parts. Several changes can share a goal. Tell the orchestrator how you'll know it helped and where you'll look, so it can record that with `gdd goal`.
+Give your assistant the request in your words. A change has one goal and one nature. If a judgment suggests splitting the work, your assistant brings you the proposal. Several changes can share a goal. Tell your assistant how you'll know it helped and where you'll look, so it can record that with `gdd goal`.
 
 New behavior needs a goal and scenarios. A fix needs a regression check. Tidying, text and surrounding work use the existing behavior. Changes to checks and work on known debt go to the checks role. An undo takes its revert to the gates. Mark the retirement when a change takes away behavior somebody relied on.
 
-`gdd next <id>` routes each change and tells the orchestrator when to bring you in. It gets the color from what was touched, and an agent can raise it with a reason. If open changes disagree about what a scenario promises, the orchestrator brings the disagreement to whoever decides before building.
+Your assistant starts `gdd run <id>` and follows its JSON lines. The layer launches the work it can and records each result. A fresh call to `gdd judge <id> <kind>` handles one judgment, such as drafting scenarios or comparing two goals. When the run reports `waiting`, the assistant puts the decision in your words, records your reply with the command the event gives and resumes the run.
 
 <a id="4-close-a-change-in-use"></a>
 
 ## 4. Close a goal in use
 
-When you ask whether a goal helped, the orchestrator runs `gdd close <goal-id>` and gathers what can be seen for all the shipped changes serving it. You decide **yes**, **not yet** or **no**. If everything passed and the goal still failed, revisit what the scenarios asked the gates to check.
+When you ask whether a goal helped, your assistant runs `gdd close <goal-id>` and gathers what can be seen for all the shipped changes serving it. You decide **yes**, **not yet** or **no**. If everything passed and the goal still failed, revisit what the scenarios asked the gates to check.
 
 Goals wait oldest first. The `open_goals` cap warns when too many await a verdict. Work can continue while they wait. Maintenance finishes at ship and comes back if a failure is reported or the change is undone.
 
@@ -94,24 +94,24 @@ Goals wait oldest first. The `open_goals` cap warns when too many await a verdic
 
 In a sitting, `gdd sitting` brings how often the gates ran, what they caught, what the failures were attributed to and what the runs cost in seconds. You review the proposals for trust, retirement and goals to close. When a regression is linked to what shipped it, the layer takes back the affected trust automatically. You decide when a zone has earned trust again and whether to retire a gate.
 
-For a reversible change you can delegate a decision with `gdd seat` to an agent that took no part in it. The layer records its yes as a delegated decision. Approvals and irreversible decisions stay with you.
+For a reversible decision you can use `gdd seat` to delegate to an agent that took no part in the change. The layer records a delegated yes separately. Approvals, changes of goal, lowering protection, irreversible decisions and the verdict stay with you.
 
 ## When it stops
 
-Read the reason and the way forward from `gdd next <id>`. The orchestrator brings you one proposal if it needs a decision. When a cap runs out, the person or a seated agent can agree to another attempt. The agent spending the cap cannot raise it.
+A `stopped` event gives the reason and the way forward, including when a step like shipping happens outside the run. Your assistant explains what this means for your work and brings you one proposal if it needs a decision. When a cap runs out, extending it takes your own yes to the proposed amount. Use `gdd waiting` to see which decisions are still open.
 
 ## Reference
 
 | Skill | Who uses it | What it handles |
 |---|---|---|
-| `gdd` | Orchestrator | Finds the next step and coordinates the work. |
-| `gdd-prepare` | Orchestrator with you | Protection, inventory and plan approval. |
-| `gdd-brief` | Orchestrator | Goal, nature and scenarios for a change. |
+| `gdd` | Assistant | Follows the layer's run, explains decisions and records your replies. |
+| `gdd-prepare` | Assistant with you | Protection, inventory and plan approval. |
+| `gdd-brief` | Assistant at Brief | Goal, nature and scenarios for a change. |
 | `gdd-checks` | Checks agent | Sealed checks and gate setup. |
 | `gdd-build` | Builder | The change and its evidence. |
 | `gdd-review` | Reviewer with a clean context | Reads the brief or judges the change. |
-| `gdd-close` | Orchestrator with you | Evidence and verdict for a goal in use. |
-| `gdd-adjust` | Orchestrator with you | Gate evidence and proposals about the plan. |
+| `gdd-close` | Assistant with you | Evidence and verdict for a goal in use. |
+| `gdd-adjust` | Assistant with you | Gate evidence and proposals about the plan. |
 
 Area-specific guidance lives in [the recipes](gdd-recipes/). File formats and templates are in [the contract](CONTRACT.md). [The layer's README](../engine/README.md) describes the commands, including support for older plans. Decisions are in [DESIGN.md](DESIGN.md), and agent mappings are in [adapters](adapters/).
 

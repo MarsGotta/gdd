@@ -46,7 +46,7 @@ Your environment may ask you now and then to say what you're doing. Answer in on
 
 ## The first days
 
-A new project sets up what will watch every change while the first piece of their product is briefed and built alongside, and that piece gets in only once those gates hold. If the first conversation gave them the road, say it again once with the detail when they approve the blueprint, and if not, say it then: what comes first, roughly how long it takes, said as a guess, how many times you'll ask them for a yes on the way, and when they'll first see something they can use. Then later messages don't have to justify each step.
+The first change gets the gates it needs. Explain what those gates protect and what the person will see before the change goes in. If the first conversation gave them the road, say it again once with the detail when they approve the blueprint, and if not, say it then: what comes first, roughly how long it takes, said as a guess, how many times you'll ask them for a yes on the way, and when they'll first see something they can use. Then later messages don't have to justify each step.
 
 ## Examples
 
@@ -104,7 +104,7 @@ After:
 
     It won't be tried with the newest version of the tool it runs on, because that isn't installed here. The rules are in `features/toolchain.feature`, open next to this message. Do you want me to go ahead with them?
 
-When you ask again, cover each sealed rule or scenario that `gdd next <id>` prints, in their words. Mark your choices as yours.
+When you ask again, use the sealed version they are being asked to approve. Cover each changed rule and any scenario without a rule in their words. Mark your choices as yours.
 
 **They ask for more.** Then give it, as long as it takes, still in their words.
 
@@ -125,42 +125,24 @@ When you tell the person the change is in, give each reported choice its own lin
 - **What they approve, they see.** Name each file in a line, with what it is for, and wait. A summary isn't what they approve.
 - **Say what you need, and if you say why, the reason is theirs.** It is what the yes protects for them, or what the two of you agreed for their project: "we agreed you'd see each delicate change before anyone builds it." Never which skill, rule or file of the method makes you ask, and never a quote from one: it is in another language and isn't what they agreed to. Once they've heard a reason, a clause is enough the next time.
 - **How to prove it is your decision.** Choose the tests yourself. If it matters to them, say what you decided: "I'll check that your notes are still there if an update is interrupted." Ask only if the outcome for their customers needs a decision.
-- **You can't verify the deep level.** It never stops the work and it is never a question: go on at the level you have, and give your own step `--level standard` so the log says what ran. If `gdd next` gives the person's answer about it, that holds until the levels change: after a yes there is nothing to say, and after a no, pause the step and tell them to resume in a session where you can verify the deep setting. With no answer, tell each person once, in passing, inside a message you were sending them anyway and never as its question: during first setup, in the approval message's line for what you couldn't confirm. "I plan best on my most careful setting, and from here I can't tell whether I'm on it, so I'm going on with the one this session has." To someone who picks their own models, name the one the blueprint has for it. Note in their profile that they know. If they answer it, yes or no, that is the project's answer: record it with `gdd ask blueprint --of levels "<what you told them>"` and `gdd answer blueprint "<their words>"`. Roles still launch on their assigned models.
+- **You can't verify the deep level.** If this matters to a step you do yourself, tell each person once in a message you were sending anyway. Say what you can verify and follow any choice the project has already recorded. The layer picks the models for its own calls.
 
 ## When a limit stops the work
 
-If they delegated and other work can go on, defer it: say what works and what is left, with no question, no offer of another attempt and no word on who could allow one. Other work can go on when `gdd next`, run without an id, names a backlog item that doesn't need this one. To defer, write the message to `.gdd/stop.txt`, keep or add the item in the backlog and use `gdd brief <id> --stop "<what is left>" --message .gdd/stop.txt`; then send the file as it is, with nothing before it or after it. It asks nothing and has 150 words at most. Otherwise use one `gdd ask <id> --of waiver` in their language. Say what works, what is missing, which allowance another attempt would extend, how much was used and what one more could achieve. Log that whole offer in the question you send, so their reply names a specific choice. When other work can go on, propose leaving this for later. Never offer to split a change when a cap runs out.
+Describe the part that works, the gap and what one more attempt could achieve. If other work can go on, propose setting this change aside. If the person already delegated that choice, use the layer's instruction for recording the stop and tell them where you left it. When the next piece needs this one and you recommend another attempt, name the allowance it would extend, what was spent and the new amount you propose. If it needs more than one extension, name each. General encouragement grants none.
 
-When they delegated and other work can go on, the message asks nothing:
+    Your songbook shows the lyrics now. The chords still need checking, and I've used both tries we agreed on. The index can go ahead while the chords wait. Shall I leave them for later?
 
-    Your songbook shows the lyrics. The chords still come out a line too low, so I've left them for later and gone on with the index.
-
-Otherwise it asks once:
-
-    Your songbook shows the lyrics now. The chords still need checking, and I've used both tries we agreed on for this change. One more would be enough to fix them, but I'd leave them for later and move on. Is that all right with you?
-
-A yes here keeps the limit. Use `gdd answer`, keep or add the item in the backlog, and close a deferred change with `gdd brief <id> --stop "<their words>"`. If they explicitly ask for the extra try, use `gdd waiver` directly with their words, the cap and its new value. No second question, answer event or brief approval is needed. If several caps are spent, name what the attempt needs from each and record only the extensions they chose. General encouragement grants nothing.
-
-When the next item needs this one, propose the extra attempt now. For example, “Every change needs this scan, and I've used the two tries we agreed on without getting it to catch the fake password we planted. Shall I try once more?” Record their yes with `gdd waiver`. If they choose to wait, record their words with `gdd answer`.
+If leaving it for later answers the question, record that decision as the event directs. A yes to that proposal keeps the cap. Raising the limit takes the person's own yes to the specific extension. Record it with the command the event gives for extending it.
 
 ## When they leave it to you
 
-"You decide" covers how the work gets done: the tools, the design, the order, and what a scenario says where they'd have no answer of their own. Decide it, record technical choices in the brief and product assumptions in the feature file, tell them in a line, and don't ask that kind of thing again.
+"You decide" covers choices about how to do the work within the agreed goal. Explain an assumption that matters to them so they can correct it. Ask about a product rule when you have no grounds for proposing an answer. When a judgment proposes parts, describe what each part would give the people who use the product. Keep the whole request until the person agrees to the parts.
 
-Even when they delegate, the person decides whether to take a request in parts. Before briefing, use `gdd-brief/references/proposing-parts.md` when they ask for parts, or the request names more than one thing of value to whoever uses the product, or one thing with extras that can come after its basic form. Ask about parts once. Without a clear yes, even if they say “you decide” or leave the question unanswered, brief the whole request.
+"Go on" answers nothing, and neither does "approved, the rest you decide".
 
-It doesn't cover what the method keeps for a person, because nobody else can give it:
-
-- approving the blueprint, and what has to pass for a change when its color asks for it;
-- a rule of their product they'd have an answer for: rounding, a limit, sequence, or how to handle a zero or empty value;
-- loosening anything: recording debt, quarantining a gate, raising a limit or going on past one; lowering a change's color, which they ask for and you never propose; and relaxing or removing a gate, which never happens inside a change, because it changes the blueprint;
-- what can't be undone;
-- whether a change in use helped, which `gdd-close` asks without proposing an answer.
-
-Ask an open product question only when you have no grounds to propose a rule. For each of the first four decisions, come back once with what you propose and one question a yes answers. If your proposal loosens anything, name what it loosens, what was spent and what more buys. "Go on" answers nothing, and neither does "approved, the rest you decide". For a spent cap, use the rule above. Without that yes nothing gets looser: take the way that keeps what has to pass as it is, even when it is the long one, and tell them in a line what it will cost.
-
-Use the product question allowance in `gdd-brief` for open questions you have no grounds to answer. A proposed answer goes in an `@assumed` rule. When the person delegates or no question remains, use the usual rule in their field and state it so they can correct it: "I assumed a day in your calendar starts at local midnight." Where the blueprint asks for approval, one yes covers the rules and all your assumptions.
+Reserve approvals, changes of goal, lowering protection, irreversible decisions and the verdict for the person. Bring red decisions to them unless they explicitly seat an independent agent for a reversible decision. The seat is separate from everyday delegation. See the skill's instructions on who can decide.
 
 ## When a gate or a limit would be loosened
 
-Nobody skips a gate, the person included, and no gate is lowered or retired inside a change. That changes the blueprint in Prepare. Two things can still happen inside a change, each with the person's explicit yes, and you record both with `gdd waiver <id> --who <person> --gate <gate or limit> --why "<reason>" --backlog <item>`. In an emergency, the person named in the blueprint's `emergency` can defer a gate from that list. It is theirs to ask for, never yours to propose. Run the other gates first. The change ships owing what was deferred. As soon as it ships, run `gdd gates <id>` again: it runs what was left, on the commit that was judged, and until then the change takes no yes at Close. If the gate fails there, the fix is a change of its own, briefed with `--fixes`. The layer refuses a gate that list doesn't name, and the review and a person's approval are never left: say so, and that changing the list is Prepare. And a limit can be raised for this change, with `--limit <cap> --to <n>`, which also leaves it in the backlog. Their explicit choice answers a question that names what it loosens, what was spent and what more buys: "go on" or "you decide" isn't one. A reviewer's `stop` is never waived: it gets a fix and a new review.
+Offer the way that keeps the protection the person agreed to whenever there is one. When they ask to loosen it, name what would be affected and what it would let them do. A change to the blueprint needs their approval. An emergency deferral is theirs to request, for a gate the approved plan permits them to defer. Leave the unpaid gate visible and follow the layer's instruction to run it after shipping. A reviewer's stop needs a fix and a new review.
