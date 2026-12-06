@@ -1,4 +1,4 @@
-# Gate-Driven Development 1.0.1
+# Gate-Driven Development 1.0.2
 
 Marcela Gotta · 5 December 2026 · Draft for review / Borrador para revisión
 
@@ -13,6 +13,6 @@ The web pages and downloadable editions are built from these four Markdown files
 
 ## Earlier editions
 
-The 1.0 draft of 29 November 2026 remains here as PDF: the manifesto in [Spanish](manifiesto-gdd-v1.0.pdf) and [English](manifesto-gdd-v1.0.pdf), and the method in [Spanish](metodo-gdd-v1.0.pdf) and [English](method-gdd-v1.0.pdf). In 1.0.1 a gate is the system that checks and a check is each thing it looks at, the principles go from seven to six, and risk decides who looks rather than which gates run.
+The 1.0 draft of 29 November 2026 remains here as PDF: the manifesto in [Spanish](manifiesto-gdd-v1.0.pdf) and [English](manifesto-gdd-v1.0.pdf), and the method in [Spanish](metodo-gdd-v1.0.pdf) and [English](method-gdd-v1.0.pdf). In 1.0.1 a gate is the system that checks and a check is each thing it looks at, the principles go from seven to six, and risk decides who looks rather than which gates run. In 1.0.2 the method adds the floor every project starts with, the pyramid of checks in rungs, pieces with boundaries and the reasons a check goes up a rung; the PDFs above are still those of 1.0.1.
 
 The 0.12 manifesto remains available in [Spanish](manifiesto-gdd-v0.12.pdf) and [English](manifesto-gdd-v0.12.pdf).

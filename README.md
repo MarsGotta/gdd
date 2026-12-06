@@ -197,7 +197,7 @@ How far that holds depends on where your gates run. With the skills alone, the a
 
 ## Status
 
-- **Method 1.0.1, draft for review.** The [manifesto](manifesto/manifesto.en.md) defines the principles and [the method](manifesto/method.en.md) explains how to apply them. Their version is separate from the plugin release.
+- **Method 1.0.2, draft for review.** The [manifesto](manifesto/manifesto.en.md) defines the principles and [the method](manifesto/method.en.md) explains how to apply them. Their version is separate from the plugin release.
 - **Plugin version 0.24.0, with contract `gdd/2`.** The [contract](skills/CONTRACT.md) describes the files the skills leave in your repository. The layer still reads earlier blueprints and logs.
 - **Each of the five moments has a skill.** Close keeps goals in use visible until you give a verdict.
 - **The engine that enforces the method,** [T-minus](https://github.com/MarsGotta/t-minus), has its own repository and is still in development.
@@ -218,11 +218,11 @@ How far that holds depends on where your gates run. With the skills alone, the a
 | Go through every step of the skills, and what happens inside | [The guide to the skills](skills/README.md) |
 | Look up the files the skills leave, and their templates | [CONTRACT.md](skills/CONTRACT.md) |
 | Know why the skills are the way they are | [DESIGN.md](skills/DESIGN.md) |
-| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0.1 draft for review |
+| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0.2 draft for review |
 
 ## What's in this repository
 
-- [`manifesto/`](manifesto/) has the 1.0.1 draft of the Manifesto and The method, in English and Spanish, and the earlier editions. The Manifesto takes precedence when another document contradicts it. The [implementation notes](manifesto/seguimiento-implementacion.md) track the work toward it.
+- [`manifesto/`](manifesto/) has the 1.0.2 draft of the Manifesto and The method, in English and Spanish, and the earlier editions. The Manifesto takes precedence when another document contradicts it. The [implementation notes](manifesto/seguimiento-implementacion.md) track the work toward it.
 - [`web/`](web/): the source of [gate-driven.dev](https://gate-driven.dev), where the whole method is explained in both languages.
 - [`skills/`](skills/): skills for your coding agent, so you can apply GDD in your own project without an engine. They install as a plugin on Claude Code, Codex and Antigravity.
 - [`engine/`](engine/) carries the layer, `gdd`. It keeps the order, the accounting and the evidence of every change, and the agents keep the judgment. Your CI can enforce its gates outside the agent's reach.
