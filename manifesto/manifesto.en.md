@@ -1,6 +1,6 @@
 # Manifesto of Gate-Driven Development
 
-Marcela Gotta. 1.0.1 · draft for review. December 5, 2026.
+Marcela Gotta. 1.0.2 · draft for review. December 6, 2026.
 
 **Your agent says "done." The gate checks if it's true.**
 

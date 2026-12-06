@@ -1,6 +1,6 @@
 # El método de Gate-Driven Development
 
-Marcela Gotta. 1.0.1 · borrador para revisión. 5 de diciembre de 2026.
+Marcela Gotta. 1.0.2 · borrador para revisión. 6 de diciembre de 2026.
 
 Aplicar GDD es repartir bien los papeles y recorrer cinco momentos. Qué puertas pones y con qué las construyes lo decides tú.
 
@@ -76,7 +76,7 @@ Las puertas se definen en el plano, no en cada cambio. En cada cambio solo se es
 
 ### Qué puertas pones, y quién las construye
 
-Qué puertas pones lo decides tú. El método no trae una lista, porque depende de tu producto. Las primeras son las del producto. Lo que lo rodea puede esperar: mientras algo no tenga puerta, lo mira alguien.
+Qué puertas pones lo decides tú. El método solo trae un suelo, el mismo para cualquier producto, y una forma de hacerlo crecer: lo demás depende de lo que estés construyendo.
 
 Las construye una persona con ayuda de un agente, o un equipo con ayuda de sus agentes. El agente ayuda, pero no las decide por ti.
 
@@ -88,6 +88,31 @@ Antes de fiarte de una, intentas burlarla a propósito. Es la parte más delicad
 
 En lo protegido y en lo que te pide una norma, el primer cambio espera a que su puerta esté probada.
 
+### Cómo crecen
+
+Imagina que tu primer objetivo es un botón: añadir un producto al carrito. Si en ese cambio montas el linter, las pruebas de cada pieza, las de integración, las de punta a punta, una auditoría de accesibilidad y la comparación con el diseño, el botón tarda una tarde en salir. Y la mitad de esas comprobaciones se romperán la semana que viene, cuando la página cambie, sin que haya ningún fallo.
+
+Para no llegar ahí, las comprobaciones se ordenan en escalones, según cuánto producto ponen en marcha:
+
+| Escalón | Qué mira | En la tienda |
+|---|---|---|
+| La forma | La obra sin ponerla en marcha | El linter, los tipos, que el carrito no use el cobro por dentro |
+| Cada pieza | Una pieza sola, y una regla que decide ella | El total con un descuento |
+| Piezas juntas | Lo que solo existe cuando dos piezas se encuentran | Que el carrito guarde lo que añades y lo lea bien |
+| El todo | El producto entero, usado como se usa | Que la tienda arranque; más adelante, comprar y pagar |
+
+Encima van el vigilante y tú, y a quién de los dos le toca mirar lo decide el color.
+
+Abajo hay muchas, son rápidas y, cuando fallan, te dicen qué regla se ha roto. Arriba hay pocas, tardan más y solo te dicen que algo no funciona. Por eso cada escenario se comprueba en el escalón más bajo que lo puede ver, un escalón no repite lo que ya mira el de abajo, y los de arriba solo corren si pasan los de abajo. El escalón lo marca cuánto producto pone en marcha la comprobación, no de qué tipo es: la accesibilidad, por ejemplo, empieza en la forma, con las reglas del linter, y llega al todo cuando se audita la página entera.
+
+**El suelo.** Desde su primer cambio, cualquier proyecto lleva dos comprobaciones: la forma, con las fronteras entre sus piezas, y el arranque, una sola, que mira que el producto arranca y enseña datos de verdad. Cuestan segundos y cazan justo lo que más duele, el cascarón: todo en verde y la tienda no arranca.
+
+**Piezas con fronteras.** El producto se construye en piezas, y una pieza solo usa a otra por su entrada. Así un cambio toca poco, y solo corren las puertas de lo que ha tocado y de lo que depende de ello.
+
+**Para subir hace falta un motivo.** Una comprobación entra por una de tres razones: la pide un escenario del cambio, se ha colado algo que ella habría cazado, o hay algo que no se puede deshacer, o que pide una norma, y tiene que estar antes de que pueda hacer daño. Lo demás espera, apuntado con lo que lo hará entrar: «antes de publicar, la auditoría de accesibilidad». Las de arriba suelen llegar cuando lo que miran deja de cambiar cada día.
+
+La mutación no es un escalón. Pone a prueba la pirámide entera, para ver si sus comprobaciones cazan los fallos que tienen que cazar, y por eso entra al ajustar.
+
 ### Si el proyecto ya existía
 
 Haces inventario. Lo que el proyecto ya usa para comprobarse son puertas que nadie había apuntado. Cada una se pasa una vez sobre lo que hay y quedan tres datos: si pasa, cuánto tarda y, pasándola dos veces, si da lo mismo. No arreglas ni rehaces ninguna antes de usarla. La que hoy falla queda apuntada como rota y no bloquea; arreglarla o retirarla lo decides tú.
@@ -97,6 +122,8 @@ Lo que el método necesita y el proyecto no trae es deuda. La de cada pieza tien
 Mientras tanto vale una regla: no empeorar. La puerta falla por lo que el cambio añade. Lo que ya fallaba sale como aviso, y la deuda solo puede bajar.
 
 Antes de tocar una pieza vieja que nada comprueba, se deja escrito lo que hace hoy: primero sus escenarios y después lo que los comprueba. Un escenario sacado de lo que ya existe cuenta lo que el producto hace, que no siempre es lo que tenía que hacer. Queda como observado hasta que tú lo confirmas, y lo que no confirmas se convierte en un arreglo.
+
+Nada nace de confianza aunque el proyecto tenga años. Lo que conoces bien lo puedes bajar tú a confianza, con tu motivo.
 
 ### Cuánto de fuera del alcance está una puerta
 

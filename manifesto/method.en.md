@@ -1,6 +1,6 @@
 # The method of Gate-Driven Development
 
-Marcela Gotta. 1.0.1 · draft for review. December 5, 2026.
+Marcela Gotta. 1.0.2 · draft for review. December 6, 2026.
 
 Using GDD means giving each role the right work and going through five moments. You decide which gates you need and what to build them with.
 
@@ -76,7 +76,7 @@ Define the gates in the blueprint. For each change, write just its checks, the t
 
 ### Which gates to use and who builds them
 
-You choose the gates. The method has no set list, because the answer depends on your product. The first ones are the product's own. What surrounds the product can wait: as long as something has no gate, someone looks at it.
+You choose the gates. The method only brings a floor, the same for any product, and a way to make it grow: the rest depends on what you're building.
 
 A person builds the gates with an agent's help, or a team builds them with its agents. The decision about the gates stays with you.
 
@@ -88,6 +88,31 @@ Before you trust a gate, deliberately try to get a bad result through it. This i
 
 In protected zones and in work covered by a regulatory requirement, the first change waits until its gate has been tested.
 
+### How they grow
+
+Picture your first goal as a button: add a product to the cart. If that change sets up the linter, the tests of each piece, the integration tests, the end-to-end ones, an accessibility audit and a comparison with the design, the button takes an afternoon to ship. And half of those checks will break next week, when the page changes, without anything being wrong.
+
+To stay clear of that, checks are arranged in rungs, by how much of the product they put in motion:
+
+| Rung | What it looks at | In the shop |
+|---|---|---|
+| The form | The work without running it | The linter, the types, the cart not reaching into payment |
+| Each piece | One piece alone, and a rule it decides | The total with a discount |
+| Pieces together | What only exists when two pieces meet | The cart storing what you add and reading it back |
+| The whole | The whole product, used the way it's used | The shop starting; later on, buying and paying |
+
+Above them sit the reviewer and you, and the color decides which of you looks.
+
+Down below there are many, they're fast and, when they fail, they tell you which rule broke. Up top there are few, they take longer and only tell you that something doesn't work. That's why each scenario is checked at the lowest rung that can see it, a rung doesn't repeat what the one below already looks at, and the upper rungs only run if the lower ones pass. The rung comes from how much of the product a check puts in motion, not from its kind: accessibility, for instance, starts at the form, with the linter's rules, and reaches the whole when the full page is audited.
+
+**The floor.** From its first change, every project carries two checks: the form, with the boundaries between its pieces, and the start, a single one that sees the product start and show real data. They take seconds and catch exactly what hurts most, the empty shell: everything green and the shop won't start.
+
+**Pieces with boundaries.** The product is built in pieces, and a piece only uses another through its entrance. That way a change touches little, and only the gates of what it touched, and of what depends on it, run.
+
+**Going up takes a reason.** A check comes in for one of three reasons: a scenario of the change asks for it, something slipped through that it would have caught, or something can't be undone or a regulation asks for it, and it has to be there before it can do harm. Everything else waits, noted down with what will bring it in: "before publishing, the accessibility audit". The upper rungs usually arrive when what they look at stops changing every day.
+
+Mutation isn't a rung. It tests the whole pyramid, to see whether its checks catch the faults they have to catch, and that's why it comes in when you adjust.
+
 ### If the project already existed
 
 Take inventory. Whatever the project already uses to check itself is a set of gates nobody had written down. Run each one once over what's there and note three things: whether it passes, how long it takes and, running it twice, whether it gives the same result. Don't fix or rebuild any of them before using it. One that fails today is noted as broken and doesn't block; you decide whether to fix it or retire it.
@@ -97,6 +122,8 @@ Whatever the method needs and the project doesn't have is debt. Each piece's deb
 Meanwhile, one rule applies: don't make it worse. The gate fails on what the change adds. What was already failing shows up as a warning, and the debt can only go down.
 
 Before touching an old piece that nothing checks, write down what it does today: first its scenarios, then what checks them. A scenario drawn from what already exists describes what the product does, which isn't always what it was supposed to do. It stays marked as observed until you confirm it, and whatever you don't confirm becomes a fix.
+
+Nothing is born trusted, however old the project is. What you know well you can lower to trusted yourself, with your reason.
 
 ### How far beyond the builder's reach is a gate?
 

@@ -1,6 +1,6 @@
 # Manifiesto de Gate-Driven Development
 
-Marcela Gotta. 1.0.1 · borrador para revisión. 5 de diciembre de 2026.
+Marcela Gotta. 1.0.2 · borrador para revisión. 6 de diciembre de 2026.
 
 **Tu agente dice "hecho". La puerta comprueba si es verdad.**
 
