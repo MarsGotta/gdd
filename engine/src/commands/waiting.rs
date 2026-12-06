@@ -307,11 +307,9 @@ pub(super) fn answer_with_correction(
             });
             if regular_copy && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
                 && git::hash_object(&ctx.root, file).ok().as_deref() == revision["before"].as_str()
-            {
-                if let Err(e) = judging::update_draft(&path, &text) {
+                && let Err(e) = judging::update_draft(&path, &text) {
                     out.act(format!("the seal was corrected but {} could not be updated ({}). Read the sealed version before shipping", path.display(), e.why));
                 }
-            }
             out.say(format!("sealed version {} of scenario {}", revision["version"], str_of(&revision, "id")));
         }
         out.say(format!(

@@ -559,7 +559,7 @@ fn a_no_way_back_declaration_starts_red_without_a_path_estimate() {
     let file = brief_md(&r, "email");
     let text = "# Email\n\n## Closing it\n\nNothing to close: one delivery.\n\n## Undoing it\n\nNo way back: Email cannot be recalled.\n";
     assert!(text.contains("No way back:"), "{text}");
-    r.write(&file, &text);
+    r.write(&file, text);
     assert_eq!(r.gdd(&["seal", "email", &file]).code, 0);
     let brief = r.gdd(&["brief", "email", &file, "--nature", "around", "--goal", r.fixture_goal()]);
     assert_eq!(brief.facts["color"], "red", "{}", brief.out);

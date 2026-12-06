@@ -421,8 +421,8 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
         l.state.progress.floor = Some("red".into());
     }
     let p = &l.state.progress;
-    if modern && (p.built_since_brief() || p.ready_without_build()) {
-        if let Some(c) = brief::actual_color(ctx, &l)? {
+    if modern && (p.built_since_brief() || p.ready_without_build())
+        && let Some(c) = brief::actual_color(ctx, &l)? {
             let irreversible = color::irreversible_file(&ctx.root, &l.bp, &c.paths).map_err(Fail::usage)?;
             if c.color == "red" {
                 l.state.progress.uncovered_red = gating::uncovered_red_paths(&l, &c.paths)?;
@@ -436,7 +436,6 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
                 zone.owner_choices().iter().map(|who| state::owner_name(who)).collect()
             }).collect();
         }
-    }
     l.state.progress.gate_proofs_due = reports::gate_proofs_due(&l.project, &l.bp, &l.state.progress, &l.entries, &paths)?;
     let p = &l.state.progress;
     if modern && p.has_scenarios() && !p.hidden_examples && p.checks_done {

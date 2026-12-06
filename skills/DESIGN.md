@@ -1153,8 +1153,6 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 **238 and 264. A brief can start without paths, and caps belong to the change.** The draft leaves estimates out of the brief. The help and diagnostics name the current plan files and the current caps.
 
-# Decisions from the third review of cases 11–18
-
 **Decision 258, the first gate is born with the first change.** A gate approved with its brief stopped work as soon as it reached main. When the approved gate ships, carry the existing plan approval forward for those exact files and journal the brief approval it came from.
 
 **Decisions 242 and 283, protect the project on its first day.** The first plan asked for an experiment before it would protect CI. Keep the initial protection in the zone history and require measurements for earned trust and subsequent zone moves.
