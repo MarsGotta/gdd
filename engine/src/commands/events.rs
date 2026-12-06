@@ -782,6 +782,7 @@ pub(super) fn approval_action<'a>(
         }
         if a.of == "blueprint" {
             research_recorded(l)?;
+            super::gating::check_plan_gate_reasons(l)?;
         }
         let plan = if a.of == "blueprint" { l.project.approve_plan(&l.bp, a.files)? } else { None };
         // A change is approved as it was judged: its files as its judged head holds them, which

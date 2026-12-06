@@ -1229,6 +1229,18 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 312. **Count the assistant's use at the source.** Hook calls record the session identifiers, UTC window and supplied numbers in the blueprint journal. Metrics divides each reading evenly among the changes with journal activity in that window, even when the report shows only one of them. The assistant's use has its own figures and spends none of the change's caps.
 
+299. **Give each new machine gate its scope and a reason.** A plan named which paths a gate watched and left out what it put in motion and why the project needed it. A machine gate added at a seal or plan approval now carries `scope` and `why`. The layer looks up the cited scenario, backlog item, log line or context file. People and reviewers judge whether the reason supports the gate. Older entries can stay in use with a warning.
+
+300. **Run the lower scopes first.** A quick whole-product check could run before a slower form check. The seal still goes first. Machine gates then run by their highest scope, using the existing cost order within it. A failure at a lower scope keeps the ones above it from running. A prerequisite can order gates within a scope or come from a lower one.
+
+301. **Ship the first new change with the floor.** The seal of the first new change carries the form gate and the start gate. Both must judge the product that ships. An existing project's comparison can count when it records no new failure. Projects that already shipped a new change can see where the floor is missing and carry on.
+
+302. **Give waiting checks a trigger.** A check can wait in the backlog for a release or for a change that touches its pathspec. The layer shows the check when it is due and leaves the decision with the person.
+
+303. **Use the project's dependency map when choosing touch gates.** A change can affect paths outside its own diff. The approved `affected` command runs in the gates' copy after install. Its paths join the touched paths. If the command gives nothing usable, the touch gates run and the gates step records why. Each gate keeps the matching paths that selected it, up to 50.
+
+304. **Name what judges in the gate command.** The seal protects tracked paths written into an approved command. When a machine gate's command names none, Next and Color show the gate and ask for the tool's configuration in the command. The layer can see paths and leaves the choice of tool to the project.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

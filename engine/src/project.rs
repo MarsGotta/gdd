@@ -235,6 +235,16 @@ impl Project {
         })
     }
 
+    pub(crate) fn last_approved_blueprint(&self) -> Option<Blueprint> {
+        let entries = self.read_log("blueprint");
+        let journal = crate::journal::read(&self.journal_path("blueprint"));
+        let written = crate::journal::lines_written(&journal, &entries);
+        let voided = log::voided(&entries);
+        let approval = entries.iter().rfind(|entry| is_blueprint_approval(entry)
+            && written.contains(&entry.line) && !voided.contains(&entry.line))?;
+        self.blueprint_blob(&self.approved_identity(approval)?)
+    }
+
     pub(crate) fn approve_plan(&self, bp: &Blueprint, shown: &[String]) -> R<Option<(String, PlanFiles)>> {
         let files = self.plan_files_in_copy(bp.split())?;
         if !bp.split() && files.len() == 1 {

@@ -11,6 +11,8 @@ pub struct Item {
     pub line: usize,
     pub id: String,
     pub what: String,
+    pub when: Option<String>,
+    pub(crate) touched_by: Option<String>,
     pub color: String,
     pub phase: String,
     pub brief: String,
@@ -181,7 +183,17 @@ fn phase_of(cell: &str) -> String {
 }
 
 /// Check an item's id and state, and take it or name what is wrong with it.
+const WAITING_CHECK: &str = " <!-- gdd:when ";
+
 fn take(b: &mut Backlog, mut item: Item) {
+    if let Some((what, metadata)) = item.what.rsplit_once(WAITING_CHECK)
+        && let Some(data) = metadata.strip_suffix(" -->").and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+        && let Some(trigger) = data.as_str().or_else(|| data["when"].as_str())
+    {
+        item.what = what.to_string();
+        item.when = Some(trigger.to_string());
+        item.touched_by = data["change"].as_str().map(str::to_string);
+    }
     if !crate::valid_id(&item.id) {
         b.problems.push(Problem {
             line: item.line,
@@ -385,6 +397,8 @@ pub fn read(text: &str) -> Backlog {
                 line,
                 id: get("id"),
                 what: get("what"),
+                when: None,
+                touched_by: None,
                 color: get("color").to_lowercase(),
                 phase: if p.is_empty() {
                     phase.clone().unwrap_or_default()
@@ -480,7 +494,7 @@ pub fn next_of_product(items: &[Item]) -> Option<&Item> {
 
 fn first_todo<'a>(items: impl Iterator<Item = &'a Item>) -> Option<&'a Item> {
     items
-        .filter(|i| i.state == "todo")
+        .filter(|i| i.state == "todo" && i.when.is_none())
         .min_by_key(|i| (i.phase.parse::<i64>().unwrap_or(i64::MAX), i.line))
 }
 
@@ -587,11 +601,17 @@ pub fn add(text: &str, item: &Item) -> Result<String, String> {
     if b.items.iter().any(|i| i.id == item.id) {
         return Err(format!("the backlog already has an item {}", item.id));
     }
+    let row = |cols: &[Option<&'static str>]| {
+        if item.when.is_some() && !cols.contains(&Some("what")) {
+            return Err("give the backlog table a What column to hold the waiting check");
+        }
+        Ok(table_row(cols, item))
+    };
     let (after, line) = match b.items.last() {
         Some(last) => (
             last.line,
             match &last.form {
-                Form::Table(cols) => table_row(cols, item),
+                Form::Table(cols) => row(cols)?,
                 Form::List => list_row(item),
             },
         ),
@@ -607,7 +627,7 @@ pub fn add(text: &str, item: &Item) -> Result<String, String> {
                 .nth(header.0)
                 .and_then(cells)
                 .is_some_and(|r| separator(&r));
-            (header.0 + usize::from(sep), table_row(&header.1, item))
+            (header.0 + usize::from(sep), row(&header.1)?)
         }
     };
     let mut out = String::new();
@@ -633,12 +653,30 @@ pub fn add(text: &str, item: &Item) -> Result<String, String> {
     Ok(out)
 }
 
+fn waiting_note(item: &Item) -> String {
+    item.when.as_ref().map(|when| {
+        let data = match &item.touched_by {
+            Some(change) => serde_json::json!({"when": when, "change": change}),
+            None => serde_json::json!(when),
+        };
+        let escaped = data.to_string()
+            .replace('|', r"\u007c").replace('(', r"\u0028").replace(')', r"\u0029")
+            .replace('<', r"\u003c").replace('>', r"\u003e");
+        format!("{WAITING_CHECK}{escaped} -->")
+    }).unwrap_or_default()
+}
+
+pub(crate) fn pin_waiting_check(text: &str, mut item: Item, change: &str) -> Result<String, String> {
+    item.touched_by = Some(change.to_owned());
+    set(text, &item.id, "what", &format!("{}{}", item.what, waiting_note(&item)))
+}
+
 fn table_row(cols: &[Option<&'static str>], item: &Item) -> String {
     let row: Vec<String> = cols
         .iter()
         .map(|c| match c {
             Some("id") => item.id.clone(),
-            Some("what") => item.what.replace('|', "/"),
+            Some("what") => format!("{}{}", item.what.replace('|', "/"), waiting_note(item)),
             Some("color") => item.color.clone(),
             Some("phase") => item.phase.clone(),
             Some("brief") => item.brief.clone(),
@@ -662,9 +700,10 @@ fn list_row(item: &Item) -> String {
     }
     fields.push(item.state.clone());
     format!(
-        "- `{}`: {} ({})",
+        "- `{}`: {}{} ({})",
         item.id,
         item.what.replace(['(', ')'], ""),
+        waiting_note(item),
         fields.join(", ")
     )
 }

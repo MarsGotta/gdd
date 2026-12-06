@@ -216,6 +216,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if !questions.is_empty() {
             out.fact("questions", json!(questions));
         }
+        super::zones::warn_gate_plan(&ctx.root, &l.bp, l.state.progress.start.as_deref(), out);
         if let Some(line) = brief::nature_review(s) {
             out.say(line);
             out.fact("nature_review", json!(s.git.nature_expands));
@@ -251,6 +252,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             && let Some((paths, color)) = brief::touched_color(ctx, &l)?
         {
             backlog::show_debt(&l.project, &paths, out);
+            super::items::show_touch_checks(&ctx.root, id, &paths, out);
             super::alongside::warn_touched(ctx, id, &paths, out);
             out.fact("touched", json!(paths));
             out.fact("touched_color", color);
@@ -379,6 +381,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         }
     };
     super::zones::warn_default_protection(&bp, out);
+    super::zones::warn_gate_plan(&ctx.root, &bp, None, out);
     for p in bp.problems() {
         out.say(format!("the blueprint: {p}"));
     }
@@ -401,6 +404,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         }
         out.fact("backlog_problems", json!(problems));
     }
+    super::items::show_project_checks(&project, out, false);
     let items = read.items;
     let legacy = bp.gate_key() == "checks";
     let standing = backlog::standing_checks(&items);

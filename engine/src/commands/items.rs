@@ -11,13 +11,13 @@ pub fn backlog_list(ctx: &Ctx) -> Out {
         for i in items {
             out.say(format!(
                 "{:<8} {:<20} {:<7} {}",
-                i.state, i.id, i.color, i.what
+                i.state, i.id, i.color, waiting_check(i)
             ));
         }
         if let Some(n) = backlog::next(items) {
             out.say(format!("next: {}", n.id));
         }
-        out.fact("items", json!(items.iter().map(|i| json!({"id": i.id, "color": i.color, "phase": i.phase, "brief": i.brief, "state": i.state})).collect::<Vec<_>>()));
+        out.fact("items", json!(items.iter().map(|i| json!({"id": i.id, "color": i.color, "phase": i.phase, "brief": i.brief, "state": i.state, "when": i.when})).collect::<Vec<_>>()));
         // What can't be read is said, never skipped: an item missed is a change nobody builds.
         for p in &b.problems {
             out.say(format!("can't read {}", p.say()));
@@ -40,7 +40,89 @@ pub fn backlog_list(ctx: &Ctx) -> Out {
     })
 }
 
-pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, setup: bool) -> Out {
+fn waiting_check(item: &backlog::Item) -> String {
+    match &item.when {
+        Some(when) => format!("{} ({when})", item.what),
+        None => item.what.clone(),
+    }
+}
+
+fn waiting_checks(root: &Path) -> Vec<backlog::Item> {
+    let board = std::fs::read_to_string(root.join("gdd/backlog.md")).unwrap_or_default();
+    backlog::items(&board).into_iter().filter(|item| item.state == "todo" && item.when.is_some()).collect()
+}
+
+fn touched_check(root: &Path, item: &backlog::Item, change: &str, paths: &[String]) -> bool {
+    item.when.as_deref().and_then(|when| when.strip_prefix("touch:")).is_some_and(|pattern| {
+        item.touched_by.as_deref().is_none_or(|first| first == change)
+            && git::match_paths(root, paths, &[pattern.to_string()]).is_ok_and(|paths| !paths.is_empty())
+    })
+}
+
+fn show_due(items: impl Iterator<Item = backlog::Item>, out: &mut Out) -> Vec<Value> {
+    let due: Vec<_> = items.map(|item| {
+        out.say(format!("Waiting check {}. {} The person decides whether to add it.", item.id, waiting_check(&item)));
+        json!({"id": item.id, "what": item.what, "when": item.when})
+    }).collect();
+    if !due.is_empty() {
+        out.fact("checks_due", json!(due));
+    }
+    due
+}
+
+pub(super) fn show_project_checks(project: &Project, out: &mut Out, releasing: bool) -> Vec<Value> {
+    let items = waiting_checks(&project.root);
+    let entries = if items.iter().any(|item| item.when.as_deref() == Some("release")) {
+        project.read_log("blueprint")
+    } else {
+        Vec::new()
+    };
+    let announced: BTreeSet<_> = log::events(&entries).into_iter().filter(|(_, event)| log::is_step(event, "release"))
+        .flat_map(|(_, event)| event["checks_due"].as_array().into_iter().flatten())
+        .filter_map(|item| item["id"].as_str()).collect();
+    show_due(items.into_iter().filter(|item| {
+        if item.when.as_deref() == Some("release") {
+            !announced.contains(item.id.as_str())
+        } else {
+            !releasing && item.touched_by.is_some()
+        }
+    }), out)
+}
+
+pub(super) fn show_touch_checks(root: &Path, change: &str, paths: &[String], out: &mut Out) {
+    if !paths.is_empty() {
+        show_due(waiting_checks(root).into_iter().filter(|item| touched_check(root, item, change, paths)), out);
+    }
+}
+
+pub(super) fn note_touch_checks(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) {
+    let waiting = waiting_checks(&ctx.root);
+    if !waiting.iter().any(|item| item.when.as_deref().is_some_and(|when| when.starts_with("touch:"))
+        && item.touched_by.as_deref().is_none_or(|first| first == id))
+    {
+        return;
+    }
+    let Ok(Some((paths, _))) = super::brief::touched_color(ctx, l) else { return };
+    let due: Vec<_> = waiting.into_iter().filter(|item| touched_check(&ctx.root, item, id, &paths)).collect();
+    if due.iter().any(|item| item.touched_by.is_none()) {
+        // The backlog lock settles concurrent handoffs on the first change recorded for the check.
+        let result = change_backlog(&ctx.root, |text| {
+            let mut board = text.to_string();
+            for item in backlog::items(text).into_iter().filter(|item| item.state == "todo" && item.touched_by.is_none()) {
+                if due.iter().any(|matched| matched.id == item.id && matched.when == item.when) {
+                    board = backlog::pin_waiting_check(&board, item, id).map_err(Fail::usage)?;
+                }
+            }
+            Ok((board != text).then_some(board))
+        });
+        if let Err(fail) = result {
+            out.say(format!("The waiting check could not be tied to {id}. {}", fail.why));
+        }
+    }
+    show_touch_checks(&ctx.root, id, &paths, out);
+}
+
+pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, setup: bool, when: Option<&str>) -> Out {
     run("backlog", |out| {
         check_id(id)?;
         if crate::color_rank(color).is_none() {
@@ -62,9 +144,17 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, se
         } else {
             check_product_id(id)?;
         }
+        let when = one_line("--when", when)?;
+        if let Some(trigger) = &when && trigger != "release" {
+            let pattern = trigger.strip_prefix("touch:").filter(|p| !p.trim().is_empty() && *p != ":")
+                .ok_or_else(|| Fail::usage("--when is release or touch:<pathspec>"))?;
+            git::ls_files(&ctx.root, &[pattern.to_string()])
+                .map_err(|why| Fail::usage(format!("invalid touch pathspec: {why}")))?;
+        }
         let item = backlog::Item {
             id: id.into(),
             what: what.into(),
+            when,
             color: color.into(),
             phase: phase.into(),
             state: "todo".into(),
@@ -94,6 +184,9 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, se
         })?;
         // Said once it is written, never before.
         out.say(format!("added {id} to the backlog, {color}, todo"));
+        if let Some(when) = item.when {
+            out.fact("when", when);
+        }
         Ok(())
     })
 }

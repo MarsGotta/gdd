@@ -224,3 +224,19 @@ fn a_reporting_gate_blocks_a_red_gdd2_change() {
     assert_eq!(run.facts["gates"][1]["result"], "fail", "{}", run.out);
     assert_eq!(run.code, 1, "{}", run.out);
 }
+
+#[test]
+fn the_highest_scope_orders_a_gate_and_lower_failures_hold_the_rungs_above() {
+    let bp = "---\ncontract: gdd/2\ncheap_seconds: 5\ngates:\n  - {id: startup, type: machine, command: 'true', scope: [piece, whole], why: floor}\n  - {id: boundaries, type: machine, command: 'exit 1', scope: form, why: floor}\n---\n";
+    let r = Repo::with(bp);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let head = report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    log_pass(&r, &head, &[check("boundaries", 12, "pass"), check("startup", 1, "pass")]);
+    report_build(&r, &[(PAGE, "second try\n")], None);
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.facts["order"], "seal (always first), boundaries 12.0 s, startup 1.0 s", "{}", run.out);
+    let ran: Vec<_> = run.facts["gates"].as_array().unwrap().iter().map(|gate| &gate["gate"]).collect();
+    assert_eq!(ran, ["seal", "boundaries"], "{}", run.out);
+    assert_eq!(run.facts["skipped"], json!([{"gate": "startup", "why": "boundaries failed first"}]));
+}

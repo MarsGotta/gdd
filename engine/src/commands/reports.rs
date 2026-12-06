@@ -787,6 +787,7 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     if added.is_empty() {
         return Err(refuse(format!("no machine gate was added in {file}")));
     }
+    super::gating::check_gate_reasons(l, &candidate, Some(&l.bp), Some(tip), &remedy)?;
     Ok(added)
 }
 

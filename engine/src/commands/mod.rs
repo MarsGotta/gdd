@@ -912,6 +912,9 @@ fn handoff(ctx: &Ctx, id: &str, command: &str, out: &mut Out) {
                     .filter_map(Value::as_str).map(str::to_owned).collect();
                 alongside::warn_touched(ctx, id, &paths, out);
             }
+            if log_kind(id) == LogKind::Change && l.state.progress.shipped.is_none() {
+                items::note_touch_checks(ctx, &l, id, out);
+            }
             if command == "gates" && !l.state.limits.slow.is_empty() {
                 out.say(format!(
                     "past its seconds, for the backlog: {}",

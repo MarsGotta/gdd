@@ -18,11 +18,41 @@ pub(crate) const PLAN_FILES: [&str; 3] = ["gdd/gates.yaml", "gdd/protected", "gd
 pub(crate) const CODEOWNERS: &str = ".github/CODEOWNERS";
 pub(crate) const PLAN_CONFLICT: &str = "both gdd/blueprint.md and gdd/gates.yaml exist";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Scope {
+    Form,
+    Piece,
+    Together,
+    Whole,
+}
+
+impl Scope {
+    fn parse(value: &Value) -> Option<Self> {
+        Some(match value.as_str()? {
+            "form" => Self::Form,
+            "piece" => Self::Piece,
+            "together" => Self::Together,
+            "whole" => Self::Whole,
+            _ => return None,
+        })
+    }
+
+    fn list(value: &Value) -> Option<Vec<Self>> {
+        if let Some(items) = value.as_array().filter(|items| !items.is_empty()) {
+            items.iter().map(Self::parse).collect()
+        } else {
+            Some(vec![Self::parse(value)?])
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
     pub id: String,
     /// `machine`, `reviewer` or `person`.
     pub kind: String,
+    pub(crate) scope: Vec<Scope>,
+    pub(crate) why: Option<String>,
     pub command: Option<String>,
     pub run_whole: Option<String>,
     /// `touch`, `schedule` or `after-ship`.
@@ -763,6 +793,10 @@ impl Blueprint {
         s(&self.front["install"]).filter(|c| !c.trim().is_empty())
     }
 
+    pub(crate) fn affected(&self) -> Option<&str> {
+        (self.gate_key() == "gates").then(|| self.front["affected"].as_str()).flatten()
+    }
+
     pub fn color_names(&self) -> Vec<String> {
         match &self.front["colors"] {
             Value::Object(m) => m.keys().cloned().collect(),
@@ -894,6 +928,8 @@ impl Blueprint {
                 Some(Check {
                     id: s(&c["id"])?,
                     kind: s(&c["type"]).unwrap_or_default(),
+                    scope: if legacy { vec![] } else { Scope::list(&c["scope"]).unwrap_or_default() },
+                    why: (!legacy).then(|| s(&c["why"]).filter(|why| !why.trim().is_empty())).flatten(),
                     command: s(&c["command"]),
                     run_whole: s(&c["run_whole"]),
                     on: c.get("on").map(list).unwrap_or_else(|| vec!["touch".into()]),
@@ -927,6 +963,12 @@ impl Blueprint {
             && self.front["cheap_seconds"].as_f64().is_none_or(|seconds| !seconds.is_finite() || seconds < 0.0)
         {
             return Some(("cheap_seconds must be a nonnegative number".into(), "set cheap_seconds in seconds, or use the default of 120"));
+        }
+        if self.gate_key() == "gates" && self.front.get("affected").is_some()
+            && self.affected().is_none_or(|command| !command.contains("<touched>") && !command.contains("<since>"))
+        {
+            return Some(("affected needs a command with <touched> or <since>".into(),
+                "write the dependency map command in affected, or remove that key"));
         }
         if !self.front["hidden"].is_null()
             && self.front["hidden"].as_str().is_none_or(|path| path.trim().is_empty())
@@ -973,7 +1015,8 @@ impl Blueprint {
                 return Some((format!("gate {id} depends on an unknown gate or a non-machine gate {unknown:?}"), instead));
             }
         }
-        let mut pending: Vec<_> = gates.iter().filter(|gate| !gate.after.is_empty()).collect();
+        let mut pending: Vec<_> = gates.iter().filter(|gate| gate.kind == "machine" || !gate.after.is_empty()).collect();
+        let mut scopes = std::collections::BTreeMap::new();
         while !pending.is_empty() {
             let Some(ready) = pending.iter().position(|gate| {
                 gate.after.iter().all(|id| pending.iter().all(|other| other.id != *id))
@@ -981,7 +1024,16 @@ impl Blueprint {
                 let ids = pending.iter().map(|gate| gate.id.as_str()).collect::<Vec<_>>().join(", ");
                 return Some((format!("the after lists contain a dependency cycle among {ids}"), instead));
             };
-            pending.swap_remove(ready);
+            let gate = pending.swap_remove(ready);
+            let prerequisite = gate.after.iter().filter_map(|id| scopes.get(id.as_str())).copied().max();
+            let declared = gate.scope.iter().copied().max();
+            if gate.id != "seal" && declared.is_some_and(|scope| prerequisite > Some(scope)) {
+                return Some((format!("gate {} depends on a higher scope", gate.id),
+                    "give the gate prerequisites at its scope or lower in its after list"));
+            }
+            if gate.id != "seal" && let Some(scope) = declared.or(prerequisite) {
+                scopes.insert(gate.id.as_str(), scope);
+            }
         }
         None
     }

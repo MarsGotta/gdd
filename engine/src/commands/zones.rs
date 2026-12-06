@@ -334,6 +334,29 @@ pub(super) fn warn_default_protection(bp: &Blueprint, out: &mut Out) {
     }
 }
 
+pub(super) fn warn_gate_plan(root: &Path, bp: &Blueprint, start: Option<&str>, out: &mut Out) {
+    if bp.gate_key() == "gates" {
+        let older: Vec<_> = bp.checks().into_iter()
+            .filter(|gate| gate.kind == "machine" && gate.id != "seal" && (gate.scope.is_empty() || gate.why.is_none()))
+            .map(|gate| gate.id).collect();
+        if !older.is_empty() {
+            out.say(format!("Warning. These older gates are missing scope or why. {}", older.join(", ")));
+            out.fact("unscoped_gates", json!(older));
+        }
+        let project = Project::open(root);
+        if !crate::ship::floor_complete(&crate::ship::floor_gates(bp)) && crate::ship::has_shipped_new(&project, None) {
+            out.say("Warning. This plan already shipped a new change. Its form and start gates are missing or incomplete.");
+            out.fact("floor_missing", true);
+        }
+    }
+    if let Ok(unprotected) = gates::commands_without_paths(root, bp, start)
+        && !unprotected.is_empty()
+    {
+        out.say(format!("Warning. These gate commands name no tracked file for the seal to protect. For each one, name the tool's configuration in the command. {}", unprotected.join(", ")));
+        out.fact("unprotected_gates", json!(unprotected));
+    }
+}
+
 pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> Out {
     run("color", |out| {
         if draft && (id.is_none_or(|i| log_kind(i) != LogKind::Change) || paths.is_empty()) {
@@ -367,6 +390,9 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             }
         };
         warn_default_protection(bp, out);
+        let gate_start = judged.as_ref().map(|(start, _)| start.as_str())
+            .or_else(|| progress.and_then(|progress| progress.start.as_deref()));
+        warn_gate_plan(&ctx.root, bp, gate_start, out);
         let (on, list, start, head) = if !paths.is_empty() {
             ("planned", paths.to_vec(), None, None)
         } else if let Some((start, head)) = &judged {

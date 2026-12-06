@@ -34,7 +34,13 @@ fn start(r: &Repo, planned: bool) -> [String; 2] {
 fn setup(r: &Repo) {
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
-    let config = format!("{CONFIG}gates:\n  - id: page\n    type: machine\n    looks_at: [{PAGE}]\n    command: sh {TEST}\n");
+    let reference = if r.log_lines(ID).iter().any(|entry| entry["nature"] == "tidy") {
+        format!("irreversible:{PAGE}")
+    } else {
+        format!("scenario:{ID}-1")
+    };
+    let before = r.read(PLAN).replace("gates: []\n", "gates:\n");
+    let config = format!("{before}  - id: page\n    type: machine\n    scope: piece\n    why: {reference}\n    looks_at: [{PAGE}]\n    command: sh {TEST}\n");
     r.commit_on(
         &format!("gdd-seal/{ID}"), None,
         &[(PLAN, &config), (TEST, "grep -qx 'new page' src/ui/page.txt || { echo 'expected new page'; exit 1; }\n")],
@@ -143,7 +149,21 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
 
 #[test]
 fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_change() {
+    protected_first_gate(true);
+}
+
+#[test]
+fn the_first_new_change_without_the_floor_is_refused_at_ship() {
+    protected_first_gate(false);
+}
+
+fn protected_first_gate(floor: bool) {
     let r = project("/src/ui/ @mars\n");
+    if floor {
+        r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: boundaries, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: startup, type: machine, command: 'sh tests/start.sh', scope: whole, why: floor}}\n"));
+        r.write("tests/start.sh", &format!("test -s {PAGE}\n"));
+        r.commit("Prepare the form and start gates");
+    }
     // Older plans recorded this answer in Prepare. Approving the new gate reuses it.
     r.context_answered();
     // This fixture supplies evidence as well, so failures isolate the ship's approval.
@@ -198,6 +218,14 @@ fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_cha
     let line = question.facts["line"].as_u64().unwrap().to_string();
     let approval = r.gdd(&["approve", ID, "--of", "change", "--ask", &line, "--who", "@mars", "--where", "conversation"]);
     assert_eq!(approval.code, 0, "{}", approval.out);
+    if !floor {
+        for args in [vec!["ship", ID, "--bookkeeping"], vec!["ship", ID, "--merge"], vec!["ship", ID, "--done", "main"]] {
+            let refused = r.gdd(&args);
+            assert_eq!(refused.facts["refused"], "missing-floor", "{}", refused.out);
+            assert!(refused.has("gdd launch first-page checks"), "{}", refused.out);
+        }
+        return;
+    }
     let shipped = r.gdd(&["ship", ID, "--merge"]);
     assert_eq!(shipped.code, 0, "{}", shipped.out);
     assert!(r.read(PLAN).contains("id: page"));
@@ -396,4 +424,59 @@ fn the_checks_role_is_told_to_append_a_new_gate() {
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(checks.facts["refused"], "invalid-gate-addition", "{}", checks.out);
     assert!(checks.has("append the machine gate to the end"), "{}", checks.out);
+}
+
+#[test]
+fn a_new_gate_at_the_seal_needs_scope_and_a_scenario_in_its_own_brief() {
+    let r = project("");
+    start(&r, true);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    for (fields, wanted) in [("", "scope"), ("    scope: piece\n    why: scenario:another-99\n", "another-99")] {
+        let config = format!("{CONFIG}gates:\n  - id: page\n    type: machine\n{fields}    command: sh {TEST}\n");
+        r.commit_on(&format!("gdd-seal/{ID}"), None, &[(PLAN, &config), (TEST, "exit 1\n")],
+            "Try to add a machine gate");
+        let run = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+        assert_eq!(run.facts["refused"], "invalid-gate-addition", "{}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().contains(wanted), "{}", run.out);
+        assert!(run.facts["instead"].as_str().unwrap().contains("gdd-seal"), "{}", run.out);
+    }
+}
+
+#[test]
+fn plan_approval_checks_a_new_gate_before_accepting_it() {
+    let r = project("");
+    r.context_answered();
+    let approve = || r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars",
+        "--where", "conversation", PLAN, "gdd/protected"]);
+    let old = approve();
+    assert_eq!(old.code, 0, "{}", old.out);
+    for (fields, wanted) in [
+        ("", Some("scope")),
+        ("    scope: [piece, whole]\n    why: escaped:no-such-item\n", Some("no-such-item")),
+        ("    scope: piece\n    why: norm:gdd/context/standard.md\n", Some("standard.md")),
+    ] {
+        r.write(PLAN, &format!("{CONFIG}gates:\n  - id: check\n    type: machine\n{fields}    command: 'true'\n"));
+        let run = approve();
+        assert_eq!(run.facts["refused"], "invalid-gate-addition", "{}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().contains(wanted.unwrap()), "{}", run.out);
+    }
+    r.write("gdd/context/standard.md", "Project standard\n");
+    let run = approve();
+    assert_eq!(run.code, 0, "{}", run.out);
+}
+
+#[test]
+fn next_and_color_warn_once_about_legacy_gate_metadata_and_an_unnamed_configuration() {
+    let bp = "---\ncontract: gdd/2\ngates:\n  - {id: bare, type: machine, command: 'true'}\n  - {id: named, type: machine, command: 'sh tests/run.sh'}\n---\n";
+    let r = Repo::with(bp);
+    r.approve_fixture_plan();
+    for args in [vec!["next"], vec!["color", "--paths", PAGE]] {
+        let run = r.gdd(&args);
+        assert_eq!(run.code, 0, "{}", run.out);
+        assert_eq!(run.out.lines().filter(|line| line.starts_with("Warning.")).count(), 2, "{}", run.out);
+        assert_eq!(run.facts["unscoped_gates"], json!(["bare", "named"]));
+        assert_eq!(run.facts["unprotected_gates"], json!(["bare"]));
+        assert!(run.has("name the tool's configuration"), "{}", run.out);
+    }
 }

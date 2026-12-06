@@ -8,6 +8,28 @@ use crate::state::State;
 use serde_json::{Value, json};
 use std::path::Path;
 
+pub(crate) fn has_shipped_new(project: &crate::project::Project, except: Option<&str>) -> bool {
+    project.log_ids().iter().filter(|id| Some(id.as_str()) != except && crate::state::product_id(id))
+        .any(|id| {
+            let entries = project.read_log(id);
+            let progress = crate::state::Progress::of(id, &entries);
+            progress.nature() == "new" && progress.shipped.is_some()
+        })
+}
+
+pub(crate) fn floor_gates(bp: &crate::blueprint::Blueprint) -> Vec<crate::blueprint::Check> {
+    bp.checks().into_iter().filter(|gate| {
+        crate::gates::product_touch_gate(bp, gate) && gate.why.as_deref() == Some("floor")
+    }).collect()
+}
+
+pub(crate) fn floor_complete(gates: &[crate::blueprint::Check]) -> bool {
+    use crate::blueprint::Scope;
+    gates.iter().filter(|gate| gate.scope.iter().max() == Some(&Scope::Form)).any(|form| {
+        gates.iter().any(|gate| gate.id != form.id && gate.scope.contains(&Scope::Whole))
+    })
+}
+
 fn secs(v: &Value) -> String {
     match v.as_f64() {
         Some(s) => format!("{s} s"),

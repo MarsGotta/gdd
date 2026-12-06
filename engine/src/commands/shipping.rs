@@ -199,7 +199,33 @@ fn ready_to_ship(l: &Loaded, id: &str) -> R<()> {
 
 /// The commit the change was judged on, which `head` must be, or stand for by the layer's own
 /// rule (it differs only in the layer's bookkeeping); and on a change, the review judged it too.
-fn judged_for(ctx: &Ctx, l: &Loaded, id: &str, head: &str) -> R<String> {
+fn check_floor(l: &Loaded, id: &str, start: &str, judged: &str) -> R<bool> {
+    if l.bp.gate_key() != "gates" || log_kind(id) != LogKind::Change
+        || l.state.progress.nature() != "new" || crate::ship::has_shipped_new(&l.project, Some(id))
+    {
+        return Ok(false);
+    }
+    let no_floor = |why| Fail::refuse("missing-floor", why, format!(
+        "have the checks role add the form and start gates in this change, then run them on the build: gdd launch {id} checks"
+    ));
+    let plan = l.project.checked_blueprint_at(start)?.ok_or_else(|| {
+        no_floor("the first new change needs the form and start gates in the plan at its seal")
+    })?;
+    let mut floor = crate::ship::floor_gates(&plan);
+    if !crate::ship::floor_complete(&floor) {
+        return Err(no_floor("the first new change needs a form gate and a separate whole-product start gate marked why: floor at its seal"));
+    }
+    let run = gates::full_runs(&l.entries).next_back().filter(|run| run["start"] == start && run["head"] == judged);
+    floor.retain(|gate| run.is_some_and(|run| gates::checks_in(run).any(|entry| {
+        entry["gate"] == gate.id && (entry["result"] == "pass" || entry["debt_clear"] == true)
+    })));
+    if !crate::ship::floor_complete(&floor) {
+        return Err(no_floor("the form and start gates must both pass on what the first new change ships, or compare with no new failure"));
+    }
+    Ok(true)
+}
+
+fn judged_for(ctx: &Ctx, l: &Loaded, id: &str, head: &str) -> R<(String, bool)> {
     let gv = &l.state.git;
     let unjudged = |why: String| Fail::refuse("unjudged", why, format!("gdd next {id}"));
     let Some((start, judged)) = judged_commit(l) else {
@@ -234,7 +260,8 @@ fn judged_for(ctx: &Ctx, l: &Loaded, id: &str, head: &str) -> R<String> {
     if l.state.progress.nature() == "undo" {
         super::sealing::check_undo(ctx, l, &start, &judged)?;
     }
-    Ok(judged)
+    let first_with_floor = check_floor(l, id, &start, &judged)?;
+    Ok((judged, first_with_floor))
 }
 
 /// The orchestrator's bookkeeping in the working copy that travels with a change: the backlog,
@@ -690,7 +717,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
         let main = git::main_branch(&ctx.root);
         ready_to_ship(&l, id)?;
         let head = ship_head(&l, id)?;
-        let judged = judged_for(ctx, &l, id, &head)?;
+        let (judged, _) = judged_for(ctx, &l, id, &head)?;
         let branch = branch_on_main(ctx, &l, id, &main)?;
         // What merges is what its gates judged: not while the main branch holds changes it lacks.
         if let Some((why, way)) = l.state.git.behind(id) {
@@ -917,7 +944,7 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         let main = git::main_branch(&ctx.root);
         ready_to_ship(&l, id)?;
         let head = ship_head(&l, id)?;
-        let judged = judged_for(ctx, &l, id, &head)?;
+        let (judged, first_with_floor) = judged_for(ctx, &l, id, &head)?;
         let main_tip = git::commit_of(&ctx.root, &git::branch_ref(&main)).ok_or(Fail::missing(
             format!("refs/heads/{main}"),
             format!("there is no {main} branch"),
@@ -1046,6 +1073,12 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         // behind the main branch, and here the merge is already made.
         let mut behind = git::diff_names(&ctx.root, &shipped, &landed).unwrap_or_default();
         behind.retain(|p| !crate::judged::is_bookkeeping(p));
+        if first_with_floor && (unjudged.is_some() || !behind.is_empty()) {
+            return Err(Fail::refuse(
+                "missing-floor", "the first new change landed in a tree its form and start gates never judged",
+                format!("have the checks role confirm the form and start gates and judge what will ship. Tell the person what already landed: gdd launch {id} checks"),
+            ));
+        }
         let line = write_ship(&l, id, place, &shipped, (matched_in.as_deref(), &behind, unjudged.as_deref()), out)?;
         carry_plan_approval(ctx, &l, id, &landed, line, out);
         out.say(

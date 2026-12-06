@@ -329,3 +329,59 @@ fn an_after_ship_failure_names_the_changes_since_the_previous_pass() {
     let board = r.read("gdd/backlog.md");
     assert!(board.contains(&format!("shipped changes: {ID}")), "{board}");
 }
+
+#[test]
+fn waiting_checks_surface_only_at_their_trigger_and_do_not_block() {
+    let r = Repo::with(&gates_blueprint());
+    for (id, when) in [("before-use", "release"), ("on-page", "touch::(glob)src/ui/**"), ("on-pay", "touch:src/pay")] {
+        let added = r.gdd(&["backlog", "add", id, "--what", "Run the deferred check", "--when", when]);
+        assert_eq!(added.code, 0, "{}", added.out);
+    }
+    let before = r.gdd(&["next"]);
+    assert!(before.has("before-use") && !before.has("on-page"), "{}", before.out);
+    build_page(&r);
+    let next = r.gdd(&["next", ID]);
+    assert!(next.has("on-page") && !next.has("on-pay"), "{}", next.out);
+    let gates = r.gdd(&["gates", ID]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert!(gates.has("on-page"), "{}", gates.out);
+    assert!(r.gdd(&["next"]).has("on-page"));
+    let release = r.gdd(&["release"]);
+    assert_eq!(release.code, 0, "{}", release.out);
+    assert!(release.has("before-use") && !release.has("on-pay"), "{}", release.out);
+    let next_release = r.gdd(&["release"]);
+    assert!(!next_release.has("before-use"), "{}", next_release.out);
+
+    let second = "another-page";
+    let brief = r.gdd(&["brief", second, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on("work/another-page", Some("main"), &[(PAGE, "Another version\n")], "Edit the page again");
+    let built = r.report(second, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    assert!(!built.has("on-page"), "{}", built.out);
+}
+
+#[test]
+fn the_dependency_map_shares_the_prepared_copy_and_selects_dependent_paths() {
+    for (command, used) in [
+        ("test -f installed && printf '%s\\\\n' src/pay/pay.txt bogus/file", true),
+        ("printf '%s\\\\n' bogus/file", false),
+        ("exit 1", false),
+    ] {
+        let bp = format!("---\ncontract: gdd/2\ninstall: touch installed\naffected: \"{command}; : <touched>\"\ngates:\n  - id: pay\n    type: machine\n    scope: form\n    why: floor\n    looks_at: [src/pay]\n    command: test -f installed\n  - id: affected\n    type: machine\n    looks_at: [other]\n    command: test -f installed\n---\n");
+        let r = Repo::with(&bp);
+        build_page(&r);
+        let run = r.gdd(&["gates", ID]);
+        assert_eq!(run.code, 0, "{}", run.out);
+        let entry = r.log_lines(ID).into_iter().find(|line| line["step"] == "gates").unwrap();
+        let checks = entry["gates"].as_array().unwrap();
+        let pay = checks.iter().find(|gate| gate["gate"] == "pay").unwrap();
+        assert_eq!(pay["affected_used"], used);
+        assert_eq!(pay["selected_by"], if used { serde_json::json!(["src/pay/pay.txt"]) } else { serde_json::json!([]) });
+        assert_eq!(checks.iter().any(|gate| gate["gate"] == "affected"), !used);
+        if !used {
+            assert!(run.has("all touch gates"), "{}", run.out);
+            assert!(entry["affected"]["why"].is_string());
+        }
+    }
+}

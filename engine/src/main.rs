@@ -505,8 +505,11 @@ enum BacklogCmd {
         setup: bool,
         #[arg(long)]
         what: String,
-        #[arg(long)]
-        color: String,
+        #[arg(long, required_unless_present = "when")]
+        color: Option<String>,
+        /// Surface a waiting check at the next release or on touch:<pathspec>.
+        #[arg(long, conflicts_with = "setup")]
+        when: Option<String>,
         #[arg(long, default_value = "")]
         phase: String,
     },
@@ -994,10 +997,11 @@ fn main() {
                 what,
                 color,
                 phase,
+                when,
             } => (
                 "backlog",
                 None,
-                c::backlog_add(&ctx, id, what, color, phase, *setup),
+                c::backlog_add(&ctx, id, what, color.as_deref().unwrap_or("yellow"), phase, *setup, when.as_deref()),
             ),
             BacklogCmd::Done { id, who, why } => (
                 "backlog",

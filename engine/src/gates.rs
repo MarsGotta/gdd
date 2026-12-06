@@ -1,7 +1,7 @@
 //! Which gates apply, in which order, and running each one with
 //! its command, its exit code, its seconds by the clock and its last lines. Nothing paraphrased.
 
-use crate::blueprint::{Blueprint, Check};
+use crate::blueprint::{Blueprint, Check, Scope};
 use crate::log::{self, Entry};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -25,6 +25,8 @@ pub struct Planned {
     pub command: String,
     pub looks_at: Vec<String>,
     pub after: Vec<String>,
+    pub(crate) scope: Option<Scope>,
+    pub(crate) selected_by: Vec<String>,
     /// `each round` or `before review`.
     pub tier: String,
     /// Why it doesn't run, when it doesn't: its `when` wasn't touched, or it isn't a machine gate.
@@ -54,6 +56,8 @@ impl Planned {
             command: check.command.unwrap_or_default(),
             looks_at: check.when,
             after: check.after,
+            scope: check.scope.iter().copied().max(),
+            selected_by: vec![],
             tier: check.runs,
             skipped,
             timeout: check.timeout,
@@ -73,6 +77,8 @@ impl Planned {
             command: SEAL_COMMAND.into(),
             looks_at: vec![],
             after: vec![],
+            scope: None,
+            selected_by: vec![],
             tier: "each round".into(),
             skipped: None,
             timeout: crate::blueprint::CHECK_TIMEOUT,
@@ -106,6 +112,7 @@ pub struct Ran {
     /// stops nothing.
     pub reports: bool,
     pub junit_failures: Option<std::collections::BTreeSet<String>>,
+    pub(crate) debt_clear: bool,
 }
 
 impl Ran {
@@ -170,6 +177,9 @@ impl Ran {
         }
         if self.reports {
             entry["reports"] = true.into();
+        }
+        if self.debt_clear {
+            entry["debt_clear"] = true.into();
         }
         entry
     }
@@ -298,30 +308,47 @@ pub(crate) fn ci_path(path: &str) -> bool {
 pub(crate) fn judge_paths(
     root: &std::path::Path, bp: &Blueprint, start: Option<&str>,
 ) -> Result<std::collections::BTreeSet<String>, String> {
-    let mut candidates = std::collections::BTreeSet::new();
-    for gate in bp.checks().into_iter().filter(|gate| gate.kind == "machine") {
-        for mut command in [gate.command, gate.run_whole].into_iter().flatten() {
-            let markers: Vec<_> = placeholders(&command).map(|(at, marker)| (at, marker.len())).collect();
-            for (at, len) in markers.into_iter().rev() {
-                command.replace_range(at..at + len, " ");
-            }
-            if let Ok(words) = crate::launch::shell_words(&command) {
-                candidates.extend(words.into_iter()
-                    .filter(|word| !word.starts_with('-'))
-                    .filter_map(|word| crate::color::clean_path(&word).ok()));
-            }
-        }
+    let candidates = bp.checks().into_iter().filter(|gate| gate.kind == "machine")
+        .flat_map(|gate| [gate.command, gate.run_whole]).flatten()
+        .chain(bp.affected().map(str::to_string))
+        .flat_map(|command| command_paths(&command)).collect();
+    tracked_paths(root, start, &candidates)
+}
+
+fn command_paths(command: &str) -> Vec<String> {
+    let mut command = command.to_string();
+    let markers: Vec<_> = placeholders(&command).map(|(at, marker)| (at, marker.len())).collect();
+    for (at, len) in markers.into_iter().rev() {
+        command.replace_range(at..at + len, " ");
     }
+    crate::launch::shell_words(&command).unwrap_or_default().into_iter()
+        .filter(|word| !word.starts_with('-'))
+        .filter_map(|word| crate::color::clean_path(&word).ok())
+        .collect()
+}
+
+fn tracked_paths(
+    root: &Path, start: Option<&str>, candidates: &std::collections::BTreeSet<String>,
+) -> Result<std::collections::BTreeSet<String>, String> {
     if candidates.is_empty() {
-        return Ok(candidates);
+        return Ok(Default::default());
     }
     let tracked = if let Some(start) = start.filter(|commit| crate::log::is_hash(commit)) {
-        crate::git::tree_paths(root, start, &candidates)?
+        crate::git::tree_paths(root, start, candidates)?
     } else {
         let paths = candidates.iter().map(|path| format!(":(literal){path}")).collect::<Vec<_>>();
         crate::git::ls_files(root, &paths)?
     };
     Ok(tracked.into_iter().filter(|path| candidates.contains(path)).collect())
+}
+
+pub(crate) fn commands_without_paths(root: &Path, bp: &Blueprint, start: Option<&str>) -> Result<Vec<String>, String> {
+    let commands: Vec<_> = bp.checks().into_iter().filter(|gate| gate.kind == "machine" && gate.id != "seal")
+        .filter_map(|gate| Some((gate.id, command_paths(gate.command.as_deref()?)))).collect();
+    let candidates = commands.iter().flat_map(|(_, paths)| paths.iter().cloned()).collect();
+    let tracked = tracked_paths(root, start, &candidates)?;
+    Ok(commands.into_iter().filter(|(_, paths)| !paths.iter().any(|path| tracked.contains(path)))
+        .map(|(id, _)| id).collect())
 }
 
 /// The placeholder a line of the person's still holds, read as a check's command is: what
@@ -384,6 +411,8 @@ pub fn plan(
                 command: String::new(),
                 looks_at: vec![],
                 after: vec![],
+                scope: None,
+                selected_by: vec![],
                 tier: "each round".into(),
                 skipped: Some("the blueprint does not list this gate".into()),
                 timeout: crate::blueprint::CHECK_TIMEOUT,
@@ -454,15 +483,33 @@ pub(crate) fn order_by_cost(plan: &mut [Planned], entries: &[Entry], cheap_secon
                 gate.tier = "before review".into();
             }
         }
+    }
+    // An older gate can follow a scoped prerequisite without moving that prerequisite ahead of a lower scope.
+    loop {
+        let scopes: BTreeMap<_, _> = plan.iter().filter(|gate| gate.check != "seal")
+            .filter_map(|gate| Some((gate.check.clone(), gate.scope?))).collect();
+        let mut changed = false;
+        for gate in plan.iter_mut().filter(|gate| gate.check != "seal") {
+            let needed = gate.after.iter().filter_map(|id| scopes.get(id)).copied().max();
+            if needed > gate.scope {
+                gate.scope = needed;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if cheap_seconds.is_some() {
         // A cheap gate can only run after all its prerequisites. An expensive prerequisite
         // puts its dependents in the same tier.
         loop {
             let expensive: std::collections::BTreeSet<_> = plan.iter()
                 .filter(|gate| gate.skipped.is_none() && gate.tier == "before review")
-                .map(|gate| gate.check.clone()).collect();
+                .map(|gate| (gate.scope, gate.check.clone())).collect();
             let mut changed = false;
             for gate in plan.iter_mut().filter(|gate| gate.tier != "before review") {
-                if gate.after.iter().any(|id| expensive.contains(id)) {
+                if gate.after.iter().any(|id| expensive.contains(&(gate.scope, id.clone()))) {
                     gate.tier = "before review".into();
                     changed = true;
                 }
@@ -476,7 +523,9 @@ pub(crate) fn order_by_cost(plan: &mut [Planned], entries: &[Entry], cheap_secon
     let seconds = |p: &Planned| median.get(p.check.as_str()).copied().unwrap_or(f64::INFINITY);
     // The sort is stable, so ties and untimed checks follow the blueprint.
     plan.sort_by(|a, b| {
-        a.tier_order().cmp(&b.tier_order())
+        (a.check != "seal").cmp(&(b.check != "seal"))
+            .then_with(|| a.scope.cmp(&b.scope))
+            .then_with(|| a.tier_order().cmp(&b.tier_order()))
             .then_with(|| failed_last(b).cmp(&failed_last(a)))
             .then_with(|| seconds(a).total_cmp(&seconds(b)))
     });
@@ -710,6 +759,7 @@ pub fn run_check(
         passed: exit == Some(0),
         reports: false,
         junit_failures: None,
+        debt_clear: false,
     }
 }
 

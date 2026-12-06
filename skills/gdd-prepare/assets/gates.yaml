@@ -31,15 +31,32 @@ gates:
   - id: person-review
     type: person
 
-  # Add a machine gate with the first change that needs it. For example:
-  # - id: tests
+  # Add both floor gates with the first new change.
+  # - id: form
   #   type: machine
-  #   looks_at: [':(glob)src/**', ':(glob)tests/**']
+  #   scope: form
+  #   why: floor
+  #   command: "<command that checks form and boundaries>"
+  # - id: start
+  #   type: machine
+  #   scope: whole
+  #   why: floor
+  #   command: "<command that starts the product and checks that it shows real data>"
+
+  # Add other machine gates when a change gives them a reason.
+  # - id: scenario-checks
+  #   type: machine
+  #   scope: piece
+  #   why: "scenario:<sealed scenario id>"
+  #   looks_at: [':(glob)product/**']
   #   on: [touch, schedule]
-  #   command: "sh tests/affected.sh <since> <touched>"
-  #   run_whole: "sh tests/all.sh"
+  #   command: "<tool with its configuration and <touched> arguments>"
+  #   run_whole: "<tool with its configuration for a full run>"
   #   checks: each change
-  #   after: [<producer gate id>]  # when this command needs another gate's output
+  #   after: [<producer gate id>]
+
+# Optional dependency map. Print one dependent path per line.
+# affected: "<map command taking <touched> or <since>>"
 
 colors:
   green:

@@ -408,7 +408,11 @@ pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
             }
         };
         let holds = if head == tip { "holds" } else { "held" };
+        let due = super::items::show_project_checks(&l.project, out, true);
         let mut m = obj(vec![("step", json!("release")), ("head", json!(head))]);
+        if !due.is_empty() {
+            m.insert("checks_due".into(), json!(due));
+        }
         if let Some(place) = &place {
             m.insert("where".into(), json!(place));
         }
