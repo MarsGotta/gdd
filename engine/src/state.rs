@@ -1330,6 +1330,8 @@ impl Progress {
                 Some(why) => Err(("out-of-order", why)),
                 None => Ok(()),
             },
+            "step" if step(v) == "judgment" && v["kind"] == "goals"
+                && self.kind == Some(LogKind::Blueprint) => Ok(()),
             "step" => self.allows_round(
                 bp, step(v), v["head"].as_str(), !strings(&v["setup_gates"]).is_empty(),
             ),

@@ -371,7 +371,7 @@ pub const STEPS: [&str; 15] = [
     "explore", "release", "research", "inventory", "judgment",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
-pub const ASK_OF: [&str; 12] = [
+pub const ASK_OF: [&str; 13] = [
     "brief",
     "change",
     "blueprint",
@@ -381,6 +381,7 @@ pub const ASK_OF: [&str; 12] = [
     "decision",
     "levels",
     "context",
+    "goals",
     "parts",
     "stop",
     "close",

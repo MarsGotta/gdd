@@ -674,7 +674,7 @@ fn report_checks(
         m.insert("setup_gates".into(), json!(new_gates));
     }
     if p.nature() == "fix" {
-        let regression = proofs.iter().find(|proof| {
+        let mut regressions = proofs.iter().filter(|proof| {
             proof["check"] == "rejects"
                 && p.base.as_deref().is_some_and(|base| proof["on"] == base)
                 && proof["test"].as_str().is_some_and(|name| !name.trim().is_empty())
@@ -684,8 +684,20 @@ fn report_checks(
                     |watching| watching.contains(id),
                 ))
         });
-        let regression = regression.filter(|_| !checks.is_empty()).ok_or_else(|| {
-            missing_proof(id, "a fix seals a regression check with a rejects run on the base commit in `on`, the test name in `test`, and the assertion in `failed` and `tail`")
+        let regression = regressions.clone().find(|proof| {
+            let test = str_of(proof, "test");
+            checks.contains_key(test) || p.checks_sealed.get(test).is_some_and(|blob| {
+                git::blob_at(&ctx.root, &tip, test).as_ref() == Some(blob)
+            })
+        }).ok_or_else(|| {
+            let why = match regressions.next() {
+                Some(proof) => format!("the regression proof names {}, which is not among the checks sealed for {id}", str_of(proof, "test")),
+                None => "a fix needs a rejects run with the base commit in `on`, the sealed test path in `test`, and the assertion in `failed` and `tail`".into(),
+            };
+            Fail::refuse(
+                "missing-proofs", why,
+                format!("seal the regression test and give its repository-relative path in `test`, then gdd report {id} checks <file> (or add --proofs <json file>)"),
+            )
         })?;
         m.insert("regression_gate".into(), regression["gate"].clone());
     }

@@ -44,11 +44,14 @@ enum Cmd {
     /// Ask for one judgment with fresh context and record its result.
     Judge {
         id: String,
-        /// split, nature, scenarios, answer or clash.
+        /// split, nature, scenarios, answer, clash or goals.
         kind: String,
         /// The other open change to compare for a clash.
         #[arg(long)]
         with: Option<String>,
+        /// A text file of stories or a tracker export for the blueprint's goals.
+        #[arg(long, value_name = "FILE")]
+        stories: Option<String>,
     },
     /// Upgrade gdd/blueprint.md from gdd/1 to gdd/2 and show the diff and gate changes by color.
     UpgradeBlueprint {
@@ -117,10 +120,10 @@ enum Cmd {
         /// For an approval of the change: the line of the question it answers, as gdd ask printed it.
         #[arg(long)]
         ask: Option<usize>,
-        /// The measurement supporting a change to trust in the plan.
+        /// A measurement supporting a zone move in the plan. Optional for trust.
         #[arg(long)]
         proof: Option<String>,
-        /// Why the plan raises a path to protected.
+        /// The person's reason for changing trust or adding protection.
         #[arg(long)]
         why: Option<String>,
         files: Vec<String>,
@@ -656,7 +659,9 @@ fn main() {
     }
     let (name, id, out) = match &cli.command {
         Cmd::Run { .. } => unreachable!("run streams its own output"),
-        Cmd::Judge { id, kind, with } => ("judge", Some(id.clone()), c::judge_cmd(&ctx, id, kind, with.as_deref())),
+        Cmd::Judge { id, kind, with, stories } => (
+            "judge", Some(id.clone()), c::judge_cmd(&ctx, id, kind, with.as_deref(), stories.as_deref()),
+        ),
         Cmd::Next { id } => ("next", id.clone(), c::next(&ctx, id.as_deref())),
         Cmd::UpgradeBlueprint { split } => ("upgrade-blueprint", None, c::upgrade_blueprint(&ctx, *split)),
         Cmd::Log { id, event } => ("log", Some(id.clone()), c::log_event(&ctx, id, event)),

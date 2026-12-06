@@ -188,6 +188,8 @@ fn approve_plan(r: &Repo, extra: &[&str]) {
         "Person",
         "--where",
         "conversation",
+        "--why",
+        "I trust the existing coverage",
         "--proof",
         &proof,
         "gdd/gates.yaml",

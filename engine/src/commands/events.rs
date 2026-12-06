@@ -151,7 +151,7 @@ pub(super) fn levels_answer<'a>(entries: &'a [Entry], bp: &Blueprint) -> Option<
 }
 
 /// What the person said the gates should read, in their words, from the last answered question.
-pub(super) fn context_answer(entries: &[Entry]) -> Option<&str> {
+fn context_answer(entries: &[Entry]) -> Option<&str> {
     let events = log::events(entries);
     events
         .iter()
@@ -159,7 +159,7 @@ pub(super) fn context_answer(entries: &[Entry]) -> Option<&str> {
         .filter(|(_, v)| log::kind(v) == "ask" && v["of"] == "context")
         .find_map(|(line, _)| {
             events.iter().find(|(_, v)| {
-                log::kind(v) == "answer" && v["ask"].as_u64() == Some(*line as u64)
+                log::kind(v) == "answer" && v["of"] == "context" && v["ask"].as_u64() == Some(*line as u64)
             })
         })
         .and_then(|(_, answer)| answer["what"].as_str())
@@ -193,24 +193,27 @@ fn check_levels_question(l: &Loaded, id: &str) -> R<()> {
     Ok(())
 }
 
-/// Before the blueprint is proposed or approved, the person was asked what its gates should read:
-/// a design or a prototype to follow, documents, the MCP servers of their tools. Having nothing is
-/// an answer too; going without asking isn't.
-pub(super) fn context_asked(l: &Loaded) -> R<()> {
-    let asks = &l.state.progress.asks;
-    if asks.iter().any(|a| a.of == "context" && a.answered) {
+pub(super) fn plan_context_answer(project: &Project) -> Option<String> {
+    context_answer(&project.read_log("blueprint")).map(str::to_owned).or_else(|| {
+        project.log_ids().iter().filter(|id| *id != "blueprint")
+            .find_map(|id| context_answer(&project.read_log(id)).map(str::to_owned))
+    })
+}
+
+fn gate_context_answered(l: &Loaded, id: &str) -> R<()> {
+    if l.state.progress.gate_plan().is_none() || l.state.progress.gate_plan_approved()
+        || plan_context_answer(&l.project).is_some()
+    {
         return Ok(());
     }
-    let open = asks
-        .last()
-        .is_some_and(|a| a.of == "context" && a.ended_by.is_none());
+    let open = super::waiting::open_questions(&l.project).into_iter().find(|(_, a)| a.of == "context");
     Err(Fail::refuse(
-        if open { "needs-person" } else { "context-unasked" },
-        "the person hasn't said what the gates should read: a design or a prototype to follow, documents, the MCP servers of their tools",
-        if open {
-            "record their answer, even if they have nothing: gdd answer blueprint \"<their words>\"".to_string()
+        if open.is_some() { "needs-person" } else { "context-unasked" },
+        "before approving the new gate, ask what it should read, such as a design, prototype or documents",
+        if let Some((asked_in, _)) = open {
+            format!("record their answer, even if they have nothing: gdd answer {asked_in} \"<their words>\"")
         } else {
-            "ask them once, in their words: gdd ask blueprint --of context \"<the question, in a line>\". Then record their answer, even if they have nothing: gdd answer blueprint \"<their words>\"".to_string()
+            format!("gdd ask {id} --of context \"<the question, in a line>\". Then record their answer: gdd answer {id} \"<their words>\"")
         },
     ))
 }
@@ -271,11 +274,13 @@ fn check_question(l: &Loaded, id: &str, of: &str) -> R<()> {
     let kind = log_kind(id);
     check_kind(l, id, of, kind)?;
     // One question at a time in a log: another kind would end the first without an answer.
-    // The same kind asked again takes its place, and so does what the gates should read, which
-    // the approval of the blueprint waits for.
+    // Replace a pending Prepare context question with the plan approval. A gate's
+    // context question can replace an approval asked before its context was known.
     match p
         .open_ask()
-        .filter(|a| a.of != of && !(of == "context" && a.of == "blueprint"))
+        .filter(|a| a.of != of
+            && !(of == "blueprint" && a.of == "context")
+            && !(of == "context" && a.of == "brief" && p.gate_plan().is_some()))
     {
         Some(open) => Err(Fail::refuse(
             "one-question",
@@ -297,8 +302,11 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
     match of {
         "brief" | "change" if kind == LogKind::Blueprint => check_product_id(id),
         "levels" => check_levels_question(l, id),
+        "goals" if kind != LogKind::Blueprint => Err(Fail::usage(
+            "first-version goals belong to the blueprint: gdd ask blueprint --of goals",
+        )),
         "blueprint" if kind == LogKind::Blueprint => {
-            context_asked(l).and_then(|()| research_recorded(l)).and_then(|()| proposal_recorded(l))
+            research_recorded(l).and_then(|()| proposal_recorded(l))
         }
         "decision" | "waiver" if p.open_ask().is_some_and(|a| a.spent_limit) => Err(Fail::refuse(
             "needs-person",
@@ -339,7 +347,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
             ),
             way_on(l, id),
         )),
-        "brief" if kind == LogKind::Change && p.approved() => Err(Fail::refuse(
+        "brief" if kind == LogKind::Change && p.approved() && p.gate_plan_approved() => Err(Fail::refuse(
             "already-approved",
             "what has to pass still has the person's approval",
             way_on(l, id),
@@ -361,6 +369,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
             ),
             format!("gdd next {id}"),
         )),
+        "brief" => gate_context_answered(l, id),
         _ => Ok(()),
     }
 }
@@ -761,8 +770,10 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 way_on(&l, id),
             ));
         }
+        if a.of == "brief" {
+            gate_context_answered(&l, id)?;
+        }
         if a.of == "blueprint" {
-            context_asked(&l)?;
             research_recorded(&l)?;
         }
         let plan = if a.of == "blueprint" { l.project.approve_plan(&l.bp, a.files)? } else { None };
@@ -891,14 +902,24 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                             "record the reason with gdd approve blueprint --of blueprint --why <reason> and the usual approval arguments"));
                     }
                 }
-                if a.proof.is_some() || moves.iter().any(|change| change["move"] != "protected") {
-                    let proof = super::measuring::proof(&ctx.root, a.proof,
-                        "have the person give gdd approve blueprint the measurement with --proof")?;
-                    if moves.iter().any(|change| change["move"] == "earned-trust")
-                        && str_of(&proof, "result").trim().eq_ignore_ascii_case("n/a")
-                    {
-                        return Err(Fail::refuse("measurement", "earning trust needs a measured result",
-                            "give gdd approve blueprint --proof with the result observed in the measurement's output"));
+                for change in moves.iter_mut().filter(|change| change["rule"].is_string()) {
+                    let why = reason.as_ref().ok_or_else(|| Fail::refuse("trust-reason",
+                        format!("changing the trust rule {} needs the person's reason", str_of(change, "rule")),
+                        "record their words with gdd approve blueprint --of blueprint --why <reason> and the usual approval arguments"))?;
+                    change["why"] = json!(why);
+                }
+                let removes_protection = moves.iter().any(|change| {
+                    change["move"] == "provisional" && change["path"].is_string()
+                });
+                if a.proof.is_some() || removes_protection {
+                    let remedy = if removes_protection {
+                        "record the measurement for removing protection with gdd approve blueprint --proof"
+                    } else {
+                        "give a measurement in --proof with its saved output, or omit --proof"
+                    };
+                    let proof = super::measuring::proof(&ctx.root, a.proof, remedy)?;
+                    for change in &mut moves {
+                        change["proof"] = proof.clone();
                     }
                     ev["proof"] = proof;
                 }

@@ -95,6 +95,11 @@ fn a_named_gate_tool_is_protected_and_its_edit_fails_the_seal() {
 #[test]
 fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief() {
     let r = project("");
+    let research = r.gdd(&["step", "blueprint", "research", "--none", "No references supplied"]);
+    assert_eq!(research.code, 0, "{}", research.out);
+    let plan = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars",
+        "--where", "conversation", PLAN, "gdd/protected"]);
+    assert_eq!(plan.code, 0, "{}", plan.out);
     let files = start(&r, true);
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
@@ -108,6 +113,20 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
     assert!(question.has("gates: page looks at what it touches"), "{}", question.out);
     let early = r.gdd(&["launch", ID, "build"]);
     assert_eq!(early.facts["refused"], "needs-approval", "{}", early.out);
+    let approve_gate = || r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
+        "--who", "Mars", "--where", "conversation", &files[0], &files[1], PLAN]);
+    let unasked = approve_gate();
+    assert_eq!(unasked.facts["refused"], "context-unasked", "{}", unasked.out);
+    assert!(unasked.has(&format!("gdd ask {ID} --of context")), "{}", unasked.out);
+    let ask = r.gdd(&["ask", ID, "--of", "brief", "Do you approve the brief and gate?"]);
+    assert_eq!(ask.facts["refused"], "context-unasked", "{}", ask.out);
+    let context = r.gdd(&["ask", ID, "--of", "context", "Is there a design for the gate to read?"]);
+    assert_eq!(context.code, 0, "{}", context.out);
+    let waiting = approve_gate();
+    assert_eq!(waiting.facts["refused"], "needs-person", "{}", waiting.out);
+    assert!(waiting.has(&format!("gdd answer {ID}")), "{}", waiting.out);
+    assert_eq!(r.gdd(&["answer", ID, "There is no design yet."]).code, 0);
+    assert_eq!(r.gdd(&["next"]).facts["context_answer"], "There is no design yet.");
     approve(&r, &files, "Mars");
     build(&r, "new page\n", Some(&format!("gdd-seal/{ID}")));
     let listed = r.gdd(&["gates", ID, "--list"]);
@@ -125,6 +144,7 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
 #[test]
 fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_change() {
     let r = project("/src/ui/ @mars\n");
+    // Older plans recorded this answer in Prepare. Approving the new gate reuses it.
     r.context_answered();
     // This fixture supplies evidence as well, so failures isolate the ship's approval.
     let proof = json!({"what":"protected paths","commit":r.git(&["rev-parse", "HEAD"]),
@@ -155,6 +175,8 @@ fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_cha
     r.write("proofs.json", &json!([reject, pass]).to_string());
     let checks = r.report(ID, "checks", &report, &extra);
     assert_eq!(checks.code, 0, "{}", checks.out);
+    let question = r.gdd(&["ask", ID, "--of", "brief", "Do you approve the gate with the brief?"]);
+    assert_eq!(question.code, 0, "{}", question.out);
     approve(&r, &files, "mars");
     build(&r, "wrong page\n", Some(&format!("gdd-seal/{ID}")));
     let failed = r.gdd(&["gates", ID]);

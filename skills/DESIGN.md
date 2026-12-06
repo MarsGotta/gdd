@@ -1197,6 +1197,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 - Decision 264. Verify counts each token cap warning it prints.
 - Decisions 107 and 112. An empty reviewer evidence array still counts as a JSON block.
 
+294. **Ask what the gates should read when a change adds one.** Prepare knows the product and has no first change to show. Ask about gate context before the brief approval that includes a new gate. An answer in Prepare's log or any change's log counts for the plan.
+
+295. **The person gives the reason for trusting a zone.** The layer asked for a measurement each time the person changed a trust rule. Ask for their words with `--why` and keep the dated rule in the plan's approval. Attach a measurement to the move when the person supplies one.
+
+296. **Propose the first version's goals after the plan gets its yes.** Read the product's first question and the rest of its lines, its saved context, the backlog and any story export. A fresh deep judgment proposes useful stories in order and says how and where the person can tell they helped. The blueprint log holds the proposal. The person decides which goals to record.
+
+297. **The failing test in a fix is the one the checks role sealed.** A regression proof could name one test while the seal held another. Match the proof's `test` path to the checks sealed for that change.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

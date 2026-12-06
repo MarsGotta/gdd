@@ -266,6 +266,8 @@ fn undo_round(r: Repo) {
 #[test]
 fn a_fix_requires_a_failing_regression_check_before_building() {
     let r = Repo::new();
+    r.write("tests/other.sh", "exit 1\n");
+    r.commit("Record an unrelated check");
     let brief = r.gdd_as_is(&["brief", "a1", "--nature", "fix"]);
     assert_eq!(brief.facts["next"], "checks", "{}", brief.out);
     let base = r.git(&["rev-parse", "main"]);
@@ -282,11 +284,19 @@ fn a_fix_requires_a_failing_regression_check_before_building() {
         "{}",
         missing.out
     );
-    let proofs = serde_json::json!([{
-        "gate": "tests", "check": "rejects", "on": base, "test": "the page shows fixed",
+    let mut proofs = serde_json::json!([{
+        "gate": "tests", "check": "rejects", "on": base, "test": "tests/other.sh",
         "command": "sh tests/run.sh", "exit": 1, "failed": "expected fixed", "tail": "expected fixed"
     }]);
     let path = r.dir.path().join("proofs.json");
+    std::fs::write(&path, proofs.to_string()).unwrap();
+    let unsealed = r.report("a1", "checks", &report, &["--proofs", path.to_str().unwrap()]);
+    assert_eq!(unsealed.facts["refused"], "missing-proofs", "{}", unsealed.out);
+    assert!(unsealed.facts["why"].as_str().unwrap().contains("tests/other.sh"));
+    assert!(unsealed.facts["instead"].as_str().unwrap().contains("gdd report a1 checks"));
+    assert!(!r.log_lines("a1").iter().any(|entry| entry["step"] == "checks"));
+
+    proofs[0]["test"] = serde_json::json!("tests/run.sh");
     std::fs::write(&path, proofs.to_string()).unwrap();
     let checks = r.report(
         "a1",

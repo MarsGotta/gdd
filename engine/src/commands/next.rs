@@ -351,7 +351,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
 fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     let project = Project::open(&ctx.root);
     if !project.has_blueprint() {
-        out.say("there is no plan in gdd/gates.yaml or gdd/blueprint.md. Start with gdd-prepare and ask what the gates should read, such as a design or a prototype: gdd ask blueprint --of context \"<the question, in a line>\"");
+        out.say("there is no plan in gdd/gates.yaml or gdd/blueprint.md. Start with gdd-prepare.");
         out.fact("blueprint", "missing");
         say_research(out);
         return Ok(());
@@ -457,18 +457,9 @@ fn show_blueprint_approval(project: &Project, bp: &Blueprint, out: &mut Out) {
         ));
         out.fact("levels_answer", words);
     }
-    // What the gates read is asked once, when preparing: a project prepared before that hears it
-    // here, before its next change is briefed (decision 133).
-    match events::context_answer(&entries) {
-        Some(words) => {
-            out.say(format!(
-                "the person's answer about what the gates should read: {words}"
-            ));
-            out.fact("context_answer", words);
-        }
-        None => out.say(
-            "nobody has asked the person what the gates should read, such as a design or a prototype to follow, documents or the MCP servers of their tools: ask them once, with gdd ask blueprint --of context, and if they give something, gdd-prepare adds it to the blueprint before the next brief",
-        ),
+    if let Some(words) = events::plan_context_answer(project) {
+        out.say(format!("the person's answer about what the gates should read: {words}"));
+        out.fact("context_answer", words);
     }
     let now_hash = project.config_blob_in_copy(bp).ok();
     let approved = match project.last_blueprint_approval().map(|(_, blob)| blob) {

@@ -2,7 +2,8 @@
 
 use super::*;
 
-pub(super) const KINDS: [&str; 5] = ["split", "nature", "scenarios", "answer", "clash"];
+pub(super) const KINDS: [&str; 6] = ["split", "nature", "scenarios", "answer", "clash", "goals"];
+const GOAL_LINES: [&str; 3] = ["what", "know", "where"];
 
 fn goal_words(l: &Loaded, id: &str, p: &state::Progress) -> Option<String> {
     let file = format!("gdd/briefs/{id}.md");
@@ -65,8 +66,12 @@ pub(super) fn unasked_decision(l: &Loaded, id: &str) -> Option<Value> {
         let (of, what) = decision_question(l, line, &v["judgment"], reason);
         if events
             .iter()
-            .any(|(n, ask)| *n > line && log::kind(ask) == "ask" && ask["what"] == what)
+            .any(|(n, ask)| *n > line && log::kind(ask) == "ask"
+                && (ask["what"] == what || of == "goals" && ask["of"] == "goals"))
         {
+            if of == "goals" {
+                return None;
+            }
             continue;
         }
         let ask = run::ask_command(id, of, &what);
@@ -82,7 +87,9 @@ fn decision_question(
     reason: &str,
 ) -> (&'static str, String) {
     let before_brief = l.state.progress.brief_line.is_none();
-    let of = if result["decision"] == "split" && before_brief {
+    let of = if l.state.id == "blueprint" {
+        "goals"
+    } else if result["decision"] == "split" && before_brief {
         "parts"
     } else {
         "decision"
@@ -409,6 +416,52 @@ fn last_decision_answer<'a>(l: &'a Loaded, kind: &str, with: Option<&str>) -> Op
     })
 }
 
+fn goals_evidence(project: &Project, stories: Option<&str>) -> R<Value> {
+    let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| crate::out::io(file, e));
+    let optional = |file: &str| {
+        let path = project.path(file);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(crate::out::io(&path, error)),
+        }
+    };
+    let constitution = optional("gdd/constitution.md")?;
+    let product = constitution.and_then(|text| crate::project::section(&text, "The product").or(Some(text)));
+    let mut copies = Map::new();
+    let folder = project.path("gdd/context");
+    let mut folders = vec![folder.clone()];
+    while let Some(dir) = folders.pop() {
+        let contents = match std::fs::read_dir(&dir) {
+            Ok(contents) => contents,
+            Err(error) if dir == folder && error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(crate::out::io(&dir, error)),
+        };
+        for entry in contents {
+            let entry = entry.map_err(|error| crate::out::io(&dir, error))?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|error| crate::out::io(&path, error))?;
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => json!(text),
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Value::Null,
+                    Err(error) => return Err(crate::out::io(&path, error)),
+                };
+                let relative = path.strip_prefix(&project.root).expect("a path under gdd/context");
+                copies.insert(relative.to_string_lossy().into_owned(), text);
+            }
+        }
+    }
+    Ok(json!({
+        "product": product,
+        "context": copies,
+        "backlog": optional("gdd/backlog.md")?,
+        "stories": stories.map(|file| read(&project.path(file))).transpose()?,
+    }))
+}
+
 fn prompt(
     l: &Loaded,
     ctx: &Ctx,
@@ -416,6 +469,7 @@ fn prompt(
     kind: &str,
     with: Option<&str>,
     q: Option<&Value>,
+    stories: Option<&str>,
 ) -> R<String> {
     let p = &l.state.progress;
     let goal = goal_words(l, id, p);
@@ -427,6 +481,10 @@ fn prompt(
         )
     };
     let (task, input) = match kind {
+        "goals" => (
+            "Propose goals in priority order, led by what the person wants the first version to achieve in the constitution's product lines. Each goal must deliver value on its own as a user story. Give each a distinct product id in id, the outcome in what, how the person will know it helped in know, and where they can observe that signal in where. Keep what, know and where to one line each. Give the ids of existing stories it covers in stories, an array of strings, empty when none apply. Draft user stories when no stories are supplied. Say whether each goal belongs to the first version with first_version, a boolean. Return decision goals with the ordered array in goals and explain the proposed first version in text. Use decision person if a product decision prevents a proposal.",
+            goals_evidence(&l.project, stories)?,
+        ),
         "split" => (
             "Decide whether this is one change or contains independent goals or mixes natures. Use distinct unused ids for separate changes. Use decision one or split. For split add parts, an array of proposed changes, each with id and goal.",
             json!({"goal": goal.ok_or_else(no_goal)?}),
@@ -508,6 +566,20 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
                         && !str_of(p, "goal").trim().is_empty()
                 })
         }),
+        ("goals", "goals") => result["goals"].as_array().is_some_and(|goals| {
+            let ids: std::collections::BTreeSet<_> = goals.iter().map(|goal| str_of(goal, "id")).collect();
+            !goals.is_empty() && ids.len() == goals.len() && goals.iter().all(|goal| {
+                let id = str_of(goal, "id");
+                crate::valid_id(id) && log_kind(id) == LogKind::Change
+                    && GOAL_LINES.iter().all(|key| {
+                        super::closing::one_line(key, goal[*key].as_str()).is_ok_and(|line| line.is_some())
+                    })
+                    && goal["first_version"].is_boolean()
+                    && goal["stories"].as_array().is_some_and(|stories| {
+                        stories.iter().all(|story| story.as_str().is_some_and(|id| !id.trim().is_empty()))
+                    })
+            })
+        }),
         ("nature", "nature") => {
             matches!(
                 str_of(&result, "nature"),
@@ -547,6 +619,7 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
     let correction = kind == "answer" && decision == "answer";
     let map_parts = decision == "split";
     let map_nature = decision == "nature";
+    let map_goals = kind == "goals" && decision == "goals";
     let map = result
         .as_object_mut()
         .expect("a judgment has decision and text");
@@ -556,12 +629,20 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
             || kind == "scenarios" && key == "undoing"
             || correction && key == "correction"
             || kind == "split" && key == "parts" && map_parts
+            || map_goals && key == "goals"
     });
     if let Some(parts) = result.get_mut("parts").and_then(Value::as_array_mut) {
         for part in parts {
             part.as_object_mut()
                 .expect("a proposed part has an id and goal")
                 .retain(|key, _| matches!(key.as_str(), "id" | "goal"));
+        }
+    }
+    if let Some(goals) = result.get_mut("goals").and_then(Value::as_array_mut) {
+        for goal in goals {
+            goal.as_object_mut().expect("a proposed goal has an id and outcome").retain(|key, _| {
+                GOAL_LINES.contains(&key.as_str()) || matches!(key.as_str(), "id" | "stories" | "first_version")
+            });
         }
     }
     Ok(result)
@@ -604,6 +685,7 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
             result["parts"]
         )),
         "clash" => Some(format!("The open changes may contradict: {text}")),
+        "goals" => Some(format!("Do you approve these goals for the first version? {text}")),
         _ => None,
     })
 }
@@ -813,18 +895,29 @@ impl ReadOnly {
     }
 }
 
-pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
+pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: Option<&str>) -> Out {
     run_change(ctx, id, "judge", |out| {
-        check_product_id(id)?;
-        if !KINDS.contains(&kind) || (with.is_some() && kind != "clash") {
+        let goals = kind == "goals";
+        if !KINDS.contains(&kind) || (with.is_some() && kind != "clash") || (stories.is_some() && !goals) {
             return Err(Fail::refuse(
                 "judgment-kind",
-                "choose split, nature, scenarios, answer or clash; --with belongs to clash",
+                "choose split, nature, scenarios, answer, clash (--with), or goals (--stories)",
                 "gdd judge --help",
             ));
         }
+        if goals {
+            if id != "blueprint" {
+                return Err(Fail::usage("first-version goals belong to the blueprint: gdd judge blueprint goals"));
+            }
+        } else {
+            check_product_id(id)?;
+        }
         let l = load(ctx, id)?;
-        l.project.require_change_approval(id, &l.state.progress)?;
+        if goals {
+            l.project.require_current_approval()?;
+        } else {
+            l.project.require_change_approval(id, &l.state.progress)?;
+        }
         if l.state.progress.shipped.is_some() {
             return Err(Fail::refuse(
                 "out-of-order",
@@ -870,9 +963,13 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
             let stop = crate::next::cap_spent(id, &l.state.limits);
             return Err(Fail::refuse("cap-spent", stop.say, stop.command));
         }
-        let prompt = prompt(&l, ctx, id, kind, with, q.map(|(_, q)| q))?;
-        let protected = protected_work(ctx, &l.bp, &l.state)?;
-        let level = level_of(&l.bp, &l.state.progress, "judgment", protected, false, None);
+        let prompt = prompt(&l, ctx, id, kind, with, q.map(|(_, q)| q), stories)?;
+        let level = if goals {
+            "deep".into()
+        } else {
+            let protected = protected_work(ctx, &l.bp, &l.state)?;
+            level_of(&l.bp, &l.state.progress, "judgment", protected, false, None)
+        };
         let before = ReadOnly::read(&ctx.root, id, "judgment")?;
         let launched = launching::launch_judgment(ctx, &l, id, &level, &prompt, out);
         before.check(&ctx.root, id, "judgment")?;
@@ -881,7 +978,8 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
             Fail::refuse(
                 "judgment-format",
                 why,
-                format!("check the model's output, then gdd judge {id} {kind}"),
+                format!("check the model's output, then gdd judge {id} {kind}{}", stories
+                    .map(|file| format!(" --stories {}", gates::quote(file))).unwrap_or_default()),
             )
         })?;
         if let Some(parts) = result["parts"].as_array() {
@@ -951,6 +1049,12 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
         }
         let Some(why) = person else { return Ok(()) };
         let (of, what) = decision_question(&l, line, &result, &why);
+        if goals {
+            let ask = run::ask_command(id, of, &what);
+            out.act(format!("show the proposal to the person and record the question with {ask}"));
+            out.fact("waiting", decision_waiting(id, of, &what, Some(ask)));
+            return Ok(());
+        }
         let ask = events::ask(ctx, id, of, &what, None);
         if !ask.facts.contains_key("line") {
             return Err(Fail::refuse(

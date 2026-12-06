@@ -343,7 +343,8 @@ fn approve_plan(r: &Repo, protection: &str) -> Run {
     let proof = serde_json::json!({"what":"zone coverage", "commit":commit, "result":"the gates cover the UI",
         "command":"sh tests/run.sh", "output":"gdd/trust.feature"}).to_string();
     let approval = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person",
-        "--where", "conversation", "--proof", &proof, "gdd/gates.yaml", protection, "gdd/trust.feature"]);
+        "--where", "conversation", "--why", "I trust this work to the existing gates",
+        "--proof", &proof, "gdd/gates.yaml", protection, "gdd/trust.feature"]);
     assert_eq!(approval.code, 0, "{}", approval.out);
     approval
 }
@@ -463,14 +464,20 @@ fn an_owed_gate_uses_its_approved_split_plan_after_the_plan_changes() {
 
 
 #[test]
-fn approving_a_zone_move_records_its_measurement_and_actor_once() {
+fn trust_moves_require_the_persons_reason_and_accept_an_optional_measurement() {
     let r = split_repo(Some("/src/pay/ @owner\n"), TRUST);
     r.context_answered();
     let args = ["approve", "blueprint", "--of", "blueprint", "--who", "Person",
         "--where", "conversation", "gdd/gates.yaml", "gdd/protected", "gdd/trust.feature"];
     let missing = r.gdd(&args);
-    assert_eq!(missing.facts["refused"], "measurement", "{}", missing.out);
-    let approve = approve_plan(&r, "gdd/protected");
+    assert_eq!(missing.facts["refused"], "trust-reason", "{}", missing.out);
+    assert!(missing.has("--why"), "{}", missing.out);
+    let mut why = args.to_vec();
+    why.extend(["--why", "I can undo any of these edits"]);
+    let agent = run_gdd(&r.root, &why, &[("GDD_AUTOMATION", "role")]);
+    assert_eq!(agent.facts["refused"], "automation-guard", "{}", agent.out);
+    let approve = r.gdd(&why);
+    assert_eq!(approve.code, 0, "{}", approve.out);
     let moves = approve.facts["zone_moves"].as_array().unwrap();
     assert_eq!(moves.len(), 2);
     assert_eq!(moves[0]["path"], "/src/pay/");
@@ -478,14 +485,29 @@ fn approving_a_zone_move_records_its_measurement_and_actor_once() {
     assert_eq!(moves[1]["rule"], "ui");
     assert_eq!(moves[1]["date"], "2026-12-05");
     assert!(moves[1]["reason"].as_str().unwrap().contains("caught the regressions"));
+    assert_eq!(moves[1]["why"], "I can undo any of these edits");
+    assert!(moves[1]["proof"].is_null());
     assert!(moves.iter().all(|change| change["who"] == "Person"));
     let same = r.gdd(&args);
     assert_eq!(same.code, 0, "{}", same.out);
     assert!(same.facts["zone_moves"].is_null());
+
+    r.write("gdd/trust.feature", &TRUST.replace("2026-12-05", "2026-12-06"));
+    let changed = approve_plan(&r, "gdd/protected");
+    assert_eq!(changed.facts["zone_moves"][0]["date"], "2026-12-06");
+    assert_eq!(changed.facts["zone_moves"][0]["proof"]["result"], "the gates cover the UI");
+
     r.write("gdd/trust.feature", "Feature: Trusted zones\n");
-    let removal = approve_plan(&r, "gdd/protected");
+    let missing = r.gdd(&args);
+    assert_eq!(missing.facts["refused"], "trust-reason", "{}", missing.out);
+    let mut remove = args.to_vec();
+    remove.extend(["--why", "I want to review this work again"]);
+    let removal = r.gdd(&remove);
+    assert_eq!(removal.code, 0, "{}", removal.out);
     assert_eq!(removal.facts["zone_moves"][0]["move"], "provisional");
     assert_eq!(removal.facts["zone_moves"][0]["rule"], "ui");
+    assert_eq!(removal.facts["zone_moves"][0]["why"], "I want to review this work again");
+    assert!(removal.facts["zone_moves"][0]["proof"].is_null());
 }
 
 #[test]

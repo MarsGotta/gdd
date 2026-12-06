@@ -293,7 +293,6 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
         match st {
             "research" => research_fields(ctx, a, &mut ev)?,
             "prepare" => {
-                super::events::context_asked(&l)?;
                 super::events::research_recorded(&l)?;
                 prepare_fields(ctx, a, &mut ev)?
             }

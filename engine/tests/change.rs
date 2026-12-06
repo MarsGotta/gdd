@@ -3192,10 +3192,8 @@ fn a_change_above_green_needs_its_brief_and_scenarios() {
     assert_eq!(r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt"]).code, 0);
 }
 
-/// Preparing asks the person what the gates should read, a design, a prototype, documents or the
-/// MCP servers of their tools, before the blueprint is proposed or approved. Nothing is an answer.
 #[test]
-fn preparing_asks_what_the_gates_should_read() {
+fn prepare_and_first_plan_approval_need_no_gate_context() {
     let r = Repo::new();
     let propose = || {
         r.gdd(&[
@@ -3221,23 +3219,7 @@ fn preparing_asks_what_the_gates_should_read() {
             "gdd/blueprint.md",
         ])
     };
-    assert!(r.gdd(&["next"]).has("nobody has asked the person what the gates should read"));
-    let unasked = propose();
-    assert_eq!(unasked.facts["refused"], "context-unasked", "{}", unasked.out);
-    assert!(unasked.has("gdd ask blueprint --of context"), "{}", unasked.out);
-    assert_eq!(approve().facts["refused"], "context-unasked");
-    // Asked and not answered yet: their answer comes first.
-    let asked = r.gdd(&["ask", "blueprint", "--of", "context", "Is there a design to follow?"]);
-    assert_eq!(asked.code, 0, "{}", asked.out);
-    assert!(asked.has("gdd answer blueprint"), "{}", asked.out);
-    let waiting = propose();
-    assert_eq!(waiting.facts["refused"], "needs-person", "{}", waiting.out);
-    // Having nothing is an answer.
-    assert_eq!(r.gdd(&["answer", "blueprint", "No, nothing"]).code, 0);
-    let next = r.gdd(&["next"]);
-    assert!(next.has("the person's answer about what the gates should read: No, nothing"), "{}", next.out);
-    assert_eq!(next.facts["context_answer"], "No, nothing", "{}", next.out);
-    // What was looked up comes next, before any proposal.
+    assert!(!r.gdd(&["next"]).has("--of context"));
     assert_eq!(propose().facts["refused"], "research-unrecorded");
     assert_eq!(r.gdd(&["step", "blueprint", "research", "--none", "the person knows the area"]).code, 0);
     assert_eq!(propose().code, 0);
@@ -3247,21 +3229,13 @@ fn preparing_asks_what_the_gates_should_read() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
 
-/// The approval of the blueprint waits for what the gates should read: it can't be asked first,
-/// and one asked before this rule existed gives way to that question instead of blocking it.
 #[test]
-fn the_blueprints_approval_waits_for_the_context_question() {
+fn the_blueprints_approval_question_waits_for_research_and_a_proposal() {
     let r = Repo::new();
+    let legacy = r.gdd(&["ask", "blueprint", "--of", "context", "Is there a design to follow?"]);
+    assert_eq!(legacy.code, 0, "{}", legacy.out);
     let early = r.gdd(&["ask", "blueprint", "--of", "blueprint", "Do you approve it?"]);
-    assert_eq!(early.facts["refused"], "context-unasked", "{}", early.out);
-    // A log from before, with the approval asked and still waiting.
-    r.write(
-        "gdd/log/blueprint.jsonl",
-        "{\"contract\":\"gdd/1\",\"ts\":\"2026-11-01T09:00:00Z\",\"brief\":\"blueprint\",\"event\":\"ask\",\"of\":\"blueprint\",\"what\":\"Do you approve it?\"}\n",
-    );
-    let context = r.gdd(&["ask", "blueprint", "--of", "context", "Is there a design to follow?"]);
-    assert_eq!(context.code, 0, "{}", context.out);
-    assert_eq!(r.gdd(&["answer", "blueprint", "Here is the design"]).code, 0);
+    assert_eq!(early.facts["refused"], "research-unrecorded", "{}", early.out);
     assert_eq!(r.gdd(&["step", "blueprint", "research", "--none", "the person knows the area"]).code, 0);
     let message = r.approval_message(40);
     let ask = ["ask", "blueprint", "--of", "blueprint", "Do you approve it?", "--message", &message];
@@ -3278,15 +3252,13 @@ fn the_blueprints_approval_waits_for_the_context_question() {
     assert_eq!(again.code, 0, "{}", again.out);
 }
 
-/// Before there is a blueprint, the way to Prepare already names the question about what the
-/// gates should read, so the orchestrator asks it with its first proposal and not after a refusal.
 #[test]
-fn before_a_blueprint_next_names_the_context_question() {
+fn before_a_blueprint_next_names_research() {
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q"]);
     let n = run_gdd(dir.path(), &["next"], &[]);
     assert_eq!(n.facts["blueprint"], "missing", "{}", n.out);
-    assert!(n.has("gdd ask blueprint --of context"), "{}", n.out);
+    assert!(!n.has("--of context"), "{}", n.out);
     assert_eq!(n.facts["research"], "unrecorded", "{}", n.out);
     assert!(n.has("gdd step blueprint research --none"), "{}", n.out);
 }

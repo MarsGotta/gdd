@@ -272,6 +272,75 @@ levels:
 }
 
 #[test]
+fn first_version_goals_use_product_evidence_and_wait_for_the_person() {
+    let r = judgment_repo();
+    r.write("gdd/constitution.md", "# Constitution\n\n## The product\n\nMVP: Find a product by name.\n\n## Stack\n\nUnrelated build notes.\n");
+    r.write("gdd/context/research/search.md", "People type part of the name.\n");
+    r.write("gdd/backlog.md", &format!("{BACKLOG}\n| filters | Filter by brand | yellow | | | todo |\n"));
+    r.commit("Record the product and backlog");
+    r.approve_fixture_plan();
+    r.write("stories.txt", "ST-2: As a buyer I can find a product.\nST-5: As a buyer I can filter by brand.\n");
+    let result = serde_json::json!({
+        "decision": "goals",
+        "text": "Start with product search.",
+        "goals": [
+            {"id":"find-product","what":"Find a product by name","know":"Buyers find the item they sought",
+                "where":"Search feedback","stories":["ST-2"],"first_version":true},
+            {"id":"filter-brand","what":"Filter products by brand","know":"Buyers find their chosen brand",
+                "where":"Filter feedback","stories":["ST-5"],"first_version":false}
+        ]
+    });
+    reply(&r, result.clone());
+    let before = r.git(&["rev-parse", "HEAD"]);
+    let run = r.gdd(&["judge", "blueprint", "goals", "--stories", "stories.txt"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert_eq!(run.facts["judgment"], result);
+    assert!(run.facts["waiting"]["ask"].as_str().unwrap().starts_with("gdd ask blueprint --of goals "));
+    assert!(r.gdd(&["waiting"]).has("gdd ask blueprint --of goals"));
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
+    let records = r.log_lines("blueprint");
+    assert!(!records.iter().any(|entry| entry["event"] == "goal" || entry["of"] == "goals"));
+    let judgment = records.last().unwrap();
+    assert_eq!(judgment["step"], "judgment");
+    assert_eq!(judgment["kind"], "goals");
+    assert_eq!(judgment["report"]["level"], "deep");
+    assert_eq!(judgment["report"]["model"], "model-c");
+    let prompt = std::fs::read_to_string(r.dir.path().join("prompt.txt")).unwrap();
+    assert!(prompt.contains("Find a product by name"));
+    assert!(!prompt.contains("Unrelated build notes"));
+    assert!(prompt.contains("People type part of the name"));
+    assert!(prompt.contains("Filter by brand"));
+    assert!(prompt.contains("ST-2: As a buyer I can find a product."));
+
+    let without_stories = r.gdd(&["judge", "blueprint", "goals"]);
+    assert_eq!(without_stories.code, 0, "{}", without_stories.out);
+    assert_ne!(without_stories.facts["line"], run.facts["line"]);
+    let prompt = std::fs::read_to_string(r.dir.path().join("prompt.txt")).unwrap();
+    assert!(!prompt.contains("ST-2"));
+    let ask = r.gdd(&["ask", "blueprint", "--of", "goals", "Do you approve these goals?"]);
+    assert_eq!(ask.code, 0, "{}", ask.out);
+    let answer = r.gdd(&["answer", "blueprint", "Yes, start with product search."]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    assert_eq!(r.log_lines("blueprint").last().unwrap()["of"], "goals");
+    assert!(!r.log_lines("blueprint").iter().any(|entry| entry["event"] == "goal"));
+    assert!(!r.gdd(&["waiting"]).has("--of goals"));
+    let verify = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(verify.code, 0, "{}", verify.out);
+}
+
+#[test]
+fn first_version_goals_refuse_an_incomplete_proposal() {
+    let r = judgment_repo();
+    r.approve_fixture_plan();
+    reply(&r, serde_json::json!({"decision":"goals", "text":"Start with search.", "goals":[
+        {"id":"find-product", "what":"Find a product by name", "stories":[], "first_version":true}
+    ]}));
+    let run = r.gdd(&["judge", "blueprint", "goals"]);
+    assert_eq!(run.facts["refused"], "judgment-format", "{}", run.out);
+    assert!(!r.log_lines("blueprint").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+#[test]
 fn a_protected_draft_waits_for_the_person_and_accepts_a_correction() {
     let r = judgment_repo();
     let draft = serde_json::json!({"decision":"draft","text":ok_feature("payments")});

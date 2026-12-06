@@ -170,11 +170,11 @@ fn runnable<'a>(
         }
         ("judge", [kind]) if judging::KINDS.contains(kind) => {
             let kind = *kind;
-            Box::new(move || judge_cmd(ctx, id, kind, None))
+            Box::new(move || judge_cmd(ctx, id, kind, None, None))
         }
         ("judge", ["clash", "--with", other]) if crate::valid_id(other) => {
             let other = *other;
-            Box::new(move || judge_cmd(ctx, id, "clash", Some(other)))
+            Box::new(move || judge_cmd(ctx, id, "clash", Some(other), None))
         }
         ("launch", [role, flags @ ..]) => {
             let mut a = LaunchArgs {

@@ -371,7 +371,7 @@ impl Repo {
         let proof = serde_json::json!({"what": "fixture coverage", "commit": self.git(&["rev-parse", "main"]).trim(),
             "result": "checked", "command": "sh tests/run.sh", "output": self.measurement_output()}).to_string();
         if self.path("gdd/gates.yaml").is_file() {
-            args.extend(["--proof", &proof]);
+            args.extend(["--why", "I trust the existing coverage", "--proof", &proof]);
         }
         args.extend(["gdd/blueprint.md", "gdd/gates.yaml", "gdd/trust.feature", "gdd/protected",
             ".github/CODEOWNERS", "gdd/constitution.md", "gdd/debt.md"].into_iter()
