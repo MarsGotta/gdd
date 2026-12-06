@@ -1067,6 +1067,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 259. **The sitting reads the same zones as color.** The sitting could propose trust from a Markdown blueprint, but missed provisional paths in a split plan. It now reads the project plan and uses the same protection and trust rules as color. For a provisional zone with enough evidence, it proposes a dated rule for `gdd/trust.feature` with the paths and the numbers behind the proposal.
 
+260. **A brief can start provisional and still needs its checks.** A new change without paths came out green and went straight to build. A brief without a path estimate starts yellow. New work needs its scenarios and their checks even when the brief names no paths.
+
+261. **Use what changed in each round.** A build that reached payments was reviewed at the brief's light level and then rebuilt at red. Read the actual paths after the build and warn when another open change touched them. A rise adds the looks of the higher color. Ask for any outstanding scenario confirmation or hidden examples before judging the build already on the branch.
+
+262. **Record what crossed no gate.** CI edits, copy changes and tidies stopped until someone wrote a new machine gate. Record the paths the machine gates did not look at and let a reviewer read them. A protected path also needs the person. The metrics and the sitting count changes with no machine gate run beyond the seal and list the paths that crossed no gate. Adding a gate remains an explicit choice.
+
+263. **Read the brief according to its risk.** A trusted change got a reviewer merely because its paths differed from the estimate. The default is no reviewer on green, a reviewer on yellow and the reviewer and a person on red. A cold reader checks the brief against the goal outside protection. The person confirms protected scenarios, and the plan can still ask them to approve any brief. If protection has not been configured, name the default paths and where to maintain the list.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

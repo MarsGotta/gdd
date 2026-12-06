@@ -312,6 +312,18 @@ pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
     out.fact("skipped", json!(skipped));
 }
 
+pub(super) fn warn_default_protection(bp: &Blueprint, out: &mut Out) {
+    if color::uses_default_protection(bp) {
+        let instead = if bp.split() {
+            "Write gdd/protected with the paths and their owners."
+        } else {
+            "Run gdd upgrade-blueprint --split and write gdd/protected with the paths and their owners."
+        };
+        out.say(format!("No protection list is configured. The default protects the plan, CI, gate configuration, migrations, deploy and secrets. {instead}"));
+        out.fact("default_protection", true);
+    }
+}
+
 pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> Out {
     run("color", |out| {
         if draft && (id.is_none_or(|i| log_kind(i) != LogKind::Change) || paths.is_empty()) {
@@ -344,6 +356,7 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
                 &Project::open(&ctx.root).blueprint()?
             }
         };
+        warn_default_protection(bp, out);
         let (on, list, start, head) = if !paths.is_empty() {
             ("planned", paths.to_vec(), None, None)
         } else if let Some((start, head)) = &judged {
@@ -364,10 +377,25 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             ))?;
             ("touched", touched(ctx, start, head)?, Some(start), Some(head))
         };
-        let logged = progress.and_then(|p| p.color.clone());
+        let logged = if bp.gate_key() == "gates" {
+            progress.and_then(|p| p.planned.clone())
+        } else {
+            progress.and_then(|p| p.color.clone())
+        };
         // What its last review found holds too: the color never comes back under it.
         let held = progress.and_then(|p| p.color_now());
-        let c = color::color_of(&ctx.root, bp, &list, None, held, "").map_err(Fail::usage)?;
+        let actual = if on == "touched" && judged.is_none() && bp.gate_key() == "gates" {
+            match &change {
+                Some(l) => super::brief::actual_color(ctx, l)?,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let c = match actual {
+            Some(color) => color,
+            None => color::color_of(&ctx.root, bp, &list, None, held, "").map_err(Fail::usage)?,
+        };
         let rose = logged
             .as_deref()
             .is_some_and(|l| crate::color_rank(&c.color) > crate::color_rank(l));
@@ -375,7 +403,9 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             "{on}: {} (floor {}){}",
             c.color,
             c.floor,
-            if rose {
+            if rose && bp.gate_key() == "gates" {
+                format!(", above the original {} brief", logged.clone().unwrap_or_default())
+            } else if rose {
                 format!(
                     ", higher than the {} logged: back to Brief",
                     logged.clone().unwrap_or_default()
@@ -384,6 +414,9 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
                 String::new()
             }
         ));
+        if on == "touched" && bp.gate_key() == "gates" && let Some(l) = &change {
+            out.fact("next_command", l.state.next.command.as_str());
+        }
         if let (Some(s), Some(h)) = (start, head) {
             out.say(format!(
                 "what changed from {} to {}",
@@ -395,10 +428,12 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
             out.say(format!("  zone {z}: {}", ps.join(", ")));
         }
         if !c.uncovered.is_empty() {
-            out.say(format!(
-                "  no zone covers: {} (never green)",
-                c.uncovered.join(", ")
-            ));
+            let paths = c.uncovered.join(", ");
+            out.say(if bp.gate_key() == "gates" && !bp.uncovered_is_red() {
+                format!("  provisional (yellow): {paths}")
+            } else {
+                format!("  no zone covers: {paths} (never green)")
+            });
         }
         if !paths.is_empty() {
             let mut files: Vec<_> = color::planned_paths(&ctx.root, paths)

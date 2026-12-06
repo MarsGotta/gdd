@@ -301,21 +301,31 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
     let now = time::now();
-    let mut state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
-    let paths = brief::gate_paths(ctx, &bp, &state)?;
-    state.progress.gate_proofs_due = reports::gate_proofs_due(&project, &bp, &state.progress, &entries, &paths)?;
-    state.progress.gate_setup_paths = brief::uncovered_by_gates(&ctx.root, &bp, paths)?;
-    if !state.progress.gate_setup_paths.is_empty() || !state.progress.gate_proofs_due.is_empty() {
-        state.next = crate::next::next_step(id, &bp, &state.progress, &state.limits, &state.git, now);
+    let state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
+    let mut l = Loaded { project, bp, entries, state, fresh_launch: None };
+    let paths = brief::gate_paths(ctx, &l.bp, &l.state)?;
+    l.state.progress.gate_proofs_due = reports::gate_proofs_due(&l.project, &l.bp, &l.state.progress, &l.entries, &paths)?;
+    let p = &l.state.progress;
+    let modern = l.bp.gate_key() == "gates" && p.kind == Some(LogKind::Change) && p.shipped.is_none();
+    if modern && (p.built_since_brief() || p.ready_without_build()) {
+        if let Some(c) = brief::actual_color(ctx, &l)? {
+            let p = &mut l.state.progress;
+            p.apply_round_color(&brief::round_color(&c, p.color_now()));
+            p.change_answerers = l.bp.answering_zones(p.touched_zones()).map(|zone| {
+                zone.owner_choices().iter().map(|who| who.trim().to_lowercase()).collect()
+            }).collect();
+        }
     }
-    crate::closing::apply_goal_verdict(&mut state, &blueprint_log, now);
-    Ok(Loaded {
-        project,
-        bp,
-        entries,
-        state,
-        fresh_launch: None,
-    })
+    let p = &l.state.progress;
+    if modern && p.has_scenarios() && !p.hidden_examples && p.checks_done {
+        l.state.progress.hidden_due = sealing::hidden_examples(&l).map_err(Fail::usage)?;
+    }
+    let state = &mut l.state;
+    if modern || !state.progress.gate_proofs_due.is_empty() {
+        state.next = crate::next::next_step(id, &l.bp, &state.progress, &state.limits, &state.git, now);
+    }
+    crate::closing::apply_goal_verdict(state, &blueprint_log, now);
+    Ok(l)
 }
 
 /// When a release first held what a log shipped, where the blueprint counts from one: git says
@@ -338,7 +348,7 @@ fn released(
 /// said where the change waits for a person. Nothing once it shipped, where its verdict is
 /// `closing.who`'s, and nothing where none of its zones names anyone.
 fn who_answers(bp: &Blueprint, p: &state::Progress) -> Option<(String, Value)> {
-    let named = bp.who_answers(&p.zones);
+    let named = bp.who_answers(p.round_zones.as_deref().unwrap_or(&p.zones));
     if named.is_empty() || p.shipped.is_some() {
         return None;
     }
@@ -388,7 +398,7 @@ fn load_attempt(ctx: &Ctx, id: &str, step: &str, out: &mut Out) -> R<Loaded> {
         // A blueprint carried on the branch cannot change which waivers need its approval.
         let carried_blueprint = paths.iter().any(|p| p.eq_ignore_ascii_case("gdd/blueprint.md"));
         let waived_gate = l.state.progress.left.iter().any(|w| l.bp.check(&w.check).is_some());
-        if !carried_blueprint || !waived_gate {
+        if l.bp.gate_key() == "checks" && (!carried_blueprint || !waived_gate) {
             l.state.progress.color = Some(color);
         }
     }
@@ -437,6 +447,13 @@ fn main_blueprint(ctx: &Ctx) -> Option<Blueprint> {
 /// Refuse a step the state doesn't allow yet, with what moves the work instead. `head` is the
 /// commit a gates step would judge.
 fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
+    if l.bp.gate_key() == "gates" && matches!(step, "checks" | "build")
+        && (l.state.next.step == "reading"
+            || l.state.next.step == "brief" && l.state.progress.nature() == "new"
+                && l.state.progress.has_brief() && !l.state.progress.has_scenarios())
+    {
+        return Err(Fail::refuse("out-of-order", &l.state.next.say, &l.state.next.command));
+    }
     if matches!(step, "gates" | "review" | "ship")
         && l.state.next.blocked.as_deref() == Some("nature-mismatch")
     {
@@ -472,6 +489,16 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         ));
     }
     let mut named = event.clone();
+    if l.bp.gate_key() == "gates" && log::is_step(event, "build")
+        && event["stop"].is_null()
+        && let Some(mut c) = brief::actual_color(&Ctx { root: l.project.root.clone(), ..Ctx::default() }, l)?
+    {
+        if event["test_edits"].as_array().is_some_and(|paths| !paths.is_empty()) {
+            c.color = crate::higher(&c.color, "yellow").into();
+        }
+        let prior = state::Progress::of(id, &l.entries);
+        named["round_color"] = brief::round_color(&c, prior.color_now());
+    }
     if let Some(fresh) = &l.fresh_launch {
         named["report"]["fresh"] = fresh.clone();
     }
@@ -673,6 +700,18 @@ fn run_change<F: FnOnce(&mut Out) -> R<()>>(ctx: &Ctx, id: &str, command: &str, 
     if out.facts.contains_key("line") {
         match next::load_next(ctx, id) {
             Ok(l) => {
+                if let Some(round) = out.facts["line"].as_u64()
+                    .and_then(|line| l.entries.get(line.saturating_sub(1) as usize))
+                    .and_then(Entry::event).and_then(|event| event.get("round_color"))
+                {
+                    if round["rose"] == true {
+                        out.say(format!("the color rose to {} from what this round touched", str_of(round, "color")));
+                        out.fact("rose", true);
+                    }
+                    let paths: Vec<_> = round["paths"].as_array().into_iter().flatten()
+                        .filter_map(Value::as_str).map(str::to_owned).collect();
+                    alongside::warn_touched(ctx, id, &paths, &mut out);
+                }
                 if command == "gates" && !l.state.limits.slow.is_empty() {
                     out.say(format!(
                         "past its seconds, for the backlog: {}",

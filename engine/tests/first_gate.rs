@@ -32,12 +32,8 @@ fn start(r: &Repo, planned: bool) -> [String; 2] {
 }
 
 fn setup(r: &Repo) {
-    let next = r.gdd(&["next", ID]);
-    assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
-    assert!(next.has("set up") && next.has(PAGE), "{}", next.out);
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
-    assert!(launch.facts["prompt"].as_str().unwrap().contains(PLAN));
     let config = format!("{CONFIG}gates:\n  - id: page\n    type: machine\n    looks_at: [{PAGE}]\n    command: sh {TEST}\n");
     r.commit_on(
         &format!("gdd-seal/{ID}"), None,
@@ -63,6 +59,8 @@ fn build(r: &Repo, content: &str, from: Option<&str>) {
 fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief() {
     let r = project("");
     let files = start(&r, true);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
     setup(&r);
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(checks.code, 0, "{}", checks.out);
@@ -81,8 +79,9 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
 fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_change() {
     let r = project("/src/ui/ @mars\n");
     let files = start(&r, true);
-    let reading = r.report(ID, "reading", &review_text("pass", "red", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
+    let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
+        "--who", "@mars", "--where", "conversation", &files[0], &files[1]]);
+    assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
     setup(&r);
     let early = r.gdd(&["ship", ID, "--merge"]);
     assert_ne!(early.code, 0, "{}", early.out);
@@ -117,6 +116,11 @@ fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_cha
     let report = launch.with_reviewed(&review_text("pass", "red", &ran));
     let review = r.report(ID, "review", &report, &[]);
     assert_eq!(review.code, 0, "{}", review.out);
+    let question = r.gdd(&["ask", ID, "--of", "change", "Does the new page pass your review?"]);
+    assert_eq!(question.code, 0, "{}", question.out);
+    let line = question.facts["line"].as_u64().unwrap().to_string();
+    let approval = r.gdd(&["approve", ID, "--of", "change", "--ask", &line, "--who", "@mars", "--where", "conversation"]);
+    assert_eq!(approval.code, 0, "{}", approval.out);
     let shipped = r.gdd(&["ship", ID, "--merge"]);
     assert_eq!(shipped.code, 0, "{}", shipped.out);
     assert!(r.read(PLAN).contains("id: page"));
@@ -135,26 +139,19 @@ fn a_gdd1_change_still_waits_for_standing_checks() {
 }
 
 #[test]
-fn newly_touched_paths_go_to_the_checks_role_before_the_first_gate_run() {
+fn newly_touched_paths_do_not_force_a_new_gate() {
     let r = project("");
-    let files = start(&r, false);
+    start(&r, false);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
     let seal = format!("gdd-seal/{ID}");
     r.commit_on(&seal, None, &[("tests/initial.sh", "true\n")], "Seal initial checks");
     let report = report_block("gdd-checks", "sealed");
     let checks = r.report(ID, "checks", &report, &[]);
     assert_eq!(checks.code, 0, "{}", checks.out);
     build(&r, "new page\n", Some(&seal));
-    let blocked = r.gdd(&["gates", ID]);
-    assert_eq!(blocked.facts["refused"], "missing-gate", "{}", blocked.out);
-    assert!(blocked.facts["instead"].as_str().unwrap().starts_with("gdd launch first-page checks"));
-    setup(&r);
-    let checks = r.report(ID, "checks", &report, &[]);
-    assert_eq!(checks.code, 0, "{}", checks.out);
-    approve(&r, &files, "Mars");
-    r.merge_into(&format!("work/{ID}"), &[&seal]);
-    let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
-    assert_eq!(built.code, 0, "{}", built.out);
-    let gates = r.gdd(&["gates", ID]);
-    assert_eq!(gates.code, 0, "{}", gates.out);
-    assert!(gates.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page" && g["result"] == "pass"));
+    let judged = r.gdd(&["gates", ID]);
+    assert_eq!(judged.code, 0, "{}", judged.out);
+    assert_eq!(judged.facts["result"], "crossed no gate", "{}", judged.out);
+    assert_eq!(judged.facts["next"], "review", "{}", judged.out);
 }

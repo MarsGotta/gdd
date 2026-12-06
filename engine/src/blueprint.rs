@@ -10,6 +10,7 @@ pub struct Blueprint {
     pub front: Value,
     pub body: String,
     pub(crate) split_zones: Option<Vec<Zone>>,
+    pub(crate) default_protection: bool,
 }
 
 pub(crate) const MARKDOWN: &str = "gdd/blueprint.md";
@@ -593,6 +594,7 @@ impl Blueprint {
             front,
             body: body.to_string(),
             split_zones: None,
+            default_protection: false,
         })
     }
 
@@ -610,9 +612,12 @@ impl Blueprint {
         if front["contract"] != crate::CONTRACT || front.get("zones").is_some() {
             return Err("gdd/gates.yaml must name contract gdd/2 and keep zones in gdd/protected and gdd/trust.feature".into());
         }
-        let mut zones = match read(PLAN_FILES[1])? {
+        let protection = read(PLAN_FILES[1])?;
+        let owners = if protection.is_none() { read(CODEOWNERS)? } else { None };
+        let default_protection = protection.is_none() && owners.is_none();
+        let mut zones = match protection {
             Some(text) => protected_zones(&text, true)?,
-            None => protected_zones(&read(CODEOWNERS)?.unwrap_or_default(), false)?,
+            None => protected_zones(&owners.unwrap_or_default(), false)?,
         };
         let trust = read(PLAN_FILES[2])?.unwrap_or_default();
         let trusted = trusted_zones(&trust)?;
@@ -623,7 +628,7 @@ impl Blueprint {
         for zone in &mut zones {
             zone.gates = front["zone_gates"][&zone.id].as_str().map(str::to_string);
         }
-        Ok(Some(Self { front, body: String::new(), split_zones: Some(zones) }))
+        Ok(Some(Self { front, body: String::new(), split_zones: Some(zones), default_protection }))
     }
 
     pub(crate) fn split(&self) -> bool {

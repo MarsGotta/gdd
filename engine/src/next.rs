@@ -411,12 +411,14 @@ pub(crate) fn next_step(
     let next = if kind == LogKind::Setup {
         next_in_setup(id, p, lim, git, asks("person-review"), now)
     } else {
-        let split = bp.splits_reading(&color);
-        color_rose(id, p, &color)
+        let legacy = bp.gate_key() == "checks";
+        let color = if legacy { color.as_str() } else { p.color_now().unwrap_or(&color) };
+        let split = bp.splits_reading(color);
+        legacy.then(|| color_rose(id, p, color)).flatten()
             .or_else(|| nature_mismatch(id, p, git))
-            .or_else(|| before_the_build(id, p, lim, &color, split, p.brief_approval_applies() && asks("brief-approval"), now))
+            .or_else(|| before_the_build(id, p, lim, bp, color, split, now))
             .unwrap_or_else(|| {
-                from_the_build_on(id, p, lim, git, &color, asks("person-review") || p.around_judges, now)
+                from_the_build_on(id, p, lim, git, color, p.needs_person_review(bp), now)
             })
     };
     if next.blocked.as_deref() == Some("cap-spent") && p.limit_deferred {
@@ -519,9 +521,9 @@ fn before_the_build(
     id: &str,
     p: &Progress,
     lim: &Limits,
+    bp: &Blueprint,
     color: &str,
     split: bool,
-    asks_approval: bool,
     now: i64,
 ) -> Option<Next> {
     if p.brief_line.is_none() {
@@ -543,15 +545,29 @@ fn before_the_build(
             format!("gdd brief {id} ..."),
         ));
     }
-    if color == "red"
-        && p.brief_approval_applies()
-        && p.has_brief()
-        && !p.brief_read(split)
-        && !p.approved()
+    let legacy = bp.gate_key() == "checks";
+    if !legacy && p.nature() == "new" && p.has_brief() && !p.has_scenarios() && !p.checks_done {
+        return Some(n(
+            "brief",
+            "seal and log the scenarios for this new change before writing its checks",
+            format!("gdd seal {id} gdd/briefs/{id}.md <scenario files>, then gdd brief {id} gdd/briefs/{id}.md <scenario files>"),
+        ));
+    }
+    let asks_approval = p.asks_brief_approval(bp);
+    let reads = if legacy {
+        color == "red" && p.brief_approval_applies() && p.has_brief()
+    } else {
+        p.has_scenarios() && !p.protected_scenarios()
+    };
+    if reads
+        && !(p.brief_read(split) || !legacy && p.whole_reading)
+        && (!legacy || !p.approved())
         && !p.built_since_brief()
         && p.open_ask().is_none()
     {
         let say = match p.next_part().filter(|_| split) {
+            Some(part) if !legacy => format!("launch gdd-review to read the scenarios against the goal with a clean context. The next part is `{part}`"),
+            None if !legacy => "launch gdd-review to read the scenarios against the goal with a clean context".into(),
             Some(part) => format!(
                 "a red brief is read before the person approves it, here in three parts with a reader each, and `{part}` is next: launch gdd-review to read it, and once the three are in take into a new version what you agree with, up to three additions in all"
             ),
@@ -574,16 +590,11 @@ fn before_the_build(
             format!("gdd brief {id} <files of the new version>"),
         ));
     }
-    if !p.gate_setup_paths.is_empty() || !p.gate_proofs_due.is_empty() {
+    if !p.gate_proofs_due.is_empty() {
         let mut next = checks_step(id, p, lim);
         if next.step == "checks" {
-            next.say = if p.gate_setup_paths.is_empty() {
-                format!("launch gdd-checks to prove {} on the protected paths this change touched",
-                    p.gate_proofs_due.iter().cloned().collect::<Vec<_>>().join(", "))
-            } else {
-                format!("launch gdd-checks to set up a gate for {} in this change's checks step",
-                    p.gate_setup_paths.join(", "))
-            };
+            next.say = format!("launch gdd-checks to prove {} on the protected paths this change touched",
+                p.gate_proofs_due.iter().cloned().collect::<Vec<_>>().join(", "));
         }
         return Some(next);
     }
@@ -597,6 +608,13 @@ fn before_the_build(
     }
     if asks_approval && !p.approved() {
         return Some(approval_step(id, p, color, now));
+    }
+    if p.hidden_due {
+        let mut next = checks_step(id, p, lim);
+        if next.step == "checks" {
+            next.say = "launch gdd-checks to seal the missing hidden examples".into();
+        }
+        return Some(next);
     }
     if p.needs_checks_fix() || p.needs_first_checks() && !p.checks_done {
         return Some(checks_step(id, p, lim));
@@ -625,11 +643,16 @@ fn approval_step(id: &str, p: &Progress, color: &str, now: i64) -> Next {
     } else {
         String::new()
     };
+    let what = if p.round_protected && p.built_since_brief() {
+        "confirm the sealed scenarios before judging this build".into()
+    } else {
+        format!("approve what has to pass, which {color} asks for, before anyone builds{read}")
+    };
     waiting_or_ask(
         id,
         p,
         "brief",
-        &format!("approve what has to pass, which {color} asks for, before anyone builds{read}"),
+        &what,
         &format!(
             "gdd approve {id} --of brief --version {} --who <person> --where conversation <files>",
             p.version.unwrap_or(1)

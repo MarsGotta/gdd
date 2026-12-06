@@ -12,7 +12,7 @@ fn gates_blueprint() -> String {
 }
 
 fn build_page(r: &Repo) {
-    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     r.commit_on(
         &format!("work/{ID}"),
@@ -32,7 +32,7 @@ fn a_gate_receives_its_start_and_only_the_touched_paths_it_looks_at() {
     );
     let r = Repo::with(&bp);
     let start = r.git(&["rev-parse", "main"]);
-    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     let extra = "src/ui/it's <since> & safe.txt";
     r.commit_on(
@@ -80,6 +80,8 @@ fn the_same_paths_get_the_same_machine_gates_in_green_and_red() {
         ]);
         assert_eq!(brief.code, 0, "{}", brief.out);
         assert_eq!(brief.facts["color"], color);
+        let reading = r.report(ID, "reading", &review_text("pass", color, ""), &[]);
+        assert_eq!(reading.code, 0, "{}", reading.out);
         r.commit_on(
             &format!("gdd-seal/{ID}"),
             None,
@@ -222,7 +224,7 @@ fn touched_paths_that_start_with_a_dash_reach_the_tool_as_paths() {
         "  - id: lint\n    type: machine\n    looks_at: [':(literal)--version']\n    command: |-\n      sh -c 'test \"$1\" = ./--version && test -f \"$1\"' sh <touched>\n  - id: review\n",
     );
     let r = Repo::with(&bp);
-    let brief = r.gdd(&["brief", ID, "--paths", PAGE]);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     r.commit_on(&format!("work/{ID}"), Some("main"), &[(PAGE, "new page\n"), ("--version", "a file\n")], "Change the page");
     let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);

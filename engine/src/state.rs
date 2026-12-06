@@ -193,6 +193,8 @@ pub struct Progress {
     /// The last `lower` event, until a brief step raises the color above what it lowered it to.
     pub lowered: Option<Lowered>,
     pub planned: Option<String>,
+    pub(crate) brief_color: Option<String>,
+    pub(crate) scenarios_confirmed: bool,
     pub version: Option<i64>,
     pub base: Option<String>,
     pub start: Option<String>,
@@ -205,7 +207,12 @@ pub struct Progress {
     pub around_judges: bool,
     pub brief_stopped: Option<String>,
     pub brief_files: BTreeMap<String, String>,
-    pub(crate) gate_setup_paths: Vec<String>,
+    pub(crate) round_zones: Option<Vec<String>>,
+    pub(crate) round_protected: bool,
+    pub(crate) unwatched: Vec<String>,
+    pub(crate) protected_unwatched: bool,
+    pub(crate) hidden_examples: bool,
+    pub(crate) hidden_due: bool,
     pub(crate) setup_gates: BTreeSet<String>,
     pub(crate) gate_proofs_due: BTreeSet<String>,
     gate_plan_line: Option<usize>,
@@ -280,6 +287,7 @@ pub struct Progress {
     pub last_ts: Option<i64>,
     pub checks_runs: i64,
     pub readings_n: i64,
+    pub(crate) whole_reading: bool,
     pub briefs: i64,
     /// Briefed while the project's gates were still being set up: its first gates wait for them
     /// and take them in (decision 140).
@@ -370,6 +378,42 @@ impl Progress {
 
     pub fn brief_approval_applies(&self) -> bool {
         self.color_now() == Some("red") || !self.builder_raised_to_yellow && matches!(self.nature(), "new" | "debt")
+    }
+
+    pub(crate) fn asks_brief_approval(&self, bp: &Blueprint) -> bool {
+        let legacy = bp.gate_key() == "checks";
+        let color = if legacy { self.color.as_deref() } else { self.brief_color.as_deref() };
+        let explicit = color.is_some_and(|color| bp.color_asks(color, "brief-approval"));
+        if legacy {
+            return self.brief_approval_applies() && explicit;
+        }
+        explicit || self.protected_scenarios() && !self.scenarios_confirmed
+    }
+
+    pub(crate) fn protected_scenarios(&self) -> bool {
+        (self.floor.as_deref() == Some("red") || self.round_protected)
+            && self.has_scenarios()
+    }
+
+    pub(crate) fn has_scenarios(&self) -> bool {
+        self.brief_files.keys().any(|file| file.ends_with(".feature"))
+    }
+
+    pub(crate) fn needs_person_review(&self, bp: &Blueprint) -> bool {
+        let modern = bp.gate_key() == "gates";
+        let color = if modern { self.color_now() } else { self.color.as_deref() };
+        self.around_judges || self.protected_unwatched || color.is_some_and(|color| {
+            bp.color_asks(color, "person-review")
+                || modern && self.kind == Some(LogKind::Change) && color == "red"
+        })
+    }
+
+    pub(crate) fn apply_round_color(&mut self, round: &Value) {
+        let Some(color) = round["color"].as_str() else { return };
+        let held = self.color_now().unwrap_or(color);
+        self.color = Some(crate::higher(color, held).to_owned());
+        self.round_zones = Some(strings(&round["zones"]));
+        self.round_protected = round["floor"] == "red";
     }
 
     pub fn needs_first_checks(&self) -> bool {
@@ -494,10 +538,10 @@ impl Progress {
     }
 
     fn requirements(&self) -> impl Iterator<Item = (&String, &String)> {
-        let has_scenarios = self.brief_files.keys().any(|p| p.starts_with("features/"));
+        let has_scenarios = self.has_scenarios();
         self.brief_files
             .iter()
-            .filter(move |(p, _)| !has_scenarios || p.starts_with("features/"))
+            .filter(move |(p, _)| !has_scenarios || p.ends_with(".feature"))
     }
 
     /// A version or waiver does not change approval. Adding or removing a scenario file, or
@@ -563,7 +607,7 @@ impl Progress {
     pub fn touched_zones(&self) -> &[String] {
         match &self.last_review {
             Some(review) if !review.zones.is_empty() => &review.zones,
-            _ => &self.zones,
+            _ => self.round_zones.as_deref().unwrap_or(&self.zones),
         }
     }
 
@@ -919,6 +963,7 @@ impl Progress {
                     if self.lowered.as_ref().is_some_and(above) {
                         self.lowered = None;
                     }
+                    self.brief_color = Some(c.into());
                     self.color = Some(c.into());
                     self.floor = v["color"]["floor"]
                         .as_str()
@@ -940,7 +985,9 @@ impl Progress {
                 let files = hashes(&v["files"]);
                 if files != self.brief_files {
                     self.gaps.clear();
+                    self.whole_reading = false;
                 }
+                self.scenarios_confirmed = v["scenarios_confirmed"] == true;
                 self.brief_files = files;
                 if let Some(goal) = v.get("goal").filter(|g| g.is_object()) {
                     self.goal = Some(goal.clone());
@@ -964,6 +1011,9 @@ impl Progress {
                 }
                 self.brief_line = Some(line);
                 self.checks_done = false;
+                self.round_zones = None;
+                self.round_protected = false;
+                self.hidden_examples = false;
                 self.regression_gate = None;
                 self.regression_passed = false;
                 self.checks_stopped = 0;
@@ -987,7 +1037,10 @@ impl Progress {
                     }
                 } else {
                     self.checks_done = true;
-                    self.regression_gate = v["regression_gate"].as_str().map(str::to_string);
+                    self.hidden_examples |= v["seal"]["hidden"].is_string();
+                    if v["seal"]["hidden_only"] != true {
+                        self.regression_gate = v["regression_gate"].as_str().map(str::to_string);
+                    }
                     self.regression_passed = false;
                     // The checks role got past what a reading found missing.
                     self.gaps.clear();
@@ -1038,6 +1091,7 @@ impl Progress {
                 }
             }
             "build" => {
+                self.apply_round_color(&v["round_color"]);
                 self.builds += 1;
                 if let Some(files) = v["test_edits"].as_array() {
                     self.builder_test_edits = files.iter().filter_map(Value::as_str).map(str::to_owned).collect();
@@ -1087,6 +1141,9 @@ impl Progress {
                 }
             }
             "gates" => {
+                self.apply_round_color(&v["round_color"]);
+                self.unwatched = strings(&v["unwatched"]);
+                self.protected_unwatched = v["protected_unwatched"] == true;
                 self.set_aside = None;
                 self.gates_ever += 1;
                 self.gates_since_wait += 1;
@@ -1181,8 +1238,12 @@ impl Progress {
                 }
                 match v["part"].as_str() {
                     Some(part) => self.parts_read.push(part.into()),
-                    None if self.red_since.is_some_and(|l| l < line) => self.read_since_red = true,
-                    None => {}
+                    None => {
+                        self.whole_reading = true;
+                        if self.red_since.is_some_and(|l| l < line) {
+                            self.read_since_red = true;
+                        }
+                    }
                 }
             }
             "ship" => {
@@ -1414,11 +1475,6 @@ impl Progress {
             ));
         }
         if matches!(st, "build" | "gates" | "review" | "ship") {
-            if !self.gate_setup_paths.is_empty() {
-                return Err(("missing-gate", format!(
-                    "the checks role sets up a gate for {} first", self.gate_setup_paths.join(", ")
-                )));
-            }
             if !self.gate_proofs_due.is_empty() {
                 return Err(("missing-proofs", "the new gate needs proof on the protected paths first".into()));
             }
@@ -1426,18 +1482,23 @@ impl Progress {
                 return Err(("needs-approval", "the person approves the new gate with the brief first".into()));
             }
         }
-        if kind == LogKind::Change && self.nature() != "new" && color == "red" && asks("brief-approval")
-            && matches!(st, "gates" | "review" | "ship") && !self.approved()
+        let modern = bp.is_some_and(|b| b.gate_key() == "gates");
+        let asks_approval = bp.is_some_and(|b| self.asks_brief_approval(b));
+        if kind == LogKind::Change && matches!(st, "gates" | "review" | "ship") && !self.approved()
+            && (modern && asks_approval || !modern && self.nature() != "new" && color == "red" && asks("brief-approval"))
         {
-            return Err(("needs-approval", "the person must approve the red brief before the change is judged or shipped".into()));
+            return Err(("needs-approval", "the person must approve the brief before the change is judged or shipped".into()));
+        }
+        if self.hidden_due && matches!(st, "gates" | "review" | "ship") {
+            return Err(("hidden-examples-missing", "the checks role supplies the hidden examples before judging".into()));
         }
         match st {
             "checks" | "reading" if kind == LogKind::Change => {
                 if self.brief_line.is_none() {
                     return Err(("out-of-order", format!("a {st} step before the brief step")));
                 }
-                if st == "checks" && !setting_up && self.gate_setup_paths.is_empty() && self.gate_proofs_due.is_empty()
-                    && self.brief_approval_applies() && asks("brief-approval") && !self.approved()
+                if st == "checks" && !setting_up && self.gate_proofs_due.is_empty()
+                    && asks_approval && !self.approved()
                 {
                     return Err((
                         "needs-approval",
@@ -1458,7 +1519,7 @@ impl Progress {
                     if self.brief_stopped.is_some() {
                         return Err(("out-of-order", "a stopped brief must be taken up again before building".into()));
                     }
-                    if self.brief_approval_applies() && asks("brief-approval") && !self.approved() {
+                    if asks_approval && !self.approved() && (!modern || !self.built_since_brief()) {
                         return Err((
                             "needs-approval",
                             format!(
@@ -1514,7 +1575,7 @@ impl Progress {
                     }
                 }
             }
-            "ship" => self.may_ship(kind, asks("person-review") || self.around_judges, &color)?,
+            "ship" => self.may_ship(kind, bp.is_some_and(|b| self.needs_person_review(b)), &color)?,
             _ => {}
         }
         Ok(())

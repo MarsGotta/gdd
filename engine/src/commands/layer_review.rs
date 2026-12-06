@@ -6,7 +6,7 @@
 use super::*;
 
 /// Why no reviewer was needed, as the step and the command say it.
-const NOTHING_LEFT: &str = "every gate that applied ran, with none failed, reported or left for afterwards; it touched the paths its brief planned and no other, in zones with no gates of their own and of the color of its brief; its builder declared no product decision; and it sealed nothing of its own";
+const LEGACY_NOTHING_LEFT: &str = "every gate that applied ran, with none failed, reported or left for afterwards; it touched the paths its brief planned and no other, in zones with no gates of their own and of the color of its brief; its builder declared no product decision; and it sealed nothing of its own";
 
 /// What the layer computed of a change it reviews itself: where from, on which commit, and the
 /// color of what the change touched.
@@ -28,7 +28,17 @@ pub(super) fn judged(ctx: &Ctx, l: &Loaded) -> Option<Result<Reviewed, String>> 
     let (color, head) = (p.color.as_deref()?, gates.head.as_deref()?);
     let bp = l.project.blueprint_at(&gates.start)?;
     // Beside a check that is no machine gate the key changes nothing, as the blueprint's warning says.
-    if !bp.reviewer_when_needed(color) || bp.judged_by_someone(color).is_some() {
+    let legacy = bp.gate_key() == "checks";
+    let needed = if legacy {
+        !bp.reviewer_when_needed(color) || bp.judged_by_someone(color).is_some()
+    } else {
+        color != "green"
+            || bp.front["colors"][color]["reviewer"] == "always"
+            || bp.color_checks(color).iter().any(|id| {
+                id != "brief-approval" && bp.check(id).is_none_or(|gate| gate.kind != "machine")
+            })
+    };
+    if needed {
         return None;
     }
     let reviewed = |color| Reviewed {
@@ -49,6 +59,10 @@ fn nothing_left(
     gates: &state::GatesRun,
 ) -> Result<color::Colored, String> {
     let p = &l.state.progress;
+    let legacy = bp.gate_key() == "checks";
+    if !p.unwatched.is_empty() {
+        return Err(format!("these paths crossed no gate: {}", p.unwatched.join(", ")));
+    }
     let (root, start) = (&ctx.root, gates.start.as_str());
     let head = gates.head.as_deref().unwrap_or_default();
     let edits = super::sealing::builder_test_edits_at(ctx, l, bp, start, head)
@@ -69,7 +83,7 @@ fn nothing_left(
         return Err("a reviewer was already launched for it, and every later review of it is a reviewer's".into());
     }
     // Its seal holds nothing of its own to read: no brief, no scenarios, no checks.
-    if p.sealed_any || !p.sealed.is_empty() || l.state.git.seal_tip.is_some() {
+    if legacy && (p.sealed_any || !p.sealed.is_empty() || l.state.git.seal_tip.is_some()) {
         return Err("it has a seal of its own, with a brief, scenarios or checks to read".into());
     }
     let touched = touched(ctx, start, head).map_err(|fail| fail.lines.join(" "))?;
@@ -84,7 +98,9 @@ fn nothing_left(
     if let Some(zone) = bp.zones().into_iter().find(own_gates) {
         return Err(format!("zone {} has gates of its own", zone.id));
     }
-    done_as_planned(root, &p.paths, &touched)?;
+    if legacy {
+        done_as_planned(root, &p.paths, &touched)?;
+    }
     // A product choice the brief left open is checked against the rules by whoever reads them.
     match p.decisions.as_ref().map_or(0, Vec::len) {
         0 => {}
@@ -98,7 +114,7 @@ fn nothing_left(
     }
     let main = git::branch_ref(&git::main_branch(root));
     let base_held = p.base.as_deref().is_some_and(|base| git::is_ancestor(root, base, start));
-    if !base_held || !git::is_ancestor(root, start, &main) {
+    if legacy && (!base_held || !git::is_ancestor(root, start, &main)) {
         return Err("between its base and its start there is more than what the main branch brought".into());
     }
     every_check_ran(l, bp, color, gates)?;
@@ -184,6 +200,11 @@ pub(super) fn review(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
         None,
     );
     let color = json!({"on": "touched", "start": start, "head": head, "zones": c.zones.keys().collect::<Vec<_>>(), "uncovered": c.uncovered, "floor": c.floor, "color": c.color, "why": c.why});
+    let why = if l.bp.gate_key() == "checks" {
+        LEGACY_NOTHING_LEFT
+    } else {
+        "the change is green, every touched path was looked at by a machine gate, and no review evidence is outstanding"
+    };
     let m = obj(vec![
         ("step", json!("review")),
         ("report", report),
@@ -193,11 +214,11 @@ pub(super) fn review(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
         ("findings", json!([])),
         ("closed", json!([])),
         ("by", json!("layer")),
-        ("why", json!(NOTHING_LEFT)),
+        ("why", json!(why)),
     ]);
     let line = write(l, id, &new_event(id, "step", &time::now_string(), m))?;
     out.say(format!(
-        "no reviewer was launched: {NOTHING_LEFT}. Nothing is left for a reviewer to judge, so the layer wrote the review step itself, line {line}: pass, {}",
+        "no reviewer was launched: {why}. Nothing is left for a reviewer to judge, so the layer wrote the review step itself, line {line}: pass, {}",
         c.color
     ));
     out.fact("by", "layer");

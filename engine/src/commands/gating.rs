@@ -256,14 +256,6 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         let edits = super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, &head)?;
         super::sealing::check_build_test_edits(ctx, &l, &edits, &head)?;
-        let touched_color = super::brief::touched_color(ctx, &l)?;
-        if l.state.progress.nature() != "new" && l.bp.color_asks("red", "brief-approval")
-            && touched_color.as_ref().is_some_and(|(_, color)| color == "red")
-            && l.state.progress.color.as_deref() != Some("red")
-        {
-            return Err(Fail::refuse("needs-approval", "the change touched red paths outside its brief's color",
-                format!("log the red brief with the paths Git found, then ask for approval: gdd brief {id} --color red --why 'The change touches protected paths' --paths <paths>")));
-        }
         if l.state.progress.nature() == "undo" {
             super::sealing::check_undo(ctx, &l, &start, &head)?;
         }
@@ -341,6 +333,45 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             ("head", json!(head)),
             ("gates", json!(gates)),
         ]);
+        if !legacy && log_kind(id) == LogKind::Change {
+            let p = &l.state.progress;
+            let from = if p.checks_only() { p.base.as_deref().unwrap_or(&start) } else { &start };
+            let paths = super::brief::round_paths(ctx, p, from, &head)?;
+            let watchers: Vec<_> = ran.iter().filter(|run| run.check != "seal")
+                .filter_map(|run| l.bp.check(&run.check))
+                .filter(|gate| gate.kind == "machine")
+                .collect();
+            let tests_only = |gate: &crate::blueprint::Check| super::sealing::mutation_gate(&l.bp, &gate.id);
+            let mut unwatched = super::brief::unwatched_paths(
+                &ctx.root, paths, watchers.iter().filter(|gate| !tests_only(gate)).map(|gate| gate.when.as_slice())
+            )?;
+            if !unwatched.is_empty() && watchers.iter().any(tests_only) {
+                let tests = mutation_tests(ctx, &l, &start)?;
+                for gate in watchers.iter().filter(|gate| tests_only(gate)) {
+                    let checked = gates::paths_for(&ctx.root, &tests, &gate.when).map_err(Fail::usage)?;
+                    unwatched.retain(|path| !checked.contains(path));
+                }
+            }
+            let crossed = watchers.is_empty();
+            if !unwatched.is_empty() {
+                out.say(format!("paths that crossed no gate: {}", unwatched.join(", ")));
+            }
+            if crossed && passed {
+                m.insert("result".into(), json!("crossed no gate"));
+                out.say("this change crossed no gate apart from the seal");
+                out.fact("result", "crossed no gate");
+            }
+            let protected_unwatched = super::sealing::protected(&l, &unwatched).map_err(Fail::usage)?;
+            m.insert("unwatched".into(), json!(unwatched));
+            m.insert("protected_unwatched".into(), json!(protected_unwatched));
+            m.insert("crossed_no_gate".into(), json!(crossed));
+            if let Some(c) = super::brief::actual_color(ctx, &l)? {
+                let prior = state::Progress::of(id, &l.entries);
+                m.insert("round_color".into(), super::brief::round_color(&c, prior.color_now()));
+            }
+            out.fact("unwatched", json!(unwatched));
+            out.fact("crossed_no_gate", crossed);
+        }
         if !debt_paid.is_empty() {
             m.insert("debt_paid".into(), json!(debt_paid));
             out.fact("debt_paid", json!(debt_paid));
@@ -406,7 +437,9 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         ));
         out.fact("head", json!(head));
         out.fact("start", json!(start));
-        out.fact("passed", passed);
+        if out.facts.get("crossed_no_gate") != Some(&Value::Bool(true)) || !passed {
+            out.fact("passed", passed);
+        }
         out.fact("line", line);
         out.fact("gates", check_facts(&ran));
         if !passed {
@@ -430,7 +463,7 @@ fn check_triggers(bp: &Blueprint) -> R<()> {
         return Err(Fail::refuse(
             "bad-blueprint",
             format!("gate {} has an unknown trigger {:?}", gate.id, gate.on),
-            "write touch, schedule or after-ship under on in gdd/blueprint.md and have the person approve it",
+            format!("write touch, schedule or after-ship under on in {} and have the person approve it", bp.config_path()),
         ));
     }
     Ok(())
@@ -453,7 +486,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         let project = Project::open(&ctx.root);
         let bp = project.checked_blueprint_at(&head)?.ok_or_else(|| Fail::refuse(
             "bad-blueprint",
-            format!("{main} at {} holds no readable gdd/blueprint.md", git::short(&head)),
+            format!("{main} at {} holds no readable GDD plan", git::short(&head)),
             format!("bring the approved blueprint to {main}, then run {command}"),
         ))?;
         check_triggers(&bp)?;
@@ -580,7 +613,7 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: &str, out: &m
             return Err(Fail::refuse(
                 "bad-blueprint",
                 format!("the machine gate {check} has no command"),
-                "give it a command in gdd/blueprint.md and have the person approve the blueprint",
+                format!("give it a command in {} and have the person approve the plan", l.bp.config_path()),
             ));
         }
         let mut selected = gates::Planned::machine(c, &|specs| {
@@ -1043,7 +1076,7 @@ fn plan_for(
                 p.check, p.tier
             ),
             format!(
-                "write it right in gdd/blueprint.md, which the person approves; then gdd gates {id}"
+                "correct its tier in {}, have the person approve the plan, then run gdd gates {id}", l.bp.config_path()
             ),
         ));
     }
@@ -1143,7 +1176,7 @@ fn fill_commands(
             gates::paths_for(&ctx.root, paths, &p.looks_at).map_err(|why| Fail::refuse(
                 "bad-blueprint",
                 format!("git could not match the files gate {} looks at: {why}", p.check),
-                format!("check its looks_at pathspecs in gdd/blueprint.md, then run gdd gates {id} again"),
+                format!("check its looks_at pathspecs in {}, then run gdd gates {id} again", l.bp.config_path()),
             ))?
         } else {
             std::borrow::Cow::Borrowed(touched)
@@ -1156,7 +1189,7 @@ fn fill_commands(
                     p.check
                 ),
                 format!(
-                    "write the gate's real command in gdd/blueprint.md, from the constitution, and have the person approve the blueprint; then gdd gates {id}"
+                    "write the gate's real command in {}, have the person approve the plan, then run gdd gates {id}", l.bp.config_path()
                 ),
             )
         })?;

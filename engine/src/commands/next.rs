@@ -195,6 +195,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             return next_project(ctx, out);
         };
         let l = load_next(ctx, id)?;
+        super::zones::warn_default_protection(&l.bp, out);
         let s = &l.state;
         let mut questions = vec![];
         super::waiting::show_role_questions(&l.entries, id, out, &mut questions);
@@ -343,6 +344,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
             held
         }
     };
+    super::zones::warn_default_protection(&bp, out);
     for p in bp.problems() {
         out.say(format!("the blueprint: {p}"));
     }

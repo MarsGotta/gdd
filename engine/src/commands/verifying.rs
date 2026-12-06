@@ -22,7 +22,7 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             None
         };
         if bp.is_none() {
-            out.say("there is no gdd/blueprint.md: the order of colors can't be checked");
+            out.say("there is no GDD plan: the order of colors can't be checked");
         }
         let ids: Vec<String> = if all || ids.is_empty() {
             project.log_ids()
@@ -95,8 +95,10 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
         // stops nothing, and no log is wrong for it.
         let whole = all || ids.len() == project.log_ids().len();
         let about_blueprint = bp.as_ref().filter(|_| whole).map_or(vec![], Blueprint::warnings);
-        for w in &about_blueprint {
-            out.say(format!("warning gdd/blueprint.md: {w} (blueprint)"));
+        if let Some(bp) = &bp {
+            for w in &about_blueprint {
+                out.say(format!("warning {}: {w} (blueprint)", bp.config_path()));
+            }
         }
         out.fact("blueprint_warnings", json!(about_blueprint));
         out.say(format!(

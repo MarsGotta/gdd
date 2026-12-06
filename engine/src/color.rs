@@ -15,6 +15,18 @@ pub struct Colored {
     pub why: String,
 }
 
+const DEFAULT_PROTECTED: &[&str] = &[
+    "gdd/blueprint.md", "gdd/gates.yaml", "gdd/protected", "gdd/trust.feature",
+    "gdd/constitution.md", "gdd/check.sh", "gdd/limits.sh", "gdd/gates/**",
+    ".github/CODEOWNERS", ".github/workflows/**", ".gitlab-ci.yml", ".circleci/**",
+    "Jenkinsfile", "**/migrations/**", "**/deploy/**", "**/secrets/**",
+];
+
+pub(crate) fn uses_default_protection(bp: &Blueprint) -> bool {
+    bp.default_protection || bp.gate_key() == "gates" && !bp.split()
+        && !bp.zones().iter().any(|zone| zone.color == "red" && !zone.paths.is_empty())
+}
+
 /// The floor a set of zone hits gives: the highest color among them, and never green for a path
 /// no zone covers (yellow, or red where the blueprint says so).
 pub fn floor(
@@ -22,7 +34,8 @@ pub fn floor(
     zones: &BTreeMap<String, Vec<String>>,
     uncovered: &[String],
 ) -> String {
-    let mut f = "green".to_string();
+    let protected = uses_default_protection(bp) && zones.contains_key("default protection");
+    let mut f = if protected { "red" } else { "green" }.to_owned();
     for z in bp.zones() {
         if zones.contains_key(&z.id) {
             f = crate::higher(&f, &z.color).to_string();
@@ -119,6 +132,13 @@ fn zone_hits(
         }
     }
     hits.extend(owned);
+    if uses_default_protection(bp) {
+        let patterns: Vec<_> = DEFAULT_PROTECTED.iter().map(|pattern| format!(":(top,glob){pattern}")).collect();
+        let files = matching(&patterns)?;
+        if !files.is_empty() {
+            hits.push(("default protection".into(), files));
+        }
+    }
     Ok(hits)
 }
 
@@ -280,14 +300,19 @@ pub fn color_of(
         .map(|p| clean_path(p))
         .collect::<Result<_, _>>()?;
     let paths = &paths[..];
-    let fl = floor(bp, &zones, &uncovered);
+    let fl = if bp.gate_key() == "gates" && paths.is_empty() && logged.is_none() {
+        "yellow".into()
+    } else {
+        floor(bp, &zones, &uncovered)
+    };
     let mut color = fl.clone();
     let mut reasons = vec![];
     if !uncovered.is_empty() {
-        reasons.push(format!(
-            "{} no zone covers, never green",
-            uncovered.join(", ")
-        ));
+        reasons.push(if bp.gate_key() == "gates" && !bp.uncovered_is_red() {
+            format!("{}: provisional (yellow)", uncovered.join(", "))
+        } else {
+            format!("{} no zone covers, never green", uncovered.join(", "))
+        });
     }
     if let Some(r) = raise {
         if crate::color_rank(r).is_none() {

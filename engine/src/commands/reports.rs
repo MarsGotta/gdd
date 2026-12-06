@@ -420,7 +420,6 @@ fn report_checks(
     }
     if p.retires
         && !p.checks_done
-        && p.gate_setup_paths.is_empty()
         && (p.nature() != "new" || !p.has_brief())
         && !p.checks_only()
         && p.nature() != "fix"
@@ -430,6 +429,14 @@ fn report_checks(
             "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [], "hidden": hidden,
         }));
         out.say("the checks role reported its retirement sweep with no changes to seal");
+        return Ok(());
+    }
+    if p.hidden_due && hidden.is_some() && l.state.git.seal_tip == p.start {
+        m.insert("seal".into(), json!({
+            "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [],
+            "hidden": hidden, "proof_only": true, "hidden_only": true,
+        }));
+        out.say("recorded the hidden examples on their own commit");
         return Ok(());
     }
     let tip = l.state.git.seal_tip.clone().ok_or(Fail::refuse(
@@ -573,7 +580,8 @@ fn report_checks(
         }
         proofs = previous_proofs;
     }
-    let protected = super::sealing::protected(l, &p.gate_setup_paths).map_err(Fail::usage)?;
+    let paths = super::brief::gate_paths(ctx, &l.bp, &l.state)?;
+    let protected = !new_gates.is_empty() && super::sealing::protected(l, &paths).map_err(Fail::usage)?;
     let mut protected_gates = p.gate_proofs_due.clone();
     if protected {
         protected_gates.extend(new_gates.iter().cloned());
@@ -631,16 +639,14 @@ fn report_checks(
 
 /// A checks round can add coverage to this change's seal. The rest of the plan stays as read.
 fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTreeSet<String>> {
-    let paths = &l.state.progress.gate_setup_paths;
-    if paths.is_empty() {
+    let file = l.bp.config_path();
+    if l.bp.gate_key() != "gates" || log_kind(id) != LogKind::Change
+        || !changed.iter().any(|path| path == file)
+    {
         return Ok(BTreeSet::new());
     }
-    let file = l.bp.config_path();
-    let remedy = format!("add the missing gate in {file} on gdd-seal/{id}, then gdd report {id} checks <file>");
-    let refuse = |why: String| Fail::refuse("missing-gate", why, &remedy);
-    if !changed.iter().any(|path| path == file) {
-        return Err(refuse(format!("no gate was added for {}", paths.join(", "))));
-    }
+    let remedy = format!("add the machine gate in {file} on gdd-seal/{id}, or restore {file} and report the checks: gdd report {id} checks <file>");
+    let refuse = |why: String| Fail::refuse("invalid-gate-addition", why, &remedy);
     let candidate = l.project.checked_blueprint_at(tip)?
         .filter(|bp| bp.config_path() == file)
         .ok_or_else(|| refuse(format!("the seal must contain {file}")))?;
@@ -670,9 +676,8 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
         }
         added.insert(name.into());
     }
-    let uncovered = super::brief::uncovered_by_gates(&l.project.root, &candidate, paths.clone())?;
-    if !uncovered.is_empty() {
-        return Err(refuse(format!("the new gates still leave {} uncovered", uncovered.join(", "))));
+    if added.is_empty() {
+        return Err(refuse(format!("no machine gate was added in {file}")));
     }
     Ok(added)
 }
@@ -1384,7 +1389,7 @@ fn report_review(
             json!({"on": "touched", "start": start, "head": head, "zones": [], "uncovered": [], "floor": null, "color": raise, "why": "no git: the reviewer's word"})
         }
     };
-    // A color that rose sends the change back to Brief whatever its findings say: it is recorded.
+    // A reviewer can record a color it raised in the same report as its findings.
     let rank = |c: Option<&str>| c.and_then(crate::color_rank);
     let rose = rank(colorobj["color"].as_str()) > rank(p.color.as_deref());
     let ran = commands_ran(r);

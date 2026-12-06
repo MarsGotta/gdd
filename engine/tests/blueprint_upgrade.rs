@@ -141,7 +141,7 @@ fn old_and_new_gate_records_can_share_one_project() {
     let r = Repo::new();
     assert_eq!(r.gdd(&["upgrade-blueprint"]).code, 0);
     r.commit("Upgrade the blueprint");
-    assert_eq!(r.gdd(&["brief", "page", "--paths", "src/ui/page.txt"]).code, 0);
+    assert_eq!(r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]).code, 0);
     r.commit_on("work/page", Some("main"), &[("src/ui/page.txt", "a new page\n")], "Edit page");
     assert_eq!(r.report("page", "build", &report_block("gdd-build", "done"), &[]).code, 0);
 

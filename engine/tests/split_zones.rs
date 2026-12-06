@@ -136,7 +136,7 @@ fn the_seal_protects_the_codeowners_fallback() {
         r.write("gdd/gates.yaml", &gates);
         r.commit("Protect pay through CODEOWNERS");
         color_is(&r, &["src/pay/pay.txt"], "red");
-        let brief = r.gdd(&["brief", "first", "--paths", "src/ui/page.txt"]);
+        let brief = r.gdd(&["brief", "first", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
         assert_eq!(brief.code, 0, "{}", brief.out);
         r.commit_on("work/first", Some("main"), &[("src/ui/page.txt", "edit\n"), (path, "# no owners\n")], "Edit page");
         let build = r.report("first", "build", &report_block("gdd-build", "done"), &[]);
@@ -172,7 +172,7 @@ fn a_fix_revokes_trust_until_the_person_dates_the_rule_again() {
     assert_eq!(split.code, 0, "{}", split.out);
     r.commit("Adopt the split plan");
     for run in [
-        r.gdd(&["brief", "first", "--paths", "src/ui/page.txt"]),
+        r.gdd(&["brief", "first", "--nature", "tidy", "--paths", "src/ui/page.txt"]),
         {
             r.commit_on("work/first", Some("main"), &[("src/ui/page.txt", "a regression\n")], "Edit page");
             r.report("first", "build", &report_block("gdd-build", "done"), &[])
@@ -224,7 +224,7 @@ fn fix_after_pruning(keep_squash: bool) {
     r.write("gdd/trust.feature", &trust);
     let main = r.commit("Adopt the split plan");
     color_is(&r, &["src/ui/page.txt", "src/core/app.txt"], "green");
-    let brief = r.gdd(&["brief", "first", "--paths", "src/ui/page.txt"]);
+    let brief = r.gdd(&["brief", "first", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     let judged = r.commit_on("work/first", Some("main"), &[("src/ui/page.txt", "a regression\n")], "Edit page");
     let build = r.report("first", "build", &report_block("gdd-build", "done"), &[]);
@@ -319,7 +319,7 @@ fn a_touch_outside_the_brief_can_make_the_change_undelegatable() {
     let protection = r.read("gdd/protected").replace("/src/pay/** @owner", "/src/pay/** @owner # irreversible");
     r.write("gdd/protected", &protection);
     r.commit("Adopt the split plan");
-    assert_eq!(r.gdd(&["brief", "page", "--paths", "src/ui/page.txt"]).code, 0);
+    assert_eq!(r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]).code, 0);
     let assigned = r.gdd(&["seat", "page", "--agent", "Reader", "--who", "Person", "--why", "Independent review"]);
     assert_eq!(assigned.code, 0, "{}", assigned.out);
     r.commit_on("work/page", Some("main"), &[("src/pay/pay.txt", "a different payment\n")], "Edit pay");
@@ -343,7 +343,7 @@ fn emergency_plan() -> Repo {
     assert_eq!(split.code, 0, "{}", split.out);
     r.commit("Adopt the split plan");
     approve_plan(&r, "gdd/protected");
-    let brief = r.gdd(&["brief", "page", "--paths", "src/ui/page.txt"]);
+    let brief = r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     r
 }
@@ -414,7 +414,7 @@ fn a_committed_split_plan_with_mixed_keys_refuses_a_change() {
     r.write("gdd/gates.yaml", "contract: gdd/2\ngates: []\ncolors:\n  green:\n    checks: [tests]\n");
     r.commit("Mix contract keys in the committed plan");
     r.write("gdd/gates.yaml", "contract: gdd/2\ngates: []\n");
-    let run = r.gdd(&["brief", "page", "--paths", "src/ui/page.txt"]);
+    let run = r.gdd(&["brief", "page", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
     assert_eq!(run.facts["refused"], "bad-blueprint", "{}", run.out);
     assert!(run.facts["why"].is_string() && run.facts["instead"].is_string(), "{}", run.out);
 }

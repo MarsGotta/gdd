@@ -19,7 +19,7 @@ fn repo() -> Repo {
 #[test]
 fn late_test_edit_after_build_report() {
     let r = repo();
-    ok(r.gdd(&["brief", "w", "--paths", "src/ui/widget.js"]));
+    ok(r.gdd(&["brief", "w", "--nature", "around", "--paths", "src/ui/widget.js"]));
     let b1 = r.commit_on(
         "work/w",
         Some("main"),
@@ -57,6 +57,8 @@ fn build_records_the_head_for_its_test_edits() {
     ok(r.gdd(&[
         "brief",
         "w",
+        "--nature",
+        "around",
         "--paths",
         "src/ui/widget.js",
         "src/ui/widget.test.js",
@@ -88,6 +90,8 @@ fn a_late_test_edit_cannot_reach_layer_review_or_ship() {
     ok(r.gdd(&[
         "brief",
         "w",
+        "--nature",
+        "around",
         "--paths",
         "src/ui/widget.js",
         "src/ui/widget.test.js",
@@ -280,7 +284,7 @@ fn goal_linked_maintenance_and_regression_fixes_wait_at_close() {
         ok(r.gdd(&["waiting"])).facts["open_goals"][0]["id"],
         "coupon-help"
     );
-    ship_change(&r, "g1", &["--goal", "coupon-help"]);
+    ship_change(&r, "g1", &["--goal", "coupon-help", "--nature", "around"]);
     ship_change(&r, "g2", &["--fixes", "g1", "--nature", "tidy"]);
     let fix = r.gdd(&["next", "g2"]);
     assert!(fix.has("adjustment record"), "{}", fix.out);
@@ -290,7 +294,7 @@ fn goal_linked_maintenance_and_regression_fixes_wait_at_close() {
 fn an_undo_cannot_carry_an_unreported_test_edit() {
     let r = repo();
     let original = r.read(PAGE);
-    ship_change(&r, "shipped", &["--goal", r.fixture_goal()]);
+    ship_change(&r, "shipped", &["--goal", r.fixture_goal(), "--nature", "around"]);
     when_needed(&r);
     ok(r.gdd(&[
         "brief",
@@ -325,7 +329,7 @@ fn the_build_report_finds_django_swift_and_fixture_tests() {
         "XCTAssertEqual(total(), 3)\n",
     );
     r.commit("more tests");
-    ok(r.gdd(&["brief", "lay", "--paths", "src/ui/widget.js"]));
+    ok(r.gdd(&["brief", "lay", "--nature", "around", "--paths", "src/ui/widget.js"]));
     r.commit_on(
         "work/lay",
         Some("main"),
@@ -355,6 +359,8 @@ fn reporting_an_earlier_head_cannot_hide_test_edits() {
     ok(r.gdd(&[
         "brief",
         "h",
+        "--nature",
+        "around",
         "--paths",
         "src/ui/widget.js",
         "src/ui/widget.test.js",
@@ -394,9 +400,9 @@ fn a_goal_verdict_leaves_an_unreleased_member_open() {
         );
     let r = Repo::with(&bp);
     goal(&r, "coupon-help");
-    ship_change(&r, "a", &["--goal", "coupon-help"]);
+    ship_change(&r, "a", &["--goal", "coupon-help", "--nature", "around"]);
     ok(r.gdd(&["release"]));
-    ship_change(&r, "b", &["--goal", "coupon-help"]);
+    ship_change(&r, "b", &["--goal", "coupon-help", "--nature", "around"]);
     let nb = r.gdd(&["next", "b"]);
     assert_eq!(nb.facts["state"]["close"], "unreleased", "{}", nb.out);
     ok(r.gdd(&[
@@ -428,7 +434,7 @@ fn the_plan_can_name_tests_in_a_project_specific_layout() {
     let path = "src/ui/examples/widget.json";
     r.write(path, "{}");
     r.commit("Declare executable examples");
-    ok(r.gdd(&["brief", "examples", "--paths", path]));
+    ok(r.gdd(&["brief", "examples", "--nature", "around", "--paths", path]));
     r.commit_on(
         "work/examples",
         Some("main"),
@@ -573,7 +579,7 @@ fn an_undo_keeps_conflict_resolutions_within_the_revert() {
 #[test]
 fn gates_expect_the_reported_contents_of_each_edited_test() {
     let r = repo();
-    ok(r.gdd(&["brief", "same-path", "--paths", "src/ui/widget.js"]));
+    ok(r.gdd(&["brief", "same-path", "--nature", "around", "--paths", "src/ui/widget.js"]));
     let path = "src/ui/widget.test.js";
     let reported = r.commit_on(
         "work/same-path",
@@ -603,7 +609,7 @@ fn layer_review_checks_git_when_an_old_build_step_lacks_the_edits() {
     let r = repo();
     when_needed(&r);
     let path = "src/ui/widget.test.js";
-    ok(r.gdd(&["brief", "old-log", "--paths", "src/ui/widget.js", path]));
+    ok(r.gdd(&["brief", "old-log", "--nature", "around", "--paths", "src/ui/widget.js", path]));
     r.commit_on(
         "work/old-log",
         Some("main"),
@@ -616,12 +622,16 @@ fn layer_review_checks_git_when_an_old_build_step_lacks_the_edits() {
     ok(r.report("old-log", "build", &report_block("gdd-build", "done"), &[]));
     ok(r.gdd(&["gates", "old-log"]));
     let mut entries = r.log_lines("old-log");
-    entries
-        .iter_mut()
-        .filter(|entry| entry["step"] == "build")
-        .for_each(|entry| {
-            entry.as_object_mut().unwrap().remove("test_edits");
-        });
+    for entry in &mut entries {
+        if entry["step"] == "brief" {
+            entry["nature"] = serde_json::json!("new");
+        }
+        let fields = entry.as_object_mut().unwrap();
+        fields.remove("round_color");
+        fields.remove("nature_review");
+        fields.remove("around_judges");
+        fields.remove("test_edits");
+    }
     let text = entries
         .iter()
         .map(|event| format!("{event}\n"))
@@ -654,7 +664,7 @@ fn the_checks_role_cannot_widen_debt_in_its_seal() {
 #[test]
 fn gates_refuse_a_head_from_before_the_reported_test_edit() {
     let r = repo();
-    ok(r.gdd(&["brief", "earlier", "--paths", "src/ui/widget.js"]));
+    ok(r.gdd(&["brief", "earlier", "--nature", "around", "--paths", "src/ui/widget.js"]));
     let before = r.commit_on(
         "work/earlier",
         Some("main"),
@@ -677,7 +687,7 @@ fn a_rebrief_can_record_existing_test_edits_for_an_exact_undo() {
     let r = repo();
     let test = "src/ui/widget.test.js";
     let original = r.read(test);
-    ok(r.gdd(&["brief", "shipped", "--paths", test]));
+    ok(r.gdd(&["brief", "shipped", "--nature", "around", "--paths", test]));
     r.commit_on(
         "work/shipped",
         Some("main"),
@@ -691,6 +701,9 @@ fn a_rebrief_can_record_existing_test_edits_for_an_exact_undo() {
         &format!("caught: none\ntest-edit: {test} | kept"),
     );
     ok(r.report("shipped", "review", &review, &[]));
+    let question = ok(r.gdd(&["ask", "shipped", "--of", "change", "Does the corrected check hold?"]));
+    let line = question.facts["line"].as_u64().unwrap().to_string();
+    ok(r.gdd(&["approve", "shipped", "--of", "change", "--ask", &line, "--who", "Person", "--where", "conversation"]));
     r.git(&[
         "merge",
         "-q",
@@ -723,6 +736,8 @@ fn a_rebrief_can_record_existing_test_edits_for_an_exact_undo() {
     );
     let rerecorded = ok(r.gdd(&brief));
     assert_eq!(rerecorded.facts["color"], "yellow", "{}", rerecorded.out);
+    ok(r.gdd(&["approve", "undo-tests", "--of", "brief", "--version", "1",
+        "--who", "Person", "--where", "conversation"]));
     ok(r.gdd(&["gates", "undo-tests"]));
 }
 
@@ -734,8 +749,8 @@ fn a_goal_verdict_leaves_an_undone_member_open() {
         .replace("    cases: each change\n", "");
     let r = Repo::with(&bp);
     goal(&r, "coupon-help");
-    ship_change(&r, "a", &["--goal", "coupon-help"]);
-    ship_change(&r, "b", &["--goal", "coupon-help"]);
+    ship_change(&r, "a", &["--goal", "coupon-help", "--nature", "around"]);
+    ship_change(&r, "b", &["--goal", "coupon-help", "--nature", "around"]);
     r.git(&["revert", "--no-edit", "-m", "1", "HEAD"]);
     ok(r.gdd(&[
         "close",

@@ -260,6 +260,8 @@ fn step_rows(
                     if st == "gates" {
                         json!(if log::any_kv(v, "result", "fail") {
                             "fail"
+                        } else if v["crossed_no_gate"] == true {
+                            "crossed no gate"
                         } else {
                             "pass"
                         })
@@ -296,7 +298,7 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
         }
         n.gates_runs += 1;
         let failed = log::any_kv(v, "result", "fail");
-        if n.gates_first_try.is_none() {
+        if n.gates_first_try.is_none() && (failed || v["crossed_no_gate"] != true) {
             n.gates_first_try = Some(!failed);
         }
         let ran = v["gates"]
@@ -673,14 +675,16 @@ fn change_row(
         "open"
     };
     // As its step logged it: a person's lowering takes it down in the state, never in the log.
-    let touched = p.last_review.as_ref().and_then(|r| {
-        let (_, v) = events.iter().find(|(line, _)| *line == r.line)?;
-        v["color"]["color"].as_str().map(str::to_string)
+    let touched = events.iter().rev().find_map(|(_, event)| {
+        event["round_color"]["color"].as_str().or_else(|| {
+            (step(event) == "review").then(|| event["color"]["color"].as_str()).flatten()
+        })
     });
-    let rose = match (&p.planned, &touched) {
+    let rose = match (&p.planned, touched) {
         (Some(a), Some(b)) => json!(crate::color_rank(b) > crate::color_rank(a)),
         _ => Value::Null,
     };
+    let (crossed, unwatched) = no_gate(events);
     let verify = crate::verify::check_log(id, Some(bp), input.entries, layer);
     let mut r = row(vec![
         ("change", json!(id)),
@@ -695,6 +699,8 @@ fn change_row(
         ("color", json!(p.color)),
         ("color_touched", json!(touched)),
         ("rose", rose),
+        ("crossed_no_gate", json!(crossed)),
+        ("unwatched", json!(unwatched)),
         ("zones", json!(p.zones)),
         ("uncovered", json!(p.uncovered)),
         ("scenarios", json!(input.scenarios)),
@@ -917,6 +923,31 @@ fn pct(a: usize, b: usize) -> String {
     }
 }
 
+/// Keep the union of paths that crossed no machine gate, across the rounds in a change.
+pub(crate) fn no_gate(events: &Events) -> (Option<bool>, Vec<String>) {
+    let mut crossed = None;
+    let mut paths = std::collections::BTreeSet::new();
+    for (_, event) in events {
+        if let Some(empty) = event["crossed_no_gate"].as_bool() {
+            crossed = Some(crossed.unwrap_or(true) && empty);
+            paths.extend(event["unwatched"].as_array().into_iter().flatten()
+                .filter_map(Value::as_str).map(str::to_owned));
+        }
+    }
+    (crossed, paths.into_iter().collect())
+}
+
+pub(crate) fn no_gate_lines(rows: &BTreeMap<String, (bool, Vec<String>)>) -> Vec<String> {
+    let count = rows.values().filter(|(crossed, _)| *crossed).count();
+    let mut lines = vec![format!("{count} {} crossed no gate apart from the seal", if count == 1 { "change" } else { "changes" })];
+    for (id, (crossed, paths)) in rows {
+        if !paths.is_empty() || *crossed {
+            lines.push(format!("  {id}: {}", if paths.is_empty() { "none".into() } else { paths.join(", ") }));
+        }
+    }
+    lines
+}
+
 /// What a person reads: where the time went, per color, at the first try, the slowest gates,
 /// the questions and their waits, and what the layer refused.
 pub fn summary(t: &Tables) -> Vec<String> {
@@ -945,6 +976,12 @@ pub fn summary(t: &Tables) -> Vec<String> {
     ));
     work_lines(&mut out, t, &changes);
     gates_lines(&mut out, t, &changes);
+    let no_gate = changes.iter().filter_map(|row| {
+        let crossed = row["crossed_no_gate"].as_bool()?;
+        let paths: Vec<_> = row["unwatched"].as_array()?.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        (crossed || !paths.is_empty()).then(|| (row["change"].as_str().unwrap_or_default().into(), (crossed, paths)))
+    }).collect();
+    out.extend(no_gate_lines(&no_gate));
     weak_checks_lines(&mut out, &changes);
     approval_lines(&mut out, &changes);
     escape_lines(&mut out, &changes);

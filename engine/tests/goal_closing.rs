@@ -46,8 +46,8 @@ fn one_verdict_closes_two_shipped_changes() {
         .replace("    cases: each change\n", "");
     let r = Repo::with(&bp);
     goal(&r, "coupon-help");
-    ship(&r, "coupon-form", &["--goal", "coupon-help"]);
-    ship(&r, "coupon-errors", &["--goal", "coupon-help"]);
+    ship(&r, "coupon-form", &["--goal", "coupon-help", "--nature", "around"]);
+    ship(&r, "coupon-errors", &["--goal", "coupon-help", "--nature", "around"]);
     let next = r.gdd(&["next", "coupon-form"]);
     assert_eq!(
         next.facts["state"]["next"]["step"], "in-use",

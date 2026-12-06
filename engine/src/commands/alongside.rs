@@ -43,6 +43,44 @@ pub(super) fn open_changes(ctx: &Ctx, except: Option<&str>) -> Vec<Open> {
         .collect()
 }
 
+pub(super) fn warn_touched(ctx: &Ctx, id: &str, paths: &[String], out: &mut Out) {
+    if paths.is_empty() {
+        return;
+    }
+    let project = Project::open(&ctx.root);
+    let main = git::branch_ref(&git::main_branch(&ctx.root));
+    for other in project.log_ids().into_iter().filter(|other| other != id && log_kind(other) == LogKind::Change) {
+        let entries = project.read_log(&other);
+        let p = state::Progress::of(&other, &entries);
+        if !is_open(&p) {
+            continue;
+        }
+        let start = if p.checks_only() {
+            p.base.as_deref()
+        } else if p.sealed_any {
+            p.start.as_deref()
+        } else {
+            Some(main.as_str())
+        };
+        let head = if p.checks_only() {
+            git::commit_of(&ctx.root, &format!("refs/heads/gdd-seal/{other}"))
+        } else {
+            git::change_branch(&ctx.root, &other).and_then(|branch| git::commit_of(&ctx.root, &git::branch_ref(&branch)))
+        };
+        let theirs = start.zip(head).and_then(|(start, head)| super::brief::round_paths(ctx, &p, start, &head).ok())
+            .unwrap_or_else(|| {
+                entries.iter().rev().filter_map(Entry::event).find_map(|event| {
+                    let paths = event["round_color"]["paths"].as_array().or_else(|| event["touched"].as_array())?;
+                    Some(paths.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                }).unwrap_or_default()
+            });
+        let overlap: Vec<_> = paths.iter().filter(|path| theirs.contains(path)).cloned().collect();
+        if !overlap.is_empty() {
+            out.say(format!("this round touched {} also touched by open change {}. Run the gates on the combined change at merge.", overlap.join(", "), other));
+        }
+    }
+}
+
 /// The open changes that plan a path these paths collide with, each with the paths they share.
 fn shared(open: &[Open], paths: &[String]) -> Vec<(String, Vec<String>)> {
     let mine = cleaned(paths);
@@ -75,11 +113,12 @@ pub(super) fn room_for(ctx: &Ctx, bp: &Blueprint, id: &str) -> R<()> {
     };
     let open = open_changes(ctx, Some(id));
     if open.len() >= most {
+        let plan = bp.config_path();
         return Err(Fail::refuse(
             "parallel-full",
             full(&open, most),
             format!(
-                "{id} starts once one of them ships or stops (gdd next <id>; a change the person dropped: gdd brief <id> --stop \"<their words>\"), or the person raises parallel in gdd/blueprint.md"
+                "{id} starts once one of them ships or stops (gdd next <id>; a change the person dropped: gdd brief <id> --stop \"<their words>\"), or the person raises parallel in {plan}"
             ),
         ));
     }

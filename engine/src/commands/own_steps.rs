@@ -455,6 +455,7 @@ pub fn sitting(ctx: &Ctx) -> Out {
         let bp = project.blueprint()?;
         let mut gates: BTreeMap<String, Vec<metrics::Row>> = bp.checks().into_iter().map(|g| (g.id, Vec::new())).collect();
         let mut changes: BTreeMap<String, Vec<(String, ZoneChange)>> = BTreeMap::new();
+        let mut no_gate = BTreeMap::new();
         let mut zones: BTreeMap<_, _> = bp.zones().into_iter().map(|zone| {
             let state = bp.front["zones"].as_array().into_iter().flatten()
                 .find(|row| row["id"] == zone.id).and_then(|row| row["state"].as_str());
@@ -471,6 +472,10 @@ pub fn sitting(ctx: &Ctx) -> Out {
                 }
             }
             if log_kind(&id) == LogKind::Change {
+                let (crossed, paths) = metrics::no_gate(&log::events(&entries));
+                if crossed == Some(true) || !paths.is_empty() {
+                    no_gate.insert(id.clone(), (crossed.unwrap_or(false), paths));
+                }
                 let p = state::Progress::of(&id, &entries);
                 if p.shipped.is_some() {
                     let mut hits = p.touched_zones().to_vec();
@@ -495,6 +500,11 @@ pub fn sitting(ctx: &Ctx) -> Out {
                 }
             }
         }
+        for line in metrics::no_gate_lines(&no_gate) {
+            out.say(line);
+        }
+        out.fact("crossed_no_gate", no_gate.values().filter(|(crossed, _)| *crossed).count());
+        out.fact("unwatched", json!(no_gate.into_iter().map(|(id, (_, paths))| (id, paths)).collect::<BTreeMap<_, _>>()));
         let mut gate_rows = Map::new();
         let mut silent = Vec::new();
         let silent_after = bp.adjust_figure("silent_runs");

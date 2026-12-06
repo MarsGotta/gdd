@@ -1004,10 +1004,10 @@ fn prompt_for(
         setup_prompt(&mut s, &x);
     } else {
         change_prompt(&mut s, &x);
-        if role == "checks" && !p.gate_setup_paths.is_empty() {
+        if role == "review" && !p.unwatched.is_empty() {
             s.push(format!(
-                "Set up a machine gate for {} as part of this checks step. Add it with `looks_at` to {} on gdd-seal/{id}, alongside its checks. The person approves it with the brief. If it covers protected paths, report the assertion it rejected on a planted fault and a passing run.",
-                p.gate_setup_paths.join(", "), l.bp.config_path(),
+                "Look at each path that crossed no machine gate: {}. Record what you checked in the review.",
+                p.unwatched.join(", "),
             ));
         }
         if role == "checks" && !p.gate_proofs_due.is_empty() {

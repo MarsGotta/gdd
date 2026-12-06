@@ -188,7 +188,10 @@ pub(super) fn mutation_gate(bp: &Blueprint, id: &str) -> bool {
 }
 
 pub(super) fn protected(l: &Loaded, paths: &[String]) -> Result<bool, String> {
-    let (zones, _) = color::sort_paths(&l.project.root, &l.bp, paths)?;
+    let (zones, uncovered) = color::sort_paths(&l.project.root, &l.bp, paths)?;
+    if l.bp.gate_key() == "gates" {
+        return Ok(color::floor(&l.bp, &zones, &uncovered) == "red");
+    }
     Ok(l.bp
         .zones()
         .iter()
@@ -217,8 +220,10 @@ pub(super) fn hidden_examples(l: &Loaded) -> Result<bool, String> {
         paths.extend(git::diff_names(&l.project.root, &from, head)?);
     }
     let (zones, uncovered) = color::sort_paths(&l.project.root, &l.bp, &paths)?;
-    Ok((!uncovered.is_empty() || paths.is_empty()) && l.bp.split()
-        || l.bp
+    if l.bp.gate_key() == "gates" {
+        return Ok(paths.is_empty() || color::floor(&l.bp, &zones, &uncovered) != "green");
+    }
+    Ok(l.bp
             .zones()
             .iter()
             .any(|zone| zone.color != "green" && zones.contains_key(&zone.id))

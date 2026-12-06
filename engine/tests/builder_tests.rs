@@ -8,6 +8,10 @@ fn assert_ok(run: Run) -> Run {
 
 fn repo(tests_are_protected: bool) -> Repo {
     let r = Repo::new();
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace(
+        "checks: [brief-approval, seal, tests, slow, review]",
+        "checks: [seal, tests, slow, review]",
+    ));
     assert_ok(r.gdd(&["upgrade-blueprint", "--split"]));
     r.write("gdd/trust.feature", "Feature: Trusted zones\n  Rule: ui\n    2026-12-05 because its gates caught regressions.\n    Scenario: UI files\n      Given a change that touches \"src/ui/**\"\n      Then its color is green\n");
     if tests_are_protected {
@@ -31,7 +35,7 @@ fn build(r: &Repo, id: &str, paths: &[(&str, &str)]) -> Run {
 #[test]
 fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
     let r = repo(false);
-    assert_ok(r.gdd(&["brief", "widget", "--paths", "src/ui/widget.js"]));
+    assert_ok(r.gdd(&["brief", "widget", "--nature", "around", "--paths", "src/ui/widget.js"]));
     build(
         &r,
         "widget",
@@ -71,7 +75,7 @@ fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
 #[test]
 fn a_protected_change_fails_its_seal_if_the_builder_edits_tests() {
     let r = repo(true);
-    assert_ok(r.gdd(&["brief", "private-widget", "--paths", "src/ui/widget.js"]));
+    assert_ok(r.gdd(&["brief", "private-widget", "--nature", "around", "--paths", "src/ui/widget.js"]));
     build(
         &r,
         "private-widget",

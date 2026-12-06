@@ -1027,7 +1027,12 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     if let Some(line) = &by_what {
         lines.insert(0, line.clone());
     }
-    let mut guidance = vec!["Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. Say that nothing is built until their yes, give each scenario a line of its own, name each file, and end with one question they can answer with a yes.".to_string()];
+    let when = if p.round_protected && p.built_since_brief() {
+        "Say that this build waits for their confirmation of the sealed scenarios before judging."
+    } else {
+        "Say that nothing is built until their yes."
+    };
+    let mut guidance = vec![format!("Their yes covers these lines. Tell them all in their words and language, in whole sentences: what they will notice, then what you chose, marking each 'yours' as yours and grouping the technical ones by what they protect while naming each, and what closes it. {when} Give each scenario a line of its own, name each file, and end with one question they can answer with a yes.")];
     if lines.iter().any(|line| line.starts_with("unchecked: ")) {
         guidance.push("Mark each 'unchecked' as something you took as true of the outside without seeing it.".into());
     }
@@ -1354,7 +1359,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         let logged = l.state.progress.color_now();
         let mut c = color::color_of(&ctx.root, &l.bp, a.paths, a.color, logged, a.why)
             .map_err(Fail::usage)?;
-        if l.bp.split() && a.why.trim().is_empty()
+        if l.bp.gate_key() == "gates" && a.why.trim().is_empty()
             && crate::color_rank(&c.color) > crate::color_rank(&c.floor)
             && crate::color_rank(&c.color) > logged.and_then(crate::color_rank)
         {
@@ -1512,8 +1517,10 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 ));
             }
         }
-        // Above green, a change with no brief has no scenarios, so nobody would write its checks.
-        if nature == "new" && c.color != "green" && !retires && files.is_empty() && !l.state.progress.has_brief() {
+        // A new change needs a brief to lead to the scenarios and their checks.
+        if nature == "new" && files.is_empty() && !l.state.progress.has_brief()
+            && (l.bp.gate_key() == "gates" || c.color != "green" && !retires)
+        {
             let named = "<the brief and its scenarios>";
             let retry = retry_commands().1.replacen(
                 &format!("gdd brief {id}"),
@@ -1523,7 +1530,7 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             return Err(Fail::refuse(
                 "no-brief",
                 format!(
-                    "{id} is {}: a change above green needs its brief and its scenarios, written and sealed before this step",
+                    "{id} is {} and needs its brief and its scenarios, written and sealed before this step",
                     c.color
                 ),
                 format!(
@@ -1572,6 +1579,8 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                     ));
                 }
             }
+        } else if l.bp.gate_key() == "gates" {
+            undoing_of(ctx, &l, id, a.files).ok().flatten()
         } else {
             None
         };
@@ -1635,6 +1644,14 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
         } else {
             files.clone()
         };
+        let scenarios_confirmed = l.bp.gate_key() == "gates"
+            && kept_files.keys().any(|file| file.ends_with(".feature"))
+            && kept_files.iter().filter(|(file, _)| file.ends_with(".feature")).all(|(file, hash)| {
+                let original = git::show(&ctx.root, &base, file).unwrap_or_default();
+                hash.as_str().and_then(|blob| git::blob_text(&ctx.root, blob)).is_some_and(|text| {
+                    check_observed(id, file, &text, &original, Some(&l.entries)).is_ok()
+                })
+            });
         let mut ev = new_event(
             id,
             "step",
@@ -1694,6 +1711,9 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
             ev["request"] = json!(r);
         }
         ev["nature"] = json!(nature);
+        if scenarios_confirmed {
+            ev["scenarios_confirmed"] = json!(true);
+        }
         if undoes.is_some() || l.state.progress.undoes.is_some() {
             ev["undoes"] = json!(undoes);
         }
@@ -1814,6 +1834,9 @@ fn retirement_color(color: &str) -> &'static str {
 pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, String)>> {
     let p = &l.state.progress;
     let g = &l.state.git;
+    if l.bp.gate_key() == "gates" {
+        return Ok(actual_color(ctx, l)?.map(|c| (c.paths, c.color)));
+    }
     let from = if p.checks_only() || !p.sealed_any {
         &g.main_tip
     } else {
@@ -1831,6 +1854,45 @@ pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, Str
     Ok(Some((paths, crate::higher(floor, raised.unwrap_or(floor)).to_string())))
 }
 
+pub(super) fn actual_color(ctx: &Ctx, l: &Loaded) -> R<Option<color::Colored>> {
+    let p = &l.state.progress;
+    let g = &l.state.git;
+    let start = if p.checks_only() {
+        p.base.as_ref()
+    } else if p.sealed_any {
+        p.start.as_ref()
+    } else {
+        g.main_tip.as_ref().or(p.start.as_ref())
+    };
+    let (Some(start), Some(head)) = (start, &g.head) else { return Ok(None) };
+    if p.kind != Some(LogKind::Change) || p.brief_line.is_none() {
+        return Ok(None);
+    }
+    let paths = round_paths(ctx, p, start, head)?;
+    let held = p.color_now();
+    let mut c = color::color_of(&ctx.root, &l.bp, &paths, None, held, "").map_err(Fail::usage)?;
+    if p.retires {
+        c.color = crate::higher(&c.color, retirement_color(&c.floor)).into();
+    }
+    if !g.nature_mismatch.is_empty() || !g.nature_expands.is_empty() || !p.builder_test_edits.is_empty() {
+        c.color = crate::higher(&c.color, "yellow").into();
+    }
+    Ok(Some(c))
+}
+
+pub(super) fn round_paths(ctx: &Ctx, p: &state::Progress, start: &str, head: &str) -> R<Vec<String>> {
+    Ok(touched(ctx, start, head)?.into_iter()
+        .filter(|file| !p.brief_files.contains_key(file) && !crate::judged::is_bookkeeping(file))
+        .collect())
+}
+
+pub(super) fn round_color(c: &color::Colored, prior: Option<&str>) -> Value {
+    json!({
+        "paths": c.paths, "zones": c.zones.keys().collect::<Vec<_>>(), "floor": c.floor,
+        "color": c.color, "rose": c.color.as_str() != prior.unwrap_or(&c.color),
+    })
+}
+
 /// Planned paths guide the first checks round. Once the builder reports, Git supplies the paths.
 pub(super) fn gate_paths(ctx: &Ctx, bp: &Blueprint, state: &State) -> R<Vec<String>> {
     let p = &state.progress;
@@ -1841,28 +1903,25 @@ pub(super) fn gate_paths(ctx: &Ctx, bp: &Blueprint, state: &State) -> R<Vec<Stri
     }
     match (&p.start, &state.git.head) {
         (Some(start), Some(head)) if p.last_build.is_some() || p.nature() == "undo" => {
-            Ok(touched(ctx, start, head)?.into_iter()
-                .filter(|file| !p.brief_files.contains_key(file) && !crate::judged::is_bookkeeping(file))
-                .collect())
+            round_paths(ctx, p, start, head)
         }
         _ => Ok(color::planned_paths(&ctx.root, &p.paths).map_err(Fail::usage)?
             .into_iter().flat_map(|(_, files)| files).collect()),
     }
 }
 
-pub(super) fn uncovered_by_gates(root: &std::path::Path, bp: &Blueprint, mut paths: Vec<String>) -> R<Vec<String>> {
-    if paths.is_empty() {
-        return Ok(paths);
-    }
+pub(super) fn unwatched_paths<'a>(
+    root: &Path,
+    mut paths: Vec<String>,
+    mut filters: impl Iterator<Item = &'a [String]>,
+) -> R<Vec<String>> {
     paths.sort();
     paths.dedup();
-    for gate in bp.checks().into_iter()
-        .filter(|gate| gate.id != "seal" && gate.kind == "machine" && gate.on == "touch" && gate.command.is_some())
-    {
-        if gate.when.is_empty() {
+    for specs in &mut filters {
+        if specs.is_empty() {
             return Ok(vec![]);
         }
-        let covered = git::match_paths(root, &paths, &gate.when).map_err(Fail::usage)?;
+        let covered = git::match_paths(root, &paths, specs).map_err(Fail::usage)?;
         paths.retain(|path| !covered.contains(path));
         if paths.is_empty() {
             break;
