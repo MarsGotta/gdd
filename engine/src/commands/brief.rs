@@ -1296,20 +1296,14 @@ pub fn brief(ctx: &Ctx, id: &str, a: &BriefArgs) -> Out {
                 .contains_key(f.trim_start_matches("./"))
         });
         let retry_base = || {
-            let files = a
-                .files
-                .iter()
-                .chain(sealed.iter().copied())
-                .map(|p| gates::quote(p))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let files = gates::quote_words(a.files.iter().chain(sealed.iter().copied()));
             let mut command = format!("gdd brief {id}");
             if !files.is_empty() {
                 command.push(' ');
                 command.push_str(&files);
             }
             if !paths.is_empty() {
-                let paths = paths.iter().map(|p| gates::quote(p)).collect::<Vec<_>>().join(" ");
+                let paths = gates::quote_words(paths.iter().copied());
                 command.push_str(&format!(" --paths {paths}"));
             }
             for (flag, value) in [

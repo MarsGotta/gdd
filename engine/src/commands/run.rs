@@ -46,10 +46,14 @@ pub(super) fn waiting_event(what: &str, answer: &str) -> Value {
     json!({"event": "waiting", "for": "person", "what": what, "answer": answer})
 }
 
+pub(super) fn ask_command(id: &str, of: &str, what: &str) -> String {
+    format!("gdd ask {id} --of {of} {}", gates::quote(what))
+}
+
 pub(super) fn tool_waiting(id: &str, role: &str) -> Value {
     let what = format!("The tool for {role} reported it was unavailable on three consecutive launches. Decide when to retry.");
     let mut event = waiting_event(&what, &format!("gdd answer {id} \"<their words>\""));
-    event["ask"] = json!(format!("gdd ask {id} --of decision {}", gates::quote(&what)));
+    event["ask"] = json!(ask_command(id, "decision", &what));
     event
 }
 
@@ -128,7 +132,7 @@ pub fn stopped_event(why: &str, instead: &str) -> Value {
     json!({"event": "stopped", "why": why, "instead": instead})
 }
 
-fn stopped(out: &Out, why: &str, instead: &str) -> Value {
+pub fn stopped_from(out: &Out, why: &str, instead: &str) -> Value {
     let fact = |key| out.facts.get(key).and_then(Value::as_str);
     stopped_event(
         fact("why").unwrap_or(why),
@@ -246,7 +250,7 @@ pub fn run_cmd(
                 eprint!("{}", out.render_human());
                 emit(
                     &mut stream,
-                    stopped(&out, "could not read next", &format!("gdd next {id}")),
+                    stopped_from(&out, "could not read next", &format!("gdd next {id}")),
                 )?;
                 return Ok(out.code);
             }

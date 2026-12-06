@@ -178,6 +178,14 @@ pub fn quote(word: &str) -> String {
     }
 }
 
+pub(crate) fn quote_words<'a>(words: impl IntoIterator<Item = &'a String>) -> String {
+    words
+        .into_iter()
+        .map(|word| quote(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn path_arguments(paths: &[String]) -> String {
     paths.iter().map(|path| {
         if path.starts_with('-') {

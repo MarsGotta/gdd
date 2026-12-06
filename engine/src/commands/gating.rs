@@ -241,8 +241,6 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             out.say("a cap has no room left, but a finished build is judged all the same: no new round starts after it");
         }
         let start = gate_start(ctx, &l, &head, out)?;
-        // What an emergency may leave is read as before, from the copy, the main branch and the
-        // judged commit, which all have to hold the blueprint the person last approved.
         // What an emergency may leave is the list the person approved, in the copy and in the
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
@@ -279,7 +277,8 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             }
         }
         check_triggers(&l.bp)?;
-        let (mut plan, commands) = plan_for(ctx, &l, id, &start, &head)?;
+        let paths = touched(ctx, &start, &head)?;
+        let (mut plan, commands) = plan_for(ctx, &l, id, &start, &paths)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
         // A check that only reports runs and is written, and its failure stops nothing, except on
         // red: the blueprint's `state: reports`, or a quarantine by the person's rule (decision 145).
@@ -320,7 +319,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         out.say(format!("order: {order}"));
         out.fact("order", order);
-        let debt = comparison_debt(ctx, &l, &start, &head, &plan)?;
+        let debt = comparison_debt(&l, &paths, &plan)?;
         let Judged { installed, ran, skipped, place, outputs, debt_paid } =
             judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change(&debt), out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
@@ -653,7 +652,9 @@ fn judge(
         _ => &[],
     };
     let mut debt_paid = Vec::new();
-    let mut ran = run_checks(&dir, &outputs, seal, commands, reporting, maps, false, (&[], &mut debt_paid), out);
+    let mut ran = run_checks(
+        (&dir, &outputs), (seal, commands), reporting, maps, false, (&[], &mut debt_paid), out,
+    );
     let installed = (|| -> R<_> {
         if (probe && ran.iter().any(gates::Ran::blocks)) || ((probe || project) && checks.is_empty()) {
             return Ok(None);
@@ -661,7 +662,9 @@ fn judge(
         let installed = install.as_deref().map(|cmd| {
             install_in(&dir, &outputs, cmd, (&command, head), crate::blueprint::CHECK_TIMEOUT, out)
         }).transpose()?;
-        ran.extend(run_checks(&dir, &outputs, checks, commands, reporting, maps, project, (debt, &mut debt_paid), out));
+        ran.extend(run_checks(
+            (&dir, &outputs), (checks, commands), reporting, maps, project, (debt, &mut debt_paid), out,
+        ));
         Ok(installed)
     })();
     if matches!(place, Place::Worktree) {
@@ -990,7 +993,7 @@ fn plan_for(
     l: &Loaded,
     id: &str,
     start: &str,
-    head: &str,
+    touched: &[String],
 ) -> R<(
     Vec<gates::Planned>,
     std::collections::BTreeMap<String, String>,
@@ -1001,14 +1004,13 @@ fn plan_for(
         .color
         .clone()
         .unwrap_or_else(|| "yellow".into());
-    let touched = touched(ctx, start, head)?;
     let touched_by = |specs: &[String]| {
-        git::match_paths(&ctx.root, &touched, specs)
+        git::match_paths(&ctx.root, touched, specs)
             .map(|m| !m.is_empty())
             .unwrap_or(true)
     };
     let zone_checks = if l.bp.gate_key() == "checks" {
-        legacy_zone_gates(ctx, l, id, start, &touched)?
+        legacy_zone_gates(ctx, l, id, start, touched)?
     } else {
         vec![]
     };
@@ -1025,8 +1027,8 @@ fn plan_for(
     // The seal's command names what it protects as it is spelled: a path that differs only by
     // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
     if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
-        let protects_tests = super::sealing::protected(l, &touched).map_err(Fail::usage)?;
-        seal.fails_for = super::sealing::seal_problem(ctx, l, start, &touched, protects_tests)?;
+        let protects_tests = super::sealing::protected(l, touched).map_err(Fail::usage)?;
+        seal.fails_for = super::sealing::seal_problem(ctx, l, start, touched, protects_tests)?;
     }
     // A check whose `runs` is neither tier would be left out without a word, and the gates
     // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
@@ -1045,7 +1047,7 @@ fn plan_for(
             ),
         ));
     }
-    let commands = fill_commands(ctx, l, id, start, &touched, &plan)?;
+    let commands = fill_commands(ctx, l, id, start, touched, &plan)?;
     Ok((plan, commands))
 }
 
@@ -1261,7 +1263,7 @@ fn started(check: &str, output: &Path) {
 }
 
 /// Compare only the recorded failures of pieces the running gate actually looks at.
-fn comparison_debt(ctx: &Ctx, l: &Loaded, start: &str, head: &str, plan: &[gates::Planned]) -> R<Vec<backlog::Debt>> {
+fn comparison_debt(l: &Loaded, paths: &[String], plan: &[gates::Planned]) -> R<Vec<backlog::Debt>> {
     let compares: Vec<_> = plan.iter().filter(|p| {
         p.check != "seal" && p.skipped.is_none()
             && l.bp.front[l.bp.gate_key()].as_array().into_iter().flatten()
@@ -1271,13 +1273,13 @@ fn comparison_debt(ctx: &Ctx, l: &Loaded, start: &str, head: &str, plan: &[gates
         return Ok(vec![]);
     }
     let outstanding = backlog::debt(&l.project, &git::branch_ref(&l.state.git.main));
-    let paths = touched(ctx, start, head)?;
+    let root = &l.project.root;
     let mut relevant = Vec::new();
     let problem = |why| Fail::refuse("bad-debt", why, "fix the path patterns in gdd/debt.md on main and bring the seal up to date");
     for plan in compares {
-        let seen = gates::paths_for(&ctx.root, &paths, &plan.looks_at).map_err(&problem)?;
+        let seen = gates::paths_for(root, paths, &plan.looks_at).map_err(&problem)?;
         for row in outstanding.iter().filter(|r| r.kind == "failures" && r.gate == plan.check) {
-            if !git::match_paths(&ctx.root, &seen, std::slice::from_ref(&row.piece)).map_err(&problem)?.is_empty() {
+            if !git::match_paths(root, &seen, std::slice::from_ref(&row.piece)).map_err(&problem)?.is_empty() {
                 relevant.push(row.clone());
             }
         }
@@ -1324,12 +1326,9 @@ fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt],
 /// Run the planned checks in their order: the seal, then each round's, then the ones before the
 /// review, which wait for the rest to pass. A seal that fails stops everything: what judges the
 /// change was touched.
-#[allow(clippy::too_many_arguments)]
 fn run_checks(
-    dir: &Path,
-    outputs: &Path,
-    plan: &[gates::Planned],
-    commands: &std::collections::BTreeMap<String, String>,
+    (dir, outputs): (&Path, &Path),
+    (plan, commands): (&[gates::Planned], &std::collections::BTreeMap<String, String>),
     reporting: &[String],
     maps: &[String],
     project: bool,
@@ -1337,11 +1336,7 @@ fn run_checks(
     out: &mut Out,
 ) -> Vec<gates::Ran> {
     let mut ran: Vec<gates::Ran> = vec![];
-    let mut stop_rest = false;
     for tier in ["seal", "each round", "before review"] {
-        if stop_rest {
-            break;
-        }
         for p in plan.iter().filter(|p| p.skipped.is_none()).filter(|p| {
             if tier == "seal" {
                 p.check == "seal"
@@ -1382,8 +1377,7 @@ fn run_checks(
                 out.say(
                     "the seal failed: what judges the change was touched, so nothing else counts",
                 );
-                stop_rest = true;
-                break;
+                return ran;
             }
         }
         if tier == "each round" && ran.iter().any(gates::Ran::blocks) {

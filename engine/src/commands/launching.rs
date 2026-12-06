@@ -1317,7 +1317,7 @@ fn say_by_hand(
     Ok(())
 }
 
-/// Who is launched, and how the blueprint named it.
+/// The role, model and session for a launch.
 struct Launched<'a> {
     id: &'a str,
     role: &'a str,
@@ -1326,6 +1326,9 @@ struct Launched<'a> {
     model: &'a str,
     reviewed: Option<String>,
     part: Option<&'a str>,
+    returned: bool,
+    fresh: Option<&'a str>,
+    resuming: bool,
 }
 
 fn unavailable(out: &mut Out, code: &str, why: String) -> Fail {
@@ -1343,7 +1346,6 @@ fn run_role(
     a: &LaunchArgs,
     argv: &[String],
     runs: &Path,
-    resuming: bool,
     out: &mut Out,
 ) -> R<()> {
     let Launched {
@@ -1354,6 +1356,8 @@ fn run_role(
         model,
         reviewed,
         part,
+        resuming,
+        ..
     } = who;
     let adapter = adapter_of(a.adapter.as_deref(), &argv[0])?;
     let left = l
@@ -1368,15 +1372,15 @@ fn run_role(
     let output = runs.join("output.txt");
     let errors = runs.join("errors.txt");
     out.say(format!("running, standard input closed, output to {} and errors to {}; it must write to one within {} s; timeout {} s", output.display(), errors.display(), a.start_wait.as_secs(), timeout.as_secs()));
-    let seen =
-        launch::run(argv, &ctx.root, &output, &errors, a.start_wait, timeout).map_err(|e| {
-            let why = format!("the tool is unavailable. {e}");
-            if resuming {
-                Fail::refuse("not-started", why, "retry with a clean session")
-            } else {
-                unavailable(out, "not-started", why)
-            }
-        })?;
+    let not_started = |out: &mut Out, why| {
+        if resuming {
+            Fail::refuse("not-started", why, "retry with a clean session")
+        } else {
+            unavailable(out, "not-started", why)
+        }
+    };
+    let seen = launch::run(argv, &ctx.root, &output, &errors, a.start_wait, timeout)
+        .map_err(|e| not_started(out, format!("the tool is unavailable. {e}")))?;
     // A role answers on its standard output. One that wrote only to the other still said something.
     // Whatever its encoding: read as text, a last message with one stray byte came out empty.
     let read = |p: &Path| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned();
@@ -1422,11 +1426,7 @@ fn run_role(
             None => format!("it wrote nothing within {} s", a.start_wait.as_secs()),
         };
         let why = format!("the tool is unavailable for {role}. {detail}");
-        return Err(if resuming {
-            Fail::refuse("not-started", why, "retry with a clean session")
-        } else {
-            unavailable(out, "not-started", why)
-        });
+        return Err(not_started(out, why));
     }
     if resuming && (seen.exit != Some(0) || said.error.is_some())
         && let Some(line) = launch::resume_error(&stdout, &stderr)
@@ -1620,7 +1620,7 @@ fn resume_launch(
     let adapter = adapter_of(adapter, &words[0]).map_err(|f| f.why.to_string())?;
     let words = launch::resumed(adapter, words, "<prompt>", &session)
         .ok_or_else(|| format!("the launch cannot resume the {role} session {session}"))?;
-    let template = words.iter().map(|w| gates::quote(w)).collect::<Vec<_>>().join(" ");
+    let template = gates::quote_words(&words);
     Ok((session, template))
 }
 
@@ -1661,9 +1661,11 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
                 model: &model,
                 reviewed,
                 part,
+                returned,
+                fresh,
+                resuming,
             };
-            launch_once(ctx, &l, who, a, template, launch_text.as_deref(), returned,
-                prompt, fresh, resuming, out)
+            launch_once(ctx, &l, who, a, (template, launch_text.as_deref()), prompt, out)
         };
         if let Some(why) = fresh {
             return start(template, Some(why), false, out);
@@ -1702,15 +1704,12 @@ fn launch_once(
     l: &Loaded,
     who: Launched,
     a: &LaunchArgs,
-    template: Option<&str>,
-    launch_text: Option<&str>,
-    returned: bool,
+    (template, launch_text): (Option<&str>, Option<&str>),
     prompt: String,
-    fresh: Option<&str>,
-    resuming: bool,
     out: &mut Out,
 ) -> R<()> {
-    let Launched { id, role, env, model, level, .. } = who;
+    let Launched { id, role, env, model, level, returned, fresh, .. } = who;
+    let resume_by_hand = returned && fresh.is_none();
     if let Some(why) = fresh {
         let start = json!({"why": why});
         out.say(format!("starting {role} with a clean session ({why})"));
@@ -1739,19 +1738,11 @@ fn launch_once(
     crate::runs::write_new(&prompt_file, prompt.as_bytes())
         .map_err(|e| crate::out::io(&prompt_file, e))?;
     let Some(template) = template else {
-        if returned && fresh.is_none() {
+        if resume_by_hand {
             out.say(format!("resume the agent that did this {role} with this prompt, or ask for a clean start with --fresh --why"));
         }
-        let said = say_by_hand(
-            out,
-            id,
-            role,
-            &model,
-            &prompt_file,
-            launch_text,
-            a.run,
-        );
-        if let Some(agent) = reader_agent(&l.bp, &env, role) {
+        let said = say_by_hand(out, id, role, model, &prompt_file, launch_text, a.run);
+        if let Some(agent) = reader_agent(&l.bp, env, role) {
             out.say(format!(
                 "A reading only reads. With Claude Code's subagents, launch it as `{agent}` (`gdd:{agent}` when it comes from a plugin), which can't write or run anything, and not as `gdd-review`. Where it isn't installed, launch it as the blueprint says."
             ));
@@ -1759,7 +1750,7 @@ fn launch_once(
         }
         return said;
     };
-    let argv = launch::argv(template, &model, &prompt, &prompt_file.to_string_lossy())
+    let argv = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
         .map_err(Fail::usage)?;
     let shown: Vec<String> = argv
         .iter()
@@ -1775,14 +1766,14 @@ fn launch_once(
     out.say(format!("prompt: {}", prompt_file.display()));
     out.fact("argv", json!(shown));
     if !a.run {
-        if returned && fresh.is_none() {
+        if resume_by_hand {
             out.say(format!("with --run the layer resumes the last {role} session when it can. If you resume it by hand: gdd report {id} {role} <file>"));
         } else {
             out.say(format!("run it with --run, or launch it yourself and then: gdd report {id} {role} <file>"));
         }
         return Ok(());
     }
-    run_role(ctx, l, who, a, &argv, &runs, resuming, out)
+    run_role(ctx, l, who, a, &argv, &runs, out)
 }
 
 /// A judgment uses the existing launch template and adapters, with no role session or project

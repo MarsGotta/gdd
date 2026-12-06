@@ -213,76 +213,7 @@ enum Cmd {
         place: String,
     },
     /// Record a change before work starts, including its goal, nature and any sealed files.
-    Brief {
-        id: String,
-        /// An optional estimate of what the change may touch.
-        #[arg(long, num_args = 1..)]
-        paths: Vec<String>,
-        /// The name of the agent coordinating this change.
-        #[arg(long)]
-        orchestrator: Option<String>,
-        /// The goal this change serves.
-        #[arg(long, conflicts_with = "stop")]
-        goal: Option<String>,
-        /// The kind of work this change does. Defaults to new.
-        #[arg(long, conflicts_with = "stop", value_parser = ["new", "fix", "tidy", "text", "around", "checks", "undo", "debt"])]
-        nature: Option<String>,
-        /// The change retires something that used to be true.
-        #[arg(long, conflicts_with = "stop")]
-        retires: bool,
-        /// Drop the change, saying why: a brief step whose result is stopped.
-        #[arg(long)]
-        stop: Option<String>,
-        /// With --stop, the whole message to the person, as a file: no question in it, and 150
-        /// words at most. Required when the change's caps are spent and the person left it to you.
-        #[arg(long, requires = "stop")]
-        message: Option<String>,
-        /// A color judgment raises it to; it never lowers the floor.
-        #[arg(long)]
-        color: Option<String>,
-        #[arg(long, default_value = "")]
-        why: String,
-        #[arg(long)]
-        level: Option<String>,
-        #[arg(long)]
-        skill_version: Option<String>,
-        /// The person's request, word for word, kept in the brief step.
-        #[arg(long)]
-        request: Option<String>,
-        /// The same, read from a file: a shell eats no quote of it.
-        #[arg(long, conflicts_with = "request")]
-        request_file: Option<String>,
-        /// The shipped change this one fixes: it closes once an adjustment record names that one.
-        #[arg(long)]
-        fixes: Option<String>,
-        /// The shipped change this undo reverts.
-        #[arg(long, conflicts_with = "stop")]
-        undoes: Option<String>,
-        /// The setup item of the backlog its gates wait for, such as the gate a new risk needs.
-        #[arg(long)]
-        waits_for: Option<String>,
-        /// For a change with no brief file that promises something: what changes for whoever
-        /// uses the product. With --signal and --where, all three or none.
-        #[arg(long)]
-        expected: Option<String>,
-        /// What will show it, from where the builder can't write.
-        #[arg(long)]
-        signal: Option<String>,
-        /// Where it will be looked at.
-        #[arg(long = "where")]
-        place: Option<String>,
-        /// At a change's first brief, why its request is one thing, in a line of three words or
-        /// more. Above green, a first brief that fixes nothing says this, or --part-of, unless the
-        /// person answered a question of parts in its log (gdd ask <id> --of parts).
-        #[arg(long, conflicts_with = "part_of")]
-        one_thing: Option<String>,
-        /// At a change's first brief, the change whose log holds the person's answer to the
-        /// question of parts this one is part of.
-        #[arg(long)]
-        part_of: Option<String>,
-        /// The brief and its scenarios, as sealed.
-        files: Vec<String>,
-    },
+    Brief(Box<BriefCommand>),
     /// Write a launched role's step from the report its last message ends with.
     Report {
         id: String,
@@ -450,6 +381,78 @@ enum Cmd {
     },
 }
 
+#[derive(clap::Args)]
+struct BriefCommand {
+    id: String,
+    /// An optional estimate of what the change may touch.
+    #[arg(long, num_args = 1..)]
+    paths: Vec<String>,
+    /// The name of the agent coordinating this change.
+    #[arg(long)]
+    orchestrator: Option<String>,
+    /// The goal this change serves.
+    #[arg(long, conflicts_with = "stop")]
+    goal: Option<String>,
+    /// The kind of work this change does. Defaults to new.
+    #[arg(long, conflicts_with = "stop", value_parser = ["new", "fix", "tidy", "text", "around", "checks", "undo", "debt"])]
+    nature: Option<String>,
+    /// The change retires something that used to be true.
+    #[arg(long, conflicts_with = "stop")]
+    retires: bool,
+    /// Drop the change, saying why: a brief step whose result is stopped.
+    #[arg(long)]
+    stop: Option<String>,
+    /// With --stop, the whole message to the person, as a file: no question in it, and 150
+    /// words at most. Required when the change's caps are spent and the person left it to you.
+    #[arg(long, requires = "stop")]
+    message: Option<String>,
+    /// A color judgment raises it to; it never lowers the floor.
+    #[arg(long)]
+    color: Option<String>,
+    #[arg(long, default_value = "")]
+    why: String,
+    #[arg(long)]
+    level: Option<String>,
+    #[arg(long)]
+    skill_version: Option<String>,
+    /// The person's request, word for word, kept in the brief step.
+    #[arg(long)]
+    request: Option<String>,
+    /// The same, read from a file: a shell eats no quote of it.
+    #[arg(long, conflicts_with = "request")]
+    request_file: Option<String>,
+    /// The shipped change this one fixes: it closes once an adjustment record names that one.
+    #[arg(long)]
+    fixes: Option<String>,
+    /// The shipped change this undo reverts.
+    #[arg(long, conflicts_with = "stop")]
+    undoes: Option<String>,
+    /// The setup item of the backlog its gates wait for, such as the gate a new risk needs.
+    #[arg(long)]
+    waits_for: Option<String>,
+    /// For a change with no brief file that promises something: what changes for whoever
+    /// uses the product. With --signal and --where, all three or none.
+    #[arg(long)]
+    expected: Option<String>,
+    /// What will show it, from where the builder can't write.
+    #[arg(long)]
+    signal: Option<String>,
+    /// Where it will be looked at.
+    #[arg(long = "where")]
+    place: Option<String>,
+    /// At a change's first brief, why its request is one thing, in a line of three words or
+    /// more. Above green, a first brief that fixes nothing says this, or --part-of, unless the
+    /// person answered a question of parts in its log (gdd ask <id> --of parts).
+    #[arg(long, conflicts_with = "part_of")]
+    one_thing: Option<String>,
+    /// At a change's first brief, the change whose log holds the person's answer to the
+    /// question of parts this one is part of.
+    #[arg(long)]
+    part_of: Option<String>,
+    /// The brief and its scenarios, as sealed.
+    files: Vec<String>,
+}
+
 #[derive(Subcommand)]
 enum BacklogCmd {
     List,
@@ -536,7 +539,7 @@ impl Cmd {
             || mode == "role"
                 && matches!(
                     self,
-                    Self::Launch { .. } | Self::Seal { .. } | Self::Brief { .. }
+                    Self::Launch { .. } | Self::Seal { .. } | Self::Brief(_)
                     | Self::Report { .. } | Self::Ship { .. } | Self::Close { .. }
                     | Self::Ask { .. } | Self::Correct { .. } | Self::Inventory { .. }
                     | Self::Gates { only: None, list: false, .. }
@@ -551,10 +554,11 @@ impl Cmd {
             Self::Approve { id, .. } | Self::Waiver { id, .. } | Self::Seat { id, .. }
             | Self::Lower { id, .. } | Self::Confirm { id, .. } | Self::Correct { id, void: true, .. }
             | Self::Answer { id, .. } | Self::Step { id, .. } | Self::Ship { id, describe: false, .. }
-            | Self::Brief { id, request: Some(_), .. }
-            | Self::Brief { id, request_file: Some(_), .. }
             | Self::Backlog { action: BacklogCmd::Drop { id, .. } | BacklogCmd::Done { id, who: Some(_), .. } }
                 => Some(Some(id)),
+            Self::Brief(args) if args.request.is_some() || args.request_file.is_some() => {
+                Some(Some(&args.id))
+            }
             Self::UpgradeBlueprint { .. } | Self::Goal { .. } | Self::Release { .. }
             | Self::Close { verdict: Some(_), .. } => Some(None),
             _ => None,
@@ -563,8 +567,7 @@ impl Cmd {
 }
 
 fn run_failure(out: gdd::Out) -> ! {
-    let fact = |key| out.facts.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
-    println!("{}", c::stopped_event(fact("why"), fact("instead")));
+    println!("{}", c::stopped_from(&out, "", ""));
     eprint!("{}", out.render_human());
     std::process::exit(out.code)
 }
@@ -749,57 +752,33 @@ fn main() {
             Some("blueprint".into()),
             c::goal(&ctx, id, what, know, place),
         ),
-        Cmd::Brief {
-            id,
-            paths,
-            orchestrator,
-            goal,
-            nature,
-            retires,
-            stop,
-            message,
-            color,
-            why,
-            level,
-            skill_version,
-            request,
-            request_file,
-            fixes,
-            undoes,
-            waits_for,
-            expected,
-            signal,
-            place,
-            one_thing,
-            part_of,
-            files,
-        } => (
+        Cmd::Brief(args) => (
             "brief",
-            Some(id.clone()),
+            Some(args.id.clone()),
             c::brief(
                 &ctx,
-                id,
+                &args.id,
                 &c::BriefArgs {
-                    paths,
-                    orchestrator: orchestrator.as_deref(),
-                    goal: goal.as_deref(),
-                    nature: nature.as_deref(),
-                    retires: *retires,
-                    color: color.as_deref(),
-                    why,
-                    files,
-                    level: level.as_deref(),
-                    skill_version: skill_version.as_deref(),
-                    request: request.as_deref(),
-                    request_file: request_file.as_deref(),
-                    stop: stop.as_deref(),
-                    fixes: fixes.as_deref(),
-                    undoes: undoes.as_deref(),
-                    waits_for: waits_for.as_deref(),
-                    promise: [expected.as_deref(), signal.as_deref(), place.as_deref()],
-                    one_thing: one_thing.as_deref(),
-                    part_of: part_of.as_deref(),
-                    message: message.as_deref(),
+                    paths: &args.paths,
+                    orchestrator: args.orchestrator.as_deref(),
+                    goal: args.goal.as_deref(),
+                    nature: args.nature.as_deref(),
+                    retires: args.retires,
+                    color: args.color.as_deref(),
+                    why: &args.why,
+                    files: &args.files,
+                    level: args.level.as_deref(),
+                    skill_version: args.skill_version.as_deref(),
+                    request: args.request.as_deref(),
+                    request_file: args.request_file.as_deref(),
+                    stop: args.stop.as_deref(),
+                    fixes: args.fixes.as_deref(),
+                    undoes: args.undoes.as_deref(),
+                    waits_for: args.waits_for.as_deref(),
+                    promise: [args.expected.as_deref(), args.signal.as_deref(), args.place.as_deref()],
+                    one_thing: args.one_thing.as_deref(),
+                    part_of: args.part_of.as_deref(),
+                    message: args.message.as_deref(),
                 },
             ),
         ),

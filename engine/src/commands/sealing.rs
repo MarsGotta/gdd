@@ -519,13 +519,13 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         for file in files.iter().filter(|file| file.ends_with(".feature")) {
             let relative = color::clean_path(file).map_err(Fail::usage)?;
             let path = ctx.root.join(&relative);
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                let original = git::show(&ctx.root, &parent, &relative).unwrap_or_default();
-                if text != original {
-                    let confirmations = (l.state.progress.nature() != "new").then_some(l.entries.as_slice());
-                    super::brief::check_observed(id, file, &text, &original, confirmations)?;
-                }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let original = git::show(&ctx.root, &parent, &relative).unwrap_or_default();
+            if text == original {
+                continue;
             }
+            let confirmations = (l.state.progress.nature() != "new").then_some(l.entries.as_slice());
+            super::brief::check_observed(id, file, &text, &original, confirmations)?;
         }
         let msg = format!("Seal {id}: what judges it, before anyone builds");
         let s = seal::seal(&ctx.root, id, &parent, files, &msg)
@@ -559,11 +559,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         out.say("the checkout and its index were not touched");
         out.say(format!(
             "when logging a new brief: gdd brief {id} {} [--goal <goal-id>] [--nature <nature>]",
-            files
-                .iter()
-                .map(|p| gates::quote(p))
-                .collect::<Vec<_>>()
-                .join(" ")
+            gates::quote_words(files)
         ));
         out.fact("ref", json!(format!("gdd-seal/{id}")));
         out.fact("commit", json!(s.commit));

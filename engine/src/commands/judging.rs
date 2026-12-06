@@ -72,13 +72,8 @@ pub(super) fn unasked_decision(l: &Loaded, id: &str) -> Option<Value> {
         {
             continue;
         }
-        let reply = decision_reply(id, of);
-        let mut event = run::waiting_event(&what, &reply);
-        event["ask"] = json!(format!("gdd ask {id} --of {of} {}", gates::quote(&what)));
-        if of == "parts" {
-            event["decline"] = json!(decision_reply(id, "decision"));
-        }
-        return Some(event);
+        let ask = run::ask_command(id, of, &what);
+        return Some(decision_waiting(id, of, &what, Some(ask)));
     }
     None
 }
@@ -99,9 +94,18 @@ fn decision_question(
     (of, format!("Judgment line {line}. {detail}"))
 }
 
-fn decision_reply(id: &str, of: &str) -> String {
-    let parts = if of == "parts" { " --part <id>" } else { "" };
-    format!("gdd answer {id} \"<their words>\"{parts}")
+fn decision_waiting(id: &str, of: &str, what: &str, ask: Option<String>) -> Value {
+    let reply = format!("gdd answer {id} \"<their words>\"");
+    let parts = of == "parts";
+    let parts_reply = parts.then(|| format!("{reply} --part <id>"));
+    let mut event = run::waiting_event(what, parts_reply.as_deref().unwrap_or(&reply));
+    if let Some(ask) = ask {
+        event["ask"] = json!(ask);
+    }
+    if parts {
+        event["decline"] = json!(reply);
+    }
+    event
 }
 
 fn needs_person(l: &Loaded, q: &Value) -> R<bool> {
@@ -119,21 +123,18 @@ pub(super) fn pending_question(l: &Loaded, id: &str) -> R<Option<Value>> {
     if !needs_person(l, q)? && escalation.is_none() {
         return Ok(None);
     }
-    let reason = escalation.map_or(String::new(), |why| format!("\n{why}"));
-    let what = format!(
-        "{}\nProof: {}{reason}",
-        str_of(q, "what"),
-        str_of(q, "proof")
-    );
-    Ok(Some(run::waiting_event(&what, &role_reply(id, line))))
+    Ok(Some(role_waiting(id, line, q, escalation)))
 }
 
 pub(super) fn answer_escalation(entries: &[Entry], line: usize) -> Option<&str> {
     answer_judgment(entries, line).and_then(|(_, v)| v["person_reason"].as_str())
 }
 
-fn role_reply(id: &str, line: usize) -> String {
-    format!("gdd answer {id} --question {line} \"<their words>\" --by person")
+fn role_waiting(id: &str, line: usize, q: &Value, why: Option<&str>) -> Value {
+    let reason = why.map_or(String::new(), |why| format!("\n{why}"));
+    let what = format!("{}\nProof: {}{reason}", str_of(q, "what"), str_of(q, "proof"));
+    let reply = format!("gdd answer {id} --question {line} \"<their words>\" --by person");
+    run::waiting_event(&what, &reply)
 }
 
 pub(super) fn next_judgment(l: &Loaded, id: &str) -> Option<state::Next> {
@@ -454,41 +455,25 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
             "recorded {kind} judgment, line {line}: {}",
             str_of(&result, "text")
         ));
-        if let Some(question) = q_line {
-            if let Some(why) = person {
-                let (_, q) = q.unwrap();
-                show_wait(
-                    out,
-                    run::waiting_event(
-                        &format!(
-                            "{}\nProof: {}\n{why}",
-                            str_of(q, "what"),
-                            str_of(q, "proof")
-                        ),
-                        &role_reply(id, question),
-                    ),
-                );
-            } else {
-                record_answer(ctx, id, question, str_of(&result, "text"), line, out)?;
-            }
-        } else if let Some(why) = person {
-            let (of, what) = decision_question(&l, line, &result, &why);
-            let ask = events::ask(ctx, id, of, &what, None);
-            if ask.facts.contains_key("line") {
-                record_inner(ctx, id, "ask", &ask);
-                let mut event = run::waiting_event(&what, &decision_reply(id, of));
-                if of == "parts" {
-                    event["decline"] = json!(decision_reply(id, "decision"));
-                }
-                show_wait(out, event);
-            } else {
-                return Err(Fail::refuse(
-                    "decision-not-recorded",
-                    str_of(&Value::Object(ask.facts), "why"),
-                    format!("gdd ask {id} --of {of} {}", gates::quote(&what)),
-                ));
-            }
+        if let Some((question, q)) = q {
+            let Some(why) = person.as_deref() else {
+                return record_answer(ctx, id, question, str_of(&result, "text"), line, out);
+            };
+            show_wait(out, role_waiting(id, question, q, Some(why)));
+            return Ok(());
         }
+        let Some(why) = person else { return Ok(()) };
+        let (of, what) = decision_question(&l, line, &result, &why);
+        let ask = events::ask(ctx, id, of, &what, None);
+        if !ask.facts.contains_key("line") {
+            return Err(Fail::refuse(
+                "decision-not-recorded",
+                str_of(&Value::Object(ask.facts), "why"),
+                run::ask_command(id, of, &what),
+            ));
+        }
+        record_inner(ctx, id, "ask", &ask);
+        show_wait(out, decision_waiting(id, of, &what, None));
         Ok(())
     })
 }

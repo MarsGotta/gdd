@@ -99,26 +99,22 @@ impl Project {
         self.checked_blueprint_at(commit).ok().flatten()
     }
 
-    fn read_blueprint_at(&self, commit: &str) -> R<Option<Blueprint>> {
-        let Some(commit) = self.plan_commit(commit) else { return Ok(None) };
-        Blueprint::from_files(|path| Ok(crate::git::show(&self.root, &commit, path)))
-            .map(|bp| bp.map(|bp| self.with_current_trust(bp))).map_err(Self::plan_error)
-    }
-
     fn plan_commit(&self, at: &str) -> Option<String> {
         if log::is_hash(at) { Some(at.into()) } else { crate::git::commit_of(&self.root, at) }
     }
 
     /// Read all plan files at the selected commit and refuse an unsafe contract.
     pub(crate) fn checked_blueprint_at(&self, commit: &str) -> R<Option<Blueprint>> {
-        let bp = match self.read_blueprint_at(commit) {
-            Err(e) if e.reason == "unreadable" => None,
+        let Some(at) = self.plan_commit(commit) else { return Ok(None) };
+        let bp = match Blueprint::from_files(|path| Ok(crate::git::show(&self.root, &at, path)))
+            .map_err(Self::plan_error)
+        {
+            Err(e) if e.reason == "unreadable" => return Ok(None),
             result => result?,
         };
-        bp.map(|bp| {
-            let source = format!("{} at {commit}", bp.config_path());
-            Self::checked_blueprint(bp, &source)
-        }).transpose()
+        let Some(bp) = bp else { return Ok(None) };
+        let source = format!("{} at {commit}", bp.config_path());
+        Self::checked_blueprint(self.with_current_trust(bp), &source).map(Some)
     }
 
     fn with_current_trust(&self, mut bp: Blueprint) -> Blueprint {

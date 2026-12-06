@@ -546,7 +546,7 @@ pub fn sitting(ctx: &Ctx) -> Out {
                 }
             }
             out.say(format!("{id}. {} shipped changes, {findings} findings missed by gates, {hidden} first hidden-example passes.", touched.len()));
-            zone_rows.insert(id.into(), json!({"changes": touched.len(), "new_findings": findings, "hidden_first_pass": hidden}));
+            zone_rows.insert(id, json!({"changes": touched.len(), "new_findings": findings, "hidden_first_pass": hidden}));
         }
         for id in &silent {
             out.say(format!("Consider retiring {id}. It has caught no product failure in the last {} runs.", silent_after.unwrap()));
