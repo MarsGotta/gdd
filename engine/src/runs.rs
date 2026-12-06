@@ -77,17 +77,18 @@ fn project_folder(root: &Path) -> String {
     format!("{name}-{:08x}", h as u32)
 }
 
-/// Keep the guard independent of the child's output and temporary-directory settings. Worktrees
-/// of the same repository use the same guard.
+/// Keep the guard independent of the child's output and temporary-directory settings. It lives in
+/// the repository's own Git folder, one per user: worktrees share it, and any box the layer can
+/// work in lets it write there, since its seals and merges go there too. An agent's box may close
+/// `/tmp`. A folder outside Git keeps it in `/tmp`, whatever `TMPDIR` says.
 fn automation_project(root: &Path) -> PathBuf {
     let common = crate::git::out(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .ok()
         .and_then(|path| PathBuf::from(path).canonicalize().ok());
-    let project = match common {
-        Some(path) if path.ends_with(".git") => path.parent().unwrap_or(&path).to_path_buf(),
-        Some(path) => path,
-        None => root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
-    };
+    if let Some(git) = common {
+        return git.join(format!("gdd-runs-{}", user())).join("automation");
+    }
+    let project = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     #[cfg(unix)]
     let temp = PathBuf::from("/tmp");
     #[cfg(not(unix))]

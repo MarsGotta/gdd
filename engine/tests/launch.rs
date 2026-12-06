@@ -152,6 +152,24 @@ fn a_launched_role_can_probe_a_gate_but_cannot_approve_or_judge() {
 }
 
 #[test]
+fn the_automation_lock_lives_in_the_repository_git_folder() {
+    // An agent's box may close /tmp. The repository's Git folder is open wherever the layer works.
+    let r = ready_for_review();
+    let seen = r.dir.path().join("seen.txt");
+    let review = run_review(&r, &format!(
+        r#"
+ls "$(git -C '{root}' rev-parse --path-format=absolute --git-common-dir)/gdd-runs-$(id -u)/automation/l1" > '{seen}' || exit 7
+{PASS}
+"#,
+        root = r.root.display(),
+        seen = seen.display(),
+    ));
+    assert_eq!(review.code, 0, "{}", review.out);
+    let seen = std::fs::read_to_string(seen).unwrap();
+    assert!(seen.contains("automation.lock") && seen.contains("automation.pid"), "{seen}");
+}
+
+#[test]
 fn a_run_with_no_reviewed_line_checks_only_a_pass_against_its_launch() {
     for verdict in ["pass", "fix", "stop"] {
         let r = ready_for_review();

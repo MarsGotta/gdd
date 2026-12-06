@@ -1255,6 +1255,10 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 326. **Build the dependency index where the gates judge.** The judgment copy doesn't carry the developer's local index. When the person chooses indexing, the map command or the plan's install builds it in that copy, from the files being judged. This applies decision 303. With no current, usable map, the layer runs every touch gate.
 
+327. **Keep the automation lock in the repository's Git folder.** The lock that keeps a person's decisions out of an automated run lived in `/tmp`, whatever the temporary folder. The bench's box closes `/tmp`, so the layer refused its run, judgments and launches, and the orchestrator coordinated by hand. The lock now lives under the Git common directory, one folder per user, which worktrees share and which the layer already writes for its seals and merges. A judgment now needs that folder writable, as a run does. A folder outside Git keeps the lock in `/tmp`, whatever `TMPDIR` says.
+
+328. **A read-only launch that can still write stays a rule.** In the bench's box Codex runs without its own sandbox, because one box can't hold another, so the read-only try wrote a file. The skill said to check the write fails, but not what to do when it doesn't, and the orchestrator left the layer. Keep the command, tell the person in one line that reading only is a rule there, and go on with the layer, which refuses a judgment or reading that changed the project. Coordinating by hand is only for when the layer itself can't run.
+
 What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 - Decision 23. The build handoff describes the plan's guarantee. On `rule` the gates run in a fresh copy within the builder's reach. The handoff reserves “out of the builder's reach” for `platform` and `engine`.
