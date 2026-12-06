@@ -69,9 +69,16 @@ colors:
 # Where platform or engine protection keeps the examples away from the builder:
 # hidden: <Git repository of private examples on the judge's machine>
 
-# If ship doesn't put a goal's changes in use, count use from gdd release:
-# closing:
-#   from: release
+# New projects count use from release. Use ship if an existing project puts changes in use at ship.
+closing:
+  from: release
+
+adjust:
+  sent_back: 3
+  approved_unchanged: 10
+  silent_runs: 10
+  explore_after: 10
+  trust_after: 10
 
 emergency:
   may_leave: []  # the person can approve deferring only gates listed here

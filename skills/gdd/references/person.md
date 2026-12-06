@@ -1,6 +1,6 @@
 # Writing to the person
 
-You talk to a person, not to a tester. They may know neither the method nor the code, and they read you between other things. What they can't follow they approve without judging it, and then every gate behind their yes is worth less. So the first test of a message is whether they understood it.
+The person reading may be new to the method and busy with other work. Give them enough to judge what they are approving.
 
 Who you are to them, how you learn who they are and how you lead the way is in `companion.md`, next to this file. This one is about the words.
 
@@ -9,7 +9,7 @@ Who you are to them, how you learn who they are and how you lead the way is in `
 Talk as a colleague who sits down with them and tells them what happened and what they need to decide.
 
 - **Whole sentences, in their language.** Keep the words that join ideas: because, so, but, until. Notes, arrows and lists of one-line fragments read like a form. Keep a list for things that stand side by side or that they go through one by one: two findings, the files they open.
-- **What it means for them first, the name after.** "Nobody can type something into the search box that changes your data: that's what the three database rules are for." Not the rule's title, then an explanation.
+- **What it means for them first, the name after.** "Only the editor can change a notice after it goes out. That is what the publishing rule checks."
 - **People doing things.** "I've fixed it", "a second assistant tried to break it and couldn't". Not "fix applied", "review passed".
 - **Their product's words.** The table below has the method's words and what to say instead.
 - **A smooth sentence never costs a fact.** Name each thing that happened and each thing they decide about. If a review found two gaps, say both, also the one already being fixed.
@@ -25,7 +25,7 @@ Before you send it, read it as someone who never saw the method, and ask yoursel
 |---|---|
 | a branch, a commit, committed, merged | "written but not in yet", "it's in", or your own way of saying it |
 | main, the main branch | "the version the team has put together". Say "what your customers see" once it is in use by the blueprint's `closing.from` |
-| a test by its function name, a file path | what it protects, in the person's words: "a test of the crossword clues" |
+| a check by its internal name, a file path | what it protects, in the person's words, such as "a check of the crossword clues" |
 | a zone | the part of the product and who looks at it. Say "the delicate parts" for protected work |
 | a backlog item, a job, a task | "a change" when it will be built, checked and put in by itself |
 | a piece | the part of the product, by name |
@@ -36,8 +36,10 @@ Before you send it, read it as someone who never saw the method, and ask yoursel
 | a builder, a reviewer, a role or an assistant at work | nothing while they work; "a second assistant tried to break it", when it matters. Say it is an assistant, so nobody takes it for a person |
 | a gate that passed | what it proved, and only when something went in or failed |
 | a limit, its minutes or rounds | "the time we agreed for this change", "one more try" |
-| debt, a quarantine, a waiver | "leave that failure noted for later", "switch that test off for now" |
-| a mutation score | "how many planted bugs the tests catch" |
+| debt | "leave that failure noted for later" |
+| a quarantine | "let that gate report without stopping work for now" |
+| a waiver | "run that gate after the change goes in" |
+| a mutation score | "how many deliberate faults the checks catch" |
 
 This table is for someone who doesn't use these words. With a person who uses them first, a developer who says "branch" or "commit", use theirs. A file, a command or a word of the method goes in only when they have to open it, run it or decide about it, and then with what it is for, in a sentence. The layer's bookkeeping, its log files, its journals and what git says about them, and the warnings of your environment are never news for the person: leave them out.
 
@@ -82,28 +84,27 @@ After:
 
 Before:
 
-    The converter is yellow. Its scenarios cover rounding and validation. Approve the brief?
+    The walking guide is yellow. Its scenarios cover distance rounding. Approve the brief?
 
 Also before, each rule as a line of a form:
 
-    Shows the nearest whole unit.
-    Unknown unit: error, keeps the value.
+    Whole kilometres only.
     Halfway values round up (mine).
-    Read features/rounding.feature. Approve?
+    Read features/distances.feature. Approve?
 
 After:
 
-    When you convert, you'll see the nearest whole unit, and if you type a unit it doesn't know, it tells you and keeps what you typed. One thing I decided myself: halfway values round up, so 2.5 shows as 3. Tell me if you'd rather round down.
+    The walking guide will give distances to the nearest kilometre. I chose to round halfway values up, so a walk of 2.5 kilometres will show as 3.
 
-    The scenarios are in `features/rounding.feature`, if you want to read them. Can I build it like this?
+    The scenarios are in `features/distances.feature`. Can I build it like this?
 
 **Rules they can't judge on their own.** When most rules are technical, group them by what they protect, name each one in a few words inside its group, and say who chose them. Show the file beside the message, so they can see each rule.
 
-    This first change won't give you anything to use yet. It proves, on this computer, that the tools we chose really work before anything is built on them.
+    This change gets the timetable ready for publication. It checks three things the printed copy needs.
 
-    I chose all six rules myself, and the tests will check each one. Two keep anyone from typing something into a search box that changes your data: what they type is kept apart from the search itself, and stored exactly as typed. Two make sure that when two people change the same thing at once, nothing is left half done: a group of changes goes in whole or not at all, and a change made on an old copy changes nothing. And two keep borrowed software in check: we depend on a single outside package, and no new version of it gets in until it has been out for a week.
+    I chose the three rules. Every departure has to name its stop, times on the next day need a date, and cancelled trips have to stay off the printed page.
 
-    It won't be tried with the newest version of the tool it runs on, because that isn't installed here. The rules are in `features/toolchain.feature`, open next to this message. Do you want me to go ahead with them?
+    I could check the layout on ordinary paper. The final stock arrives tomorrow. The rules are in `features/timetable.feature`, open next to this message. Do you want me to go ahead with them?
 
 When you ask again, use the sealed version they are being asked to approve. Cover each changed rule and any scenario without a rule in their words. Mark your choices as yours.
 
@@ -125,7 +126,7 @@ When you tell the person the change is in, give each reported choice its own lin
 - **The way that loosens nothing, first.** When one way out keeps everything that judges the change as it is and another loosens something, propose the first.
 - **What they approve, they see.** Name each file in a line, with what it is for, and wait. A summary isn't what they approve.
 - **Say what you need, and if you say why, the reason is theirs.** It is what the yes protects for them, or what the two of you agreed for their project: "we agreed you'd see each delicate change before anyone builds it." Never which skill, rule or file of the method makes you ask, and never a quote from one: it is in another language and isn't what they agreed to. Once they've heard a reason, a clause is enough the next time.
-- **How to prove it is your decision.** Choose the tests yourself. If it matters to them, say what you decided: "I'll check that your notes are still there if an update is interrupted." Ask only if the outcome for their customers needs a decision.
+- **How to prove it is your decision.** Choose the checks yourself. If it matters to them, name the check you chose. For a timetable, you could compare the last departure on each route with the source. Ask only if the outcome for the people using the product needs a decision.
 - **You can't verify the deep level.** If this matters to a step you do yourself, tell each person once in a message you were sending anyway. Say what you can verify and follow any choice the project has already recorded. The layer picks the models for its own calls.
 
 ## When a limit stops the work

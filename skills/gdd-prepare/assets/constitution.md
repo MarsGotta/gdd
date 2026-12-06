@@ -1,6 +1,6 @@
 # Constitution
 
-What every agent needs at every gate and can't work out from the code. It goes into every call, so keep it short. A rule that matters in only one zone goes to that zone's context in the blueprint.
+What every agent needs at every gate and can't work out from the product itself. It goes into every call, so keep it short. A rule that matters in only one zone goes to that zone's context in the blueprint.
 
 ## The product
 
@@ -8,33 +8,29 @@ Five lines, each marked as seen or as assumed. "Not known yet" is an answer, and
 
 - **Who it is for:** <a person you could name, and what they are trying to do>
 - **What happens to them today:** <what they do without it, and what that costs them>
-- **What the first version leaves out:** <what waits, as a consequence they can weigh>
+- **What the first version achieves:** <the first thing they want to achieve, and what waits, in terms they can weigh>
 - **How we'll know it serves:** <the signal that it helps, and the one that would make us stop>
 - **The biggest doubt:** <what would change the plan if it turned out wrong>
 
-## Stack
+## Tools
 
-- <languages, frameworks and their versions>
+- <the product's tools and their versions where applicable>
 
-## Commands
+## How to work on the product
 
-Record the full commands the project uses, locally and in CI. The plan says which of them the gates run and when.
+Use the area's recipe to fill in the commands or steps the project uses. The plan names the ones the gates run and when.
 
-| What | Command |
+| What | Command or steps |
 |---|---|
-| Install | `<command>` |
-| Build | `<command>` |
-| Test | `<command>` |
-| Lint | `<command>` |
-| Scan for secrets | `<command>` |
+| Set up | <how to install or prepare what the work needs> |
+| Build | <how to make the product> |
+| Check | <how to check the result> |
 
-With the project's runner, a command reads `sh gdd/check.sh <gate id> -- <command>`.
-
-**Use it:** `<command that puts the product in use from a fresh copy>`
+**Use it:** <the command or steps that put the product in use from a fresh copy>
 
 ## How a change ships
 
-<For example: a pull request to the main branch, which a person merges.>
+<how a judged change goes in and who puts it in use>
 
 ## Rules that hold everywhere
 

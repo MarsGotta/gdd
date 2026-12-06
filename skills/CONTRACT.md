@@ -13,7 +13,7 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 | File | What it holds | Who writes it | How it changes |
 |---|---|---|---|
 | `AGENTS.md`, GDD block | The cross-cutting core, under 100 words, and the map. It imports the constitution | `gdd-prepare` | With the person's approval |
-| `gdd/constitution.md` | The stack, the commands, and three to seven rules of the product that hold everywhere | `gdd-prepare` | With the person's approval |
+| `gdd/constitution.md` | The five product lines, the tools and steps the area uses, and three to seven rules that hold everywhere | `gdd-prepare` | With the person's approval |
 | `gdd/gates.yaml` | The gates and their configuration in plain YAML | `gdd-prepare`, `gdd-adjust` | The person approves |
 | `gdd/protected` | Protected paths and their owners. Use `.github/CODEOWNERS` if this file is absent | `gdd-prepare`, `gdd-adjust` | The person approves |
 | `gdd/trust.feature` | Dated Gherkin rules for paths that earned green | `gdd-prepare`, `gdd-adjust` | The person approves |
@@ -29,7 +29,11 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 | `features/<capability>.feature` | Product rules and the Gherkin scenarios that check them, grouped by capability | `gdd-brief`, with the person | Only through a brief |
 | `gdd/log/<id>.jsonl` | Everything that happens to a brief, one event per line | The layer, from what the orchestrator and each role report | Only appended |
 | `gdd/log/<id>.engine.jsonl` | The layer's journal: one line for each time it was called | The layer | Only appended |
-| `gdd/context/` | Copies of external references and research, among them what a change brought | `gdd-prepare` | Refreshed with a new date |
+| `gdd/context/` | Dated copies of product references and research, including any approved prototype image used as a design reference | `gdd-prepare`, `gdd` | Refreshed with a new date and source |
+| `gdd/recipes/<area>.md` | Project recipe when the skills have none for the area, with links to its sources | `gdd-prepare` | Updated from research |
+| `.gdd/drafts/` | The optional prototype another agent makes before a brief. Its working files stay out of version control, the seal, the log and the builder's materials | `gdd` | Discarded after feedback. Only the scenarios and any approved design image carry forward |
+
+Use the [area recipes](gdd-recipes/README.md) for tool choices, the floor, first times, prototypes, signals and dependency maps. If none fits, Prepare writes `gdd/recipes/<area>.md` as internal project material and cites its research in `gdd/context/`.
 
 ## Rules for every file
 
@@ -110,7 +114,7 @@ Launched roles can read the project's state and probe the row with `gdd gates <i
 
 Every judgment returns one JSON object with `decision` and nonempty `text`. A `json` fence is optional. `split` returns `one` or `split` with `parts`, an array of objects with `id` and `goal`. `nature` returns `nature` with a nature from the brief command and may include `paths` or `undoes`. A retirement carries `retires: true` and `retirement` with what stops being true. `scenarios` returns `draft` with one complete tagged Gherkin feature in `text`. `answer` returns `answer` with one line of text. A value correction carries `correction` with the scenario id, the exact old value in `from` and the replacement in `to`. `clash` returns `clash` or `clear`. Any call can return `person` with an explanation and an optional `action` of `approve`, `raise-cap`, `lower-color`, `void-line`, `edit-plan` or `change-goal`. A named action always goes to the person.
 
-After the person approves the plan, `gdd judge blueprint goals [--stories <file>]` runs at deep level. It reads the constitution’s product lines, the backlog and text copies in `gdd/context/`. Give it a text file of stories or a tracker export if you have one. The prompt passes the file’s contents as data. The `goals` decision carries an ordered `goals` array. Each goal delivers value by itself and has a distinct `id`, one-line `what`, `know` and `where` fields, a `stories` array of story ids (empty when none apply) and a `first_version` boolean. The step goes in the blueprint log and gives you `gdd ask blueprint --of goals`. Record the person’s reply with `gdd answer blueprint`. When they agree, record each agreed goal with `gdd goal` and put it in order with `gdd backlog add`.
+After the person approves a new project's plan, `gdd judge blueprint goals [--stories <file>]` runs at deep level. It reads the constitution’s product lines, the backlog and text copies in `gdd/context/`. Give it a text file of stories or a tracker export in the tracker’s order if there is one. The prompt passes the file’s contents as data. The `goals` decision carries an ordered `goals` array. Each goal delivers value by itself and has a distinct `id`, one-line `what`, `know` and `where` fields, a `stories` array of story ids (empty when none apply) and a `first_version` boolean. The step goes in the blueprint log and gives you `gdd ask blueprint --of goals`. Record the person’s reply with `gdd answer blueprint`. When they agree, record each agreed goal with `gdd goal` in the tracker’s order or the judgment's order, then use `gdd backlog add` in the same order.
 
 A `judgment` step keeps the `kind`, the result in `judgment` and the model, level, seconds and tokens in `report`. Unknown token counts are null. An answer judgment cites its `question` line. The recorded answer can carry a `scenario` with its id, version, changed file and blob, and the commit that sealed it. Corrections go to the person when they approved an earlier version of the scenario's file, confirmed or corrected the scenario, or it lies in a protected zone. Any earlier approval still names the original blob. The next checks round renews proof for a corrected scenario.
 
@@ -143,7 +147,7 @@ Plan: `gdd/gates.yaml` gates, `gdd/protected` owners, `gdd/trust.feature` earned
 ```markdown
 # Constitution
 
-What every agent needs at every gate and can't work out from the code. It goes into every call, so keep it short. A rule that matters in only one zone goes to that zone's context in the blueprint.
+What every agent needs at every gate and can't work out from the product itself. It goes into every call, so keep it short. A rule that matters in only one zone goes to that zone's context in the blueprint.
 
 ## The product
 
@@ -151,33 +155,29 @@ Five lines, each marked as seen or as assumed. "Not known yet" is an answer, and
 
 - **Who it is for:** <a person you could name, and what they are trying to do>
 - **What happens to them today:** <what they do without it, and what that costs them>
-- **What the first version leaves out:** <what waits, as a consequence they can weigh>
+- **What the first version achieves:** <the first thing they want to achieve, and what waits, in terms they can weigh>
 - **How we'll know it serves:** <the signal that it helps, and the one that would make us stop>
 - **The biggest doubt:** <what would change the plan if it turned out wrong>
 
-## Stack
+## Tools
 
-- <languages, frameworks and their versions>
+- <the product's tools and their versions where applicable>
 
-## Commands
+## How to work on the product
 
-Record the full commands the project uses, locally and in CI. The plan says which of them the gates run and when.
+Use the area's recipe to fill in the commands or steps the project uses. The plan names the ones the gates run and when.
 
-| What | Command |
+| What | Command or steps |
 |---|---|
-| Install | `<command>` |
-| Build | `<command>` |
-| Test | `<command>` |
-| Lint | `<command>` |
-| Scan for secrets | `<command>` |
+| Set up | <how to install or prepare what the work needs> |
+| Build | <how to make the product> |
+| Check | <how to check the result> |
 
-With the project's runner, a command reads `sh gdd/check.sh <gate id> -- <command>`.
-
-**Use it:** `<command that puts the product in use from a fresh copy>`
+**Use it:** <the command or steps that put the product in use from a fresh copy>
 
 ## How a change ships
 
-<For example: a pull request to the main branch, which a person merges.>
+<how a judged change goes in and who puts it in use>
 
 ## Rules that hold everywhere
 
@@ -188,7 +188,7 @@ What must never happen in this product, whichever part a change touches, in the 
 
 ## The runner
 
-A project may have a runner of its own, `gdd/check.sh`. It runs one gate, times it and ends with a line that says what it took, and that line is where the `seconds` of the `gates` step come from. The commands of the constitution go through it, and so the ones of the blueprint's `gates`, which are the same commands. `seal` stays as it is, because its command is the same in every project. The runner is the project's file, not the skills': `gdd-prepare` copies it from its template, which the person doesn't have to read (they read only what differs from it), it lives under `gdd/`, where the seal covers it, changing it is changing the blueprint, and a project that can't run a shell leaves it out. Then the layer times each gate itself, with its own clock. It is the only thing the skills carry that runs, and they never run it from their own folder.
+A project may have a runner of its own, `gdd/check.sh`. It runs one gate, times it and ends with a line that says what it took, and that line is where the `seconds` of the `gates` step come from. In a project that uses the runner, the command in the constitution and the matching gate can use `sh gdd/check.sh <gate id> -- <command>`. `seal` stays as it is, because its command is the same in every project. The runner is the project's file, not the skills': `gdd-prepare` copies it from its template, which the person doesn't have to read (they read only what differs from it), it lives under `gdd/`, where the seal covers it, changing it is changing the blueprint, and a project that can't run a shell leaves it out. Then the layer times each gate itself, with its own clock. It is the only thing the skills carry that runs, and they never run it from their own folder.
 
 <!-- template: gdd-prepare/assets/check.sh -->
 ```sh
@@ -441,7 +441,7 @@ The fields below live in `gdd/gates.yaml`. Earlier Markdown plans keep their con
 - `guarantee`: how far out of the builder's reach the gates are: `rule`, `platform` or `engine`. The person sets it when preparing, after the probe.
 - `levels`: for each agents' environment the project is worked from, named by its command, the model it uses for each level, by the name that environment launches it with, and in `launch` how a role gets its model there, with the reasoning effort where the environment takes one: the tested command with `<model>` for `gdd launch <id> <role> --run`, or the agent tool with its model field where no command can launch the agreed model. `read_only` is the launch of a role that only reads, such as the reading of a brief: the same command with what keeps it from writing or running anything, tried when preparing by having it try to write a file. The layer uses `read_only` for cold readings when configured and requires it for judgments. It checks the same project state for both. For new plans, mechanical work such as scouting and reading paths runs at `light`, building and writing checks run at `standard`, and reviews, cold readings and the orchestrator's judgments run at `deep`. Protected paths raise the level by one. A clean attempt after a repetition notice raises it once more, up to `deep`. Use the optional `reviewer` block inside an environment when the review uses another model family. The person decides them when preparing, from what each environment offers, and a level counts once it has been seen to launch. The skills never name one. A blueprint with the three levels directly under `levels` was written before version 0.4: they belong to the environment it was prepared in.
 - `limits` holds the caps for one change. Set `minutes_per_change`, `rounds_per_change` and, where the environment reports tokens, `tokens_per_change`. The layer reports how many role reports had no token count. The cap counts reported tokens only. `lines_per_change` gives the reviewer the size of the builder's change from `<start>` to its head, excluding bookkeeping. A change above that size can proceed and needs no waiver. Older plans can still use their color limits and second-based notices.
-- `gates` lists the project's machine, reviewer and person gates. A gate can name its feature in `spec`. Call the tool directly in `command` and name the configuration it uses. `looks_at` is a pathspec or list of pathspecs. A touch gate applies when at least one changed or affected path matches or when it has no filter. The older `when` key also works. `<since>` is the change's start commit, and `<touched>` is the space-separated list of matching changed paths, each quoted for the shell. Place the placeholder outside any quotes in the template. See [the seal](#the-seal) for its arguments and scope. A gate with `after: [<gate id>, ...]` follows those gates when they run in the same pass. The layer refuses unknown prerequisites, cycles and dependencies on a higher scope. The layer reads the blueprint at that start. A `gdd/1` blueprint also uses color and zone lists to select its gates. Existing `runs` tiers remain readable.
+- `gates` lists the project's machine, reviewer and person gates. A gate can name its feature in `spec`. Call the tool directly in `command` and `run_whole`. Pass each configuration path as a separate literal argument so the seal can see it. `looks_at` is a pathspec or list of pathspecs. A touch gate applies when at least one changed or affected path matches or when it has no filter. The older `when` key also works. `<since>` is the change's start commit, and `<touched>` is the space-separated list of matching changed or affected paths, each quoted for the shell. Place the placeholder outside any quotes in the template. See [the seal](#the-seal) for its arguments and scope. A gate with `after: [<gate id>, ...]` follows those gates when they run in the same pass. The layer refuses unknown prerequisites, cycles and dependencies on a higher scope. The layer reads the blueprint at that start. A `gdd/1` blueprint also uses color and zone lists to select its gates. Existing `runs` tiers remain readable.
 - Each new machine gate besides the seal needs `scope` and `why` at seal or plan approval. Use `form` for checks that read the work without running it, `piece` for one piece alone, `together` for pieces working together and `whole` for the product in use. Give a list when the gate holds several scopes. Its highest scope sets its place in the pass. The seal goes first. A lower scope must pass before the ones above it can run. Within each scope, use the existing cost order and `after` dependencies. Reviewer and person gates still follow the color.
 - Give `why: floor` for form and start, `scenario:<id>` for a scenario in the sealed brief, `escaped:<item>` or `escaped:<change>:<line>` for a backlog item or a log line recording a fix, an undo or a verdict, `irreversible:<reference>` for a path, irreversible zone, backlog item or log line, or `norm:<file>` for a file in `gdd/context/`. A log reference can also use `gdd/log/<change>.jsonl:<line>`. The layer checks that the reference exists. Whether it warrants the gate is a judgment for the reviewer and the person. Existing gates can keep their earlier entries. Next and Color name the gates missing these fields.
 - `affected` names a command with `<touched>`, `<since>` or both. Run it in the judgment copy after `install`. It prints one tracked dependent path per line on standard output. Add those paths to the touched paths for choosing gates and filling their commands. If the map fails or gives no usable path, the layer says why and selects all touch gates. It uses `run_whole` where supplied, or matches any required `<touched>` arguments against the judged tree. The gates step keeps each gate's matching paths in `selected_by` up to 50, with `affected_used` for whether it used the map.
@@ -454,7 +454,7 @@ The fields below live in `gdd/gates.yaml`. Earlier Markdown plans keep their con
 - `context`: each external reference or MCP server, and the zones or gates that get it (`<zone>`, or `<zone>/<Rule>` for one zone rule). MCP servers carry the least access their gate needs.
 - `hidden` gives the path of the Git repository of extra examples on the judge's machine. Keep it outside the builder's access.
 - `parallel`: how many changes may be open at once, briefed and neither shipped nor stopped. A first brief or a change taken up again waits when the cap is full (`parallel-full`). Shared paths can go in parallel. The second change takes in the first at merge and runs its gates again.
-- `closing.from` defaults to `ship`. Set it to `release` when shipping to the main branch does not put changes in use. Each `gdd release` records a commit and optionally a place. A change stays in use while the latest release at any place still holds it. Existing `closing.who` and `closing.days` still apply to the historical per-change workflow.
+- `closing.from` defaults to `ship` in the layer. The template for a new project sets it to `release`. Each `gdd release` records a commit and optionally a place. A change stays in use while the latest release at any place still holds it. Existing `closing.who` and `closing.days` still apply to the historical per-change workflow.
 - `adjust`: figures that open an adjustment proposal by themselves. When a change ships, the layer counts them over every change's log: `sent_back`, the changes of one color whose tests a review or a gate with `fails_to: checks` sent back to whoever wrote them; `approved_unchanged`, the latest briefs of one color approved in a row with no correction; `silent_runs`, the latest runs in a row of a machine gate that rejected nothing; and `explore_after`, the changes that touched a zone and shipped since an `explore` step last named it. Each counts what came after the last `adjust` step, and `silent_runs` after the last one that named that gate, `explore_after` after the last `explore` of the zone; `approved_unchanged` never counts red, and the item of `silent_runs` proposes keeping the gate, or relaxing or retiring it: only on the colors below red where red asks for it too, and only keeping it where red alone asks for it. The layer never proposes a weaker red. Each one crossed adds an item to the backlog, `adjust-tests-<color>`, `adjust-approval-<color>`, `adjust-silent-<gate>` or `explore-<zone>`, with its numbers and the color a change to the blueprint takes: none while one of the same name is still to do, and `<id>-2` and on once those are done. Nothing changes the blueprint by itself: what the item becomes is the person's to approve. A blueprint without it opens nothing, as before. An older blueprint names this key `harden`: the layer reads it the same, and only `adjust` when it finds both.
 - `quarantine`: the person's rule, approved once, for a gate that passed and failed on the same commit: it keeps blocking for the change whose gates found it, whose builder could have made it change its answer, and reports instead of blocking for the given number of changes started after that run, or until an `adjust` step names it in `expected_gate`, and never the seal or a gate with `checks: each change` that judges the change itself. On red it keeps blocking. The gates step that found it has `flaky`, and the layer adds `adjust-flaky-<gate>` to the backlog: to find why its answer changes, or to retire it, which it proposes only on the colors below red where red asks for the gate too, and not at all where red alone asks for it. A gate with `state: reports` that failed and then passed in a change gets `adjust-blocks-<gate>`, the proposal to make it block. Without `quarantine`, a flaky gate keeps blocking, and its item is added all the same.
 - `waits_for` in an existing brief keeps its setup dependency. The change can build while it waits. Its gates wait until the setup is done and the build has taken in main. A later brief can replace the dependency or clear it with `--waits-for none` where allowed. New split plans add gates as described in [the gates of the project](#the-gates-of-the-project).
@@ -464,13 +464,13 @@ Paths outside protection and trust are provisional (yellow). A brief without an 
 
 A color query with a change id reads the blueprint the change obeys, for both planned and touched paths. After ship, when the log records the commits that were judged, `gdd color <id>` reads the blueprint at their start and compares those commits. If the start has no readable blueprint, it uses the working copy as the gates do. Without an id the path preview identifies the working copy as its source.
 
-Record the baseline before GDD and the measured result that would make you simplify, in comments in `gdd/gates.yaml`. Mark the baseline unavailable if you have no comparison. A comparison run without GDD records its scope. The first changes with GDD can show a trend. Agree how many changes share Prepare's cost before comparing costs per change.
+In Adjust, record any pre-GDD baseline and the measured result that would make the person simplify in comments in `gdd/gates.yaml`. Mark the baseline unavailable if you have no comparison. A comparison run without GDD records its scope. The first changes with GDD can show a trend. Agree how many changes share Prepare's cost before comparing costs per change.
 
 `gdd metrics --observations <file>` optionally joins external readings to the selected change rows. The JSON object contains `changes` keyed by product id, each with a `source` and either or both of `environment_tokens` and `active_minutes`. Optional `setup` carries the same readings and a positive whole `over_changes` covering the listed changes. Each listed change gets one equal share. Unmeasured values are unknown. These readings supplement the report and do not change the counters in an existing log.
 
-Before approval, Prepare tries recent changes on the draft, or the planned paths of backlog items in a new project. Pass each file as a separate argument and check that the returned paths list has one entry per file. Each change counts once at its highest applicable color. `gdd color --paths <path>...` previews which gates apply and which path conditions rule out. `gdd zones` shows which protection and trust patterns match tracked files. For legacy color-based machine lists it also warns about required gates that match no files. Prepare gives the counts in the product's words and names what the gates would miss. It explains each zone edit by the risk and tries the revised draft on the same changes. `gdd zones` also lists, by extension, the kinds of tracked file no gate with a path filter matches (`unwatched_kinds`): a warning for Prepare that stops nothing, since the layer can't tell what a gate's command actually looks at.
+Before approval on an existing project, Prepare tries recent changes on the draft. Pass each file as a separate argument and check that the returned paths list has one entry per file. Each change counts once at its highest applicable color. `gdd color --paths <path>...` previews which gates apply and which path conditions rule out. `gdd zones` shows which protection and trust patterns match tracked files. For legacy color-based machine lists it also warns about required gates that match no files. Prepare gives the counts in the product's words and names what the gates would miss. It explains each zone edit by the risk and tries the revised draft on the same changes. `gdd zones` also lists, by extension, the kinds of tracked file no gate with a path filter matches (`unwatched_kinds`): a warning for Prepare that stops nothing, since the layer can't tell what a gate's command actually looks at.
 
-Prepare starts with the three files below. The seal is the initial machine gate. Inventory can supply gates an existing project already runs. Add a new project gate in the change that first needs it.
+Prepare starts with the three files below. Show just the layer's default list as initial protection for a new project. Add protection for product work in the brief that creates it. The seal is the initial machine gate. Inventory can supply gates an existing project already runs. Add a new project gate in the change that first needs it.
 
 <!-- template: gdd-prepare/assets/gates.yaml -->
 ```yaml
@@ -545,9 +545,16 @@ colors:
 # Where platform or engine protection keeps the examples away from the builder:
 # hidden: <Git repository of private examples on the judge's machine>
 
-# If ship doesn't put a goal's changes in use, count use from gdd release:
-# closing:
-#   from: release
+# New projects count use from release. Use ship if an existing project puts changes in use at ship.
+closing:
+  from: release
+
+adjust:
+  sent_back: 3
+  approved_unchanged: 10
+  silent_runs: 10
+  explore_after: 10
+  trust_after: 10
 
 emergency:
   may_leave: []  # the person can approve deferring only gates listed here
@@ -564,20 +571,15 @@ emergency:
 ```text
 # Replace @owner with the person or team who answers for these files.
 # Mark a path whose changes cannot be undone with an inline # irreversible.
-# The default list also covers /gdd/blueprint.md in legacy projects.
+# These patterns mirror the layer's default list.
+/gdd/blueprint.md @owner
 /gdd/gates.yaml @owner
 /gdd/protected @owner
 /gdd/trust.feature @owner
 /gdd/constitution.md @owner
 /gdd/check.sh @owner
 /gdd/limits.sh @owner
-/gdd/debt.md @owner
-/gdd/exam.md @owner
 /gdd/gates/ @owner
-/AGENTS.md @owner
-/CLAUDE.md @owner
-/.agents/ @owner
-/.claude/ @owner
 /.github/CODEOWNERS @owner
 /.github/workflows/ @owner
 /.gitlab-ci.yml @owner
@@ -605,9 +607,9 @@ Existing Markdown plans keep their settings and history. Their `zones` give each
 
 Use `gdd close <goal-id>` for a goal in use, including a goal served by one change. Brief and Next bring up goals in use that await a verdict, oldest first. Close shows the signal, where to gather evidence and the shipped changes. Ask whether the goal helped and which gate was missing. A yes or no settles the goal and a not-yet leaves it waiting. A no or not-yet opens follow-up work unless the person gives `--then none`. A repeated not-yet reuses the goal’s follow-up. See [the log](#the-log) for the recorded fields. Historical per-change Close still works.
 
-The first `gdd release` copies the constitution's filled **How we'll know it serves** line at the released commit into a goal on the release step. The sitting brings that question to `gdd close first-version`, using the id shown by Release if that name was taken. The goal can take a verdict before any change has linked to it. Its blueprint Close event names the release log line in `release` and can have an empty `changes` list.
+In a new project, record the first `gdd release` when the first version goes public. The layer copies the constitution's filled **How we'll know it serves** line at the released commit into a goal on the release step. The sitting brings that question to `gdd close first-version`, using the id shown by Release if that name was taken. The goal can take a verdict before any change has linked to it. Its blueprint Close event names the release log line in `release` and can have an empty `changes` list.
 
-The `open_goals` threshold warns in `gdd next`, `gdd waiting` and `gdd sitting`. Project Next and Waiting give a `sitting_due` fact with the command, any open `adjustment_items` and the applicable `reasons` from `open_goals`, `adjustment_items`, `trust`, `retiring`, `narrowing` and `caps`. Work can continue. Maintenance ends at ship and returns if someone reports a failure or undoes it.
+The `open_goals` threshold warns in `gdd next`, `gdd waiting` and `gdd sitting`. Project Next and Waiting give a `sitting_due` fact with the command, any open `adjustment_items` and the applicable `reasons` from `open_goals`, `adjustment_items`, `trust`, `retiring`, `narrowing` and `caps`. The assistant proposes a sitting in one line with those reasons and carries on with other work. Maintenance ends at ship and returns if someone reports a failure or undoes it.
 
 `gdd sitting` reads the current plan as `gdd color` does. It counts launched reviewers and person approvals of the change, and reads the recorded gate durations and failure causes from decision 231. The last catch is the latest run attributed to a product failure. It records a first hidden-example pass when the first run of `hidden` passes and counts reviewer findings beyond the recorded failures on the same head. Set `adjust.trust_after` to the number of consecutive shipped changes with real reviews and no new findings. In a split plan, paths outside protection and trust can qualify. Each proposal prints a rule for `gdd/trust.feature` covering the measured path and adds `rule`, `paths`, `date` and `reason` under `proposals.trust_rules`. A Markdown plan uses its provisional or yellow zones. The layer also proposes machine gates after `adjust.silent_runs` without a product failure. The person decides what to change in the plan.
 
@@ -725,9 +727,9 @@ Write one failure ID or stable output line per `failures` row. Use `&#124;` for 
 
 `gdd inventory` measures project scripts and explicitly selected commands twice at HEAD. It reads committed GitHub Actions `run` steps and GitLab job `script` entries as proposals with `source`, `scope` and `measured: false`. Pick which CI commands to measure with `gdd inventory --command "<id>=<command>"`.
 
-Each measured candidate records `passes`, mean `seconds` and `same_twice` in `proposals`. Check the guessed `scope` and its `scope_reason` before approval. `pyramid` counts proposals at each scope and sums the mean run times of measured commands. Failing commands get `state: reports`. `pieces` groups gates and the three debt classes. A unittest failure can use its module’s unique tracked Python file. When the layer cannot identify a piece, name it before adding the failure to the table.
+Each measured candidate records `passes`, mean `seconds` and `same_twice` in `proposals`. Check the guessed `scope` and its `scope_reason` before approval. `pyramid` counts proposals at each scope and sums the mean run times of measured commands. Failing commands get `state: reports`. `pieces` groups gates and the three debt classes. When the layer cannot identify a piece, name it before adding the failure to the table.
 
-Cargo, pytest and unittest yield test IDs. Opt into stable `gdd-failure: <id>` lines with `failure_ids: gdd-failure`. With `junit: <path>`, the gate and inventory use the fresh UTF-8 JUnit report written at that path in the run’s copy. Failed and errored cases use `classname::name`, falling back to the suite name or the case name alone. Gate results keep the IDs in `failure_ids` and the run keeps a copy of the report. A missing, stale or unreadable report fails even on exit zero. After a nonzero exit, console failures the report cannot account for stay unknown, and a report with no failed or errored cases cannot excuse the exit. A `fails_on` match applies at any exit code.
+Some runners already yield failure IDs the layer can read. See the [recipe's runner options](gdd-recipes/software.md#write-a-junit-report). Opt into stable `gdd-failure: <id>` lines with `failure_ids: gdd-failure`. With `junit: <path>`, the gate and inventory use the fresh UTF-8 JUnit report written at that path in the run’s copy. Failed and errored cases use `classname::name`, falling back to the suite name or the case name alone. Gate results keep the IDs in `failure_ids` and the run keeps a copy of the report. A missing, stale or unreadable report fails even on exit zero. After a nonzero exit, console failures the report cannot account for stay unknown, and a report with no failed or errored cases cannot excuse the exit. A `fails_on` match applies at any exit code.
 
 With `debt: compare`, the gate reads outstanding approved or reproduced failures for the touched pieces. The layer can try a new failure at the brief's recorded start, advanced only by a recorded `gdd seal <id> --merge-main`. It runs active prerequisites first. If the same test fails, the layer warns and records `debt_found` in the gates step, with the gate, failure, piece, baseline commit, command and output path. A failure with no such proof blocks as the gate normally would. Unrecognized failures keep the gate from passing. Each payment records `debt_paid` with `piece`, `kind`, `gate` and `what`. Discoveries and payments count when the journal confirms the gates step. A paid failure blocks if it returns. A seal may remove or narrow debt rows. The person approves added or broadened rows on main.
 

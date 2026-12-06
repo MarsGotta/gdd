@@ -2,23 +2,36 @@
 
 Put each test where it can run quickly. When it fails, its output should point you to the rule that broke.
 
-## Three levels
+## The four rungs
 
-- **Unit.** A rule that one place of the code decides: a calculation, a validation, a state that changes. It runs in milliseconds, through the public function that decides it, with the real collaborators that live in the same process where that is feasible, and a double only for what lies outside it, such as the network, the clock or the disk.
-- **Integration.** What only exists once two parts meet: something stored and read back, an endpoint and what it keeps, a component and the data it shows, the contract with another system. It takes seconds, with the project's real pieces and a local stand-in for what lies outside.
-- **End to end.** The built product, used the way a person or another system uses it. It is the slowest and fails for the most reasons, so it checks that the parts are wired together, never each rule.
+- **Form (`form`), static analysis.** A linter, a type checker where the language has one and a boundary checker read the source without starting the product. For a TypeScript project, examples are `npx eslint --config eslint.config.js src` and `npx tsc --project tsconfig.json --noEmit`. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface), [TypeScript CLI](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
+- **Piece (`piece`), unit.** Exercise the public function or interface that decides a calculation, validation or state change. Use real in-process collaborators where feasible and stand in for the network, clock or disk when needed. A runner such as Vitest or pytest can run these in their own suite. [Vitest projects](https://vitest.dev/guide/projects), [pytest configuration](https://docs.pytest.org/en/stable/reference/customize.html)
+- **Together (`together`), integration.** Run the project's pieces when the result only exists once they meet. Store and read back a value, exercise an endpoint with its store or render a component with the data it shows. Use a local stand-in for an outside system where you need one. Run these with a separate selection or configuration in the project's runner.
+- **Whole (`whole`), end to end.** Start the built product and use it the way a person or another system would. For a web product, Playwright can start its server and drive the browser. The start check is the first whole-product check. Later journeys check wiring where the lower rungs cannot see it. [Playwright web server](https://playwright.dev/docs/test-webserver)
+
+## The floor
+
+Seal a form gate for lint, types where available and boundaries, and a separate whole gate for start. Set `why: floor` on both and run them on what the first new change ships. The start gate uses the normal entry and asserts one recognizable value fetched or read through the real data path. It can use a controlled record in a real local store. An empty shell, a listening port or a constant that happens to match does not establish that the product started and showed real data.
+
+Write down the public entry of each piece. Check that callers outside the piece use that entry and that forbidden directions fail, including an import into a private file. For inherited violations, use the project's no-worsening comparison and keep the existing failures visible as debt. Give each breach a stable failure ID based on its rule and dependency. An architecture test that reports every breach under one ID can hide a new violation inside a known failure. [Known debt](../CONTRACT.md#known-debt)
+
+| Language | Boundary check |
+|---|---|
+| JavaScript or TypeScript | **dependency-cruiser** uses path-based rules. Forbid imports into internal paths from other pieces and configure the resolver the project uses. Run `npx dependency-cruiser --config .dependency-cruiser.cjs src` with the project's config. **eslint-plugin-boundaries** is an alternative inside the lint gate. Classify pieces and their entry files, and set dependency policies that allow the public entries. Check that files outside a classification cannot slip through. [dependency-cruiser CLI](https://github.com/sverweij/dependency-cruiser/blob/main/doc/cli.md), [rule reference](https://github.com/sverweij/dependency-cruiser/blob/main/doc/rules-reference.md), [ESLint boundary policies](https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/packages/website/docs/rules/dependencies.md) |
+| Python | **Import Linter** can protect implementation modules and name the packages or entry modules allowed to import them. Pass the tracked config to `lint-imports .importlinter` on a release that supports positional configs. [Protected contracts](https://import-linter.readthedocs.io/en/stable/contract_types/protected/), [Import Linter release notes](https://import-linter.readthedocs.io/en/stable/release_notes/) |
+| Java | **ArchUnit** inspects class files. Define the allowed layer or module dependencies and the packages that make up their public API. Run the architecture test by itself with the project's test runner and name the rule source and runner configuration in the gate or its tracked launcher. This is a form check because it inspects structure without starting the application. [ArchUnit user guide](https://www.archunit.org/userguide/html/000_Index.html) |
 
 ## Where each scenario's test goes
 
-Put each scenario's test at the lowest level that can observe its outcome. Use a touch gate that runs those tests, or add it with the change.
+Put each scenario's test at the lowest rung that can observe its outcome. Use a touch gate that runs those tests, or add it with the change.
 
 1. When one place of the code decides the outcome, it is a unit test, even when the scenario is told from what a person sees: the rule is what it checks, and the screen only shows it.
 2. When the outcome only exists once two parts meet, it is an integration test. So is a scenario that creates, uses up or ends something, or changes a value in another zone: its test reads the result where the scenario says.
-3. When only the built product seems to show it, look for the part below that decides what it shows, and test that. If there is none, say so under `MISSING:`: a test of the whole product doesn't fit in a round.
+3. When only the built product seems to show it, look for the part below that decides what it shows, and test that. If only the whole product can see the outcome, add a narrowly scoped whole check when the scenario needs it. Report `MISSING:` if the check cannot run in the current setup, with what would let it run.
 
 ## The end-to-end test of a change
 
-When a change needs a browser gate, drive the built product through the parts it touched. It follows the scenario that crosses most of those parts, cites it as `gdd:<id>`, and checks the wiring with one value the part below gives, enough to reject a screen that shows a constant. The other checks for that rule stay in the tests below. A second one comes only when adjusting brings it, with what slipped through.
+When a change needs a browser gate, drive the built product through the parts it touched. Follow the scenario that crosses most of those parts, cite it as `gdd:<id>`, and check the wiring with one value the part below gives, enough to reject a screen that shows a constant. Keep the other checks for that rule in the tests below. Add another journey when its own scenario needs it, when Adjust follows something that slipped through, or when irreversible work or a norm calls for it.
 
 ## The shape of the whole
 
@@ -28,33 +41,57 @@ Keep end-to-end tests few. They take longer to run and a failure can come from s
 
 ## First times that usually need a gate
 
-Look for coverage when a change first stores data, migrates it, moves money, keeps personal data, adds sign-in or permissions, calls an outside service or runs on a schedule. [Brief's gate route](../gdd-brief/references/new-risk.md) says when a gap calls for a gate before ship.
+Look for coverage when a change first stores data, migrates it, moves money, keeps personal data, adds sign-in or permissions, calls an outside service or runs on a schedule. Use [Brief's gate route](../gdd-brief/references/new-risk.md) to decide which gap calls for a gate before ship.
+
+## Where to see whether a goal helped
+
+Find the signal where the person already sees the work getting done. A faster task can show up in the duration of completed jobs. Fewer manual corrections can show up in the operations queue. Give each story its own signal and the exact screen, report or sample to open after release. For a prototype, give another agent one goal and its scenarios. Have them try the decision that is still in doubt with a small runnable example, such as a command taking stand-in records and showing the result. Follow the [prototype rules](README.md#what-goes-in-an-areas-recipe).
+
+## Research the project's tools
+
+Before proposing the stack or writing a gate, look up the test runner, linter, type checker, boundary checker and scanners the project needs. For each, record the installed or proposed version, whether it is maintained, its license, and what it can select and report at that version. Use the maintainer's release notes or registry and the matching command reference. Check the CI and existing config when the project already runs it. Keep the dated evidence in `gdd/context/` and cite it in the recipe. A dependency scanner such as OSV-Scanner or a secret scanner such as Gitleaks is a candidate when the project has the corresponding risk. Research applicable rules and common failures before proposing protection. [OSV-Scanner usage](https://google.github.io/osv-scanner/usage/), [Gitleaks documentation](https://github.com/gitleaks/gitleaks)
+
+Keep the project's stack, versions and commands to install, build, use and judge it in its working recipe when it needs them. Use the product's actual data and workflows to decide what needs protection. Candidates include a migration that changes persisted data, deploy configuration, credentials and the files that judge the work.
+
+## Call the runner with its config
+
+Write the tool and the config it uses in the gate, for example `npx vitest run --config vitest.config.ts`. Install the project's pinned runner first. `npm test` resolves a script in the dependency manifest, and edits to that script can change the judgment without changing the gate command. The direct command lets the seal protect the named config at the change's start. Keep ordinary manifest and lockfile edits provisional unless another protection rule applies. The reviewer reads each dependency change, including the resolved versions and any change to how the gate runs. [Vitest CLI](https://vitest.dev/guide/cli.html), [npx documentation](https://docs.npmjs.com/commands/npx/), [npm test documentation](https://docs.npmjs.com/cli/commands/npm-test/), [The seal](../CONTRACT.md#the-seal)
 
 ## Planted faults when tests change
 
-Mutation testing changes production code a little at a time and measures which faults the tests catch. Set `mutates: touched-tests` so the layer passes the changed test paths as separate arguments. The reviewer gets the output, including any mutants that survived. Give the same gate `on: [touch, schedule]` and a `run_whole` command to run the full suite at night.
+Mutation testing changes production code a little at a time and measures which faults the tests catch. Bring it in when adjusting the pyramid. Set `mutates: touched-tests` so the layer passes the changed test paths as separate arguments. The reviewer gets the output, including any mutants that survived. Give the same gate `on: [touch, schedule]` and a `run_whole` command to run the full suite at night. In the example, `mutation-gap` is an existing backlog item recording what slipped through.
 
 ```yaml
 - id: mutation-changed-tests
   type: machine
+  scope: piece
+  why: escaped:mutation-gap
   mutates: touched-tests
   looks_at: [':(glob)tests/**/*.test.js']
   on: [touch, schedule]
-  command: sh tools/mutate-tests.sh <touched>
-  run_whole: npx stryker run
+  command: sh tools/mutate-tests.sh stryker.config.json <touched>
+  run_whole: npx stryker run stryker.config.json
 ```
 
-With StrykerJS, have the wrapper take the test paths, leave out deleted files, and join the remaining paths into the comma-separated argument to `--testFiles`. For example, `npx stryker run --testFiles 'tests/cart.test.js,tests/coupons.test.js'` runs just those tests against mutants. If the list is empty, explain why and exit before starting Stryker. Keep production mutation targets in the project's `mutate` configuration. Use the configuration's `testFiles` array directly if you need to pass patterns containing commas. End the report with each survivor's file, line and mutation. [StrykerJS configuration](https://stryker-mutator.io/docs/stryker-js/configuration/#testfiles)
+With StrykerJS, have the script take the config as its first argument. Leave out deleted test paths and pass the rest as the comma-separated value to `--testFiles`, as in `npx stryker run stryker.config.json --testFiles 'tests/total.test.js,tests/quantity.test.js'`. If the list is empty, explain why and exit before starting Stryker. Keep production mutation targets in the project's `mutate` configuration. Use the configuration's `testFiles` array directly if you need patterns containing commas. End the report with each survivor's file, line and mutation. [StrykerJS config file](https://stryker-mutator.io/docs/stryker-js/config-file/), [StrykerJS options](https://stryker-mutator.io/docs/stryker-js/configuration/#testfiles)
 
 ## What the project already runs by what a change touches
 
-If the project already uses an affected-target runner, give its gate the relevant pathspecs in `looks_at` and let the runner follow dependencies from `<since>`. For example, `vitest run --changed <since>` finds tests affected since the change's start. `vitest related --run <touched>` starts from the source files the gate looks at. Set `run_whole: vitest run` so a whole pass can run the suite. [Vitest CLI](https://vitest.dev/guide/cli.html)
+The plan's [`affected` command](README.md#map-what-a-change-affects) runs before the layer chooses gates. A runner's own selection works inside a gate after it has been chosen. Give the gate `looks_at` pathspecs that match the paths the map actually returns, including test paths if it returns tests. Try a change to a shared piece, an ordinary leaf and a deleted path. Have an incomplete map fail so the layer runs the full set of touch gates.
 
-A lint gate can run `eslint -- <touched>` with a `looks_at` for the file types it handles. Give it a wrapper that skips deleted paths if the linter expects files on disk. Use `<touched>` for type checks too if your tool can take a list of files and keep the project's configuration. Run the project-wide type check when the result depends on the whole project. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface)
+| Provider | Find the affected work |
+|---|---|
+| Vitest | Use `npx vitest list --config vitest.config.ts --filesOnly --changed <since>` to list affected specs for the map. Adapt its output to tracked paths. A gate can run `npx vitest run --config vitest.config.ts --changed <since>` or `npx vitest related --run --config vitest.config.ts <touched>` with source paths. `related` follows imports it can resolve statically. Keep `npx vitest run --config vitest.config.ts` in `run_whole`. [Vitest CLI](https://vitest.dev/guide/cli.html) |
+| Nx | Use `npx nx show projects --affected --base <since> --head HEAD` for project names. Resolve each root with `npx nx show project <name> --json`, then print tracked files from the affected roots that the gates watch. `npx nx affected -t test --base <since> --head HEAD` runs the affected test targets if you need to inspect what the workspace already runs. [Nx command reference](https://nx.dev/docs/reference/nx-commands), [Nx affected guide](https://nx.dev/docs/features/ci-features/affected) |
+| Turborepo | Use `TURBO_SCM_BASE=<since> TURBO_SCM_HEAD=HEAD npx turbo ls --affected --output=json`. Turn the reported package directories into tracked files the gates watch. Check the installed version's support for the JSON output, which the CLI documents as experimental, and keep enough Git history to resolve the comparison. [Turborepo ls reference](https://turborepo.dev/docs/reference/ls), [Turborepo run reference](https://turborepo.dev/docs/reference/run#--affected) |
+
+Use the [Git tracked-file list](https://git-scm.com/docs/git-ls-files) to expand project roots to files. For a map that only sees one test runner, keep other touch gates covered by their own paths or include their dependencies in the map.
+
+A lint gate can run `npx eslint --config eslint.config.js -- <touched>` with a `looks_at` for the file types it handles. If the runner expects files on disk, have the tracked launcher skip deleted paths and pass along the named config. Use `<touched>` for type checks only when the tool keeps the project's configuration with a file list. TypeScript ignores its project configuration when given input files. Run it at project scope. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface), [TypeScript CLI](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
 
 ## Run the gates in CI
 
-Start with one job that judges the change. Give it the change head, main and seal refs, the change log, and the `gdd` binary. The excerpt assumes your workflow supplies those and `CHANGE_ID`.
+Start with one job that judges the change. Give it the change head, main and seal refs, the change log, and the `gdd` binary. Use Prepare's [CI template](../gdd-prepare/assets/ci.yml) for the pinned layer download, checksum, verification and scheduled run. The excerpts assume your workflow supplies those inputs and `CHANGE_ID`. [GitHub Actions workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 
 ```yaml
 jobs:
@@ -101,7 +138,7 @@ jobs:
       - run: gdd gates "$CHANGE_ID"
 ```
 
-Use a separate workflow for a nightly run on `main`. It runs gates with `schedule` in `on` and uses their `run_whole` command when set. [Scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+Use the schedule in Prepare's CI template or a separate workflow for a nightly run on `main`. It runs gates with `schedule` in `on` and uses their `run_whole` command when set. [Scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule), [Checkout action](https://github.com/actions/checkout), [Workflow artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
 ```yaml
 on:
@@ -127,7 +164,7 @@ jobs:
             gdd/log/blueprint.engine.jsonl
 ```
 
-When your deployment reports success to GitHub, run the `after-ship` gates. This example checks that the deployed commit is still the head of `main` before running them. [Deployment status events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#deployment_status)
+When your deployment reports success to GitHub, run the `after-ship` gates. This example checks that the deployed commit is still the head of `main` before running them. [Deployment status events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#deployment_status), [Git revision lookup](https://git-scm.com/docs/git-rev-parse)
 
 ```yaml
 on: deployment_status
@@ -156,19 +193,34 @@ jobs:
             gdd/log/blueprint.engine.jsonl
 ```
 
-Download the named artifact from the workflow run, including failed runs. It holds the backlog, plan log and journal together. Bring the new items and their records back through the project’s bookkeeping workflow. Keep one item per failing gate and commit, and keep each journal receipt paired with its log entry. The failure item gives the commit and trigger, and names the shipped changes when the layer can identify them after deployment. Use that record to decide whether to brief a fix or adjust a gate. Have a person review these workflow files the day you write them.
+Download the named artifact from the workflow run, including failed runs. It holds the backlog, plan log and journal together. Bring the new items and their records back through the project’s bookkeeping workflow. Keep one item per failing gate and commit, and keep each journal receipt paired with its log entry. The failure item gives the commit and trigger, and names the shipped changes when the layer can identify them after deployment. Use that record to decide whether to brief a fix or adjust a gate. Have a person review these workflow files the day you write them. [Workflow artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
 ## Failures the change inherited
 
-A gate that distinguishes a failure the change brought from one it inherited usually runs the whole suite twice, on the base and on the change, and doubles the time on each run: in one project, two passes of fifteen minutes on every round. Run the change first. Run the base only when something fails outside the debt already written down, and only the test files that failed. A green round then costs one pass, and there is nothing cached to trust. A cache of the base's results is acceptable only where the blueprint's `guarantee` is `rule`, keyed by the full base commit and a hash of the runner's files, and never in a folder the builder can write: above `rule` it would sit within the builder's reach.
+Use `debt: compare` where a gate must distinguish inherited failures from new ones, including at the boundary check. The layer judges the change first and reruns the gate on its recorded base when it needs to reproduce an unrecorded failure. Keep the runner's selection narrow when the tool supports it. If you write a separate comparison, rerun only the failed files on the base when it is safe to do so. Only use a cache of base results at `rule` and keep it outside the builder's writable paths. Use the full base commit and a hash of the runner's files to identify each cached result. [Known debt](../CONTRACT.md#known-debt)
+
+### Write a JUnit report
+
+Set `junit: <path>` to the fresh UTF-8 JUnit XML file relative to the judgment copy. Use the same gate id when measuring it in inventory. The layer compares stable `classname::name` failure and error IDs and uses the same reading at the base (decision 313). A missing, stale or unreadable report fails the gate. Keep console diagnostics visible and preserve the runner's exit status. A report cannot excuse an unexplained nonzero exit or override `fails_on` (decision 317). [Known debt](../CONTRACT.md#known-debt)
+
+The layer also reads failure IDs from the console output of Cargo, pytest and Python's unittest. For unittest, inventory can assign a failure to a piece when its module matches a unique tracked Python file. [Layer inventory](../../engine/README.md#start-with-what-the-project-already-runs), [Cargo test](https://doc.rust-lang.org/cargo/commands/cargo-test.html), [pytest](https://docs.pytest.org/en/stable/how-to/usage.html), [Python unittest](https://docs.python.org/3/library/unittest.html)
+
+| Runner | Report command or configuration |
+|---|---|
+| Vitest | `npx vitest run --config vitest.config.ts --reporter=default --reporter=junit --outputFile.junit=vitest-junit.xml`. Set `junit: vitest-junit.xml`. [Vitest CLI](https://vitest.dev/guide/cli.html), [Vitest reporters](https://vitest.dev/guide/reporters) |
+| Playwright Test | `PLAYWRIGHT_JUNIT_OUTPUT_FILE=playwright-junit.xml npx playwright test --config playwright.config.ts --reporter=line,junit`. Set `junit: playwright-junit.xml`. [Playwright CLI](https://playwright.dev/docs/test-cli), [Playwright reporters](https://playwright.dev/docs/test-reporters#junit-reporter) |
+| Jest | Install the project's `jest-junit` reporter. Run `JEST_JUNIT_OUTPUT_FILE=jest-junit.xml npx jest --config jest.config.cjs --reporters=default --reporters=jest-junit` and set `junit: jest-junit.xml`. [Jest CLI](https://jestjs.io/docs/cli), [jest-junit](https://github.com/jest-community/jest-junit#configuration) |
+| pytest | `pytest -c pytest.ini --junitxml=pytest-junit.xml`. Set `junit: pytest-junit.xml`. [pytest configuration](https://docs.pytest.org/en/stable/reference/customize.html), [pytest JUnit XML](https://docs.pytest.org/en/stable/how-to/output.html#creating-junitxml-format-files) |
+| cargo-nextest | Run `cargo nextest run --config-file .config/nextest.toml --profile ci` with `[profile.ci.junit]` and `path = "junit.xml"` in the file. With the default target directory, set `junit: target/nextest/ci/junit.xml`. [Nextest configuration](https://nexte.st/docs/configuration/), [Nextest JUnit support](https://nexte.st/docs/machine-readable/junit/) |
+| Maven Surefire or Gradle Test | These write one XML report per test class. A gate that runs several classes needs a tracked step to combine the fresh reports into one JUnit file and preserve the runner's exit. Point `junit` at that file. [Surefire XML reports](https://maven.apache.org/surefire/maven-surefire-plugin/), [Gradle test reporting](https://docs.gradle.org/current/userguide/java_testing.html) |
 
 ## A run with no tests is no pass
 
-Some runners exit 0 when they found no test to run, and the gate would take that for a pass. Give the `tests` gate a `fails_on` with what its runner prints then, such as `Ran 0 tests` for Python's unittest, and see it fail once with the tests moved away.
+Try the gate with no matching tests. When the installed runner exits zero in that situation, give its gate a `fails_on` with the exact message it prints, such as `Ran 0 tests` on older Python unittest versions. Current unittest documents a nonzero exit when no tests run or skip. [Python unittest](https://docs.python.org/3/library/unittest.html#unittest.main)
 
-## Signs a test sits at the wrong level
+## Signs a test sits on the wrong rung
 
 - An end-to-end test that checks a number, a message or a rule: that part is a unit test, and the end-to-end one keeps only the wiring.
-- A unit test that replaces everything around the code with doubles and checks only that they were called: it proves the doubles. It goes up a level, with the real pieces.
-- The affected tests regularly run past the expected time. Look first for tests above the level they need.
+- A unit test that replaces everything around the code with doubles and checks only that they were called proves the doubles. Run it one rung up with the real pieces.
+- The affected tests regularly run past the expected time. Look first for tests above the rung they need.
 - A test that drives a browser fails now and then: find what it waits for before anything else.

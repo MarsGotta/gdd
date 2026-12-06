@@ -1,0 +1,6 @@
+# A prototype before the brief
+
+1. If a goal has something the person could see and there is no design for it, offer a quick prototype before its brief. If they pass, write the brief. If a design already answers the question, use it.
+2. If they want a prototype, give another agent the goal and the product area's recipe. Follow the recipe's guidance on what to show and which tools to use. Put the prototype in `.gdd/drafts/` and check that Git ignores it. Give the agent only the context it needs to make something the person can react to. Ask for a quick, non-working draft you can revise in minutes.
+3. Show it as a draft for them to react to. Ask what they would keep or change and try small revisions while they help. Use no gates, seal or GDD log for this work.
+4. If they approve how it looks, save an image in `gdd/context/` as the design reference, with its source and date. Use [Brief](../../gdd-brief/SKILL.md#scenarios-and-risk) to put the person's reaction into the real change's scenarios and seal them before starting the run. Leave the draft out of Git and out of every role's materials for the change. Discard its working files before a builder starts. The prototype's code never reaches the product.
