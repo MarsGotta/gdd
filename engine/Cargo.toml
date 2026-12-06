@@ -1,6 +1,6 @@
 [package]
 name = "gdd"
-version = "0.23.1"
+version = "0.24.0"
 edition = "2024"
 rust-version = "1.89"
 description = "The deterministic layer of Gate-Driven Development (contracts gdd/1 and gdd/2): order, accounting and evidence for changes built by coding agents."

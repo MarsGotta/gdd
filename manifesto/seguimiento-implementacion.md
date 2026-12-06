@@ -12,9 +12,9 @@ Trabajo pendiente de la capa y las skills a partir de la revisión del 29 de nov
 
 ## Lo que cambia con la 1.0.1
 
-El 5 de diciembre de 2026 cambiaron el Manifiesto y El método. Las skills y la capa siguen en la 0.23.1, escrita para el borrador 1.0, y en sus ficheros y mensajes todavía llaman `gate` a la parada, `check` a la puerta y `case` a la comprobación. Esto es lo que les falta, en el orden en que tiene sentido construirlo.
+El 5 de diciembre de 2026 cambiaron el Manifiesto y El método. La 0.23.1 de las skills y la capa estaba escrita para el borrador 1.0 y llamaba `gate` a la parada, `check` a la puerta y `case` a la comprobación. La 0.24.0 hace lo de la tercera columna: son las decisiones 225 a 259 de `skills/DESIGN.md`, y queda por ver en un proyecto de verdad.
 
-| Situación | Qué hace hoy la herramienta | Cómo sabremos que funciona |
+| Situación | Qué hacía la 0.23.1 | Qué hace la 0.24.0 |
 |---|---|---|
 | Quien construye quiere preguntarle a una sola puerta | Solo sabe pasarlas todas, en el orden del plano, y corta en el primer fallo. | Se pasa una puerta suelta sin gastar ningún límite. En una pasada entera corre primero la que falló la última vez, luego de la más barata a la más cara, y las baratas cuentan todos sus fallos juntos. |
 | Un cambio toca una sola pieza | Cada puerta entra entera o no entra, por un filtro ancho. | Corren las comprobaciones de esa pieza y las que pasan por ella. La pasada entera corre aparte, cada cierto tiempo, y su fallo abre trabajo. |

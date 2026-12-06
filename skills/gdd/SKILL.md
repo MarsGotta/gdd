@@ -3,7 +3,7 @@ name: gdd
 description: Guides the person using Gate-Driven Development (GDD). Use for changes in a repository with a GDD block in AGENTS.md or a gdd/ folder, including fixes, features, refactors and typos. Also use to set up GDD, check a change's progress, close a goal or adjust gates. Leave read-only code questions and work in repositories without GDD to their usual workflow unless the person asks for GDD. Agents launched as checks, builder or reviewer follow their own role skill.
 license: MIT
 metadata:
-  version: "0.23.1"
+  version: "0.24.0"
   contract: gdd/2
 ---
 

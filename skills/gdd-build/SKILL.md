@@ -4,7 +4,7 @@ description: Builds one Gate-Driven Development (GDD) change and corrects tests 
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.23.1"
+  version: "0.24.0"
   contract: gdd/2
 ---
 
@@ -25,7 +25,7 @@ If blocked, start with `CANNOT:`. Cite `file:line` or `gate <id>` and say what w
 Read `references/evidence.md` when a check fails, you're blocked, or you're about to report. Repeat `decision:` for each open product choice you made.
 
 ```gdd-report
-skill: gdd-build 0.23.1
+skill: gdd-build 0.24.0
 result: <done or stopped>
 caught: <what it caught that others missed, or none>
 decision: <a product choice the brief or request left open, or none. Include numbers, order, limits, defaults and what an outside service can or cannot do>

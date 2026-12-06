@@ -4,7 +4,7 @@ description: Writes and seals a check for each scenario of a Gate-Driven Develop
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.23.1"
+  version: "0.24.0"
   contract: gdd/2
 ---
 
@@ -60,7 +60,7 @@ Try each gate in a disposable copy. Plant one fault from `breaks` or its feature
 Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Read `gdd/log/` only up to the line your prompt names. If blocked, start with `CANNOT:`, name `file:line` or `gate <id>`, and say what would unblock you. Use `stopped` in the report.
 
 ```gdd-report
-skill: gdd-checks 0.23.1
+skill: gdd-checks 0.24.0
 result: <what it leaves, in a word or two>
 caught: <what it caught that others missed, or none>
 ```

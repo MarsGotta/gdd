@@ -4,7 +4,7 @@ description: Reviews a Gate-Driven Development (GDD) change and its checks from 
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.23.1"
+  version: "0.24.0"
   contract: gdd/2
 ---
 
@@ -47,7 +47,7 @@ Findings naming sealed tests for this change go to checks. Other findings go to 
 If a decision is missing, add `question:` and `proof:` to the report block. Include the measurement, version, result and steps to repeat it. Finish the review you can do. For a red change, list each run, break, attack and attempt at the way back with its command, exit code and last output line. Record what you ran in a JSON list just above the report block, with `command`, `exit` and `tail` for each run. Copy `reviewed:` from your prompt. The layer sends back a `fix` with any uncited finding. For red changes it also sends back a `fix` missing its run or a `pass` without its JSON runs. Resend the whole corrected report.
 
 ```gdd-report
-skill: gdd-review 0.23.1
+skill: gdd-review 0.24.0
 result: <what it leaves, in a word or two>
 caught: <what it caught that others missed, or none>
 closed:

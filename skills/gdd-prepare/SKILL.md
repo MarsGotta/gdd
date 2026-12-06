@@ -3,7 +3,7 @@ name: gdd-prepare
 description: Starts a Gate-Driven Development (GDD) plan with the person, inventories an existing project, or updates a plan when a real change needs it. Loaded by the GDD orchestrator.
 license: MIT
 metadata:
-  version: "0.23.1"
+  version: "0.24.0"
   contract: gdd/2
 ---
 
