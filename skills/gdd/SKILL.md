@@ -104,7 +104,7 @@ The person approves the plan and the work it reserves for approval. They confirm
 
 For a reversible decision, including one on red, the person may ask an agent who took no part in the change to sit in their place. Record the explicit delegation with `gdd seat`. Identify participants with `--orchestrator "<name>"` on `gdd brief` and `agent: <name>` in role reports. Keep the seated agent out of the work.
 
-Within that delegation the independent seat can give a yes or sign a cap increase. Record it under the seat's name. A cap increase needs a signed reason from the person or that seat. Participants cannot sign it. A delegated yes stays distinct from a person's approval and keeps the change's color.
+For a delegated yes or cap increase, run `gdd launch <id> seat --run`. The layer launches the seat and records its decision. `gdd verify` warns when a seat decision was recorded by hand. A cap increase needs a signed reason from the person or seat. A delegated yes keeps the change's color and stays distinct from the person's approval.
 
 ## Rules that don't bend
 

@@ -303,7 +303,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
         "brief" | "change" if kind == LogKind::Blueprint => check_product_id(id),
         "levels" => check_levels_question(l, id),
         "goals" if kind != LogKind::Blueprint => Err(Fail::usage(
-            "first-version goals belong to the blueprint: gdd ask blueprint --of goals",
+            "first-version goals belong to the blueprint: gdd ask blueprint --of goals \"Do you approve these goals for the first version? <proposed goals>\"",
         )),
         "blueprint" if kind == LogKind::Blueprint => {
             research_recorded(l).and_then(|()| proposal_recorded(l))

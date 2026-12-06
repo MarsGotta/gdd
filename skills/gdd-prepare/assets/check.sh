@@ -7,10 +7,8 @@
 # runner's, and the seconds of a gate in the log come from it:
 #   gdd-check {"gate":"<gate id>","seconds":<whole seconds>,"exit":<exit code>}
 #
-# The commands of the constitution go through it, and so do the ones of the blueprint's gates,
-# all but seal. It belongs to the project, copied as it is, which no one has to read: changing it
-# is changing the blueprint, and a project that can't run it leaves it out, and then nothing says
-# what a gate took.
+# Existing plans can keep using this runner. Changing it changes the blueprint.
+# The layer can time a gate that calls its tool directly.
 # Exit code: the command's own, or 2 when it is called wrong.
 if [ "$#" -lt 3 ] || [ "$2" != "--" ]; then
   echo "usage: sh gdd/check.sh <gate id> -- <command> [<argument>...]" >&2

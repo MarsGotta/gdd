@@ -25,7 +25,7 @@ Don't open with a speech about yourself, and don't interview them: you don't ask
 Then tell them what the two of you are about to do, as you would to a friend, in a short paragraph and in your own words each time. Never shrink it to a list of steps: what makes it make sense is the why. They should come away knowing four things.
 
 - **What it is for.** An agent says "done", and often it isn't. So before anything gets built, the two of you decide what has to be shown for each change, and other agents or tools check it. That way they don't have to look over every step themselves.
-- **What a gate is.** A tool, a reviewer or a person's approval can check whether the scenarios hold. Each is a gate. A check is one thing a gate looks at in a change. Introduce the method's words as they come up. In Spanish, use puerta, comprobación, plano and cambio.
+- **What a gate is.** A tool, a reviewer or a person's approval can check whether the scenarios hold. Each is a gate. A check is one thing a gate looks at in a change. Use the method's own words as they come up and invent no terms. In English, use gate, check, blueprint and change. In Spanish, use puerta, comprobación, plano and cambio.
 - **The road.** Start with what they want the first version to achieve. Use their references to prepare a plan, then agree on the goals of that first version. Build in changes that can be judged and put in on their own. Set up a gate with the first change that needs it.
 - **Their part.** The gates are theirs to design: they decide which ones there are, you build them together, and they watch how they work and adjust them. They also say where they want to look themselves and where they don't, and they answer for the result.
 

@@ -2,7 +2,7 @@
 
 You were given a draft brief with its rules and scenarios, and the base, and no change: nobody has built this version. Your job is to find what the brief leaves out, before it costs a round. Read the draft in the read-only launch at the review level, deep by default.
 
-Start from the recorded goal and the behavior the draft promises. Read the constitution, plan, backlog, related briefs and relevant product work at the base. Ask the same seven questions as the brief's author.
+Start from the recorded goal and the behavior the draft promises. Read the constitution, plan, backlog, related briefs and relevant product work at the base. Use the area's recipe for examples of actions from two places. Ask the same seven questions as the brief's author.
 
 1. **The product's rules.** Go through each rule of the constitution, and what the blueprint says can go wrong in every zone whose data this change changes, not only in the zones its paths fall in. Say whether this change can break each one. Every one it can gets a scenario with an example that breaks it.
 2. **What it leaves behind.** For each thing it creates, uses up or ends, and each value it changes that another zone owns, name in the scenario what someone sees afterwards and from where else in the product. "After a car leaves, the sign at the gate shows 12 free spaces." Propose the timing under question 5.

@@ -2,16 +2,18 @@
 
 Put each test where it can run quickly. When it fails, its output should point you to the rule that broke.
 
-## The four rungs
+## The machine rungs
 
 - **Form (`form`), static analysis.** A linter, a type checker where the language has one and a boundary checker read the source without starting the product. For a TypeScript project, examples are `npx eslint --config eslint.config.js src` and `npx tsc --project tsconfig.json --noEmit`. [ESLint CLI](https://eslint.org/docs/latest/use/command-line-interface), [TypeScript CLI](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
-- **Piece (`piece`), unit.** Exercise the public function or interface that decides a calculation, validation or state change. Use real in-process collaborators where feasible and stand in for the network, clock or disk when needed. A runner such as Vitest or pytest can run these in their own suite. [Vitest projects](https://vitest.dev/guide/projects), [pytest configuration](https://docs.pytest.org/en/stable/reference/customize.html)
+- **Piece (`piece`), unit.** Exercise the public function or interface that decides a calculation, validation or state change. Use real collaborators inside the process. Use doubles only for what lies outside it, such as the network, clock or disk. A runner such as Vitest or pytest can run these in their own suite. [Vitest projects](https://vitest.dev/guide/projects), [pytest configuration](https://docs.pytest.org/en/stable/reference/customize.html)
 - **Together (`together`), integration.** Run the project's pieces when the result only exists once they meet. Store and read back a value, exercise an endpoint with its store or render a component with the data it shows. Use a local stand-in for an outside system where you need one. Run these with a separate selection or configuration in the project's runner.
 - **Whole (`whole`), end to end.** Start the built product and use it the way a person or another system would. For a web product, Playwright can start its server and drive the browser. The start check is the first whole-product check. Later journeys check wiring where the lower rungs cannot see it. [Playwright web server](https://playwright.dev/docs/test-webserver)
 
 ## The floor
 
 Seal a form gate for lint, types where available and boundaries, and a separate whole gate for start. Set `why: floor` on both and run them on what the first new change ships. The start gate uses the normal entry and asserts one recognizable value fetched or read through the real data path. It can use a controlled record in a real local store. An empty shell, a listening port or a constant that happens to match does not establish that the product started and showed real data.
+
+For separate gate setup on a legacy `gdd/1` plan with no code yet, start with the seal and a secret scan.
 
 Write down the public entry of each piece. Check that callers outside the piece use that entry and that forbidden directions fail, including an import into a private file. For inherited violations, use the project's no-worsening comparison and keep the existing failures visible as debt. Give each breach a stable failure ID based on its rule and dependency. An architecture test that reports every breach under one ID can hide a new violation inside a known failure. [Known debt](../CONTRACT.md#known-debt)
 
@@ -43,6 +45,11 @@ Keep end-to-end tests few. They take longer to run and a failure can come from s
 
 Look for coverage when a change first stores data, migrates it, moves money, keeps personal data, adds sign-in or permissions, calls an outside service or runs on a schedule. Use [Brief's gate route](../gdd-brief/references/new-risk.md) to decide which gap calls for a gate before ship.
 
+## What to try in a full review
+
+- Where inputs or paths matter, try equivalent Unicode forms, case variants, trailing slashes, `.` and `..`, symlinks, special files and Git-ignored files. [Unicode normalization forms](https://www.unicode.org/reports/tr15/), [gitignore](https://git-scm.com/docs/gitignore)
+- Check environment variables and feature flags that can change behavior or what the gates judge, even when the changed paths miss that risk.
+
 ## Where to see whether a goal helped
 
 Find the signal where the person already sees the work getting done. A faster task can show up in the duration of completed jobs. Fewer manual corrections can show up in the operations queue. Give each story its own signal and the exact screen, report or sample to open after release. For a prototype, give another agent one goal and its scenarios. Have them try the decision that is still in doubt with a small runnable example, such as a command taking stand-in records and showing the result. Follow the [prototype rules](README.md#what-goes-in-an-areas-recipe).
@@ -51,7 +58,7 @@ Find the signal where the person already sees the work getting done. A faster ta
 
 Before proposing the stack or writing a gate, look up the test runner, linter, type checker, boundary checker and scanners the project needs. For each, record the installed or proposed version, whether it is maintained, its license, and what it can select and report at that version. Use the maintainer's release notes or registry and the matching command reference. Check the CI and existing config when the project already runs it. Keep the dated evidence in `gdd/context/` and cite it in the recipe. A dependency scanner such as OSV-Scanner or a secret scanner such as Gitleaks is a candidate when the project has the corresponding risk. Research applicable rules and common failures before proposing protection. [OSV-Scanner usage](https://google.github.io/osv-scanner/usage/), [Gitleaks documentation](https://github.com/gitleaks/gitleaks)
 
-Keep the project's stack, versions and commands to install, build, use and judge it in its working recipe when it needs them. Use the product's actual data and workflows to decide what needs protection. Candidates include a migration that changes persisted data, deploy configuration, credentials and the files that judge the work.
+Fill the [constitution's table](../CONTRACT.md#the-constitution) with the project's pinned tools, full dependency install and build commands, runner commands and the command that puts the product in use from a fresh copy. Take the local forms from the project's scripts and the CI forms from its workflows when they exist. Use the product's actual data and workflows to decide what needs protection. Candidates include a migration that changes persisted data, deploy configuration, credentials and the files that judge the work.
 
 ## Call the runner with its config
 
@@ -197,7 +204,7 @@ Download the named artifact from the workflow run, including failed runs. It hol
 
 ## Failures the change inherited
 
-Use `debt: compare` where a gate must distinguish inherited failures from new ones, including at the boundary check. The layer judges the change first and reruns the gate on its recorded base when it needs to reproduce an unrecorded failure. Keep the runner's selection narrow when the tool supports it. If you write a separate comparison, rerun only the failed files on the base when it is safe to do so. Only use a cache of base results at `rule` and keep it outside the builder's writable paths. Use the full base commit and a hash of the runner's files to identify each cached result. [Known debt](../CONTRACT.md#known-debt)
+Use `debt: compare` where a gate must distinguish inherited failures from new ones, including at the boundary check. The layer judges the change first. To reproduce an unrecorded failure on the base, it reruns the filled gate command and its prerequisites. Keep its file selection narrow. When the project runs its own comparison, rerun only the failed test files on the base. Only use a cache of base results at `rule` and keep it outside the builder's writable paths. Use the full base commit and a hash of the runner's files to identify each cached result. [Known debt](../CONTRACT.md#known-debt)
 
 ### Write a JUnit report
 

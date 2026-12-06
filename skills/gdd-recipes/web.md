@@ -8,8 +8,8 @@ For a visual front end, use Kimen as the prototype default and propose it for th
 
 After the person agrees to a goal, let another agent prototype its important screens and states in a temporary page with made-up data. Open the documentation for the release you plan to use. Kimen's site can describe work ahead of the published packages, so check the package versions and keep them aligned. Use either route to show the goal.
 
-- **A page in the browser.** Install `@kimen/elements` and `@kimen/tokens` in the prototype. Load the theme and register the elements used by the page. Put documented components such as `ki-button` in the HTML and wire their events to local state so the person can try the scenario. The prototype can run as a static page with no backend. [Kimen setup and theme imports](https://kimen.dev/docs/getting-started/), [Button contract](https://kimen.dev/docs/components/button/)
-- **Generative UI.** The `@kimen/mcp-server` package runs the `kimen-mcp` stdio server. Use `kimen_list_components` and `kimen_describe_component` to choose components and read their contracts. Write a JSON UI spec with catalog tags, typed props, slots and declared actions. Send it to `kimen_validate_spec`, fix what the diagnostics point to and use `kimen_render_spec` to preview it in an MCP Apps host. A host without MCP Apps gets a text outline. For a visual preview there, give the spec to `renderUiSpec` from `@kimen/catalog` in a browser page that loads the components and theme. Handle demo actions locally. [Kimen MCP package README](https://www.npmjs.com/package/%40kimen/mcp-server?activeTab=code), [UI spec and guarded renderer](https://kimen.dev/docs/guides/ui-spec/), [MCP Apps adapter](https://kimen.dev/docs/guides/mcp-apps/)
+- **A page in the browser.** Install `@kimen/elements` and `@kimen/tokens` in the prototype. Load the theme and `@kimen/tokens/css/base` on each page. Register the elements the page uses. Put documented components such as `ki-button` in the HTML and wire their events to local state so the person can try the scenario. The prototype can run as a static page with no backend. [Kimen setup and theme imports](https://kimen.dev/docs/getting-started/), [Button contract](https://kimen.dev/docs/components/button/)
+- **Generative UI.** The `@kimen/mcp-server` package runs the `kimen-mcp` stdio server on Node.js 22 or later. Use `kimen_list_components` and `kimen_describe_component` to choose components and read their contracts. Write a JSON UI spec with catalog tags, typed props, slots and declared actions. Send it to `kimen_validate_spec`, fix what the diagnostics point to and use `kimen_render_spec` to preview it in an MCP Apps host. A host without MCP Apps gets a text outline. For a visual preview there, give the spec to `renderUiSpec` from `@kimen/catalog` in a browser page set up as above. Handle demo actions locally. [Kimen MCP server README](https://raw.githubusercontent.com/kimen-dev/kimen/main/packages/mcp-server/README.md), [UI spec and guarded renderer](https://kimen.dev/docs/guides/ui-spec/), [MCP Apps adapter](https://kimen.dev/docs/guides/mcp-apps/)
 
 Watch how the person reacts to the scenarios. If they approve the appearance, save an image in `gdd/context/` as a [design to follow](design.md). Keep the reaction and discard the prototype code. The optional draft stays outside the product's gates, seals and log.
 
@@ -46,6 +46,12 @@ Use the [software recipe's lint and type commands](software.md#what-the-project-
 
 Look for coverage of the first form that sends something, the first page behind a sign-in, the first page that takes a payment, and the first cookie, tracker or third-party script. When you find a gap, follow [Brief's gate route](../gdd-brief/references/new-risk.md).
 
+In a brief reading, a second browser tab alone is no reason to add a scenario. Show which rule, money or data acting from both tabs puts at risk.
+
+## Visual evidence for review
+
+For a visible change, capture desktop and mobile screenshots at `<start>` and on the change, or record a short video of the changed flow. [Playwright screenshots](https://playwright.dev/docs/screenshots), [Playwright video](https://playwright.dev/docs/videos)
+
 ## Where to see whether a goal helped
 
 Use the place the team can see the outcome in use. For a form, that might be the completion and error rates in an existing report or the retries observed in a usability session. For an account page, it might be fewer support tickets asking where to find a record. Give the person the exact place to look and the change they would recognize as help.
@@ -69,4 +75,4 @@ Use one judging job for the change. Add the probe matrix if you want early resul
 - **A server that stays put.** Run browser tests against the built product or with reloading disabled. [Playwright web server](https://playwright.dev/docs/test-webserver)
 - **The test makes what it needs.** A temporary folder, a database, a server: its setup creates them, outside the repository, and removes them.
 - **Options in the runner's own configuration,** not in the environment of the language, each checked against the version the constitution names before it is written down.
-- **A test waits for what it watches.** Wait for the text or the response. Start with the tool's default timeout and find out why a test needs longer before changing it. [Playwright best practices](https://playwright.dev/docs/best-practices)
+- **A test waits for what it watches.** Wait for the text or response without fixed waits. Keep the runner's default timeout and find the cause when a test needs longer. [Playwright waits](https://playwright.dev/docs/api/class-page#page-wait-for-timeout), [Playwright timeouts](https://playwright.dev/docs/test-timeouts)

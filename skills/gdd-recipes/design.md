@@ -15,7 +15,7 @@ For a prototype, use the screens and states of one agreed goal. Reuse the design
 
 ## What to start with
 
-Write the rule in the person's words. "What a screen shows follows its design" is enough to start. Give the interface zone the reference in the blueprint's `context`. Put the capture command in the project's recipe and point to it from the rule. Use the same entry as the constitution's `Use it` where the check starts the whole product.
+Write the rule in the person's words. "What a screen shows follows its design" is enough to start. Give the interface zone the reference in the blueprint's `context`. Put the capture command in the constitution's `Check` row and point to it from the rule. Where the check starts the whole product, use the constitution's `Use it` entry.
 
 ## How much to start
 
@@ -23,7 +23,7 @@ Write the rule in the person's words. "What a screen shows follows its design" i
 - **Piece.** Render and compare a component alone when the decision is in that component, such as the spacing of an input and its label. Use a component screenshot where repeated captures agree.
 - **Together.** Render and compare a page with stand-in data when the decision is in how the pieces fit. Capture the widths and states the design draws, including what happens with long or missing content.
 - **Whole.** Start the product through its normal entry. Compare the page with real data when the output depends on how the product pulls it through. Use a known record from the real data path so that the comparison sees the intended state.
-- **Reviewer.** When a machine cannot judge whether the result is close enough, use `@gate:review`. The reviewer runs the capture command, opens the matching references and compares the touched screens and states one by one. They record differences and leave screenshots in `.gdd/evidence/<id>/` for the person.
+- **Reviewer.** When a machine cannot judge whether the result is close enough, use `@gate:review`. The reviewer runs the capture command, opens the matching references and compares the touched screens and states one by one. They record differences and save corresponding captures at `<start>` and on the change in `.gdd/evidence/<id>/` for the person. For a web interface, follow the [web evidence guidance](web.md#visual-evidence-for-review).
 
 Agree on how close it has to be with the person and record it in the rule. They might require a match within an agreed number of changed pixels, for example to allow small font-rendering variations, or ask the reviewer to check the same hierarchy and components with room for different spacing. Record accepted differences for the next review. In Playwright, `toHaveScreenshot` can compare an element or a page and use `maxDiffPixels` or `maxDiffPixelRatio` for the agreed tolerance. Keep references and comparison settings under the project's protection. [Visual comparisons](https://playwright.dev/docs/test-snapshots), [Element screenshot assertions](https://playwright.dev/docs/api/class-locatorassertions#locator-assertions-to-have-screenshot), [Page screenshot assertions](https://playwright.dev/docs/api/class-pageassertions#page-assertions-to-have-screenshot)
 

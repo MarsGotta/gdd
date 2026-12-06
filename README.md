@@ -49,7 +49,7 @@ Agents write fast and almost right. If you review everything, you become the slo
    Set GDD up in this project
    ```
 
-   If the project is new, add what you're going to build. Your agent shows you the protected paths and who owns them, the caps for one change and what your project already runs, if anything. Read the plan and say yes or what to change. You can start the first change with the seal alone. The first project gate comes with a real change that needs it. If you already have tests or CI, the inventory shows what ran, how it did and which failures are already there. You decide what to carry into the plan.
+   If the project is new, add what you're going to build. Your agent shows you the protected paths and who owns them, the caps for one change and what your project already runs, if anything. Read the plan and say yes or what to change. A new plan can start with just the seal. The first new change brings the floor and the gate that checks its scenario. The floor is a form gate that checks the work and its boundaries and a start gate that starts the product and shows real data. If you already have tests or CI, the inventory shows what ran, how it did and which failures are already there. You decide what to carry into the plan.
 
 3. Ask for changes in your own words:
 
@@ -73,7 +73,6 @@ You never call a skill by name: in a project with a blueprint, your agent loads 
 
 - **A git repository,** with git 2.38 or later, and 2.45.1 or later (or a distribution's git with its May 2024 security fixes) where an agent works in a clone of the project: the layer fetches from that clone, and older versions could run code a crafted repository planted.
 - **An agent that loads skills:** Claude Code, Codex or Antigravity.
-- **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, `gdd`: once in each copy of your project, and in your CI. The first build downloads what it depends on from crates.io, so it needs the network that once.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
 
 The skills install as a plugin, with a command or two.
@@ -108,7 +107,7 @@ Then check it's there, and come back to the same table when you want a newer ver
 
 If you'd rather keep the skills inside your project, [copy them by hand](skills/README.md#1-install-the-skills).
 
-**The layer.** The plugin also brings `gdd`, a small command that keeps the order of every change, counts its limits and writes its log, so your agent doesn't keep that bookkeeping from memory. It comes as source, in the plugin's `engine/` folder, and the first time your project needs it your agent builds it and leaves it at `.gdd/gdd`, which git ignores. If you don't have Rust, your agent tells you in one line and waits. Your CI builds the same command, to check every change's log out of the agents' reach.
+**The layer.** The `gdd` command keeps the order, limits and log for every change. Your assistant downloads the release binary that matches the skills, verifies its SHA-256 and installs it at `.gdd/gdd`, which Git ignores. CI can use the same checked release. If the binary can't be used, the installer can build the matching source in `engine/` with Rust 1.89 or later. [Layer setup](skills/gdd-prepare/references/layer.md)
 
 ## What a change looks like
 
@@ -185,10 +184,12 @@ Brief and Execute belong to each change. Close starts when a goal is in use. Pre
 | Moment | What it's for | What holds it up |
 |---|---|---|
 | **1. Prepare.** When you start using GDD | Mark what needs protection and who owns it. Agree on the caps and, in an existing project, see which gates already run and where there is debt. | `gdd-prepare` writes the plan in `gdd/gates.yaml`, `gdd/protected` and `gdd/trust.feature`, and puts the rules that hold everywhere in `gdd/constitution.md`. Your approval of those files opens work. The initial protection list needs no measurement. |
-| **2. Brief.** Before building | Record what the change is for and what has to be true. An independent reviewer reads unprotected scenarios at the deep level in a read-only launch. You confirm protected scenarios. Your scenarios go back to you if they need correction. | `gdd-brief` records the nature and scenarios the work needs. `gdd-checks` gives each scenario of new work or a fix a rejecting proof. If no gate runs the checks, the checks role adds one with that change. You approve it with the brief and that yes covers the resulting plan when it ships. |
+| **2. Brief.** Before building | Record what the change is for and what has to be true. An independent reviewer reads unprotected scenarios at the deep level in a read-only launch. You confirm protected scenarios. Your scenarios go back to you if they need correction. | `gdd-brief` records the nature and scenarios the work needs. `gdd-checks` gives each scenario of new work or a fix a rejecting proof. You approve new gates with the brief, and that yes covers the resulting plan when it ships. |
 | **3. Execute.** On every change | The builder makes the change. Without a path estimate, yellow is a guess. After build, the layer reads the touched paths for the color and the gates. The cheap gates run after the seal and report their failures together. The expensive ones wait until the cheap ones pass. A reviewer looks where required, including at paths no machine gate saw, and judges whether the paths fit the nature in the brief. | `gdd-build` builds, the layer keeps the limits and log, and `gdd-review` starts with fresh context. Your CI can rerun the gates and check the log out of the builder's reach. When two changes touch the same path, the one that ships second takes in the first and runs its gates again. |
 | **4. Close.** Once the goal is in use | Look at whether it helped and which gate was missing. One verdict covers the shipped changes that served the goal. | `gdd-close` gathers evidence where the goal said to look. You give the verdict and the layer records it. |
 | **5. Adjust.** When something slips through or repeats, and when a gate stops adding anything | What slipped through becomes one more check. What no longer adds anything gets relaxed or retired. Both change the blueprint, so you approve them, or your team does. | `gdd-adjust` finds which gate should have caught it and proposes the check, or reads the logs for what a gate caught and what it cost. `gdd-checks` builds the check. |
+
+In a sitting, `gdd sitting` brings the gates' runs, catches and costs, the goals that await your verdict, and proposals for trust, retiring gates, narrowing the paths a gate watches and changing shared caps.
 
 Under all five there are two things more. `gdd`, the skill your agent loads on its own when you ask for a change, knows what comes next and who gets launched. And the layer, `.gdd/gdd`, keeps the order, the limits and the log. It protects and seals tracked files directly named in gate commands.
 

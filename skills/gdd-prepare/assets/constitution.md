@@ -12,21 +12,16 @@ Five lines, each marked as seen or as assumed. "Not known yet" is an answer, and
 - **How we'll know it serves:** <the signal that it helps, and the one that would make us stop>
 - **The biggest doubt:** <what would change the plan if it turned out wrong>
 
-## Tools
-
-- <the product's tools and their versions where applicable>
-
 ## How to work on the product
 
-Use the area's recipe to fill in the commands or steps the project uses. The plan names the ones the gates run and when.
+Use the area's recipe to record the tools and versions and the full commands or steps used locally and in CI. The plan names what the gates run and when.
 
-| What | Command or steps |
-|---|---|
-| Set up | <how to install or prepare what the work needs> |
-| Build | <how to make the product> |
-| Check | <how to check the result> |
-
-**Use it:** <the command or steps that put the product in use from a fresh copy>
+| What | Tools and versions | Local command or steps | CI command or steps |
+|---|---|---|---|
+| Install | <tools> | <prepare a fresh copy> | <CI form> |
+| Build | <tools> | <make the product> | <CI form> |
+| Check | <tools> | <check the result> | <CI form> |
+| Use it | <tools> | <put the product in use from a fresh copy> | <CI form> |
 
 ## How a change ships
 

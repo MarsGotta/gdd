@@ -14,9 +14,8 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 
 ## Before you start
 
-- **A git repository,** with git 2.38 or later. The skills use what it already has, such as its tests, its linter or its CI.
+- **A git repository,** with git 2.38 or later. The skills use the project's existing gates and CI.
 - **An agent that loads skills.** Claude Code, Codex or Antigravity.
-- **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, once for each copy of your project and for CI. The first build downloads its dependencies from crates.io. If the layer is unavailable, you can still follow the method by hand where your project allows it.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
 - **You, or your team.** GDD works on your own or with a team. With a team, agree who owns the protected paths and who can approve the plan or loosen a gate. On your own, those decisions are yours.
 - **Models for each kind of work.** The plan names each environment's models. The layer uses light for mechanical work, standard for building and writing checks and deep for reviews, cold readings and judgments. Cold readings and judgments run read-only. Protected work and a fresh attempt after a repetition can raise the level.
@@ -24,7 +23,7 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 
 ## 1. Install the skills
 
-Pick your agent. Each one reads its own manifest from this repository, and each brings the layer's source, in `engine/`, next to the skills.
+Pick your agent. The installer downloads the matching release binary for the layer, checks its SHA-256 and puts it at `.gdd/gdd`, which Git ignores. CI can use the same checked release. If the binary can't be used, the installer can build from the matching `engine/` source with Rust 1.89 or later. If the layer is unavailable, you can follow the method by hand where your project allows it. [Layer setup](gdd-prepare/references/layer.md)
 
 **Claude Code**, 2.1.275 or later:
 
@@ -46,7 +45,7 @@ git clone https://github.com/MarsGotta/gdd
 agy plugin install gdd
 ```
 
-**By hand,** if you'd rather keep them inside your project: copy the folders whose names start with `gdd`, the eight skills and their recipes, into `.claude/skills/` for Claude Code, or `.agents/skills/` for Codex. For Claude Code, copy the subagents in [adapters/](adapters/) to `.claude/agents/` as well. Then build the layer from a clone of this repository, `sh engine/build.sh`, and copy the binary it prints to `.gdd/gdd` in your project, with `.gdd/` in its `.gitignore`.
+**By hand,** to keep them inside your project, copy the folders whose names start with `gdd`, the eight skills and their recipes, into `.claude/skills/` for Claude Code, or `.agents/skills/` for Codex. For Claude Code, copy the subagents in [adapters/](adapters/) to `.claude/agents/` as well. From the matching release's source directory, run `sh engine/install.sh <project>`.
 
 Then check it's there:
 
@@ -72,7 +71,7 @@ The three files hold the plan.
 
 A brief without an estimate starts provisional (yellow). After build, the touched paths determine the color, with protection and explicit raises still holding. Trust (green) is earned. If you have a Markdown plan, `gdd upgrade-blueprint` updates its contract, and `gdd upgrade-blueprint --split` moves it to the three files for your approval.
 
-Approve the plan before starting a change. You can start with just the seal. The checks role adds the first project gate with the change that needs it. You approve it with the brief, and shipping records that yes for the resulting plan. For protected work, the new gate has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
+Approve the plan before starting a change. A new plan can start with just the seal. The first new change brings the floor and the gate that checks its scenario. The floor is a form gate that checks the work and its boundaries and a start gate that starts the product and shows real data. You approve new gates with the brief, and shipping records that yes for the resulting plan. For protected work, a new gate has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
 
 ## 3. Ask for a change
 
@@ -92,7 +91,7 @@ Goals wait oldest first. The `open_goals` cap warns when too many await a verdic
 
 ## 5. Adjust the gates
 
-In a sitting, `gdd sitting` brings how often the gates ran, what they caught, what the failures were attributed to and what the runs cost in seconds. You review the proposals for trust, retirement and goals to close. When a regression is linked to what shipped it, the layer takes back the affected trust automatically. You decide when a zone has earned trust again and whether to retire a gate.
+In a sitting, `gdd sitting` brings how often the gates ran, what they caught, what caused the failures and what the runs cost in seconds. You look at goals to close and decide on proposals for trust, retiring gates, narrowing the paths a gate watches and changing shared caps. When a regression is linked to what shipped it, the layer takes back the affected trust automatically.
 
 For a reversible decision you can use `gdd seat` to delegate to an agent that took no part in the change. The layer records a delegated yes separately. Approvals, changes of goal, lowering protection, irreversible decisions and the verdict stay with you.
 
