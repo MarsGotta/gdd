@@ -392,7 +392,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         out.act(format!("Before briefing a change, have the person approve the plan. {}", project.approval_command()));
     }
     let path = project.path("gdd/backlog.md");
-    let read = backlog::read(&std::fs::read_to_string(&path).unwrap_or_default());
+    let read = backlog::read_in(&std::fs::read_to_string(&path).unwrap_or_default(), Some(&ctx.root));
     if !read.problems.is_empty() && path.is_file() {
         let mut problems = Vec::new();
         for p in read.problems {

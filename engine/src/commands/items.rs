@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 pub fn backlog_list(ctx: &Ctx) -> Out {
     run("backlog", |out| {
         let (_, text) = read_backlog(ctx)?;
-        let b = backlog::read(&text);
+        let b = backlog::read_in(&text, Some(&ctx.root));
         let items = &b.items;
         for i in items {
             out.say(format!(
@@ -49,11 +49,11 @@ fn waiting_check(item: &backlog::Item) -> String {
 
 fn waiting_checks(root: &Path) -> Vec<backlog::Item> {
     let board = std::fs::read_to_string(root.join("gdd/backlog.md")).unwrap_or_default();
-    backlog::items(&board).into_iter().filter(|item| item.state == "todo" && item.when.is_some()).collect()
+    backlog::read_in(&board, Some(root)).items.into_iter().filter(|item| item.state == "todo" && item.when.is_some()).collect()
 }
 
 fn touched_check(root: &Path, item: &backlog::Item, change: &str, paths: &[String]) -> bool {
-    item.when.as_deref().and_then(|when| when.strip_prefix("touch:")).is_some_and(|pattern| {
+    item.when.as_deref().and_then(backlog::touch_pattern).is_some_and(|pattern| {
         item.touched_by.as_deref().is_none_or(|first| first == change)
             && git::match_paths(root, paths, &[pattern.to_string()]).is_ok_and(|paths| !paths.is_empty())
     })
@@ -145,8 +145,11 @@ pub fn backlog_add(ctx: &Ctx, id: &str, what: &str, color: &str, phase: &str, se
             check_product_id(id)?;
         }
         let when = one_line("--when", when)?;
+        if when.is_some() && !backlog::waiting_check_id(id) {
+            return Err(Fail::usage("--when needs a backlog id of its own"));
+        }
         if let Some(trigger) = &when && trigger != "release" {
-            let pattern = trigger.strip_prefix("touch:").filter(|p| !p.trim().is_empty() && *p != ":")
+            let pattern = backlog::touch_pattern(trigger)
                 .ok_or_else(|| Fail::usage("--when is release or touch:<pathspec>"))?;
             git::ls_files(&ctx.root, &[pattern.to_string()])
                 .map_err(|why| Fail::usage(format!("invalid touch pathspec: {why}")))?;

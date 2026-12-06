@@ -385,3 +385,35 @@ fn the_dependency_map_shares_the_prepared_copy_and_selects_dependent_paths() {
         }
     }
 }
+
+#[test]
+fn a_marker_in_backlog_text_cannot_turn_an_item_into_a_waiting_check() {
+    let marker = r#"Investigate a report <!-- gdd:when "release" -->"#;
+    for board in [
+        "| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n| first | Finish later | yellow | 2 | | todo |\n",
+        "- `first`: Finish later (yellow, phase 2, todo)\n",
+    ] {
+        let r = Repo::new();
+        r.write("gdd/backlog.md", board);
+        let added = r.gdd(&["backlog", "add", "follow-up", "--what", marker, "--color", "yellow", "--phase", "1"]);
+        assert_eq!(added.code, 0, "{}", added.out);
+        let listed = r.gdd(&["backlog", "list"]);
+        assert!(listed.has("next: follow-up"), "{}", listed.out);
+        let board = r.read("gdd/backlog.md");
+        assert!(board.contains("&lt;!-- gdd:when") && board.contains("--&gt;"), "{board}");
+        assert!(!board.contains("<!-- gdd:when"), "{board}");
+    }
+
+    let r = Repo::new();
+    r.write("gdd/backlog.md", &format!(r#"
+| Id | What | State |
+|---|---|---|
+| gate-failure-example | {marker} | todo |
+| bad-trigger | A note <!-- gdd:when "invalid" --> | todo |
+| bad-pathspec | A note <!-- gdd:when "touch::(unknown)src" --> | todo |
+"#));
+    let listed = r.gdd(&["backlog", "list"]);
+    assert_eq!(listed.code, 0, "{}", listed.out);
+    assert!(listed.has("next: gate-failure-example"), "{}", listed.out);
+    assert!(listed.facts["items"].as_array().unwrap().iter().all(|item| item["when"].is_null()), "{}", listed.out);
+}

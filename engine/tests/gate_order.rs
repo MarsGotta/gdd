@@ -240,3 +240,32 @@ fn the_highest_scope_orders_a_gate_and_lower_failures_hold_the_rungs_above() {
     assert_eq!(ran, ["seal", "boundaries"], "{}", run.out);
     assert_eq!(run.facts["skipped"], json!([{"gate": "startup", "why": "boundaries failed first"}]));
 }
+
+#[test]
+fn a_reporting_form_failure_leaves_the_blocking_whole_gate_to_run() {
+    let bp = "---\ncontract: gdd/2\ngates:\n  - {id: boundaries, type: machine, command: 'exit 1', scope: form, why: floor, state: reports}\n  - {id: startup, type: machine, command: 'exit 1', scope: whole, why: floor}\n---\n";
+    let r = Repo::with(bp);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    report_build(&r, &[(PAGE, "new page\n")], Some("main"));
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert_eq!(run.facts["passed"], false, "{}", run.out);
+    assert_eq!(run.facts["gates"][1]["result"], "reported", "{}", run.out);
+    assert_eq!(run.facts["gates"][2]["gate"], "startup", "{}", run.out);
+    assert_eq!(run.facts["gates"][2]["result"], "fail", "{}", run.out);
+    assert_eq!(run.facts["skipped"], json!([]), "{}", run.out);
+}
+
+#[test]
+fn a_missing_command_cannot_leave_an_applicable_blocking_gate_unjudged() {
+    let bp = "---\ncontract: gdd/2\ngates:\n  - {id: startup, type: machine, scope: whole, why: floor}\n---\n";
+    let r = Repo::with(bp);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    report_build(&r, &[(PAGE, "new page\n")], Some("main"));
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.facts["refused"], "gates-incomplete", "{}", run.out);
+    assert_eq!(run.facts["passed"], false, "{}", run.out);
+    assert!(r.log_lines(ID).iter().all(|entry| entry["step"] != "gates"));
+}

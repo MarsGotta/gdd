@@ -474,6 +474,25 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
         let failed: Vec<&str> = ran.iter().filter(|r| r.blocks()).map(|r| r.check.as_str()).collect();
+        if failed.is_empty() && let Some(gate) = plan.iter().find(|gate| {
+            (gate.check == "seal" || l.bp.check(&gate.check).is_some_and(|check| check.kind == "machine"))
+                && !reporting.contains(&gate.check)
+                && !left.contains(&gate.check)
+                && !gate.skipped.as_deref().is_some_and(|why| {
+                    why.starts_with(gates::NOT_TOUCHED) || why == gates::NO_TOUCHED_TESTS
+                })
+                && !ran.iter().any(|run| run.check == gate.check)
+        }) {
+            let why = gate.skipped.as_deref().unwrap_or("it did not run");
+            out.fact("passed", false);
+            out.fact("gates", check_facts(&ran));
+            out.fact("skipped", json!(skipped));
+            return Err(Fail::refuse(
+                "gates-incomplete",
+                format!("the applicable blocking gate {} was skipped because {why}", gate.check),
+                format!("check the gate and its prerequisites in {}, then run gdd gates {id} again", l.bp.config_path()),
+            ));
+        }
         let passed = failed.is_empty();
         let used = affected.as_ref().is_some_and(|map| map["used"] == true);
         let select = |gate: &mut Value, id: &str| {
@@ -2001,10 +2020,10 @@ fn run_checks(
         } else {
             out.say(format!("{said}: {}", r.tail.lines().last().unwrap_or("")));
         }
-        if !r.passed && !r.debt_clear && (p.scope.is_some() || r.blocks()) {
+        if r.blocks() {
             lower_failed = Some(lower_failed.map_or(p.scope, |scope| scope.min(p.scope)));
         }
-        let failed_seal = r.check == "seal" && !r.passed && (!project || plan.iter().any(|gate| gate.scope.is_some()));
+        let failed_seal = r.check == "seal" && r.blocks() && (!project || plan.iter().any(|gate| gate.scope.is_some()));
         ran.push(r);
         if failed_seal {
             out.say(
@@ -2030,10 +2049,7 @@ pub(super) fn show_skipped(
         if ran.iter().any(|r| r.check == p.check) {
             continue;
         }
-        let lower_failed = ran.iter().filter(|r| !r.passed && !r.debt_clear).find(|r| {
-            plan.iter().any(|gate| gate.check == r.check && gate.scope.is_some() && gate.scope < p.scope)
-        }).map(|r| format!("{} failed first", r.check));
-        if let Some(why) = p.skipped.as_ref().or(blocked.as_ref()).or(lower_failed.as_ref()) {
+        if let Some(why) = p.skipped.as_ref().or(blocked.as_ref()) {
             out.say(format!("{:<10} skipped: {why}", p.check));
             skipped.push(json!({"gate": p.check, "why": why}));
         }

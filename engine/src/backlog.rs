@@ -6,6 +6,8 @@
 //! bold, or a list of items. What it can't read it names, line by line, instead of skipping it.
 //! Only the line of the item that changes is rewritten.
 
+use std::path::Path;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Item {
     pub line: usize,
@@ -185,10 +187,27 @@ fn phase_of(cell: &str) -> String {
 /// Check an item's id and state, and take it or name what is wrong with it.
 const WAITING_CHECK: &str = " <!-- gdd:when ";
 
-fn take(b: &mut Backlog, mut item: Item) {
-    if let Some((what, metadata)) = item.what.rsplit_once(WAITING_CHECK)
+pub(crate) fn waiting_check_id(id: &str) -> bool {
+    crate::state::product_id(id)
+        && !["gate-failure-", "goal-follow-up-", "undo-check-"].iter().any(|prefix| id.starts_with(prefix))
+}
+
+pub(crate) fn touch_pattern(trigger: &str) -> Option<&str> {
+    trigger.strip_prefix("touch:").filter(|p| !p.trim().is_empty() && *p != ":" && !p.contains(['\0', '\r', '\n']))
+}
+
+fn escape_comments(text: &str) -> String {
+    text.replace("<!--", "&lt;!--").replace("-->", "--&gt;")
+}
+
+fn take(b: &mut Backlog, mut item: Item, root: Option<&Path>) {
+    if waiting_check_id(&item.id)
+        && let Some((what, metadata)) = item.what.rsplit_once(WAITING_CHECK)
         && let Some(data) = metadata.strip_suffix(" -->").and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
         && let Some(trigger) = data.as_str().or_else(|| data["when"].as_str())
+        && (trigger == "release" || touch_pattern(trigger).is_some_and(|spec| {
+            root.is_none_or(|root| crate::git::ls_files(root, &[spec.to_string()]).is_ok())
+        }))
     {
         item.what = what.to_string();
         item.when = Some(trigger.to_string());
@@ -362,6 +381,10 @@ fn list_item(line: usize, l: &ListLine, phase: &Option<String>) -> Item {
 
 /// Read the backlog: its items, and each line it can't take as one.
 pub fn read(text: &str) -> Backlog {
+    read_in(text, None)
+}
+
+pub(crate) fn read_in(text: &str, root: Option<&Path>) -> Backlog {
     let mut b = Backlog::default();
     let mut phase: Option<String> = None;
     let mut table: Option<Vec<Option<&'static str>>> = None;
@@ -409,7 +432,7 @@ pub fn read(text: &str) -> Backlog {
                 state: get("state"),
                 form: Form::Table(cols.clone()),
             };
-            take(&mut b, item);
+            take(&mut b, item, root);
             continue;
         }
         if in_unknown {
@@ -437,7 +460,7 @@ pub fn read(text: &str) -> Backlog {
                 continue;
             }
             match list_line(raw) {
-                Some(Ok(l)) => take(&mut b, list_item(i + 1, &l, &phase)),
+                Some(Ok(l)) => take(&mut b, list_item(i + 1, &l, &phase), root),
                 Some(Err(why)) => b.problems.push(Problem {
                     line: i + 1,
                     what: why,
@@ -567,6 +590,10 @@ pub fn set(text: &str, id: &str, column: &str, value: &str) -> Result<String, St
         .into_iter()
         .find(|i| i.id == id)
         .ok_or(format!("the backlog has no item {id}"))?;
+    set_field(text, &item, column, &escape_comments(value))
+}
+
+fn set_field(text: &str, item: &Item, column: &str, value: &str) -> Result<String, String> {
     let mut out = String::new();
     for (i, l) in text.split_inclusive('\n').enumerate() {
         if i + 1 != item.line {
@@ -668,7 +695,7 @@ fn waiting_note(item: &Item) -> String {
 
 pub(crate) fn pin_waiting_check(text: &str, mut item: Item, change: &str) -> Result<String, String> {
     item.touched_by = Some(change.to_owned());
-    set(text, &item.id, "what", &format!("{}{}", item.what, waiting_note(&item)))
+    set_field(text, &item, "what", &format!("{}{}", escape_comments(&item.what), waiting_note(&item)))
 }
 
 fn table_row(cols: &[Option<&'static str>], item: &Item) -> String {
@@ -676,9 +703,9 @@ fn table_row(cols: &[Option<&'static str>], item: &Item) -> String {
         .iter()
         .map(|c| match c {
             Some("id") => item.id.clone(),
-            Some("what") => format!("{}{}", item.what.replace('|', "/"), waiting_note(item)),
+            Some("what") => format!("{}{}", escape_comments(&item.what).replace('|', "/"), waiting_note(item)),
             Some("color") => item.color.clone(),
-            Some("phase") => item.phase.clone(),
+            Some("phase") => escape_comments(&item.phase),
             Some("brief") => item.brief.clone(),
             Some("state") => item.state.clone(),
             _ => String::new(),
@@ -693,7 +720,7 @@ fn list_row(item: &Item) -> String {
         fields.push(item.color.clone());
     }
     if !item.phase.is_empty() {
-        fields.push(format!("phase {}", item.phase));
+        fields.push(format!("phase {}", escape_comments(&item.phase)));
     }
     if !item.brief.is_empty() {
         fields.push(format!("brief {}", item.brief));
@@ -702,7 +729,7 @@ fn list_row(item: &Item) -> String {
     format!(
         "- `{}`: {}{} ({})",
         item.id,
-        item.what.replace(['(', ')'], ""),
+        escape_comments(&item.what).replace(['(', ')'], ""),
         waiting_note(item),
         fields.join(", ")
     )

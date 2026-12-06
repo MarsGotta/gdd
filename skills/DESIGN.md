@@ -1205,15 +1205,17 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 297. **The failing test in a fix is the one the checks role sealed.** A regression proof could name one test while the seal held another. Match the proof's `test` path to the checks sealed for that change.
 
-313. **Compare the failures the runner recorded.** A gate could print a wall of diagnostics even when its runner knew which tests failed. A gate with `junit` reads failed and errored cases from the report it writes in the copy it judged. Inventory and the comparison at base use the same IDs. A missing, stale or unreadable report leaves a failed reading.
+299. **Give each new machine gate its scope and a reason.** A plan named which paths a gate watched and left out what it put in motion and why the project needed it. A machine gate added at a seal or plan approval now carries `scope` and `why`. The layer looks up the cited scenario, backlog item, log line or context file. People and reviewers judge whether the reason supports the gate. Older entries can stay in use with a warning.
 
-314. **Measure the project’s CI commands where they can run locally.** Inventory missed the checks a repository only named in CI. It reads committed GitHub Actions run steps and GitLab job scripts, and names the entries it skips for secrets, publishing, deployment or CI-only execution context.
+300. **Run the lower scopes first.** A quick whole-product check could run before a slower form check. The seal still goes first. Machine gates then run by their highest scope, using the existing cost order within it. A blocking failure at a lower scope keeps the ones above it from running. A pass cannot count while it left an applicable blocking gate unrun without a waiver. A prerequisite can order gates within a scope or come from a lower one.
 
-315. **Show where existing checks fit in the pyramid.** A list of timings left the person to work out how much product each command starts. Inventory proposes a scope from the words in the command and script or step name, explains the guess, and totals the candidates and seconds at each rung.
+301. **Ship the first new change with the floor.** The seal of the first new change carries the form gate and the start gate. Both must judge the product that ships. An existing project's comparison can count when it records no new failure. Projects that already shipped a new change can see where the floor is missing and carry on.
 
-316. **Send a fresh reader to the person’s seat.** The orchestrator had to launch the seat and retype its answer. The layer can now give the active independent seat a pending yes or cap question and its evidence through the deep read-only launch, using the reviewer family when configured. It records only a decision that fits the question and its delegation. The journal keeps the launch and verify warns when a seat decision came in by hand.
+302. **Give waiting checks a trigger.** A check can wait in the backlog for a release or for a change that touches its pathspec. The layer shows the check when it is due and leaves the decision with the person. Backlog descriptions are escaped before writing. Only the waiting-check command writes its marker, and the reader checks the trigger and the item id.
 
-# Decisions
+303. **Use the project's dependency map when choosing touch gates.** A change can affect paths outside its own diff. The approved `affected` command runs in the gates' copy after install. Its paths join the touched paths. If the command gives nothing usable, the touch gates run and the gates step records why. Each gate keeps the matching paths that selected it, up to 50.
+
+304. **Name what judges in the gate command.** The seal protects tracked paths written into an approved command. When a machine gate's command names none, Next and Color show the gate and ask for the tool's configuration in the command. The layer can see paths and leaves the choice of tool to the project.
 
 306. **Show where a change spent its minutes.** The cap named the rounds and repeated obstacles. Now Next, Run and Waiting give the same minutes by step. Use measured role and gate time where the log gives it and use event times for older steps, leaving out waits for the person.
 
@@ -1229,26 +1231,6 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 312. **Count the assistant's use at the source.** Hook calls record the session identifiers, UTC window and supplied numbers in the blueprint journal. Metrics divides each reading evenly among the changes with journal activity in that window, even when the report shows only one of them. The assistant's use has its own figures and spends none of the change's caps.
 
-299. **Give each new machine gate its scope and a reason.** A plan named which paths a gate watched and left out what it put in motion and why the project needed it. A machine gate added at a seal or plan approval now carries `scope` and `why`. The layer looks up the cited scenario, backlog item, log line or context file. People and reviewers judge whether the reason supports the gate. Older entries can stay in use with a warning.
-
-300. **Run the lower scopes first.** A quick whole-product check could run before a slower form check. The seal still goes first. Machine gates then run by their highest scope, using the existing cost order within it. A failure at a lower scope keeps the ones above it from running. A prerequisite can order gates within a scope or come from a lower one.
-
-301. **Ship the first new change with the floor.** The seal of the first new change carries the form gate and the start gate. Both must judge the product that ships. An existing project's comparison can count when it records no new failure. Projects that already shipped a new change can see where the floor is missing and carry on.
-
-302. **Give waiting checks a trigger.** A check can wait in the backlog for a release or for a change that touches its pathspec. The layer shows the check when it is due and leaves the decision with the person.
-
-303. **Use the project's dependency map when choosing touch gates.** A change can affect paths outside its own diff. The approved `affected` command runs in the gates' copy after install. Its paths join the touched paths. If the command gives nothing usable, the touch gates run and the gates step records why. Each gate keeps the matching paths that selected it, up to 50.
-
-304. **Name what judges in the gate command.** The seal protects tracked paths written into an approved command. When a machine gate's command names none, Next and Color show the gate and ask for the tool's configuration in the command. The layer can see paths and leaves the choice of tool to the project.
-
-318. **Publish the layer with the skills' tag.** Setting up a project required a Rust toolchain even when the person only wanted to use the skills. A version tag builds `gdd` for Apple Silicon, Intel Macs and both Linux architectures. The Linux binaries link musl statically so the host's C library does not set the minimum distribution version. The release carries the four binaries and `SHA256SUMS`.
-
-319. **Install the checked binary in the project.** The assistant takes the version from the skills, finds the release asset for this machine and checks its SHA-256 before running it. The project keeps the matching binary at `.gdd/gdd` and ignores `.gdd/` in Git. If the asset cannot be used, the assistant can build the matching source with Rust.
-
-320. **Give the project a CI file to approve.** A project had to assemble the layer's checks itself. Prepare now offers a workflow pinned to the layer that comes with the plan. It verifies with the full history, judges the head of `work/<id>` on a pull request, and keeps the night's backlog and blueprint log as an artifact. The person approves the workflow because it judges the work.
-
-321. **Pass session usage to the layer.** The assistant's session used tokens outside the layer's role launches. At Stop, the plugins give the layer the new token counts and their time range. Each project keeps the session's place in the transcript under `.gdd/`. The hook works in the background and passes only the counters and their identifying metadata. A repository can carry its own `.gdd/gdd`, so the hook only runs the local layer when Git confirms the file is untracked.
-
 313. **Compare the failures the runner recorded.** A gate could print a wall of diagnostics even when its runner knew which tests failed. A gate with `junit` reads failed and errored cases from the report it writes in the copy it judged. Inventory and the comparison at base use the same IDs. A missing, stale or unreadable report leaves a failed reading.
 
 314. **Show the checks the project runs in CI.** Workflow commands can do anything a shell can do on the person’s machine. Inventory proposes those commands with their scope. The person chooses which ones to measure explicitly.
@@ -1258,6 +1240,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 316. **Send a fresh reader to the person’s seat.** The orchestrator had to launch the seat and retype its answer. The layer can now give the active independent seat a pending yes or cap question and its evidence through the deep read-only launch, using the reviewer family when configured. It records only a decision that fits the question and its delegation. The journal keeps the launch and verify warns when a seat decision came in by hand.
 
 317. **Keep the evidence and the decision apart.** A JUnit report cannot excuse console failures it leaves out or override the plan’s failure rules. The seat sees structured judgment results inside an evidence block. Its yes needs passing gates and review for the head the question names. Only a direct caller can run the seat, and verification checks the origin of its cap receipt.
+
+318. **Publish the layer with the skills' tag.** Setting up a project required a Rust toolchain even when the person only wanted to use the skills. A version tag builds `gdd` for Apple Silicon, Intel Macs and both Linux architectures. The Linux binaries link musl statically so the host's C library does not set the minimum distribution version. The release carries the four binaries and `SHA256SUMS`.
+
+319. **Install the checked binary in the project.** The assistant takes the version from the skills, finds the release asset for this machine and checks its SHA-256 before running it. The project keeps the matching binary at `.gdd/gdd` and ignores `.gdd/` in Git. If the asset cannot be used, the assistant can build the matching source with Rust.
+
+320. **Give the project a CI file to approve.** A project had to assemble the layer's checks itself. Prepare now offers a workflow pinned to the layer that comes with the plan. It verifies with the full history, judges the head of `work/<id>` on a pull request, and keeps the night's backlog and blueprint log as an artifact. The person approves the workflow because it judges the work.
+
+321. **Pass session usage to the layer.** The assistant's session used tokens outside the layer's role launches. At Stop, the plugins give the layer the new token counts and their time range. Each project keeps the session's place in the transcript under `.gdd/`. The hook works in the background and passes only the counters and their identifying metadata. A repository can carry its own `.gdd/gdd`, so the hook only runs the local layer when Git confirms the file is untracked.
 
 ## Still open
 
