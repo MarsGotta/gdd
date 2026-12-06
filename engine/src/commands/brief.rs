@@ -1427,9 +1427,10 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         let mut c = color::color_of_at(&ctx.root, &l.bp, a.paths, a.color, logged, a.why,
             seal_tip.as_deref().or(Some(&base)))
             .map_err(Fail::usage)?;
+        let starting = if a.paths.is_empty() && logged.is_none() { "yellow" } else { &c.floor };
         if l.bp.gate_key() == "gates" && a.why.trim().is_empty()
-            && crate::color_rank(&c.color) > crate::color_rank(&c.floor)
-            && crate::color_rank(&c.color) > logged.and_then(crate::color_rank)
+            && a.color.is_some_and(|color| crate::color_rank(color) > crate::color_rank(starting)
+                && crate::color_rank(color) > logged.and_then(crate::color_rank))
         {
             return Err(Fail::refuse(
                 "raise-reason",
@@ -1448,6 +1449,26 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         if undo_edits.as_ref().is_some_and(|(_, edits)| !edits.is_empty()) {
             c.color = crate::higher(&c.color, "yellow").to_owned();
             c.floor = crate::higher(&c.floor, "yellow").to_owned();
+        }
+        let mut undoing = if l.bp.gate_key() == "gates" || c.color == "red" {
+            undoing_of(ctx, &l, id, a.files)
+        } else {
+            Ok(None)
+        };
+        if l.bp.gate_key() == "gates" {
+            let irreversible = color::irreversible_path(&ctx.root, &l.bp, a.paths).map_err(Fail::usage)?;
+            let declares_no_way_back = undoing.as_ref().map_or_else(
+                |why| why.contains("it gives both `Undo:` and `No way back:`"),
+                |read| read.as_ref().is_some_and(|v| v["no_way_back"].is_string()),
+            );
+            if let Some(path) = irreversible.as_ref().filter(|_| !declares_no_way_back) {
+                undoing = Err(format!("the plan marks {path} irreversible, so the brief needs `No way back:`"));
+            }
+            if declares_no_way_back || irreversible.is_some() {
+                c.color = "red".into();
+                c.floor = "red".into();
+                c.why = "there is no way back".into();
+            }
         }
         if let Some(asked) = a.color
             && crate::color_rank(asked) < crate::color_rank(&c.color)
@@ -1633,7 +1654,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         // On red the layer reads how the change is undone, or that it can't be, as it reads how
         // it closes: free text said either, and "it can't be undone" read as a way back.
         let undoing = if c.color == "red" {
-            match undoing_of(ctx, &l, id, a.files) {
+            match undoing {
                 Ok(read) => read,
                 Err(why) => {
                     let (files, retry) = retry_commands();
@@ -1648,7 +1669,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                 }
             }
         } else if l.bp.gate_key() == "gates" {
-            undoing_of(ctx, &l, id, a.files).ok().flatten()
+            undoing.ok().flatten()
         } else {
             None
         };
@@ -1955,9 +1976,16 @@ pub(super) fn actual_color(ctx: &Ctx, l: &Loaded) -> R<Option<color::Colored>> {
         return Ok(None);
     }
     let paths = round_paths(ctx, p, start, head)?;
-    let held = p.color_now();
-    let mut c = color::color_of_at(&ctx.root, &l.bp, &paths, None, held, "", p.start.as_deref().or(Some(start)))
+    let held = p.lowered.as_ref().map(|lowered| lowered.to.as_str()).or(p.raised_color.as_deref());
+    let mut c = color::color_of_at(&ctx.root, &l.bp, &paths, held, p.found(), "", p.start.as_deref().or(Some(start)))
         .map_err(Fail::usage)?;
+    if p.undoing.as_ref().is_some_and(|undoing| undoing["no_way_back"].is_string())
+        || color::irreversible_file(&ctx.root, &l.bp, &paths).map_err(Fail::usage)?.is_some()
+    {
+        c.color = "red".into();
+        c.floor = "red".into();
+        c.why = "there is no way back".into();
+    }
     if p.retires {
         c.color = crate::higher(&c.color, retirement_color(&c.floor)).into();
     }
@@ -1976,7 +2004,7 @@ pub(super) fn round_paths(ctx: &Ctx, p: &state::Progress, start: &str, head: &st
 pub(super) fn round_color(c: &color::Colored, prior: Option<&str>) -> Value {
     json!({
         "paths": c.paths, "zones": c.zones.keys().collect::<Vec<_>>(), "floor": c.floor,
-        "color": c.color, "rose": c.color.as_str() != prior.unwrap_or(&c.color),
+        "color": c.color, "rose": crate::color_rank(&c.color) > prior.and_then(crate::color_rank),
     })
 }
 

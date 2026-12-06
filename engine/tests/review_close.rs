@@ -56,8 +56,8 @@ fn late_test_edit_after_build_report() {
 
 fn when_needed(r: &Repo) {
     let plan = r.read("gdd/gates.yaml").replacen(
-        "  green:\n    gates:\n    - seal\n    - tests\n    - slow\n    - review\n",
-        "  green:\n    gates:\n    - seal\n    - tests\n    - slow\n    reviewer: when-needed\n",
+        "  green:\n    gates:\n    - review\n",
+        "  green:\n    gates: []\n    reviewer: when-needed\n",
         1,
     );
     assert!(plan.contains("when-needed"));

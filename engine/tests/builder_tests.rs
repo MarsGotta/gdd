@@ -11,7 +11,7 @@ fn repo(tests_are_protected: bool) -> Repo {
     r.write("gdd/blueprint.md", &BLUEPRINT.replace(
         "checks: [brief-approval, seal, tests, slow, review]",
         "checks: [seal, tests, slow, review]",
-    ));
+    ).replace("runs_before_review: 1", "runs_before_review: 3"));
     assert_ok(r.gdd(&["upgrade-blueprint", "--split"]));
     r.write("gdd/trust.feature", "Feature: Trusted zones\n  Rule: ui\n    2026-12-05 because its gates caught regressions.\n    Scenario: UI files\n      Given a change that touches \"src/ui/**\"\n      Then its color is green\n");
     if tests_are_protected {
@@ -76,10 +76,8 @@ fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
         "caught: none\ntest-edit: src/ui/widget.test.js | loosened",
     );
     assert_ok(r.report("widget", "review", &loosened, &[]));
-    assert_eq!(
-        r.gdd(&["next", "widget"]).facts["state"]["next"]["step"],
-        "checks"
-    );
+    let next = r.gdd(&["next", "widget"]);
+    assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
 }
 
 #[test]

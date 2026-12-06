@@ -158,6 +158,11 @@ fn a_green_review_uses_touched_paths_without_requiring_the_estimate_to_match() {
 }
 
 fn checked_new_change(r: &Repo, id: &str, paths: &[&str]) -> [String; 2] {
+    let config = r.read("gdd/gates.yaml")
+        .replace("command: true && true", "command: sh tests/rates.sh")
+        .replace("looks_at: [src/]", "looks_at: [src/, tests/rates.sh]");
+    r.write("gdd/gates.yaml", &config);
+    r.commit("Use the rates check when rates or their test change");
     let files = sealed_brief(r, id);
     let mut args = vec![
         "brief",
@@ -185,10 +190,15 @@ fn checked_new_change(r: &Repo, id: &str, paths: &[&str]) -> [String; 2] {
     r.commit_on(
         &format!("gdd-seal/{id}"),
         None,
-        &[("tests/rates.sh", "true\n")],
+        &[("tests/rates.sh", "grep -qx changed src/pay/rates.txt || { echo 'expected changed rates'; exit 1; }\n")],
         "Seal the checks",
     );
-    let checks = r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    let proofs = json!([{"gate":"tests", "check":"rejects", "command":"sh tests/rates.sh", "exit":1,
+        "test":"rates", "wrong":"leave the old rates", "tail":"expected changed rates",
+        "scenario":format!("{id}-1"), "example":"tests/rates.sh:1"}]);
+    r.write("proofs.json", &proofs.to_string());
+    let checks = r.report(id, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
     assert_eq!(checks.code, 0, "{}", checks.out);
     files
 }

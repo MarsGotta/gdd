@@ -42,6 +42,12 @@ fn setup(r: &Repo) {
     );
 }
 
+fn reject_proof() -> serde_json::Value {
+    json!({"gate":"page","check":"rejects","command":format!("sh {TEST}"),"exit":1,
+        "tail":"expected new page","failed":"expected new page","test":"page","wrong":"leave the old page","on":"wrong",
+        "scenario":format!("{ID}-1"),"example":format!("{TEST}:1")})
+}
+
 fn approve(r: &Repo, files: &[String; 2], who: &str) {
     let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
         "--who", who, "--where", "conversation", &files[0], &files[1], PLAN]);
@@ -93,7 +99,9 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
     setup(&r);
-    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    r.write("proofs.json", &json!([reject_proof()]).to_string());
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
     assert_eq!(checks.code, 0, "{}", checks.out);
     assert_eq!(checks.facts["next"], "ask", "{}", checks.out);
     let early = r.gdd(&["launch", ID, "build"]);
@@ -124,8 +132,7 @@ fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_cha
     let report = report_block("gdd-checks", "sealed");
     let missing = r.report(ID, "checks", &report, &[]);
     assert_eq!(missing.facts["refused"], "missing-proofs", "{}", missing.out);
-    let reject = json!({"gate":"page","check":"rejects","command":format!("sh {TEST}"),"exit":1,
-        "tail":"expected new page","failed":"expected new page","test":"page","wrong":"leave the old page","on":"wrong"});
+    let reject = reject_proof();
     let pass = json!({"gate":"page","check":"passes","command":format!("sh {TEST}"),"exit":0,"tail":""});
     r.write("proofs.json", &json!([reject]).to_string());
     let proofs = r.path("proofs.json");
@@ -177,17 +184,131 @@ fn a_gdd1_change_still_waits_for_standing_checks() {
 #[test]
 fn newly_touched_paths_do_not_force_a_new_gate() {
     let r = project("");
-    start(&r, false);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
-    let seal = format!("gdd-seal/{ID}");
-    r.commit_on(&seal, None, &[("tests/initial.sh", "true\n")], "Seal initial checks");
-    let report = report_block("gdd-checks", "sealed");
-    let checks = r.report(ID, "checks", &report, &[]);
-    assert_eq!(checks.code, 0, "{}", checks.out);
-    build(&r, "new page\n", Some(&seal));
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    build(&r, "new page\n", Some("main"));
     let judged = r.gdd(&["gates", ID]);
     assert_eq!(judged.code, 0, "{}", judged.out);
     assert_eq!(judged.facts["result"], "crossed no gate", "{}", judged.out);
     assert_eq!(judged.facts["next"], "review", "{}", judged.out);
+}
+
+#[test]
+fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
+    let r = project("");
+    start(&r, false);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "exit 1\n")], "Seal the check");
+    r.write("proofs.json", &json!([{
+        "gate":"missing","check":"rejects","scenario":format!("{ID}-1"),"test":"page",
+        "wrong":"leave the old page","example":format!("{TEST}:1"),"command":format!("sh {TEST}"),"exit":1,"tail":"expected page"
+    }]).to_string());
+    let refused = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(refused.facts["refused"], "bad-proofs", "{}", refused.out);
+    assert!(refused.has("missing"), "{}", refused.out);
+    assert!(launch.has("add a touch gate"), "{}", launch.out);
+}
+
+#[test]
+fn a_new_brief_without_paths_still_needs_proof_for_its_scenario() {
+    let r = project("");
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - id: tests\n    type: machine\n    command: sh {TEST}\n    looks_at: [':(glob)tests/**']\n    checks: each change\n"));
+    r.commit("Install a touch gate for tests");
+    start(&r, false);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "true\n")], "Seal a test with no proof");
+    let refused = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
+}
+
+#[test]
+fn uncovered_red_product_paths_wait_for_a_gate() {
+    let r = project("/src/ui/ @mars\n");
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    build(&r, "new page\n", Some("main"));
+    let gates = r.gdd(&["gates", ID]);
+    assert_eq!(gates.facts["refused"], "gate-coverage", "{}", gates.out);
+    assert!(gates.has(PAGE), "{}", gates.out);
+}
+
+#[test]
+fn a_gate_watching_only_the_sealed_tests_runs_on_the_first_judged_pass() {
+    let r = project("");
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - id: tests\n    type: machine\n    command: sh {TEST}\n    looks_at: [':(glob)tests/**']\n"));
+    r.commit("Install a touch gate for tests");
+    start(&r, false);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    let seal = format!("gdd-seal/{ID}");
+    r.commit_on(&seal, None, &[(TEST, "grep -qx 'new page' src/ui/page.txt\n")], "Seal the check");
+    let mut reject = reject_proof();
+    reject["gate"] = json!("tests");
+    r.write("proofs.json", &json!([reject]).to_string());
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    build(&r, "new page\n", Some(&seal));
+    let judged = r.gdd(&["gates", ID]);
+    assert_eq!(judged.code, 0, "{}", judged.out);
+    assert_eq!(judged.facts["gates"][1]["gate"], "tests", "{}", judged.out);
+    assert_eq!(judged.facts["gates"][1]["result"], "pass", "{}", judged.out);
+}
+
+#[test]
+fn an_unwatched_ci_edit_goes_to_the_person_without_a_product_gate() {
+    let r = project("/src/ui/ @mars\n");
+    let path = ".github/workflows/ci.yml";
+    let brief = r.gdd(&["brief", ID, "--nature", "around", "--paths", path]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on(&format!("work/{ID}"), Some("main"), &[(path, "name: CI\n")], "Edit CI");
+    let report = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let judged = r.gdd(&["gates", ID]);
+    assert_eq!(judged.code, 0, "{}", judged.out);
+    assert_eq!(judged.facts["result"], "crossed no gate", "{}", judged.out);
+    assert_eq!(judged.facts["next"], "review", "{}", judged.out);
+    let launch = r.gdd(&["launch", ID, "review"]);
+    let ran = r#"```json
+[{"command":"git diff --check main HEAD","exit":0,"tail":""}]
+```"#;
+    let review = r.report(ID, "review", &launch.with_reviewed(&review_text("pass", "red", ran)), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    assert_eq!(review.facts["next"], "ask", "{}", review.out);
+}
+
+#[test]
+fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
+    let r = project("/src/ui/ @mars\n");
+    let file = brief_md(&r, ID);
+    let sealed = r.gdd(&["seal", ID, &file]);
+    assert_eq!(sealed.code, 0, "{}", sealed.out);
+    let brief = r.gdd(&["brief", ID, &file, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let seal = format!("gdd-seal/{ID}");
+    build(&r, "new page\n", Some(&seal));
+    let next = r.gdd(&["next", ID]);
+    assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
+    setup(&r);
+    let pass = json!({"gate":"page","check":"passes","command":format!("sh {TEST}"),"exit":0,"tail":""});
+    r.write("proofs.json", &json!([reject_proof(), pass]).to_string());
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
+        "--who", "@mars", "--where", "conversation", &file, PLAN]);
+    assert_eq!(approval.code, 0, "{}", approval.out);
+    std::fs::remove_file(r.path(&file)).unwrap();
+    r.git(&["switch", &format!("work/{ID}")]);
+    r.git(&["merge", "--no-edit", &seal]);
+    let build = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", ID]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert_eq!(gates.facts["gates"][1]["result"], "pass", "{}", gates.out);
 }

@@ -111,6 +111,7 @@ pub(crate) fn planned_paths(
 /// both read it, so the two agree on what no zone covers.
 fn zone_hits(
     bp: &Blueprint,
+    files: &[String],
     matching: impl Fn(&[String]) -> Result<Vec<String>, String>,
 ) -> Result<Vec<(String, Vec<String>)>, String> {
     let mut hits = vec![];
@@ -118,7 +119,13 @@ fn zone_hits(
     // A zone with no paths holds nothing: given no pathspec, git would match every file.
     for z in bp.zones().into_iter().filter(|z| !z.paths.is_empty()) {
         if bp.split() && z.color == "red" {
-            for path in matching(&codeowners_pathspecs(&z.paths[0]))? {
+            let specs = codeowners_pathspecs(&z.paths[0]);
+            let hit = if z.paths[0].contains('\\') {
+                matching(&specs)?
+            } else {
+                files.iter().filter(|path| codeowners_matches(&specs, path)).cloned().collect()
+            };
+            for path in hit {
                 protected.insert(path, (!z.owners.is_empty()).then(|| z.id.clone()));
             }
             continue;
@@ -160,27 +167,37 @@ pub(crate) fn codeowners_pathspecs(pattern: &str) -> Vec<String> {
     vec![path]
 }
 
+fn codeowners_components(pathspec: &str) -> Vec<&str> {
+    let mut parts: Vec<_> = pathspec.trim_start_matches(":(top,glob)").split('/')
+        .map(|part| {
+            if part.len() > 1 && part.bytes().all(|byte| byte == b'*') { "**" } else { part }
+        })
+        .collect();
+    // Git's trailing /** matches descendants, so it must consume at least one component.
+    if parts.len() > 1 && parts.last() == Some(&"**") {
+        parts.insert(parts.len() - 1, "*");
+    }
+    parts
+}
+
+fn codeowners_matches(specs: &[String], file: &str) -> bool {
+    let path: Vec<_> = file.split('/').collect();
+    specs.iter().any(|spec| {
+        wildcard_overlap(&codeowners_components(spec), &path, "**", false, |pattern, name| {
+            pattern == name || pattern.contains(['*', '?'])
+                && wildcard_overlap(pattern.as_bytes(), name.as_bytes(), b'*', false, |a, b| a == b || *a == b'?')
+        })
+    })
+}
+
 /// Compare the split rules even when the repository has no matching file yet.
 pub(crate) fn protected_patterns_overlap(left: &str, right: &str) -> bool {
-    fn components(pathspec: &str) -> Vec<&str> {
-        let mut parts: Vec<_> = pathspec.trim_start_matches(":(top,glob)").split('/')
-            .map(|part| {
-                if part.len() > 1 && part.bytes().all(|byte| byte == b'*') { "**" } else { part }
-            })
-            .collect();
-        // Git's trailing /** matches descendants, so it must consume at least one component.
-        if parts.len() > 1 && parts.last() == Some(&"**") {
-            parts.insert(parts.len() - 1, "*");
-        }
-        parts
-    }
-
     let right = codeowners_pathspecs(right);
     codeowners_pathspecs(left).iter().any(|a| {
-        let a = components(a);
+        let a = codeowners_components(a);
         right.iter().any(|b| {
-            wildcard_overlap(&a, &components(b), "**", |a, b| {
-                wildcard_overlap(a.as_bytes(), b.as_bytes(), b'*', |a, b| {
+            wildcard_overlap(&a, &codeowners_components(b), "**", true, |a, b| {
+                wildcard_overlap(a.as_bytes(), b.as_bytes(), b'*', true, |a, b| {
                     a == b || *a == b'?' || *b == b'?'
                 })
             })
@@ -193,6 +210,7 @@ fn wildcard_overlap<T: PartialEq>(
     left: &[T],
     right: &[T],
     star: T,
+    right_has_wildcards: bool,
     matches: impl Fn(&T, &T) -> bool,
 ) -> bool {
     let mut pending = vec![(0, 0)];
@@ -205,7 +223,7 @@ fn wildcard_overlap<T: PartialEq>(
             return true;
         }
         let (a, b) = (left.get(i), right.get(j));
-        let (a_star, b_star) = (a == Some(&star), b == Some(&star));
+        let (a_star, b_star) = (a == Some(&star), right_has_wildcards && b == Some(&star));
         if a_star {
             pending.push((i + 1, j));
         }
@@ -225,10 +243,23 @@ pub(crate) fn irreversible_path(root: &Path, bp: &Blueprint, paths: &[String]) -
     let mut files: Vec<_> = planned_paths(root, paths)?.into_iter().flat_map(|(_, files)| files).collect();
     files.sort();
     files.dedup();
+    irreversible_file(root, bp, &files)
+}
+
+pub(crate) fn irreversible_file(root: &Path, bp: &Blueprint, files: &[String]) -> Result<Option<String>, String> {
     for zone in bp.zones().into_iter().filter(|z| z.irreversible && z.color == "red") {
-        let specs = if bp.split() { codeowners_pathspecs(&zone.paths[0]) } else { zone.paths };
-        if let Some(path) = crate::git::match_paths(root, &files, &specs)?.into_iter().next() {
-            return Ok(Some(path));
+        let hit = if bp.split() {
+            let specs = codeowners_pathspecs(&zone.paths[0]);
+            if zone.paths[0].contains('\\') {
+                crate::git::match_paths(root, files, &specs)?.into_iter().next()
+            } else {
+                files.iter().find(|file| codeowners_matches(&specs, file)).cloned()
+            }
+        } else {
+            crate::git::match_paths(root, files, &zone.paths)?.into_iter().next()
+        };
+        if hit.is_some() {
+            return Ok(hit);
         }
     }
     Ok(None)
@@ -248,10 +279,11 @@ pub(crate) fn sort_paths_at(root: &Path, bp: &Blueprint, paths: &[String], start
     all.dedup();
     let mut zones: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut covered: Vec<String> = vec![];
-    let mut hits = zone_hits(bp, |specs| crate::git::match_paths(root, &all, specs))?;
+    let mut hits = zone_hits(bp, &all, |specs| crate::git::match_paths(root, &all, specs))?;
     if !all.is_empty() {
         let judges = crate::gates::judge_paths(root, bp, start)?;
-        let protected = all.into_iter().filter(|path| judges.iter().any(|judge| path.eq_ignore_ascii_case(judge)))
+        let protected = all.into_iter().filter(|path| judges.iter().any(|judge| path.eq_ignore_ascii_case(judge))
+            || bp.gate_key() == "gates" && (crate::gates::ci_path(path) || crate::commands::sealing::judges_every_change(path)))
             .collect::<Vec<_>>();
         if !protected.is_empty() {
             hits.push((GATE_JUDGES.into(), protected));
@@ -272,6 +304,52 @@ pub(crate) fn sort_paths_at(root: &Path, bp: &Blueprint, paths: &[String], start
         .map(|(p, _)| p.clone())
         .collect();
     Ok((zones, uncovered))
+}
+
+/// Classify historical diffs in one pass over the zones. A historical file can also be
+/// a directory in another commit, so keep it out of the temporary index of its descendants.
+pub(crate) fn history_colors(root: &Path, bp: &Blueprint, commits: &[Vec<String>]) -> Result<[u64; 3], String> {
+    let files: Vec<_> = commits.iter().flatten().cloned()
+        .collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let (leaves, parents): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|path| {
+        let prefix = format!("{path}/");
+        let next = files.partition_point(|file| file < &prefix);
+        files.get(next).is_none_or(|file| !file.starts_with(&prefix))
+    });
+    let hits = zone_hits(bp, &files, |specs| {
+        let mut matched = crate::git::match_paths(root, &leaves, specs)?;
+        for parent in &parents {
+            matched.extend(crate::git::match_paths(root, std::slice::from_ref(parent), specs)?);
+        }
+        Ok(matched)
+    })?;
+    let zones: BTreeMap<_, _> = bp.zones().into_iter().map(|zone| (zone.id, zone.color)).collect();
+    let mut ranked = BTreeMap::<String, u8>::new();
+    for (zone, paths) in hits {
+        let color = match zones.get(&zone).map(String::as_str) {
+            Some("red") => 2,
+            Some("green") => 0,
+            _ if zone == "default protection" => 2,
+            _ => 1,
+        };
+        for path in paths {
+            ranked.entry(path).and_modify(|rank| *rank = (*rank).max(color)).or_insert(color);
+        }
+    }
+    let judges = crate::gates::judge_paths(root, bp, None)?;
+    let mut counts = [0; 3];
+    for commit in commits {
+        let highest = commit.iter().map(|path| {
+            if crate::gates::ci_path(path) || crate::commands::sealing::judges_every_change(path)
+                || judges.iter().any(|judge| path.eq_ignore_ascii_case(judge))
+            {
+                return 2;
+            }
+            ranked.get(path).copied().unwrap_or(if bp.uncovered_is_red() { 2 } else { 1 })
+        }).max().unwrap_or(1);
+        counts[2 - usize::from(highest)] += 1;
+    }
+    Ok(counts)
 }
 
 /// Which dated rules covered the shipped paths. With no readable diff, every rule loses trust.
@@ -323,12 +401,12 @@ pub(crate) fn color_of_at(
         .map(|p| clean_path(p))
         .collect::<Result<_, _>>()?;
     let paths = &paths[..];
-    let fl = if bp.gate_key() == "gates" && paths.is_empty() && logged.is_none() {
-        "yellow".into()
+    let fl = floor(bp, &zones, &uncovered);
+    let mut color = if bp.gate_key() == "gates" && paths.is_empty() && logged.is_none() {
+        "yellow".to_owned()
     } else {
-        floor(bp, &zones, &uncovered)
+        fl.clone()
     };
-    let mut color = fl.clone();
     let mut reasons = vec![];
     if !uncovered.is_empty() {
         reasons.push(if bp.gate_key() == "gates" && !bp.uncovered_is_red() {
@@ -417,7 +495,7 @@ pub fn zones(root: &Path, bp: &Blueprint) -> Result<ZoneReport, String> {
         }
     }
     let tracked = crate::git::ls_files(root, &[])?;
-    let covered: Vec<String> = zone_hits(bp, |specs| crate::git::ls_files(root, specs))?
+    let covered: Vec<String> = zone_hits(bp, &tracked, |specs| crate::git::ls_files(root, specs))?
         .into_iter()
         .flat_map(|(_, hit)| hit)
         .collect();

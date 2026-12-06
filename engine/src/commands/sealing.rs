@@ -168,12 +168,7 @@ pub(super) fn check_undo(ctx: &Ctx, l: &Loaded, start: &str, head: &str) -> R<()
 }
 
 pub(super) fn mutation_gate(bp: &Blueprint, id: &str) -> bool {
-    id != "seal"
-        && bp.front[bp.gate_key()]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|gate| gate["id"] == id && gate["mutates"] == "touched-tests")
+    bp.mutates_tests(id)
 }
 
 pub(super) fn protected(l: &Loaded, paths: &[String]) -> Result<bool, String> {
@@ -199,6 +194,9 @@ pub(super) fn hidden_examples(l: &Loaded) -> Result<bool, String> {
         return Ok(false);
     }
     let p = &l.state.progress;
+    if l.bp.gate_key() == "gates" && p.paths.is_empty() && !p.built_since_brief() && !p.ready_without_build() {
+        return Ok(true);
+    }
     let mut paths = p.paths.clone();
     if let (Some(base), Some(head)) = (p.base.as_deref(), l.state.git.head.as_deref()) {
         let from = git::merge_base(
@@ -491,20 +489,6 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
             ));
         }
         need_repo(ctx, "sealing needs git")?;
-        if !merge_main && !files.is_empty() {
-            let start = l.state.git.seal_tip.as_deref()
-                .or(l.state.progress.start.as_deref()).or(l.state.git.main_tip.as_deref());
-            let tools = gates::judge_paths(&ctx.root, &l.bp, start).map_err(Fail::usage)?;
-            if let Some(file) = files.iter().find(|file| color::clean_path(file).is_ok_and(|path| {
-                tools.iter().any(|tool| path.eq_ignore_ascii_case(tool))
-            })) {
-                return Err(Fail::refuse(
-                    "needs-approval",
-                    format!("{file} judges a gate and ordinary sealing cannot change it"),
-                    format!("have the checks role report its sealed change with gdd report {id} checks <file>, or have the person approve it on main and run gdd seal {id} --merge-main"),
-                ));
-            }
-        }
         git_writes(ctx)?;
         git_commits(ctx)?;
         seal_not_checked_out(ctx, id)?;
@@ -564,6 +548,20 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                         restore,
                     ));
                 }
+            }
+        }
+        if !files.is_empty() {
+            let start = l.state.git.seal_tip.as_deref()
+                .or(l.state.progress.start.as_deref()).or(l.state.git.main_tip.as_deref());
+            let tools = gates::judge_paths(&ctx.root, &l.bp, start).map_err(Fail::usage)?;
+            if let Some(file) = files.iter().find(|file| color::clean_path(file).is_ok_and(|path| {
+                tools.iter().any(|tool| path.eq_ignore_ascii_case(tool))
+            })) {
+                return Err(Fail::refuse(
+                    "needs-approval",
+                    format!("{file} judges a gate and ordinary sealing cannot change it"),
+                    format!("have the checks role report its sealed change with gdd report {id} checks <file>, or have the person approve it on main and run gdd seal {id} --merge-main"),
+                ));
             }
         }
         let debt = "gdd/debt.md";

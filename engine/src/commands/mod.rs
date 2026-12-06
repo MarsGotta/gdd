@@ -39,7 +39,7 @@ mod next;
 mod own_steps;
 mod reports;
 mod run;
-mod sealing;
+pub(crate) mod sealing;
 mod shipping;
 mod thresholds;
 mod verifying;
@@ -166,6 +166,43 @@ pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
 }
 
 fn show_upgrade_gates(ctx: &Ctx, before: &Blueprint, after: &Blueprint, out: &mut Out) {
+    for gate in after.checks().into_iter().filter(|gate| gate.kind == "machine" && gate.id != "seal") {
+        if gate.before_review() {
+            out.say(format!("{}: before review runs in the expensive tier", gate.id));
+        }
+        if after.mutates_tests(&gate.id) && !before.mutates_tests(&gate.id) {
+            out.say(format!("{}: mutation runs with mutates: touched-tests", gate.id));
+        }
+    }
+    for color in ["green", "yellow", "red"] {
+        if after.split() {
+            let kept = after.color_checks(color);
+            let removed = before.color_checks(color).into_iter()
+                .filter(|id| !kept.contains(id) && (id == "seal" || before.check(id).is_some_and(|gate| gate.kind == "machine")))
+                .collect::<Vec<_>>();
+            if !removed.is_empty() {
+                out.say(format!("Removed machine gates from colors.{color}.gates ({})", removed.join(", ")));
+            }
+        }
+        if let Some(level) = before.front["colors"][color]["level"].as_str() {
+            out.say(format!("colors.{color}.level ({level}) gives way to work levels: light for mechanical work, standard for build and checks, deep for review and judgments"));
+        }
+    }
+    for key in crate::blueprint::CAP_KEYS.into_iter().chain(["lines_per_change"]) {
+        if ["green", "yellow", "red"].iter().any(|color| before.cap_own(color, key).is_some())
+            && let Some(cap) = after.cap_all(key)
+        {
+            out.say(format!("limits.{key} is {cap}, the strictest cap"));
+        }
+    }
+    match recent_colors(ctx, after) {
+        Ok(counts) => {
+            out.say(format!("Last {} commits on main under the converted plan: {} red, {} yellow, {} green",
+                counts.iter().sum::<u64>(), counts[0], counts[1], counts[2]));
+            out.fact("recent_colors", json!({"red": counts[0], "yellow": counts[1], "green": counts[2]}));
+        }
+        Err(why) => out.say(format!("Could not count recent colors on main ({why})")),
+    }
     let gate_ids = |bp: &Blueprint, color: &str, zone_gates: &[String]| {
         let mut plan = crate::gates::plan(bp, color, &|_| true, zone_gates);
         crate::gates::order(&mut plan, &[]);
@@ -193,6 +230,41 @@ fn show_upgrade_gates(ctx: &Ctx, before: &Blueprint, after: &Blueprint, out: &mu
             }
         }
     }
+}
+
+fn recent_colors(ctx: &Ctx, bp: &Blueprint) -> Result<[u64; 3], String> {
+    let main = git::branch_ref(&git::main_branch(&ctx.root));
+    let history = git::run(&ctx.root, &[
+        "log", "--first-parent", "--diff-merges=first-parent", "--root", "-n", "100",
+        "--format=%x00", "--name-only", "--no-renames", "-z", &main, "--",
+    ])?;
+    if !history.status.success() {
+        return Err(String::from_utf8_lossy(&history.stderr).trim().to_owned());
+    }
+    let mut commits = Vec::new();
+    let mut files = Vec::new();
+    let mut started = false;
+    let mut empty = false;
+    for field in history.stdout.split(|byte| *byte == 0) {
+        if field.is_empty() {
+            if empty {
+                if started {
+                    commits.push(std::mem::take(&mut files));
+                }
+                started = true;
+            }
+            empty = !empty;
+        } else {
+            let name = String::from_utf8_lossy(field);
+            let name = if files.is_empty() { name.strip_prefix('\n').unwrap_or(&name) } else { &name };
+            files.push(name.to_owned());
+            empty = false;
+        }
+    }
+    if started {
+        commits.push(files);
+    }
+    color::history_colors(&ctx.root, bp, &commits)
 }
 
 fn check_id(id: &str) -> R<()> {
@@ -341,18 +413,31 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let mut l = Loaded { project, bp, entries, state, fresh_launch: None };
     l.state.git.tests_only = crate::judged::only_tests(&ctx.root, &l.bp, id, &l.state.progress, &l.state.git);
     let paths = brief::gate_paths(ctx, &l.bp, &l.state)?;
-    l.state.progress.gate_proofs_due = reports::gate_proofs_due(&l.project, &l.bp, &l.state.progress, &l.entries, &paths)?;
     let p = &l.state.progress;
     let modern = l.bp.gate_key() == "gates" && p.kind == Some(LogKind::Change) && p.shipped.is_none();
+    let declared_irreversible = p.undoing.as_ref().is_some_and(|read| read["no_way_back"].is_string());
+    if modern && declared_irreversible {
+        l.state.progress.color = Some("red".into());
+        l.state.progress.floor = Some("red".into());
+    }
+    let p = &l.state.progress;
     if modern && (p.built_since_brief() || p.ready_without_build()) {
         if let Some(c) = brief::actual_color(ctx, &l)? {
+            let irreversible = color::irreversible_file(&ctx.root, &l.bp, &c.paths).map_err(Fail::usage)?;
+            if c.color == "red" {
+                l.state.progress.uncovered_red = gating::uncovered_red_paths(&l, &c.paths)?;
+            }
             let p = &mut l.state.progress;
+            if irreversible.is_some() && p.undoing.as_ref().is_none_or(|undoing| undoing["no_way_back"].is_null()) {
+                p.undoing = None;
+            }
             p.apply_round_color(&brief::round_color(&c, p.color_now()));
             p.change_answerers = l.bp.answering_zones(p.touched_zones()).map(|zone| {
                 zone.owner_choices().iter().map(|who| who.trim().to_lowercase()).collect()
             }).collect();
         }
     }
+    l.state.progress.gate_proofs_due = reports::gate_proofs_due(&l.project, &l.bp, &l.state.progress, &l.entries, &paths)?;
     let p = &l.state.progress;
     if modern && p.has_scenarios() && !p.hidden_examples && p.checks_done {
         l.state.progress.hidden_due = sealing::hidden_examples(&l).map_err(Fail::usage)?;
@@ -360,6 +445,16 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let state = &mut l.state;
     if modern || !state.progress.gate_proofs_due.is_empty() {
         state.next = crate::next::next_step(id, &l.bp, &state.progress, &state.limits, &state.git, now);
+    }
+    if !state.progress.uncovered_red.is_empty()
+        && matches!(state.next.step.as_str(), "gates" | "review" | "ship")
+    {
+        state.next = state::Next {
+            step: "checks".into(),
+            say: format!("red product paths need a touch gate before shipping ({})", state.progress.uncovered_red.join(", ")),
+            command: format!("gdd launch {id} checks"),
+            blocked: None,
+        };
     }
     crate::closing::apply_goal_verdict(state, &blueprint_log, now);
     Ok(l)
@@ -504,6 +599,13 @@ fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
         && l.state.next.blocked.as_deref() == Some("nature-mismatch")
     {
         return Err(Fail::refuse("nature-mismatch", &l.state.next.say, &l.state.next.command));
+    }
+    if matches!(step, "gates" | "review" | "ship") && !l.state.progress.uncovered_red.is_empty() {
+        return Err(Fail::refuse(
+            "gate-coverage",
+            format!("red product paths need a touch gate before shipping ({})", l.state.progress.uncovered_red.join(", ")),
+            way_on(l, id),
+        ));
     }
     l.state
         .progress

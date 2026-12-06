@@ -217,3 +217,22 @@ fn split_keeps_all_of_a_multiline_green_zone_title_in_the_comment() {
     assert!(trust.contains("# Rule: ui Layout and copy"), "{trust}");
     assert!(trust.lines().skip(1).all(|line| line.trim().is_empty() || line.trim_start().starts_with('#')), "{trust}");
 }
+
+#[test]
+fn splitting_prints_migrations_and_counts_recent_main_colors() {
+    let old = BLUEPRINT.replace("  - id: review\n", "  - id: mutation\n    type: machine\n    command: 'mutation run'\n  - id: review\n");
+    let r = Repo::with(&old);
+    r.write("src/pay/pay.txt", "changed\n");
+    r.commit("Change a protected file");
+    r.write("src/ui/page.txt", "changed\n");
+    r.commit("Change a provisional file");
+    let run = r.gdd(&["upgrade-blueprint", "--split"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let config = r.read("gdd/gates.yaml");
+    assert!(config.contains("mutates: touched-tests"), "{config}");
+    assert!(run.has("expensive") && run.has("touched-tests") && run.has("Removed"), "{}", run.out);
+    assert!(run.facts["recent_colors"]["red"].as_u64().unwrap() >= 1, "{}", run.out);
+    assert!(run.facts["recent_colors"]["yellow"].as_u64().unwrap() >= 1, "{}", run.out);
+    let preview = r.gdd(&["color", "--paths", "src/ui/page.txt"]);
+    assert!(preview.facts["skipped"].as_array().unwrap().iter().any(|gate| gate["gate"] == "mutation"), "{}", preview.out);
+}

@@ -143,7 +143,17 @@ pub(super) fn plan_for(
         }
     }
     let touched = |when: &[String]| matched.iter().any(|m| m == when);
-    Ok((gates::plan(bp, &sample.color, &touched, &extra), other))
+    let mut plan = gates::plan(bp, &sample.color, &touched, &extra);
+    if bp.gate_key() == "gates" && plan.iter().any(|gate| bp.mutates_tests(&gate.check)) {
+        let declared = crate::judged::declared_tests(&root, bp, files).map_err(Fail::usage)?;
+        let tests = files.iter().filter(|path| !path.ends_with(".feature")
+            && (crate::judged::test_path(path) || declared.contains(path))).cloned().collect::<Vec<_>>();
+        for gate in plan.iter_mut().filter(|gate| bp.mutates_tests(&gate.check)) {
+            let hits = gates::paths_for(&root, &tests, &gate.looks_at).map_err(Fail::usage)?;
+            gate.skipped = hits.is_empty().then(|| "the change touched no tests this gate looks at".into());
+        }
+    }
+    Ok((plan, other))
 }
 
 /// The text of a zone's gates feature, when it is a file inside the project (`root`, canonical).

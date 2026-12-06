@@ -284,13 +284,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         let hidden_commit = if list { None } else { sealed_hidden_commit(&l) };
         let include_hidden = !list && (hidden_required || hidden_commit.is_some()
             || !matches!(l.bp.front["guarantee"].as_str(), Some("platform" | "engine")));
-        let mut plan = plan_for(ctx, &l, id, &start, &paths, include_hidden)?;
-        let commands = fill_commands(ctx, &l, id, &start, &paths, &plan)?;
+        let selected = gate_touch_paths(&l, &paths)?;
+        let mut plan = plan_for(ctx, &l, id, &start, (&paths, &selected), include_hidden)?;
+        let commands = fill_commands(ctx, &l, id, &start, &selected, &plan)?;
         let left = leave(ctx, &l, &copy, id, &head, &mut plan)?;
         // A check that only reports runs and is written, and its failure stops nothing, except on
         // red: the blueprint's `state: reports`, or a quarantine by the person's rule (decision 145).
         let legacy = l.bp.gate_key() == "checks";
-        let red = legacy && l.state.progress.color.as_deref() == Some("red");
+        let red = l.state.progress.color_now() == Some("red");
         // On the product the review judged, with only the sealed tests corrected, what a check that
         // only reports said then still maps it: in one run, five minutes of mutation each round
         // for a map the reviewer of that round doesn't read (decision 154).
@@ -316,10 +317,12 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // it blocks: its output is kept longer, whatever it exits with (decision 150).
         let mut maps: Vec<String> = l.bp.checks().into_iter().filter(|c| c.reports()).map(|c| c.id).collect();
         for gate in plan.iter().filter(|p| super::sealing::mutation_gate(&l.bp, &p.check)) {
-            reporting.push(gate.check.clone());
+            if !red {
+                reporting.push(gate.check.clone());
+            }
             maps.push(gate.check.clone());
         }
-        let order = gates::order(&mut plan, &l.entries);
+        let order = gates::order_by_cost(&mut plan, &l.entries, l.bp.cheap_seconds());
         if list {
             list_gates(&plan, &commands, out);
             return Ok(());
@@ -684,17 +687,18 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: Option<&str>,
     let start = gate_start(ctx, &l, &head, out)?;
     let l = judged_from_start(l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
+    let selected = gate_touch_paths(&l, &touched)?;
     let plan = if let Some(check) = check {
         single_probe_plan(ctx, &l, id, check, &start, &touched, out)?
     } else {
-        let mut plan = plan_for(ctx, &l, id, &start, &touched, false)?;
+        let mut plan = plan_for(ctx, &l, id, &start, (&touched, &selected), false)?;
         if !plan.iter().any(|gate| gate.check == "seal") {
             plan.insert(0, planned_seal(ctx, &l, &start, &touched)?);
         }
         gates::order(&mut plan, &l.entries);
         plan
     };
-    let commands = fill_commands(ctx, &l, id, &start, &touched, &plan)?;
+    let commands = fill_commands(ctx, &l, id, &start, &selected, &plan)?;
     out.journal = Some(json!({"probe": label, "head": head, "start": start}));
     out.fact("head", head.as_str());
     out.fact("start", start.as_str());
@@ -911,6 +915,9 @@ fn leave(
     head: &str,
     plan: &mut [gates::Planned],
 ) -> R<Vec<String>> {
+    if l.bp.gate_key() == "gates" && l.state.progress.color_now() == Some("red") {
+        return Ok(vec![]);
+    }
     let leavable = leavable(ctx, copy)?;
     let mut left = vec![];
     for p in plan.iter_mut().filter(|p| p.skipped.is_none() && leavable.contains(&p.check)) {
@@ -1122,14 +1129,43 @@ pub(super) fn last_ran(l: &Loaded, check: &str) -> Option<usize> {
         .map(|(line, _)| line)
 }
 
-/// The gates that apply to what the change touched, with their commands filled.
-/// A placeholder left over, or a check whose tier is misspelled, is refused before anything runs.
+/// Tests on the seal also count for touch activation, even though the build diff starts there.
+fn gate_touch_paths(l: &Loaded, touched: &[String]) -> R<Vec<String>> {
+    let mut selected = touched.to_vec();
+    if l.bp.gate_key() == "gates" {
+        let sealed = l.state.progress.checks_sealed.keys().cloned().collect();
+        selected.extend(super::sealing::test_files(l, &l.bp, sealed)?);
+        selected.sort();
+        selected.dedup();
+    }
+    Ok(selected)
+}
+
+pub(super) fn uncovered_red_paths(l: &Loaded, paths: &[String]) -> R<Vec<String>> {
+    let gates = l.bp.checks();
+    let watching = || gates.iter().filter(|gate| gates::product_touch_gate(&l.bp, gate));
+    if paths.is_empty() || watching().any(|gate| gate.when.is_empty()) {
+        return Ok(vec![]);
+    }
+    let tests = super::sealing::test_files(l, &l.bp, paths.to_vec())?;
+    let judges = gates::judge_paths(&l.project.root, &l.bp, l.state.progress.start.as_deref())
+        .map_err(Fail::usage)?;
+    let paths = paths.iter().filter(|path| !path.ends_with(".feature")
+        && !tests.contains(path) && !super::sealing::judges_every_change(path)
+        && !gates::ci_path(path) && !judges.iter().any(|judge| path.eq_ignore_ascii_case(judge)))
+        .cloned().collect();
+    super::brief::unwatched_paths(
+        &l.project.root, paths, watching().map(|gate| gate.when.as_slice()),
+    )
+}
+
+/// The gates that apply to the change, with the seal's checks before they run.
 fn plan_for(
     ctx: &Ctx,
     l: &Loaded,
     id: &str,
     start: &str,
-    touched: &[String],
+    (touched, selected): (&[String], &[String]),
     include_hidden: bool,
 ) -> R<Vec<gates::Planned>> {
     let color = l
@@ -1139,7 +1175,7 @@ fn plan_for(
         .clone()
         .unwrap_or_else(|| "yellow".into());
     let touched_by = |specs: &[String]| {
-        git::match_paths(&ctx.root, touched, specs)
+        git::match_paths(&ctx.root, selected, specs)
             .map(|m| !m.is_empty())
             .unwrap_or(true)
     };
@@ -1158,7 +1194,9 @@ fn plan_for(
         for gate in plan.iter_mut().filter(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
             let selected = gates::paths_for(&ctx.root, &files, &gate.looks_at).map_err(Fail::usage)?;
             gate.skipped = selected.is_empty().then(|| "the change touched no tests this gate looks at".into());
-            gate.tier = "before review".into();
+            if l.bp.gate_key() == "checks" {
+                gate.tier = "before review".into();
+            }
         }
     }
     // The seal's command names what it protects as it is spelled: a path that differs only by

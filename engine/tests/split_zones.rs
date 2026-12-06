@@ -33,6 +33,9 @@ fn the_three_files_give_three_colors_and_default_to_provisional() {
     color_is(&r, &["src/ui/page.txt"], "green");
     color_is(&r, &["src/ui/page.txt", "src/core/app.txt"], "yellow");
     color_is(&r, &["src/core/app.txt", "src/ui/private/new.txt"], "red");
+    let zones = r.gdd(&["zones"]);
+    assert_eq!(zones.code, 0, "{}", zones.out);
+    assert!(zones.has("tracked files are provisional (yellow)"), "{}", zones.out);
 
     r.write("gdd/blueprint.md", BLUEPRINT);
     let run = r.gdd(&["color", "--paths", "src/ui/page.txt"]);
@@ -47,6 +50,8 @@ fn codeowners_is_the_fallback_and_its_last_match_owns_the_path() {
     color_is(&r, &["src/pay/pay.txt"], "red");
     color_is(&r, &["src/ui/page.txt"], "green");
     color_is(&r, &["src/ui/private/new.txt"], "red");
+    r.write("gdd/protected", "/src/***/secret.txt @owner\n");
+    color_is(&r, &["src/ui/deep/secret.txt"], "red");
 
     r.write("gdd/protected", "# No protected zones\n");
     color_is(&r, &["src/pay/pay.txt"], "yellow");
@@ -514,4 +519,50 @@ fn an_undo_returns_the_shipped_zone_to_provisional_and_opens_one_question() {
     assert_eq!(log[0]["trust_lost"][0]["rule"], "ui");
     assert_eq!(r.read("gdd/backlog.md").matches("Which check was missing for shipped-ui?").count(), 1);
     color_is(&r, &[path], "yellow");
+}
+
+#[test]
+fn a_large_protected_list_does_not_spawn_git_per_line() {
+    let r = Repo::with("---\ncontract: gdd/2\ngates: []\n---\n");
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.write("gdd/gates.yaml", "contract: gdd/2\ngates: []\n");
+    let mut protection = (0..100).map(|i| format!("/src/area-{i}/** @owner\n")).collect::<String>();
+    protection.push_str("/src/ui/ @mars\n");
+    r.write("gdd/protected", &protection);
+    r.commit("Adopt a large protected list");
+    let run = run_gdd(&r.root, &["color", "--paths", "src/ui/page.txt", "--no-journal"], &[("GDD_TRACE_GIT", "1")]);
+    assert_eq!(run.facts["color"], "red", "{}", run.out);
+    let calls = run.err.lines().filter(|line| line.starts_with("gdd-git ")).count();
+    assert!(calls < 40, "color made {calls} Git calls");
+}
+
+#[test]
+fn text_without_a_path_estimate_finishes_green_in_a_trusted_zone() {
+    let r = Repo::with(&BLUEPRINT.replace("checks: [brief-approval, seal, tests, slow, review]",
+        "checks: [seal, tests, slow, review]"));
+    assert_eq!(r.gdd(&["upgrade-blueprint", "--split"]).code, 0);
+    r.write("gdd/trust.feature", TRUST);
+    r.commit("Adopt the split plan");
+    let brief = r.gdd(&["brief", "copy", "--nature", "text"]);
+    assert_eq!(brief.facts["color"], "yellow", "{}", brief.out);
+    assert_eq!(r.log_lines("copy").last().unwrap()["color"]["floor"], "green", "{}", brief.out);
+    r.commit_on("work/copy", Some("main"), &[("src/ui/page.txt", "a new label\n")], "Edit a trusted file");
+    let build = r.report("copy", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let color = r.gdd(&["color", "copy"]);
+    assert_eq!(color.facts["color"], "green", "{}", color.out);
+}
+
+#[test]
+fn a_no_way_back_declaration_starts_red_without_a_path_estimate() {
+    let r = Repo::with("---\ncontract: gdd/2\ngates: []\n---\n");
+    let file = brief_md(&r, "email");
+    let text = "# Email\n\n## Closing it\n\nNothing to close: one delivery.\n\n## Undoing it\n\nNo way back: Email cannot be recalled.\n";
+    assert!(text.contains("No way back:"), "{text}");
+    r.write(&file, &text);
+    assert_eq!(r.gdd(&["seal", "email", &file]).code, 0);
+    let brief = r.gdd(&["brief", "email", &file, "--nature", "around", "--goal", r.fixture_goal()]);
+    assert_eq!(brief.facts["color"], "red", "{}", brief.out);
+    let seat = r.gdd(&["seat", "email", "--agent", "Reader", "--who", "Person", "--why", "Independent review"]);
+    assert_eq!(seat.facts["refused"], "seat-irreversible", "{}", seat.out);
 }

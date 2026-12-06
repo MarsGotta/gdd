@@ -360,6 +360,54 @@ fn protected_pattern(path: &str) -> Result<String, String> {
     Ok(format!("/{pattern}"))
 }
 
+fn migrate_plan(front: &mut Value, split: bool) {
+    for gate in front.get_mut("gates").and_then(Value::as_array_mut).into_iter().flatten() {
+        let mutation = [&gate["id"], &gate["command"]].into_iter().filter_map(Value::as_str)
+            .flat_map(|text| text.split(|c: char| !c.is_alphanumeric()))
+            .any(|word| {
+                let word = word.to_lowercase();
+                ["mutat", "mutant", "mutaci", "mutmut", "stryker"].iter().any(|stem| word.starts_with(stem))
+            });
+        if gate["type"] == "machine" && gate.get("mutates").is_none()
+            && !list(&gate["on"]).iter().any(|on| on == "schedule") && mutation
+        {
+            gate["mutates"] = Value::String("touched-tests".into());
+        }
+    }
+
+    let machine: std::collections::BTreeSet<_> = front["gates"].as_array().into_iter()
+        .flatten().filter(|gate| gate["type"] == "machine").filter_map(|gate| s(&gate["id"]))
+        .chain(["seal".to_owned()]).collect();
+    let mut limits = front["limits"].as_object().cloned().unwrap_or_default();
+    let mut moved_limits = false;
+    for color in ["green", "yellow", "red"] {
+        let Some(row) = front.get_mut("colors").and_then(|v| v.get_mut(color)).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        row.shift_remove("level");
+        if let Some(own) = row.get_mut("limits").and_then(Value::as_object_mut) {
+            for key in CAP_KEYS.into_iter().chain(["lines_per_change"]) {
+                if let Some(cap) = own.get(key).and_then(whole) {
+                    own.shift_remove(key);
+                    let strictest = limits.get(key).and_then(whole).map_or(cap, |top| top.min(cap));
+                    limits.insert(key.into(), Value::from(strictest));
+                    moved_limits = true;
+                }
+            }
+            if own.is_empty() {
+                row.shift_remove("limits");
+            }
+        }
+        if split && let Some(ids) = row.get_mut("gates") {
+            let removed = list(ids).into_iter().filter(|id| !machine.contains(id)).collect::<Vec<_>>();
+            *ids = serde_json::json!(removed);
+        }
+    }
+    if moved_limits {
+        front["limits"] = Value::Object(limits);
+    }
+}
+
 pub(crate) fn split_files(text: &str) -> Result<[String; 3], String> {
     let original = Blueprint::parse(text)?.contract().unwrap_or_else(|| "Markdown".into());
     let upgraded = upgrade(text)?;
@@ -410,6 +458,7 @@ pub(crate) fn split_files(text: &str) -> Result<[String; 3], String> {
             _ => {}
         }
     }
+    migrate_plan(&mut bp.front, true);
     bp.front.as_object_mut().unwrap().shift_remove("zones");
     if !zone_gates.is_empty() {
         bp.front["zone_gates"] = Value::Object(zone_gates);
@@ -461,17 +510,19 @@ pub(crate) fn upgrade(text: &str) -> Result<Option<String>, String> {
     let mut edits = Vec::new();
     let mut stops = None;
     let unsupported = "could not locate the old keys in the YAML source";
-    upgrade_node(&mut nodes.iter().peekable(), &[], front, &mut edits, &mut stops).ok_or(unsupported)?;
+    let mut top = std::collections::BTreeMap::new();
+    let root = upgrade_node(&mut nodes.iter().peekable(), &[], front, &mut edits, &mut stops, &mut top)
+        .ok_or(unsupported)?;
     if let Some((remove, insert)) = stops {
         let newline = if text.starts_with("---\r\n") { "\r\n" } else { "\n" };
         comments.sort_by_key(|span| span.start);
-        for comment in comments.into_iter().filter(|span| remove.contains(&span.start)) {
+        for comment in comments.iter().filter(|span| remove.contains(&span.start)) {
             let line_start = front[..comment.start].rfind('\n').map_or(0, |i| i + 1);
             let indent = &front[line_start..comment.start];
             if indent.trim().is_empty() {
                 documentation.push_str(indent);
             }
-            documentation.push_str(&front[comment]);
+            documentation.push_str(&front[comment.clone()]);
             documentation.push_str(newline);
         }
         for stop in bp.front["gates"].as_array().into_iter().flatten() {
@@ -497,8 +548,8 @@ pub(crate) fn upgrade(text: &str) -> Result<Option<String>, String> {
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut updated = front.to_string();
-    for (span, replacement) in edits {
-        updated.replace_range(span, replacement);
+    for (span, replacement) in &edits {
+        updated.replace_range(span.clone(), replacement);
     }
     // Verify that editing the source preserved every other value, even with aliases or keys
     // that overlap with the new names.
@@ -517,6 +568,49 @@ pub(crate) fn upgrade(text: &str) -> Result<Option<String>, String> {
     if read_yaml(&updated)? != expected {
         return Err("the renamed YAML would change other values. Resolve overlapping keys or aliases and try again".into());
     }
+    let mut migrated = expected.clone();
+    migrate_plan(&mut migrated, false);
+    if migrated != expected {
+        let flow = matches!(nodes[0].0, Event::MappingStart(StructureStyle::Flow, ..));
+        let newline = if text.starts_with("---\r\n") { "\r\n" } else { "\n" };
+        let mut edits = edits.into_iter().map(|(range, value)| (range, value.to_owned())).collect::<Vec<_>>();
+        for (old, key) in [("checks", "gates"), ("colors", "colors"), ("limits", "limits")] {
+            if migrated[key] == expected[key] {
+                continue;
+            }
+            let value = &migrated[key];
+            let replacement = if flow || !value.is_object() && !value.is_array() {
+                format!(": {value}")
+            } else {
+                let yaml = serde_saphyr::to_string(value).map_err(|why| why.to_string())?;
+                format!(":{newline}{}", yaml.trim_end().lines().map(|line| format!("  {line}")).collect::<Vec<_>>().join(newline))
+            };
+            if let Some(range) = top.get(old) {
+                edits.retain(|(edit, _)| edit.start < range.start || edit.end > range.end);
+                let mut replacement = replacement;
+                for comment in comments.iter().filter(|comment| range.contains(&comment.start)) {
+                    if flow {
+                        replacement.push_str(&format!("{newline}{}{newline}", &front[comment.clone()]));
+                    } else {
+                        replacement.push_str(&format!("{newline}  {}", &front[comment.clone()]));
+                    }
+                }
+                edits.push((range.clone(), replacement));
+            } else if flow {
+                edits.push((root.end - 1..root.end - 1, format!(", {key}{replacement}")));
+            } else {
+                edits.push((front.len()..front.len(), format!("{key}{replacement}{newline}")));
+            }
+        }
+        edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+        updated = front.to_string();
+        for (span, replacement) in edits {
+            updated.replace_range(span, &replacement);
+        }
+        if read_yaml(&updated)? != migrated {
+            return Err("the migrated YAML would change other values. Resolve overlapping keys or aliases and try again".into());
+        }
+    }
     let offset = text.find('\n').unwrap() + 1;
     let close = &text[offset + front.len()..text.len() - body.len()];
     Ok(Some(format!("{}{updated}{close}{body}", &text[..offset])))
@@ -528,6 +622,7 @@ fn upgrade_node<'a>(
     front: &str,
     edits: &mut Vec<(Range<usize>, &str)>,
     stops: &mut Option<(Range<usize>, usize)>,
+    top: &mut std::collections::BTreeMap<String, Range<usize>>,
 ) -> Option<Range<usize>> {
     let (event, span) = nodes.next()?;
     let mut range = span.byte_range()?;
@@ -538,9 +633,12 @@ fn upgrade_node<'a>(
                 let (Event::Scalar(key, ..), span) = nodes.next()? else { return None };
                 let key_range = span.byte_range()?;
                 let child = [path, &[key.as_ref()]].concat();
-                let value = upgrade_node(nodes, &child, front, edits, stops)?;
+                let value = upgrade_node(nodes, &child, front, edits, stops, top)?;
                 let previous_end = range.end;
                 range.end = value.end;
+                if path.is_empty() {
+                    top.insert(key.to_string(), key_range.end..value.end);
+                }
                 let renamed = match (path, key.as_ref()) {
                     ([], "checks") | (["colors", _], "checks") => Some("gates"),
                     (["checks", ""], "cases") => Some("checks"),
@@ -581,7 +679,7 @@ fn upgrade_node<'a>(
         Event::SequenceStart(style, ..) => {
             let child = [path, &[""]].concat();
             while !matches!(nodes.peek()?.0, Event::SequenceEnd) {
-                range.end = upgrade_node(nodes, &child, front, edits, stops)?.end;
+                range.end = upgrade_node(nodes, &child, front, edits, stops, top)?.end;
             }
             if *style == StructureStyle::Flow {
                 range.end = nodes.peek()?.1.byte_range()?.end;
@@ -774,6 +872,15 @@ impl Blueprint {
             && ["fix_rounds_per_gate", "runs_before_review"].iter().all(|key| self.cap_all(key).is_none())
     }
 
+    pub(crate) fn cheap_seconds(&self) -> Option<f64> {
+        (self.gate_key() == "gates").then(|| self.front["cheap_seconds"].as_f64().unwrap_or(120.0))
+    }
+
+    pub(crate) fn mutates_tests(&self, id: &str) -> bool {
+        id != "seal" && self.front[self.gate_key()].as_array().into_iter().flatten()
+            .any(|gate| gate["id"] == id && gate["mutates"] == "touched-tests")
+    }
+
     pub fn checks(&self) -> Vec<Check> {
         let Value::Array(items) = &self.front[self.gate_key()] else {
             return vec![];
@@ -814,6 +921,11 @@ impl Blueprint {
     }
 
     pub(crate) fn gate_problem(&self) -> Option<(String, &'static str)> {
+        if self.gate_key() == "gates" && !self.front["cheap_seconds"].is_null()
+            && self.front["cheap_seconds"].as_f64().is_none_or(|seconds| !seconds.is_finite() || seconds < 0.0)
+        {
+            return Some(("cheap_seconds must be a nonnegative number".into(), "set cheap_seconds in seconds, or use the default of 120"));
+        }
         if !self.front["hidden"].is_null()
             && self.front["hidden"].as_str().is_none_or(|path| path.trim().is_empty())
         {

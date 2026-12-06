@@ -85,10 +85,18 @@ fn the_same_paths_get_the_same_machine_gates_in_green_and_red() {
         r.commit_on(
             &format!("gdd-seal/{ID}"),
             None,
-            &[("tests/new.sh", "true\n")],
+            &[("tests/new.sh", "grep -qx 'new page' src/ui/page.txt || { echo 'expected new page'; exit 1; }\n")],
             "Seal a test",
         );
-        let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+        let proofs = serde_json::json!([
+            {"gate":"tests", "check":"rejects", "command":"sh tests/new.sh", "exit":1,
+                "test":"page", "wrong":"leave the old page", "on":"wrong", "tail":"expected new page",
+                "failed":"expected new page", "scenario":format!("{ID}-1"), "example":"tests/new.sh:1"},
+            {"gate":"tests", "check":"passes", "command":"sh tests/new.sh", "exit":0, "tail":""},
+        ]);
+        r.write("proofs.json", &proofs.to_string());
+        let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+            &["--proofs", r.path("proofs.json").to_str().unwrap()]);
         assert_eq!(checks.code, 0, "{}", checks.out);
         r.commit_on(
             &format!("work/{ID}"),

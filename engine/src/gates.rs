@@ -282,6 +282,12 @@ fn placeholders(command: &str) -> impl Iterator<Item = (usize, &str)> {
 
 /// Files explicitly named by a machine gate. The approved command can use shell operators and
 /// quoted paths. Only literal words are considered, and only tracked files at the given start.
+pub(crate) fn ci_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    matches!(path.as_str(), ".gitlab-ci.yml" | "jenkinsfile")
+        || path.starts_with(".github/workflows/") || path.starts_with(".circleci/")
+}
+
 pub(crate) fn judge_paths(
     root: &std::path::Path, bp: &Blueprint, start: Option<&str>,
 ) -> Result<std::collections::BTreeSet<String>, String> {
@@ -338,6 +344,12 @@ pub fn seal_command(bp: &Blueprint, start: &str, sealed: &[String]) -> String {
 
 /// Plan from the touched paths in `gdd/2`. In `gdd/1`, the color and zone lists also select
 /// gates, and their tiers still govern their order.
+pub(crate) fn product_touch_gate(bp: &Blueprint, gate: &Check) -> bool {
+    gate.kind == "machine" && !matches!(gate.id.as_str(), "seal" | "hidden")
+        && gate.triggered_by("touch") && !bp.mutates_tests(&gate.id)
+        && gate.command.as_ref().is_some_and(|command| !command.trim().is_empty())
+}
+
 pub fn plan(
     bp: &Blueprint,
     color: &str,
@@ -348,10 +360,7 @@ pub fn plan(
         let mut out = vec![Planned::seal(bp)];
         out.extend(bp.checks().into_iter()
             .filter(|c| c.kind == "machine" && c.id != "seal" && c.triggered_by("touch"))
-            .map(|mut c| {
-                c.runs = "each round".into();
-                Planned::machine(c, touched)
-            }));
+            .map(|c| Planned::machine(c, touched)));
         return out;
     }
     let mut wanted: Vec<String> = bp.color_checks(color);
@@ -407,6 +416,10 @@ pub(crate) fn recorded_seconds(record: &Value) -> Option<f64> {
 
 /// Use the log to prioritize gates whose prerequisites have been placed.
 pub(crate) fn order(plan: &mut [Planned], entries: &[Entry]) -> String {
+    order_by_cost(plan, entries, None)
+}
+
+pub(crate) fn order_by_cost(plan: &mut [Planned], entries: &[Entry], cheap_seconds: Option<f64>) -> String {
     let mut runs = full_runs(entries);
     let last = runs.next_back();
     let failed = last.and_then(first_failure)
@@ -427,6 +440,30 @@ pub(crate) fn order(plan: &mut [Planned], entries: &[Entry]) -> String {
         };
         (id, seconds)
     }).collect();
+    if let Some(cheap_seconds) = cheap_seconds {
+        for gate in plan.iter_mut().filter(|gate| gate.check != "seal") {
+            if median.get(gate.check.as_str()).is_some_and(|seconds| *seconds > cheap_seconds) {
+                gate.tier = "before review".into();
+            }
+        }
+        // A cheap gate can only run after all its prerequisites. An expensive prerequisite
+        // puts its dependents in the same tier.
+        loop {
+            let expensive: std::collections::BTreeSet<_> = plan.iter()
+                .filter(|gate| gate.skipped.is_none() && gate.tier == "before review")
+                .map(|gate| gate.check.clone()).collect();
+            let mut changed = false;
+            for gate in plan.iter_mut().filter(|gate| gate.tier != "before review") {
+                if gate.after.iter().any(|id| expensive.contains(id)) {
+                    gate.tier = "before review".into();
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
     let failed_last = |p: &Planned| Some(p.check.as_str()) == failed;
     let seconds = |p: &Planned| median.get(p.check.as_str()).copied().unwrap_or(f64::INFINITY);
     // The sort is stable, so ties and untimed checks follow the blueprint.

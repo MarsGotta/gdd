@@ -1115,6 +1115,24 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 283. **Record the measurement and who confirmed the observation.** A sentence like “I think so” gave the layer nothing to repeat, and an agent could confirm behavior it had only observed. Where proof is required, record what was measured, the commit, the result, the command and the output path. Debt scenarios can describe existing behavior as observed until the person confirms the exact text.
 
+**Decision 258, the first gate is born with the first change.** A first change sealed a test under the name `tests`, but its plan had only the seal. The checks launch asks for a touch gate when the plan has none for the checks or the paths they test. The layer checks the proof's gate against the plan and the additions on the seal. The person approves those additions with the brief. Decision 262 still lets changes that write no checks start without a new gate.
+
+**Decision 260, a brief can start provisional and still needs its checks.** A test that ran `true` and an empty proof took a new change to Build when its brief gave no paths. The Method says “Quien no va a construir ata cada escenario a lo que una puerta va a mirar.” The layer asks for a rejects proof for each scenario of a new change or fix, with or without an estimate.
+
+**Decision 145, on red every gate blocks.** A reporting or quarantined gate could fail a red change without stopping it in `gdd/2`. The Method says “En rojo, todas bloquean.” An applicable gate's failure blocks on red in either plan format.
+
+284. **Ask the person when there is no way back.** A brief said customer emails could not be recalled and stayed yellow. The Method says “Lo que no se puede deshacer lo confirmas tú”. A declaration of no way back or a touched path marked `irreversible` gives the change a red floor. The person confirms the decision to ship it for the brief they saw. The Manifesto says “Y lo que no se puede deshacer no se delega.”
+
+285. **Give uncovered red product paths a gate before shipping.** A reviewer and a person could pass a red product change whose paths crossed only the seal. The Method says “Si el riesgo es rojo o lo cubre una norma, el cambio espera a su puerta antes de entregarse”. The change waits for a touch gate added through the checks role and approved with the brief. In case 3 the CI is itself a judge, so the person looks at it without a product gate. The same applies to the plan and the gates' configuration and tools.
+
+286. **Run all the cheap gates before the expensive ones.** The Method says “Las baratas corren todas y cuentan sus fallos juntos” and “Las caras, solo si las baratas han pasado”. A `gdd/2` plan separates them by measured median seconds using `cheap_seconds`, which defaults to 120. An unmeasured gate starts cheap. The seal goes first and declared prerequisites keep their order. Within each tier the last failure goes first, then the gates run by median seconds.
+
+**Decisions 260 and 263, read the final color from the paths.** A text change with no estimate could touch only trusted paths and still go to the reviewer. Yellow covers the uncertainty before Build. After Build, read the paths again and keep the floor from protection or an explicit raise.
+
+287. **Show what a converted plan will do.** A conversion ran Sapphik's mutation gate on 30 of 89 judged changes and ran slow gates after cheap failures. Carry old `before review` gates into the expensive tier and turn recognizable unscheduled mutation gates into touched-test gates. Drop machine gates from split color lists, use the strictest old caps for the change, and use the work levels from decision 268. Print the conversions and the color counts for up to 100 commits on main so the person can see the plan's reach before approving it.
+
+**Decision 272, keep provisional paths provisional in the split plan.** Matching each protected rule through a separate temporary Git index made the split plan take 6 to 8 seconds to classify one path. Match CODEOWNERS rules against the paths in memory and preserve the last matching line. The split plan already calls those paths “provisional (yellow)” in `gdd zones`. The test keeps that wording.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

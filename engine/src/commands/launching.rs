@@ -1699,7 +1699,10 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         });
         let part = reading_part(&l, role, a.part.as_deref())?;
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
-            let (prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some());
+            let (mut prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some());
+            if role == "checks" && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
+                super::reports::gate_launch_note(&l, &mut prompt);
+            }
             let who = Launched {
                 id,
                 role,

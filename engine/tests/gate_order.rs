@@ -197,3 +197,30 @@ fn an_irreversible_path_with_only_after_ship_coverage_needs_an_earlier_gate() {
         assert_eq!(run.code, 0, "{}", run.out);
     }
 }
+
+#[test]
+fn modern_gates_run_all_cheap_failures_and_skip_a_measured_expensive_gate() {
+    let bp = "---\ncontract: gdd/2\ncheap_seconds: 5\ngates:\n  - {id: first, type: machine, command: 'exit 1'}\n  - {id: second, type: machine, command: 'exit 1'}\n  - {id: expensive, type: machine, command: 'true'}\n---\n";
+    let r = Repo::with(bp);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let head = report_build(&r, &[(PAGE, "first try\n")], Some("main"));
+    log_pass(&r, &head, &[check("first", 1, "pass"), check("expensive", 6, "fail")]);
+    report_build(&r, &[(PAGE, "second try\n")], None);
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    let ran: Vec<_> = run.facts["gates"].as_array().unwrap().iter().map(|gate| &gate["gate"]).collect();
+    assert_eq!(ran, ["seal", "first", "second"], "{}", run.out);
+}
+
+#[test]
+fn a_reporting_gate_blocks_a_red_gdd2_change() {
+    let bp = "---\ncontract: gdd/2\ngates:\n  - {id: reporting, type: machine, command: 'exit 1', state: reports}\nzones:\n  - {id: sensitive, color: red, paths: [src/ui]}\n---\n";
+    let r = Repo::with(bp);
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    report_build(&r, &[(PAGE, "a red edit\n")], Some("main"));
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.facts["gates"][1]["result"], "fail", "{}", run.out);
+    assert_eq!(run.code, 1, "{}", run.out);
+}

@@ -215,6 +215,7 @@ pub struct Progress {
     pub(crate) hidden_examples: bool,
     pub(crate) hidden_due: bool,
     pub(crate) setup_gates: BTreeSet<String>,
+    pub(crate) uncovered_red: Vec<String>,
     pub(crate) gate_proofs_due: BTreeSet<String>,
     gate_plan_line: Option<usize>,
     pub sealed: BTreeMap<String, String>,
@@ -425,8 +426,7 @@ impl Progress {
 
     pub(crate) fn apply_round_color(&mut self, round: &Value) {
         let Some(color) = round["color"].as_str() else { return };
-        let held = self.color_now().unwrap_or(color);
-        self.color = Some(crate::higher(color, held).to_owned());
+        self.color = Some(color.to_owned());
         self.round_zones = Some(strings(&round["zones"]));
         self.round_protected = round["floor"] == "red";
     }
