@@ -618,7 +618,7 @@ enum LocalFile {
 type LocalFiles = std::collections::BTreeMap<PathBuf, (std::fs::Permissions, LocalFile)>;
 
 fn snapshot_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut command = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+    let mut command = vec!["-c", "core.fsmonitor=false"];
     command.extend_from_slice(args);
     let result = git::run_env(root, &command, &[("GIT_CONFIG_NOSYSTEM", "1")])?;
     if result.status.success() {
@@ -735,6 +735,44 @@ impl Checkout {
     }
 }
 
+pub(super) struct ReadOnly {
+    settings: GitSettings,
+    settings_before: (LocalFiles, Vec<Vec<u8>>),
+    before: Checkout,
+}
+
+impl ReadOnly {
+    pub(super) fn read(root: &Path, id: &str, role: &str) -> R<Self> {
+        let before_error = |why| Fail::refuse(
+            &format!("{role}-checkout"), format!("cannot read the project before the {role}: {why}"),
+            format!("check git status and HEAD, then rerun the {role} for {id}"),
+        );
+        let settings = GitSettings::locate(root).map_err(&before_error)?;
+        let settings_before = settings.read(root).map_err(&before_error)?;
+        let before = Checkout::read(root).map_err(before_error)?;
+        Ok(Self { settings, settings_before, before })
+    }
+
+    pub(super) fn check(&self, root: &Path, id: &str, role: &str) -> R<()> {
+        // Read Git's settings from the filesystem before asking Git anything.
+        let after = self.settings.read(root).and_then(|current| {
+            if current != self.settings_before {
+                return Err(format!("Git config, hooks or info files changed during the {role}"));
+            }
+            Checkout::read(root)
+        });
+        if after.as_ref() == Ok(&self.before) {
+            return Ok(());
+        }
+        let why = match after {
+            Ok(_) => format!("the project files, index, HEAD or refs changed during the {role}"),
+            Err(error) => format!("cannot verify the project after the {role}: {error}"),
+        };
+        Err(Fail::refuse(&format!("{role}-wrote-product"), why,
+            format!("inspect the working tree, Git settings and refs, restore what changed, then rerun the {role} for {id}")))
+    }
+}
+
 pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
     run_change(ctx, id, "judge", |out| {
         check_product_id(id)?;
@@ -746,7 +784,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
             ));
         }
         let l = load(ctx, id)?;
-        l.project.require_current_approval()?;
+        l.project.require_change_approval(id, &l.state.progress)?;
         if l.state.progress.shipped.is_some() {
             return Err(Fail::refuse(
                 "out-of-order",
@@ -795,29 +833,9 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>) -> Out {
         let prompt = prompt(&l, ctx, id, kind, with, q.map(|(_, q)| q))?;
         let protected = protected_work(ctx, &l.bp, &l.state)?;
         let level = level_of(&l.bp, &l.state.progress, "judgment", protected, false, None);
-        let before_error = |why| Fail::refuse(
-            "judgment-checkout", format!("cannot read the project before the judgment: {why}"),
-            format!("check git status and HEAD, then rerun the judgment for {id}"),
-        );
-        let settings = GitSettings::locate(&ctx.root).map_err(&before_error)?;
-        let settings_before = settings.read(&ctx.root).map_err(&before_error)?;
-        let before = Checkout::read(&ctx.root).map_err(before_error)?;
+        let before = ReadOnly::read(&ctx.root, id, "judgment")?;
         let launched = launching::launch_judgment(ctx, &l, id, &level, &prompt, out);
-        // Inspect Git's settings by reading the filesystem before asking Git anything.
-        let after = settings.read(&ctx.root).and_then(|current| {
-            if current != settings_before {
-                return Err("Git config, hooks or info files changed during the judgment".into());
-            }
-            Checkout::read(&ctx.root)
-        });
-        if after.as_ref() != Ok(&before) {
-            let why = match after {
-                Ok(_) => "the project files, index, HEAD or refs changed during the judgment".into(),
-                Err(error) => format!("cannot verify the project after the judgment: {error}"),
-            };
-            return Err(Fail::refuse("judgment-wrote-product", why,
-                format!("inspect the working tree, Git settings and refs, restore what changed, then rerun the judgment for {id}")));
-        }
+        before.check(&ctx.root, id, "judgment")?;
         let (model, said, seconds) = launched?;
         let result = parse(kind, &said.text).map_err(|why| {
             Fail::refuse(

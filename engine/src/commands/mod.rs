@@ -523,7 +523,7 @@ fn load_attempt(ctx: &Ctx, id: &str, step: &str, out: &mut Out) -> R<Loaded> {
     if matches!(step, "brief" | "gates" | "review" | "build" | "checks" | "reading" | "ship")
         && !(step == "gates" && !l.state.progress.owes().is_empty())
     {
-        l.project.require_current_approval()?;
+        l.project.require_change_approval(id, &l.state.progress)?;
     }
     out.attempt = Some(crate::journal::attempt(step, &l.state.git, &l.entries));
     if step == "gates"

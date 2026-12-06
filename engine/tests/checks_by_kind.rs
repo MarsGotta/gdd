@@ -89,3 +89,16 @@ fn zones_says_nothing_of_kinds_where_no_check_looks_at_some_paths() {
     assert!(!z.has("looked at only by"), "{}", z.out);
     assert_eq!(z.facts["unwatched_kinds"], json!([]), "{}", z.out);
 }
+
+#[test]
+fn an_approval_without_planned_paths_leaves_path_gates_to_the_change() {
+    let r = Repo::new();
+    let files = sealed_brief(&r, "no-estimate");
+    let brief = r.gdd(&["brief", "no-estimate", &files[0], &files[1], "--color", "yellow"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    assert!(!brief.has("slow       skipped:"), "{}", brief.out);
+    let next = r.gdd(&["next", "no-estimate"]);
+    let line = next.out.lines().find(|line| line.starts_with("gates: ")).expect(&next.out);
+    assert!(line.contains("slow") && line.contains("what the change touches"), "{line}");
+    assert!(!line.contains("apply"), "{line}");
+}

@@ -43,7 +43,7 @@ fn judgment_repo(read_only: bool) -> Repo {
 fn question(r: &Repo, id: &str, role: &str, what: &str, result: &str) -> usize {
     let commit = r.git(&["rev-parse", "main"]);
     let proof = serde_json::json!({"what": "accessibility label", "commit": commit, "result": result,
-        "command": "sh tests/run.sh", "output": "/tmp/a11y.out"});
+        "command": "sh tests/run.sh", "output": r.measurement_output()});
     let q = r.report(
         id,
         role,

@@ -1034,6 +1034,9 @@ fn prompt_for(
             ));
         }
         if role == "review" {
+            if let Some(line) = super::brief::nature_review(&l.state) {
+                s.push(line);
+            }
             review_examples(&mut s, l, id);
         }
     }
@@ -1412,8 +1415,18 @@ fn run_role(
             unavailable(out, "not-started", why)
         }
     };
-    let seen = launch::run(argv, &ctx.root, &output, &errors, a.start_wait, timeout)
-        .map_err(|e| not_started(out, format!("the tool is unavailable. {e}")))?;
+    let reading = role == "reading";
+    let before = reading.then(|| super::judging::ReadOnly::read(&ctx.root, id, role)).transpose()?;
+    let guard = if reading { "judge" } else { "role" };
+    let launched = launch::run_in(argv, &ctx.root, &output, &errors, a.start_wait, timeout, Some(guard));
+    let unchanged = before.map(|before| before.check(&ctx.root, id, role)).transpose();
+    let seen = match launched {
+        Ok(seen) => seen,
+        Err(error) => {
+            unchanged?;
+            return Err(not_started(out, format!("the tool is unavailable. {error}")));
+        }
+    };
     // A role answers on its standard output. One that wrote only to the other still said something.
     // Whatever its encoding: read as text, a last message with one stray byte came out empty.
     let read = |p: &Path| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned();
@@ -1437,6 +1450,7 @@ fn run_role(
         "started": seen.started, "first_output": seen.first_output, "seconds": seen.seconds, "timed_out": seen.timed_out,
         "exit": seen.exit, "tokens": tokens, "usage": if said.usage.is_empty() { Value::Null } else { said.usage_json() },
     });
+    unchanged?;
     out.fact("started", seen.started);
     out.fact("seconds", seen.seconds);
     out.fact("timed_out", seen.timed_out);
@@ -1708,6 +1722,24 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let part = reading_part(&l, role, a.part.as_deref())?;
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
             let (mut prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some());
+            if role == "build" && log_kind(id) == LogKind::Change {
+                let mut paths = l.state.progress.paths.clone();
+                if let Some((touched, _)) = super::brief::touched_color(ctx, &l)? {
+                    paths.extend(touched);
+                }
+                let debt = backlog::debt_on(&l.project, &paths);
+                let lines: Vec<_> = debt.iter().map(|row| {
+                    let gate = if row.gate.is_empty() { String::new() } else { format!(" in {}", row.gate) };
+                    format!("- {} ({}{gate}). {}", row.piece, row.kind, row.what)
+                }).collect();
+                if !lines.is_empty() {
+                    let shown = crate::report::bounded_lines(lines.iter().map(String::as_str));
+                    prompt.push_str(&format!("\nKnown debt on these paths\n{}\n", shown.join("\n")));
+                    if lines.len() > shown.len() {
+                        prompt.push_str(&format!("Run gdd next {id} or read gdd/debt.md for the remaining debt.\n"));
+                    }
+                }
+            }
             if role == "checks" && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
                 super::reports::gate_launch_note(&l, &mut prompt);
             }

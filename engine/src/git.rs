@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+const NO_HOOKS: &str = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
+
 /// Whether a git answers one command once: the hash of the empty blob, on one line. On macOS, the
 /// launcher at `/usr/bin/git` and the git inside the full developer tools were seen, from inside a
 /// sandbox that keeps them from writing their cache, running each command three times and exiting 0
 /// after a fatal error: lists came back tripled and a throwaway index was never written.
 fn answers_once(git: &str) -> bool {
     Command::new(git)
-        .args(["hash-object", "-t", "blob", "--stdin"])
+        .args(["-c", NO_HOOKS, "hash-object", "-t", "blob", "--stdin"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -72,7 +74,7 @@ fn base(root: &Path) -> Result<Command, String> {
     let mut c = Command::new(program()?);
     c.arg("-C")
         .arg(root)
-        .args(["-c", "core.quotepath=off"])
+        .args(["-c", "core.quotepath=off", "-c", NO_HOOKS])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -703,17 +705,12 @@ pub fn worktree_remove(root: &Path, dir: &Path) -> Result<(), String> {
     r
 }
 
-/// Move a branch from `old` to `new`, which descends from it. A worktree that has the branch checked
-/// out moves with it by a fast-forward, and only with nothing of its own changed in what git tracks:
-/// what it holds is someone's work. In that worktree git runs no hook and no file monitor of its
-/// own, since whoever works there can write them.
-/// `args` for a git command the layer runs on its own, with no file monitor and no hook: neither a
-/// worktree's config nor the repository's runs anything through it.
+/// Also disable the file monitor when Git checks or moves a role's worktree.
 pub fn guarded<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
-    ["-c", "core.fsmonitor=false", "-c", no_hooks].into_iter().chain(args.iter().copied()).collect()
+    ["-c", "core.fsmonitor=false"].into_iter().chain(args.iter().copied()).collect()
 }
 
+/// Move a branch by fast-forward, including its worktree when it has no tracked changes.
 pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str) -> Result<(), String> {
     let Some(dir) = checked_out_in(root, branch)? else {
         return out(root, &guarded(&["update-ref", &branch_ref(branch), new, old])).map(|_| ());

@@ -127,3 +127,20 @@ fn sitting_proposes_a_dated_rule_only_for_provisional_paths_in_the_split_plan() 
     assert!(got.has("gdd/trust.feature") && got.has("Rule: Trust src/core/app.txt"), "{}", got.out);
     assert_eq!(r.read("gdd/trust.feature"), trust);
 }
+
+#[test]
+fn sitting_counts_a_started_reviewer_even_when_its_report_is_refused() {
+    let r = Repo::new();
+    let brief = r.gdd(&["brief", "review-count", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on("work/review-count", Some("main"), &[("src/ui/page.txt", "new page\n")], "Build the page");
+    assert_eq!(r.report("review-count", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "review-count"]).code, 0);
+    r.write("review.sh", "printf 'A report with no verdict\\n'\n");
+    let refused = r.gdd(&["launch", "review-count", "review", "--run", "--command", "sh review.sh <model> <prompt>"]);
+    assert_ne!(refused.code, 0, "{}", refused.out);
+    let report = r.review_pass("review-count", "green", "");
+    assert_eq!(r.report("review-count", "review", &report, &[]).code, 0);
+    let sitting = r.gdd(&["sitting"]);
+    assert_eq!(sitting.facts["gates"]["review"]["runs"], 2, "{}", sitting.out);
+}

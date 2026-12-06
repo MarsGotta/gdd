@@ -1153,6 +1153,34 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 **238 and 264. A brief can start without paths, and caps belong to the change.** The draft leaves estimates out of the brief. The help and diagnostics name the current plan files and the current caps.
 
+# Decisions from the third review of cases 11–18
+
+**Decision 258, the first gate is born with the first change.** A gate approved with its brief stopped work as soon as it reached main. When the approved gate ships, carry the existing plan approval forward for those exact files and journal the brief approval it came from.
+
+**Decisions 242 and 283, protect the project on its first day.** The first plan asked for an experiment before it would protect CI. Keep the initial protection in the zone history and require measurements for earned trust and subsequent zone moves.
+
+**Decisions 246 and 263, run mutation on touched tests.** A recipe gate with no changed tests pulled in a deep reviewer on green. Treat that skip as a gate outside the change's scope.
+
+**Decision 275, check the product after each judgment.** A cold reader committed to main and moved the seal. Use the reading's read-only launch when configured and compare the same Git and checkout snapshot as a judgment before recording the result.
+
+**Decisions 251 and 267, keep the goal verdict with the person.** A model signed the verdict for a goal it had built. Check the recorded participants of the goal's changes with the same identity rules as the seat.
+
+291. **Keep measurements tied to evidence.** An all-zero hash and a missing output path passed the proof check. When recording a measurement, require a commit Git can resolve and an output path that exists.
+
+**Decision 279, show debt when the change touches its piece.** The builder saw the work without the known failures. Put its pieces' debt in the build prompt.
+
+**Decisions 240 and 261, review the nature against the work.** A tidy added a product path and the automated loop passed the warning without showing it to the reviewer. Ask the reviewer whether the paths fit the nature.
+
+**Decisions 260 and 261, choose touch gates from what changed.** The approval question called a gate inapplicable before the work had any paths. Name the gates whose scope depends on the paths the change touches.
+
+**Decisions 236 and 269, name the changes behind an after-ship failure.** The work that opened named the commit alone. Look up the shipped changes in the failing range and include their IDs.
+
+**Decisions 249, 265, 252 and 245, keep the lists and handoffs accurate.** Omit the empty inventory entry and the repetition notice for a dropped change, count the reviewers that ran, and send a protected test correction back as a proposal when the builder reports it.
+
+292. **Keep project hooks out of the layer's Git calls.** A hook ran during an accounting operation, and a process that left a role's process group outlived its launch. Disable hooks for the layer's own Git calls, document the process boundary, and report a cap increase when the journal establishes that it came from automation without a person.
+
+**Decisions 258 and 290, keep a gate with its change until ship.** Bringing a checks role's seal into the build branch made the plan guard stop the same change that added the gate. The open change can use the copy whose only plan edit is the recorded gate on its seal. The brief approval covers the gate, and shipping records the approval of the resulting plan.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

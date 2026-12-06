@@ -5,7 +5,7 @@ use super::*;
 pub(super) const PROOF: &str =
     r#"{"what":"<measurement>","commit":"<commit hash>","result":"<result>","command":"<command>","output":"<path>"}"#;
 
-pub(super) fn proof(text: Option<&str>, instead: &str) -> R<Value> {
+pub(super) fn proof(root: &Path, text: Option<&str>, instead: &str) -> R<Value> {
     let value = text.and_then(|text| serde_json::from_str::<Value>(text).ok()).unwrap_or_default();
     let fail = |why: String| Fail::refuse("measurement", why, format!("{instead}. Use {PROOF}"));
     for key in ["what", "commit", "result", "command", "output"] {
@@ -15,6 +15,14 @@ pub(super) fn proof(text: Option<&str>, instead: &str) -> R<Value> {
         if key == "commit" && !log::is_hash(field) {
             return Err(fail("the proof's commit must be a full Git commit hash".into()));
         }
+    }
+    let commit = str_of(&value, "commit");
+    if git::commit_of(root, commit).as_deref().is_none_or(|resolved| !resolved.eq_ignore_ascii_case(commit)) {
+        return Err(fail(format!("the proof's commit {commit} does not name a commit in this repository")));
+    }
+    let output = root.join(str_of(&value, "output"));
+    if !output.exists() {
+        return Err(fail(format!("the proof's output path {} does not exist", output.display())));
     }
     Ok(value)
 }

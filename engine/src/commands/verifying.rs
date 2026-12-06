@@ -48,6 +48,18 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             let journal = crate::journal::read(&project.journal_path(id));
             let layer = crate::journal::lines_written(&journal, &entries);
             found.extend(verify::check_log(id, bp.as_ref(), &entries, &layer));
+            for entry in &entries {
+                let Some(event) = entry.event().filter(|event| crate::limits::is_cap_waiver(event)) else { continue };
+                if journal.iter().any(|call| call["command"] == "waiver"
+                    && matches!(call["role_origin"].as_str(), Some("role" | "judge"))
+                    && call["cap_waiver"] == *event && crate::journal::wrote(call, entry.line, event))
+                {
+                    found.push(verify::Finding {
+                        log: id.clone(), line: entry.line, level: "error", code: "cap-waiver-without-person",
+                        what: "the journal records a cap increase from a role process without a person present. Have the person review the increase and correct the log with gdd correct".into(),
+                    });
+                }
+            }
             if use_git {
                 found.extend(verify::check_git(&ctx.root, id, bp.as_ref(), &entries, &main));
             }

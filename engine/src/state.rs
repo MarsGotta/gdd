@@ -217,7 +217,7 @@ pub struct Progress {
     pub(crate) setup_gates: BTreeSet<String>,
     pub(crate) uncovered_red: Vec<String>,
     pub(crate) gate_proofs_due: BTreeSet<String>,
-    gate_plan_line: Option<usize>,
+    pub(crate) gate_plan_line: Option<usize>,
     pub sealed: BTreeMap<String, String>,
     pub uncovered: Vec<String>,
     pub zones: Vec<String>,
@@ -538,18 +538,23 @@ impl Progress {
 
     pub(crate) fn gate_plan_approved(&self) -> bool {
         let Some((file, hash)) = self.gate_plan() else { return true };
-        let signed = |who: Option<&String>| self.approvals.iter().any(|(line, of, files)| {
-            of == "brief"
-                && Some(*line) > self.gate_plan_line
-                && who.is_none_or(|who| self.approved_by.get(line) == Some(who))
-                && files.get(file).is_some_and(|seen| seen == hash)
-                && self.requirements().all(|(path, blob)| files.get(path) == Some(blob))
-        });
+        let signed = |who: Option<&String>| self.gate_signatures(file, hash)
+            .any(|line| who.is_none_or(|who| self.approved_by.get(&line) == Some(who)));
         if self.answerers.is_empty() {
             signed(None)
         } else {
             self.answerers.iter().all(|owners| owners.iter().any(|who| signed(Some(who))))
         }
+    }
+
+    pub(crate) fn gate_signatures<'a>(&'a self, file: &'a str, hash: &'a str) -> impl Iterator<Item = usize> + 'a {
+        self.approvals.iter().filter_map(move |(line, of, files)| {
+            (of == "brief"
+                && Some(*line) > self.gate_plan_line
+                && files.get(file).is_some_and(|seen| seen == hash)
+                && self.requirements().all(|(path, blob)| files.get(path) == Some(blob)))
+                .then_some(*line)
+        })
     }
 
     fn requirements(&self) -> impl Iterator<Item = (&String, &String)> {

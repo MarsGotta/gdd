@@ -979,6 +979,8 @@ The layer adds tracked paths named directly in a gate's `command` or `run_whole`
 - `platform`: a ruleset protects `gdd-seal/*`, and the builder works with credentials of its own.
 - `engine`: the engine holds the seal itself.
 
+Only an engine can guarantee that a process which leaves a role's process group cannot keep acting after the role ends.
+
 The approved project files normally reach a seal from main. They include `gdd/blueprint.md` or the split plan files, `.github/CODEOWNERS`, `gdd/constitution.md`, `gdd/check.sh`, `gdd/limits.sh`, `gdd/exam.md`, `gdd/gates/`, `AGENTS.md`, `CLAUDE.md`, `.agents/` and `.claude/`. `gdd seal` refuses them (`needs-approval`) for a change and for a setup log, and the gates fail the seal if the build changes them. Both checks cover case variants. Prepare and Adjust update these files with the person's approval. A gate added with a change follows [the gate setup rules](#the-gates-of-the-project).
 
 At `platform` or `engine`, a plan with a `hidden` location or gate asks for hidden examples in provisional and protected zones. The checks report names their commit as `hidden: <commit>`, which the layer keeps in `seal.hidden`. At judgment the layer uses a journaled checks event and requires a readable commit with a nonempty tree whose paths and file contents are absent from the head being judged. When `hidden` names a repository, that repository supplies the commit, and the builder's Git repository must be unable to read the commit or any of its blobs. The hidden gate runs only at judgment.

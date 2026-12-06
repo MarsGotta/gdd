@@ -1295,19 +1295,28 @@ fn report_build(
     if let Some(head) = head {
         m.insert("head".into(), json!(head));
     }
-    if proposal {
+    if proposal || l.bp.gate_key() == "gates" && !edits.is_empty() {
         let paths = super::brief::touched_color(ctx, l)?.map(|(paths, _)| paths).unwrap_or_default();
         let protected = super::sealing::protected(l, &paths).map_err(Fail::usage)?
             || super::sealing::protected(l, &p.paths).map_err(Fail::usage)?;
-        let diff = r.proposes.as_deref().filter(|diff| diff.starts_with("diff --git ") || diff.starts_with("--- "));
-        if !protected || diff.is_none() || !super::sealing::test_files(l, &l.bp, paths)?.is_empty() {
+        if protected && !edits.is_empty() {
             return Err(Fail::refuse(
                 "test-proposal",
-                "a proposal needs a fenced diff for a protected change, with its test edits kept off the build branch",
-                format!("restore any test edits on the branch and report the proposed diff, or report a normal build outside protected zones: gdd report {id} build <file>"),
+                format!("the protected change edits existing tests: {}", edits.join(", ")),
+                format!("save the patch, restore the tests on the build branch, and send the fenced diff under `proposes:`: gdd report {id} build <file>"),
             ));
         }
-        m.insert("proposes".into(), json!(diff));
+        if proposal {
+            let diff = r.proposes.as_deref().filter(|diff| diff.starts_with("diff --git ") || diff.starts_with("--- "));
+            if !protected || diff.is_none() || !super::sealing::test_files(l, &l.bp, paths)?.is_empty() {
+                return Err(Fail::refuse(
+                    "test-proposal",
+                    "a proposal needs a fenced diff for a protected change, with its test edits kept off the build branch",
+                    format!("restore any test edits on the branch and report the proposed diff, or report a normal build outside protected zones: gdd report {id} build <file>"),
+                ));
+            }
+            m.insert("proposes".into(), json!(diff));
+        }
     }
     if l.bp.gate_key() == "gates" && !edits.is_empty() && !stopped {
         let (scenarios, proof) = super::sealing::test_corrections(ctx, l, &edits, r)?;

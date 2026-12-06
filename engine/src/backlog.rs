@@ -1009,15 +1009,19 @@ pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
     debt_status(project, at).0
 }
 
-pub(crate) fn show_debt(project: &crate::project::Project, paths: &[String], out: &mut crate::out::Out) {
+pub(crate) fn debt_on(project: &crate::project::Project, paths: &[String]) -> Vec<Debt> {
     if paths.is_empty() {
-        return;
+        return Vec::new();
     }
     let at = crate::git::branch_ref(&crate::git::main_branch(&project.root));
-    let rows: Vec<_> = debt(project, &at).into_iter().filter(|row| {
+    debt(project, &at).into_iter().filter(|row| {
         crate::git::match_paths(&project.root, paths, std::slice::from_ref(&row.piece))
             .is_ok_and(|files| !files.is_empty())
-    }).collect();
+    }).collect()
+}
+
+pub(crate) fn show_debt(project: &crate::project::Project, paths: &[String], out: &mut crate::out::Out) {
+    let rows = debt_on(project, paths);
     if !rows.is_empty() {
         for row in &rows {
             out.say(format!("Debt on {} ({}). {}", row.piece, row.kind, row.what));

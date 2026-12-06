@@ -726,6 +726,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
             git::short(&main_tip)
         ));
         let line = write_ship(&l, id, &main_tip, &tip, (None, &[], None), out)?;
+        carry_plan_approval(ctx, &l, id, &main_tip, line, out);
         remove_copies(ctx, id, out);
         out.fact("line", line);
         out.fact("head", json!(tip));
@@ -735,6 +736,52 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
         out.commit_log = Some(format!("Log the ship of {id}"));
         Ok(())
     })
+}
+
+fn carry_plan_approval(ctx: &Ctx, l: &Loaded, id: &str, landed: &str, ship: usize, out: &mut Out) {
+    let p = &l.state.progress;
+    let Some((file, hash)) = p.gate_plan() else { return };
+    if crate::journal::disabled() {
+        return;
+    }
+    let Some((source, approval)) = l.project.gate_approval(id, p, &l.entries) else { return };
+    let plan = match load(ctx, "blueprint") {
+        Ok(plan) => plan,
+        Err(fail) => {
+            out.act(format!("Could not record the shipped gate's plan approval ({}). {}", fail.why, l.project.approval_command()));
+            return;
+        }
+    };
+    let Some(base) = p.base.as_deref().and_then(|base| git::blob_at(&ctx.root, base, file)) else { return };
+    let Some((identity, files, zones)) = l.project.shipped_gate_plan(&plan.entries, file, &base, hash, landed) else {
+        return;
+    };
+    let mut event = new_event("blueprint", "approval", &time::now_string(), obj(vec![
+        ("of", json!("blueprint")),
+        ("version", json!(1)),
+        ("who", approval["who"].clone()),
+        ("where", approval["where"].clone()),
+        ("files", json!(files)),
+        ("plan", json!(identity)),
+        ("head", json!(landed)),
+        ("brief_approval", json!({"change": id, "line": source, "ship": ship})),
+    ]));
+    if zones.is_array() {
+        event["approved_zones"] = zones;
+    }
+    if let Some(main) = git::main_taken(&ctx.root) {
+        event["main"] = json!(main);
+    }
+    match write(&plan, "blueprint", &event) {
+        Ok(line) => {
+            let mut receipt = Out::new("ship");
+            receipt.fact("line", line);
+            receipt.journal = Some(json!({"plan_approval": event}));
+            crate::journal::record(&ctx.root, Some("blueprint"), "ship", &[id.into()], 0, &receipt);
+            out.say(format!("recorded the plan approval, line {line}, from {id}'s brief approval, line {source}"));
+        }
+        Err(fail) => out.act(format!("Could not record the shipped gate's plan approval ({}). {}", fail.why, l.project.approval_command())),
+    }
 }
 
 /// Write the `ship` step and update its backlog item. `matched_in` is the commit of
@@ -1000,6 +1047,7 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         let mut behind = git::diff_names(&ctx.root, &shipped, &landed).unwrap_or_default();
         behind.retain(|p| !crate::judged::is_bookkeeping(p));
         let line = write_ship(&l, id, place, &shipped, (matched_in.as_deref(), &behind, unjudged.as_deref()), out)?;
+        carry_plan_approval(ctx, &l, id, &landed, line, out);
         out.say(
             "the ship line stays in this copy and travels with the next change's bookkeeping: it is not something to report to the person",
         );

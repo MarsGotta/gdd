@@ -429,3 +429,22 @@ fn a_change_called_review_is_no_reviewer_launched() {
     let l = launched(&r, "review", &[(PAGE, "a better page\n")]);
     assert_eq!(l.facts["by"], "layer", "{}", l.out);
 }
+
+#[test]
+fn a_green_change_does_not_need_a_reviewer_when_no_test_is_touched() {
+    let r = Repo::with(&when_needed().replace("contract: gdd/1", "contract: gdd/2")
+        .replace("checks:", "gates:").replace("    cases: each change\n", ""));
+    let plan = r.read("gdd/blueprint.md").replace("  - id: review\n",
+        "  - id: mutation\n    type: machine\n    on: [touch, schedule]\n    state: reports\n    mutates: touched-tests\n    command: 'exit 1'\n  - id: review\n");
+    r.write("gdd/blueprint.md", &plan);
+    r.commit("Add the recipe's mutation gate");
+    let brief = r.gdd(&["brief", "g1", "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on("work/g1", Some("main"), &[(PAGE, "a better page\n")], "Tidy the page");
+    let build = r.report("g1", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", "g1"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let review = r.gdd(&["launch", "g1", "review"]);
+    assert_eq!(review.facts["by"], "layer", "{}", review.out);
+}

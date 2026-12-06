@@ -177,7 +177,7 @@ fn approve_plan(r: &Repo, extra: &[&str]) {
         "commit": r.git(&["rev-parse", "HEAD"]),
         "result": "the tests cover the UI and payment paths",
         "command": "sh tests/run.sh",
-        "output": "/tmp/plan-coverage.out",
+        "output": "tests/run.sh",
     }).to_string();
     let mut args = vec![
         "approve",
@@ -452,4 +452,20 @@ fn the_run_that_spends_the_last_round_streams_the_repetition_and_choices() {
     assert!(run.has("third stop naming gate tests"), "{}", run.out);
     assert!(run.has("rounds: 3 of 3 used"), "{}", run.out);
     assert!(run.has("gdd ask page --of parts"), "{}", run.out);
+}
+
+#[test]
+fn verify_reports_a_cap_waiver_with_recorded_role_origin() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    assert_eq!(waive(&r, "Person").code, 0);
+    let first = r.gdd(&["verify", "page", "--no-git"]);
+    assert_eq!(first.code, 0, "{}", first.out);
+    let detached = r.gdd_env(&["waiver", "page", "--limit", "rounds_per_change",
+        "--gate", "rounds_per_change", "--to", "10", "--who", "Person", "--why",
+        "Another attempt", "--backlog", "page"], &[("GDD_ROLE_ORIGIN", "role")]);
+    assert_eq!(detached.code, 0, "{}", detached.out);
+    let verify = r.gdd(&["verify", "page", "--no-git"]);
+    assert_eq!(verify.code, 1, "{}", verify.out);
+    assert!(verify.has("cap-waiver-without-person"), "{}", verify.out);
 }

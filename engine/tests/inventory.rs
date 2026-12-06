@@ -60,3 +60,13 @@ fn inventory_keeps_summary_lines_out_of_failure_debt() {
     assert!(run.facts["debt"].as_array().unwrap().is_empty(), "{}", run.out);
     assert_eq!(run.facts["gates"][0]["state"], "reports");
 }
+
+#[test]
+fn inventory_without_a_plan_or_candidates_has_no_empty_piece() {
+    let r = Repo::new();
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.commit("Start with product alone");
+    let inventory = r.gdd(&["inventory"]);
+    assert_eq!(inventory.code, 0, "{}", inventory.out);
+    assert_eq!(inventory.facts["pieces"], serde_json::json!([]));
+}

@@ -278,7 +278,7 @@ pub(super) fn test_corrections(
     if let Some(file) = files.iter().find(|file| !scenarios.contains_key(*file)) {
         return Err(fail(format!("no scenario explains the correction of {file}")));
     }
-    let proof = super::measuring::proof(report.proof.as_deref(), &instead)?;
+    let proof = super::measuring::proof(&ctx.root, report.proof.as_deref(), &instead)?;
     Ok((scenarios, proof))
 }
 

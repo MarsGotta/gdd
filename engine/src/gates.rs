@@ -542,6 +542,8 @@ pub fn zone_gate_rules(feature: &str) -> Vec<(String, Vec<String>)> {
 
 /// How the reason a check was left out starts when the change touched none of its `when`: it
 /// didn't apply, which is no check that failed to run.
+pub const NO_TOUCHED_TESTS: &str = "the change touched no tests this gate looks at";
+
 pub const NOT_TOUCHED: &str = "the change touched none of";
 
 /// The lines kept of a check that only reports, whose output is the reviewer's map: five would

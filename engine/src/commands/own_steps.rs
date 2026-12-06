@@ -484,6 +484,29 @@ pub fn sitting(ctx: &Ctx) -> Out {
                     gates.entry(gate.into()).or_default().push(row);
                 }
             }
+            let reviews: Vec<_> = entries.iter().filter_map(|entry| {
+                let event = entry.event()?;
+                (log::is_step(event, "review") && event["by"] != "layer").then_some((entry.line, event))
+            }).collect();
+            for (_, review) in &reviews {
+                gates.entry("review".into()).or_default().push(obj(vec![
+                    ("ts", review["ts"].clone()), ("seconds", review["report"]["seconds"].clone()),
+                ]));
+            }
+            for call in crate::journal::read(&project.journal_path(&id)) {
+                if call["command"] != "launch" {
+                    continue;
+                }
+                let reported = reviews.iter().any(|(line, event)| crate::journal::wrote(&call, *line, event));
+                for (launch, recorded) in [(&call["resume_attempt"]["launch"], false), (&call["launch"], reported)] {
+                    if launch["role"] == "review" && launch["started"] == true && !recorded
+                    {
+                        gates.entry("review".into()).or_default().push(obj(vec![
+                            ("ts", call["ts"].clone()), ("seconds", launch["seconds"].clone()),
+                        ]));
+                    }
+                }
+            }
             if log_kind(&id) == LogKind::Change {
                 let (crossed, paths) = metrics::no_gate(&log::events(&entries));
                 if crossed == Some(true) || !paths.is_empty() {
@@ -524,13 +547,13 @@ pub fn sitting(ctx: &Ctx) -> Out {
         for (gate, mut runs) in gates {
             runs.sort_by_key(|row| row.get("ts").and_then(Value::as_str).and_then(time::parse));
             let mut causes = BTreeMap::from([("product", 0), ("gate", 0), ("environment", 0), ("open", 0)]);
-            for row in runs.iter().filter(|row| row["result"] == "fail") {
+            for row in runs.iter().filter(|row| row.get("result").is_some_and(|result| result == "fail")) {
                 let cause = row["failure_cause"].as_str().unwrap_or("open");
                 *causes.entry(cause).or_default() += 1;
             }
             let seconds: Vec<_> = runs.iter().filter_map(|row| row["seconds"].as_f64()).collect();
             let median = (!seconds.is_empty()).then(|| metrics::median(seconds));
-            let last_product = runs.iter().rposition(|row| row["failure_cause"] == "product");
+            let last_product = runs.iter().rposition(|row| row.get("failure_cause").is_some_and(|cause| cause == "product"));
             let last_caught = last_product.and_then(|i| runs[i].get("ts")).and_then(Value::as_str);
             let since = &runs[last_product.map_or(0, |i| i + 1)..];
             if gate != "seal" && bp.check(&gate).is_some_and(|g| g.kind == "machine")

@@ -1080,7 +1080,8 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     }
     // Which checks judge it by what it touches, where the blueprint has checks that look only at
     // some paths: kept by its brief step, said first.
-    let by_what = checks_by_what(l, brief);
+    let paths_unknown = brief["color"]["paths"].as_array().is_some_and(Vec::is_empty);
+    let by_what = checks_by_what(l, brief, paths_unknown);
     if let Some(line) = &by_what {
         lines.insert(0, line.clone());
     }
@@ -1100,7 +1101,11 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
         guidance.push("Name the ticket and criterion each 'from' came from, and whose words they were.".into());
     }
     if by_what.is_some() {
-        guidance.push("Say which gates judge this change by what it touches, and which don't apply to it, as the 'gates' line says, in their words.".into());
+        guidance.push(if paths_unknown {
+            "Say which gates the layer will choose from what the change touches.".into()
+        } else {
+            "Say which gates judge this change by what it touches, and which don't apply to it, as the 'gates' line says, in their words.".into()
+        });
     }
     // What a reader who saw only the brief took the change to do goes first, and only of the
     // version they are asked to approve: an earlier reading says nothing of what came after it.
@@ -1139,19 +1144,55 @@ fn read_seal(l: &Loaded) -> Option<&str> {
     brief["seal"].as_str()
 }
 
-/// `checks: <ids> look at what it touches; <ids> don't apply`, of the checks that look only at
-/// some paths and that its color, or the gates of its zones, ask for. Nothing where it has none, or
-/// where its brief step, as one written before, keeps no checks.
-fn checks_by_what(l: &Loaded, brief: &Value) -> Option<String> {
-    let applying: Vec<&str> = brief["gates"].as_array()?.iter().filter_map(Value::as_str).collect();
-    let looks_at_some = |id: &str| l.bp.check(id).is_some_and(|c| c.kind == "machine" && !c.when.is_empty());
-    let asked = if l.bp.gate_key() == "gates" {
-        l.bp.checks().into_iter().filter(|c| c.kind == "machine" && c.triggered_by("touch")).map(|c| c.id).collect()
+/// Touch gates whose path or test filter selects what they look at.
+fn path_gates(bp: &Blueprint, color: &str) -> Vec<String> {
+    let modern = bp.gate_key() == "gates";
+    bp.checks().into_iter().filter(|gate| {
+        gate.kind == "machine"
+            && (!gate.when.is_empty() || bp.mutates_tests(&gate.id))
+            && if modern { gate.triggered_by("touch") } else { bp.color_asks(color, &gate.id) }
+    }).map(|gate| gate.id).collect()
+}
+
+fn checks_by_what(l: &Loaded, brief: &Value, paths_unknown: bool) -> Option<String> {
+    let bp = &l.bp;
+    let asked = path_gates(bp, str_of(&brief["color"], "color"));
+    if paths_unknown {
+        return (!asked.is_empty()).then(|| format!(
+            "gates: the layer will choose from {} based on what the change touches", asked.join(", ")
+        ));
+    }
+    let (looks, not): (Vec<_>, Vec<_>) = if bp.gate_key() == "gates" {
+        // The current seal can add gates and tests after the brief recorded its estimate.
+        let ctx = Ctx { root: l.project.root.clone(), ..Ctx::default() };
+        let paths = gate_paths(&ctx, bp, &l.state).ok()?;
+        let paths = super::gating::gate_touch_paths(l, &paths).ok()?;
+        let tests = if asked.iter().any(|id| bp.mutates_tests(id)) {
+            super::sealing::test_files(l, bp, paths.clone()).ok()?
+        } else {
+            Vec::new()
+        };
+        let mut looks = Vec::new();
+        let mut not = Vec::new();
+        for id in &asked {
+            let gate = bp.check(id)?;
+            let paths = if bp.mutates_tests(id) { &tests } else { &paths };
+            let hits = gates::paths_for(&ctx.root, paths, &gate.when).ok()?;
+            if hits.is_empty() {
+                not.push(id.as_str());
+            } else {
+                looks.push(id.as_str());
+            }
+        }
+        (looks, not)
     } else {
-        l.bp.color_checks(str_of(&brief["color"], "color"))
+        let applying: Vec<&str> = brief["gates"].as_array()?.iter().filter_map(Value::as_str).collect();
+        let looks = applying.iter().copied().filter(|id| {
+            bp.check(id).is_some_and(|gate| gate.kind == "machine" && !gate.when.is_empty())
+        }).collect();
+        let not = asked.iter().map(String::as_str).filter(|id| !applying.contains(id)).collect();
+        (looks, not)
     };
-    let looks: Vec<&str> = applying.iter().copied().filter(|id| looks_at_some(id)).collect();
-    let not: Vec<&str> = asked.iter().map(String::as_str).filter(|id| looks_at_some(id) && !applying.contains(id)).collect();
     let said = |ids: &[&str], one: &str, many: &str| format!("{} {}", ids.join(", "), if ids.len() == 1 { one } else { many });
     let mut parts = vec![];
     if !looks.is_empty() {
@@ -1897,7 +1938,10 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         for (z, ps) in &c.zones {
             out.say(format!("  zone {z}: {}", ps.join(", ")));
         }
-        super::zones::show_plan(out, &plan);
+        let mut plan = plan;
+        let by_touch = if a.paths.is_empty() { path_gates(&l.bp, &c.color) } else { Vec::new() };
+        plan.retain(|gate| !by_touch.contains(&gate.check));
+        super::zones::show_plan(out, &plan, &by_touch);
         let debt_paths = touched_color(ctx, &l)?.map_or_else(|| planned.clone(), |(paths, _)| paths);
         backlog::show_debt(&l.project, &debt_paths, out);
         if !c.uncovered.is_empty() && !l.bp.split() {
@@ -1950,6 +1994,13 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         out.fact("line", line);
         Ok(())
     })
+}
+
+pub(super) fn nature_review(s: &State) -> Option<String> {
+    (!s.git.nature_expands.is_empty()).then(|| format!(
+        "Review whether these paths fit the {} nature: {}.",
+        s.progress.nature(), s.git.nature_expands.join(", ")
+    ))
 }
 
 fn retirement_color(color: &str) -> &'static str {

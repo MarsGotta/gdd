@@ -5,8 +5,8 @@
 use super::*;
 
 /// Match names of agents who coordinated the change, including names in older step records.
-pub(super) fn coordinates(l: &Loaded, agent: &str) -> bool {
-    l.entries.iter().filter_map(Entry::event).any(|event| {
+fn coordinated(entries: &[Entry], agent: &str) -> bool {
+    entries.iter().filter_map(Entry::event).any(|event| {
         same_identity(str_of(event, "orchestrator"), agent)
             || log::is_step(event, "brief") && named_agent(event, agent)
     })
@@ -34,9 +34,13 @@ fn seat_command(id: &str) -> String {
 }
 
 pub(super) fn participated(l: &Loaded, agent: &str) -> bool {
-    coordinates(l, agent) || l.entries.iter().filter_map(Entry::event)
+    participated_in(&l.project, &l.state.id, &l.entries, agent)
+}
+
+fn participated_in(project: &Project, id: &str, entries: &[Entry], agent: &str) -> bool {
+    coordinated(entries, agent) || entries.iter().filter_map(Entry::event)
         .any(|event| matches!(log::kind(event), "step" | "question") && named_agent(event, agent))
-        || crate::journal::read(&l.project.journal_path(&l.state.id)).iter()
+        || crate::journal::read(&project.journal_path(id)).iter()
             .filter(|call| matches!(str_of(call, "command"), "launch" | "judge"))
             .any(|call| launched_as(&call["launch"], agent) || launched_as(&call["resume_attempt"]["launch"], agent))
 }
@@ -52,7 +56,11 @@ fn check_independent(l: &Loaded, id: &str, agent: &str) -> R<()> {
 }
 
 pub(super) fn check_own_decision(l: &Loaded, id: &str, who: &str) -> R<()> {
-    if !who.trim().is_empty() && participated(l, who) {
+    check_participant(&l.project, id, &l.entries, who)
+}
+
+pub(super) fn check_participant(project: &Project, id: &str, entries: &[Entry], who: &str) -> R<()> {
+    if !who.trim().is_empty() && participated_in(project, id, entries, who) {
         return Err(Fail::refuse(
             "own-decision", format!("{who} took part in {id} and cannot make this decision"),
             "ask the person to decide and record it in their name",

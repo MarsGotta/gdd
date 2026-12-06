@@ -303,3 +303,29 @@ fn empty_project_passes_report_that_no_gate_ran() {
         assert!(run.has("no gate ran"), "{}", run.out);
     }
 }
+
+#[test]
+fn an_after_ship_failure_names_the_changes_since_the_previous_pass() {
+    let bp = gates_blueprint().replace("  - id: review\n",
+        "  - id: deployed\n    type: machine\n    on: after-ship\n    command: test ! -e trigger-failure\n  - id: review\n");
+    let r = Repo::with(&bp);
+    let initial = r.gdd(&["gates", "--after-ship"]);
+    assert_eq!(initial.code, 0, "{}", initial.out);
+    build_page(&r);
+    let gated = r.gdd(&["gates", ID]);
+    assert_eq!(gated.code, 0, "{}", gated.out);
+    let launch = r.gdd(&["launch", ID, "review"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    if launch.facts["by"] != "layer" {
+        let review = r.report(ID, "review", &launch.with_reviewed(&review_text("pass", "green", "")), &[]);
+        assert_eq!(review.code, 0, "{}", review.out);
+    }
+    let ship = r.gdd(&["ship", ID, "--merge"]);
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    r.write("trigger-failure", "A later commit\n");
+    r.commit("Keep a note");
+    let failed = r.gdd(&["gates", "--after-ship"]);
+    assert_eq!(failed.code, 1, "{}", failed.out);
+    let board = r.read("gdd/backlog.md");
+    assert!(board.contains(&format!("shipped changes: {ID}")), "{board}");
+}

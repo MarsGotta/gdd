@@ -10,7 +10,7 @@ fn question(proof: &str) -> String {
 fn proof(r: &Repo) -> String {
     let commit = r.git(&["rev-parse", "main"]);
     format!("proof: {}", serde_json::json!({"what": "accessibility label", "commit": commit,
-        "result": "found two labels", "command": "sh tests/a11y.sh", "output": "/tmp/a11y.out"}))
+        "result": "found two labels", "command": "sh tests/a11y.sh", "output": r.measurement_output()}))
 }
 
 fn brief(r: &Repo, id: &str) {
@@ -150,7 +150,7 @@ fn the_build_report_keeps_its_round_when_it_also_asks() {
     let build = entries.last().unwrap();
     assert_eq!(build["step"], "build");
     assert_eq!(build["report"]["round"], 1);
-    assert_eq!(build["role_question"]["measurement"]["output"], "/tmp/a11y.out");
+    assert_eq!(build["role_question"]["measurement"]["output"], serde_json::json!(r.measurement_output()));
     let next = r.gdd(&["next", "label"]);
     assert_eq!(next.facts["state"]["next"]["step"], "gates", "{}", next.out);
     assert_eq!(next.facts["questions"][0]["role"], "build");
@@ -169,4 +169,25 @@ fn a_protected_path_in_any_proof_field_sends_the_question_to_the_person() {
     let line = report.facts["line"].as_u64().unwrap().to_string();
     let answer = r.gdd(&["answer", "hidden-path", "--question", &line, "Use Search.", "--by", "orchestrator"]);
     assert_eq!(answer.facts["refused"], "question-needs-person", "{}", answer.out);
+}
+
+#[test]
+fn a_measurement_needs_a_commit_and_output_that_exist() {
+    let r = Repo::new();
+    let brief = r.gdd(&["brief", "evidence", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let real = r.git(&["rev-parse", "HEAD"]);
+    let blob = r.git(&["rev-parse", "HEAD:tests/run.sh"]);
+    for (commit, output, reason) in [
+        ("0000000000000000000000000000000000000000", "tests/run.sh", "commit"),
+        (&blob, "tests/run.sh", "commit"),
+        (&real, "missing-output.txt", "output"),
+    ] {
+        let proof = serde_json::json!({"what":"test run","commit":commit,
+            "result":"pass","command":"sh tests/run.sh","output":output}).to_string();
+        let asked = r.report("evidence", "build", &question(&format!("proof: {proof}")), &[]);
+        assert_eq!(asked.facts["refused"], "measurement", "{}", asked.out);
+        assert!(asked.facts["why"].as_str().unwrap().contains(reason), "{}", asked.out);
+        assert!(asked.facts["instead"].as_str().unwrap().contains("proof:"), "{}", asked.out);
+    }
 }

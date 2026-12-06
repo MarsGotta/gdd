@@ -153,7 +153,7 @@ pub(super) fn question_fields(
                 format!("{again}. Use {}", super::measuring::PROOF),
             )
         })?;
-    let measurement = super::measuring::proof(Some(proof), &again)?;
+    let measurement = super::measuring::proof(&l.project.root, Some(proof), &again)?;
     let person = match r.question_scope.as_deref() {
         None => question_needs_person(l, &json!({"what": what, "proof": proof}))?,
         Some("goal" | "protected") => true,
@@ -421,6 +421,7 @@ pub fn waiting(ctx: &Ctx) -> Out {
         for id in project.log_ids() {
             match super::next::load_next(ctx, &id).and_then(|l| {
                 if l.state.progress.shipped.is_none()
+                    && l.state.progress.brief_stopped.is_none()
                     && let Some(warning) = &l.state.limits.repetition_notice
                 {
                     out.say(format!("{id}: warning: {warning}"));

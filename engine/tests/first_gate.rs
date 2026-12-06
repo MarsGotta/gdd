@@ -104,6 +104,8 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
         &["--proofs", r.path("proofs.json").to_str().unwrap()]);
     assert_eq!(checks.code, 0, "{}", checks.out);
     assert_eq!(checks.facts["next"], "ask", "{}", checks.out);
+    let question = r.gdd(&["next", ID]);
+    assert!(question.has("gates: page looks at what it touches"), "{}", question.out);
     let early = r.gdd(&["launch", ID, "build"]);
     assert_eq!(early.facts["refused"], "needs-approval", "{}", early.out);
     approve(&r, &files, "Mars");
@@ -122,6 +124,15 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
 #[test]
 fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_change() {
     let r = project("/src/ui/ @mars\n");
+    r.context_answered();
+    // This fixture supplies evidence as well, so failures isolate the ship's approval.
+    let proof = json!({"what":"protected paths","commit":r.git(&["rev-parse", "HEAD"]),
+        "result":"the paths match","command":"gdd zones","output":"gdd/protected"}).to_string();
+    let plan = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "@mars",
+        "--where", "conversation", "--proof", &proof, PLAN, "gdd/protected"]);
+    assert_eq!(plan.code, 0, "{}", plan.out);
+    r.git(&["add", "-f", "gdd/log/blueprint.jsonl", "gdd/log/blueprint.engine.jsonl"]);
+    r.commit("Approve the plan before adding a gate");
     let files = start(&r, true);
     let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
         "--who", "@mars", "--where", "conversation", &files[0], &files[1]]);
@@ -143,7 +154,7 @@ fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_cha
     r.write("proofs.json", &json!([reject, pass]).to_string());
     let checks = r.report(ID, "checks", &report, &extra);
     assert_eq!(checks.code, 0, "{}", checks.out);
-    approve(&r, &files, "@mars");
+    approve(&r, &files, "mars");
     build(&r, "wrong page\n", Some(&format!("gdd-seal/{ID}")));
     let failed = r.gdd(&["gates", ID]);
     assert_eq!(failed.code, 1, "{}", failed.out);
@@ -167,6 +178,23 @@ fn a_first_gate_in_a_protected_zone_must_reject_a_planted_fault_and_pass_the_cha
     let shipped = r.gdd(&["ship", ID, "--merge"]);
     assert_eq!(shipped.code, 0, "{}", shipped.out);
     assert!(r.read(PLAN).contains("id: page"));
+    let approval = r.log_lines("blueprint").pop().unwrap();
+    let source = &approval["brief_approval"];
+    assert_eq!(source["change"], ID);
+    assert_eq!(approval["who"], "mars");
+    let brief = &r.log_lines(ID)[source["line"].as_u64().unwrap() as usize - 1];
+    assert_eq!(brief["of"], "brief");
+    assert_eq!(approval["files"][PLAN], brief["files"][PLAN]);
+    let next = r.gdd(&["brief", "another-change", "--nature", "tidy"]);
+    assert_eq!(next.code, 0, "{}", next.out);
+    let verify = r.gdd(&["verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out);
+    let journal = r.read("gdd/log/blueprint.engine.jsonl");
+    let mut calls = journal.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    assert!(calls.any(|call| call["plan_approval"] == approval));
+    r.write(PLAN, &format!("{}\nlimits: {{rounds_per_change: 999}}\n", r.read(PLAN)));
+    let blocked = r.gdd(&["brief", "unapproved-plan", "--nature", "tidy"]);
+    assert_eq!(blocked.facts["refused"], "needs-approval", "{}", blocked.out);
 }
 
 #[test]
@@ -300,6 +328,22 @@ fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
         &["--proofs", r.path("proofs.json").to_str().unwrap()]);
     assert_eq!(checks.code, 0, "{}", checks.out);
+    let draft = format!("{}\n", r.git(&["show", &format!("{seal}:{PLAN}")]));
+    let original = r.read(PLAN);
+    r.write(PLAN, &draft);
+    let next = r.gdd(&["next", ID]);
+    assert_eq!(next.code, 0, "{}", next.out);
+    assert_eq!(next.facts["state"]["next"]["step"], "ask", "{}", next.out);
+    assert!(next.has("approve") && next.has(PLAN), "{}", next.out);
+    let other = r.gdd(&["brief", "different-change", "--nature", "tidy"]);
+    assert_eq!(other.facts["refused"], "needs-approval", "{}", other.out);
+    r.write("gdd/protected", "/src/ui/ @mars\n/src/pay/ @mars\n");
+    let extra = r.gdd(&["next", ID]);
+    assert_eq!(extra.facts["refused"], "needs-approval", "{}", extra.out);
+    r.write("gdd/protected", "/src/ui/ @mars\n");
+    r.write(PLAN, &original);
+    let other = r.gdd(&["next", "different-change"]);
+    assert_eq!(other.code, 0, "{}", other.out);
     let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
         "--who", "@mars", "--where", "conversation", &file, PLAN]);
     assert_eq!(approval.code, 0, "{}", approval.out);

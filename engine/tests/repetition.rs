@@ -47,6 +47,12 @@ fn a_third_stop_on_the_same_file_warns_in_the_report_and_json() {
             assert_eq!(answered.code, 0, "{}", answered.out);
         }
     }
+    let before = repo.gdd(&["waiting"]);
+    assert!(before.has("third stop naming"), "{}", before.out);
+    let dropped = repo.gdd(&["brief", id, "--stop", "Leave this for another day"]);
+    assert_eq!(dropped.code, 0, "{}", dropped.out);
+    let waiting = repo.gdd(&["waiting"]);
+    assert!(!waiting.has("third stop naming"), "{}", waiting.out);
 }
 
 #[test]

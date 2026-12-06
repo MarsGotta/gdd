@@ -2954,3 +2954,16 @@ fn copies_reached_through_a_symlink_stay() {
     assert_eq!(s.code, 0, "{}", s.out);
     assert!(named.exists() && !s.has("removed"), "{}", s.out);
 }
+
+#[test]
+#[cfg(unix)]
+fn the_layers_commits_leave_project_hooks_out() {
+    let r = tracked_logs_repo();
+    green_through_review(&r, "hooked", "src/ui/page.txt", "a new page\n");
+    r.write(".git/hooks/post-commit", "#!/bin/sh\ntouch layer-hook-fired\n");
+    assert!(std::process::Command::new("chmod").args(["+x"])
+        .arg(r.path(".git/hooks/post-commit")).status().unwrap().success());
+    let ship = r.gdd(&["ship", "hooked", "--merge"]);
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    assert!(!r.path("layer-hook-fired").exists(), "{}", ship.out);
+}

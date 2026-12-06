@@ -876,8 +876,10 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 let zones = plan.map_or_else(Vec::new, |bp| bp.zones());
                 let snapshot = zone_snapshot(&zones);
                 let moves = zone_moves(&l, a.who, &snapshot);
-                if !moves.is_empty() || a.proof.is_some() {
-                    let proof = super::measuring::proof(a.proof,
+                let first = !l.entries.iter().any(|entry| entry.event().is_some_and(|event|
+                    log::kind(event) == "approval" && event["of"] == "blueprint"));
+                if a.proof.is_some() || moves.iter().any(|change| !first || change["move"] != "protected") {
+                    let proof = super::measuring::proof(&ctx.root, a.proof,
                         "have the person give gdd approve blueprint the measurement with --proof")?;
                     ev["proof"] = proof;
                 }
@@ -1362,7 +1364,7 @@ pub fn correct(
         }
         let mut m = obj(vec![("line", json!(line)), ("what", json!(what))]);
         if let Some(undo) = super::closing::one_line("--undo", undo)? {
-            l.project.require_current_approval()?;
+            l.project.require_change_approval(id, &l.state.progress)?;
             if !super::shipping::needs_undo_amendment(&l) || l.state.progress.brief_line != Some(line) {
                 return Err(Fail::refuse(
                     "undoing-form",

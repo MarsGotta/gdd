@@ -282,7 +282,7 @@ fn run_one(
     loop {
         let read = || -> R<_> {
             let l = next::load_next(ctx, id)?;
-            l.project.require_current_approval()?;
+            l.project.require_change_approval(id, &l.state.progress)?;
             let correction = (l.state.next.step == "ask").then(|| judging::brief_correction(&l, id)).flatten();
             let waiting = if correction.is_some() { None } else { pending(&l, id)? };
             let mut next = correction.unwrap_or_else(|| next::for_run(ctx, &l, id));

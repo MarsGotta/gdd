@@ -341,7 +341,7 @@ fn approve_plan(r: &Repo, protection: &str) -> Run {
     r.context_answered();
     let commit = r.git(&["rev-parse", "HEAD"]);
     let proof = serde_json::json!({"what":"zone coverage", "commit":commit, "result":"the gates cover the UI",
-        "command":"sh tests/run.sh", "output":"/tmp/zone.out"}).to_string();
+        "command":"sh tests/run.sh", "output":"gdd/trust.feature"}).to_string();
     let approval = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person",
         "--where", "conversation", "--proof", &proof, "gdd/gates.yaml", protection, "gdd/trust.feature"]);
     assert_eq!(approval.code, 0, "{}", approval.out);
@@ -565,4 +565,18 @@ fn a_no_way_back_declaration_starts_red_without_a_path_estimate() {
     assert_eq!(brief.facts["color"], "red", "{}", brief.out);
     let seat = r.gdd(&["seat", "email", "--agent", "Reader", "--who", "Person", "--why", "Independent review"]);
     assert_eq!(seat.facts["refused"], "seat-irreversible", "{}", seat.out);
+}
+
+#[test]
+fn the_first_protected_paths_need_no_measurement_but_later_moves_do() {
+    let r = split_repo(Some("/src/pay/ @owner\n"), "Feature: Trusted zones\n");
+    r.context_answered();
+    let args = ["approve", "blueprint", "--of", "blueprint", "--who", "Person",
+        "--where", "conversation", "gdd/gates.yaml", "gdd/protected", "gdd/trust.feature"];
+    let first = r.gdd(&args);
+    assert_eq!(first.code, 0, "{}", first.out);
+    assert_eq!(first.facts["zone_moves"][0]["move"], "protected");
+    r.write("gdd/protected", "/src/pay/ @owner\n/.github/ @owner\n");
+    let later = r.gdd(&args);
+    assert_eq!(later.facts["refused"], "measurement", "{}", later.out);
 }

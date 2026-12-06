@@ -167,7 +167,8 @@ fn reply(r: &Repo, result: Value) {
 
 fn question(r: &Repo, id: &str) -> usize {
     let head = r.git(&["rev-parse", "main"]);
-    let q = r.report(id, "build", &format!("```gdd-report\nskill: gdd-build\nquestion: What is the label?\nproof: {{\"what\":\"accessible name\",\"commit\":\"{head}\",\"result\":\"two names\",\"command\":\"sh tests/run.sh\",\"output\":\"/tmp/a11y.out\"}}\n```"), &[]);
+    let output = serde_json::json!(r.measurement_output());
+    let q = r.report(id, "build", &format!("```gdd-report\nskill: gdd-build\nquestion: What is the label?\nproof: {{\"what\":\"accessible name\",\"commit\":\"{head}\",\"result\":\"two names\",\"command\":\"sh tests/run.sh\",\"output\":{output}}}\n```"), &[]);
     assert_eq!(q.code, 0, "{}", q.out);
     q.facts["line"].as_u64().unwrap() as usize
 }
@@ -490,7 +491,7 @@ fn a_scenario_still_belongs_to_the_person_after_they_correct_it() {
     r.write(log, &format!("{}{revision}\n", r.read(log)));
 
     let proof = serde_json::json!({"what":"status","commit":corrected,
-        "result":"the status reads ready","command":"cat src/ui/page.txt","output":"/tmp/status.out"});
+        "result":"the status reads ready","command":"cat src/ui/page.txt","output":r.measurement_output()});
     let question = r.report(id, "checks", &format!("```gdd-report\nskill: gdd-checks\nquestion: Can the search status say done?\nproof: {proof}\n```"), &[]);
     assert_eq!(question.code, 0, "{}", question.out);
     reply(&r, serde_json::json!({"decision":"answer","text":"Use done for the status.",
@@ -515,7 +516,7 @@ fn a_question_about_a_person_approved_scenario_waits_for_the_person() {
         let a = r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &brief, &feature]);
         assert_eq!(a.code, 0, "{}", a.out);
         let proof = serde_json::json!({"what":"status","commit":r.git(&["rev-parse","HEAD"]),
-            "result":"the status reads ok","command":"cat src/core/app.txt","output":"/tmp/status.out"});
+            "result":"the status reads ok","command":"cat src/core/app.txt","output":r.measurement_output()});
         let q = r.report(id, "checks", &format!("\x60\x60\x60gdd-report\nskill: gdd-checks\nquestion: {question}\nproof: {proof}\n\x60\x60\x60"), &[]);
         assert_eq!(q.code, 0, "{}", q.out);
         assert_eq!(r.log_lines(id).last().unwrap()["person_required"], cites_scenario);
@@ -549,7 +550,7 @@ fn a_confirmed_scenario_waits_for_the_person_without_a_brief_approval() {
     let brief = r.gdd(&["brief", id, &brief_file, feature, "--nature", "debt", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     let proof = serde_json::json!({"what":"status","commit":r.git(&["rev-parse","HEAD"]),
-        "result":"the status reads ok","command":"cat src/ui/page.txt","output":"/tmp/status.out"});
+        "result":"the status reads ok","command":"cat src/ui/page.txt","output":r.measurement_output()});
     let q = r.report(id, "checks", &format!("```gdd-report\nskill: gdd-checks\nquestion: Can @id:search-1 say ready instead?\nproof: {proof}\n```"), &[]);
     assert_eq!(q.code, 0, "{}", q.out);
     let waiting = r.gdd(&["waiting"]);
@@ -610,7 +611,7 @@ fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
         "commit": r.git(&["rev-parse", "work/search"]),
         "result": "the displayed status should read ready",
         "command": "cat src/ui/page.txt",
-        "output": "/tmp/search-status.out",
+        "output": r.measurement_output(),
     });
     let q = r.report(id, "build", &format!("```gdd-report\nskill: gdd-build\nresult: done\nquestion: Can @id:search-1 say ready instead?\nproof: {measurement}\n```"), &[]);
     assert_eq!(q.code, 0, "{}", q.out);

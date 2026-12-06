@@ -22,6 +22,9 @@ fn ship(r: &Repo, id: &str, flags: &[&str]) {
     assert_eq!(b.code, 0, "{}", b.out);
     let branch = format!("work/{id}");
     r.commit_on(&branch, Some("main"), &[(path, id)], "Change page");
+    let runner = r.gdd(&["launch", id, "build", "--level", "light"]);
+    assert_eq!(runner.code, 0, "{}", runner.out);
+
     assert_eq!(
         r.report(id, "build", &report_block("gdd-build", "done"), &[])
             .code,
@@ -64,9 +67,11 @@ fn one_verdict_closes_two_shipped_changes() {
         assert_eq!(run.out.lines().filter(|line| line.starts_with("Goal coupon-help has been")).count(), 1);
     }
     assert!(look.has("which gate was missing"), "{}", look.out);
-    let own = r.gdd(&["close", "coupon-help", "--verdict", "yes", "--who", "cart coordinator",
-        "--where", "Support inbox", "--saw", "Two fewer coupon questions"]);
-    assert_eq!(own.facts["refused"], "own-decision", "{}", own.out);
+    for who in ["MODEL-A.", "Fake", "cart coordinator"] {
+        let own = r.gdd(&["close", "coupon-help", "--verdict", "yes", "--who", who,
+            "--where", "Support inbox", "--saw", "Two fewer coupon questions"]);
+        assert_eq!(own.facts["refused"], "own-decision", "{}", own.out);
+    }
     let verdict = r.gdd(&[
         "close",
         "coupon-help",

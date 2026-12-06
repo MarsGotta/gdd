@@ -282,6 +282,12 @@ impl Repo {
         path.display().to_string()
     }
 
+    pub fn measurement_output(&self) -> PathBuf {
+        let path = self.dir.path().join("measurement.out");
+        std::fs::write(&path, "Recorded output for the fixture\n").unwrap();
+        path
+    }
+
     pub fn path(&self, rel: &str) -> PathBuf {
         self.root.join(rel)
     }
@@ -363,7 +369,7 @@ impl Repo {
         let mut args = vec!["approve", "blueprint", "--of", "blueprint", "--who", "Fixture owner",
             "--where", "fixture"];
         let proof = serde_json::json!({"what": "fixture coverage", "commit": self.git(&["rev-parse", "main"]).trim(),
-            "result": "checked", "command": "sh tests/run.sh", "output": "/tmp/fixture.out"}).to_string();
+            "result": "checked", "command": "sh tests/run.sh", "output": self.measurement_output()}).to_string();
         if self.path("gdd/gates.yaml").is_file() {
             args.extend(["--proof", &proof]);
         }

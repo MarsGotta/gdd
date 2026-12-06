@@ -556,7 +556,8 @@ pub(crate) fn run_in(
         .stdout(file)
         .stderr(errors);
     if let Some(mode) = automation {
-        c.env(crate::commands::AUTOMATION, mode);
+        c.env(crate::commands::AUTOMATION, mode)
+            .env(crate::journal::ROLE_ORIGIN, mode);
     }
     #[cfg(unix)]
     {

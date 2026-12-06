@@ -199,7 +199,7 @@ fn inventory_pieces(l: &Loaded, head: &str, candidates: &[Value], failures: &[Va
     debt.extend(failures.iter().filter(|row| row["piece"].is_string()).cloned());
     pieces.extend(debt.iter().filter_map(|row| row["piece"].as_str().map(str::to_owned)));
     pieces.extend(scopes.values().flatten().filter(|path| !color::excludes(path)).cloned());
-    if pieces.is_empty() {
+    if pieces.is_empty() && !scopes.is_empty() {
         pieces.insert(".".into());
     }
     let tree = git::out(root, &["ls-tree", "-r", "--name-only", "-z", head]).map_err(Fail::usage)?;

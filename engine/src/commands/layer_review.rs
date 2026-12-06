@@ -161,7 +161,10 @@ fn every_check_ran(l: &Loaded, bp: &Blueprint, color: &str, gates: &state::Gates
     let ran = |check: &str| list("gates").any(|g| str_of(g, "gate") == check);
     let not_touched = |check: &str| {
         let out = list("skipped").find(|s| str_of(s, "gate") == check);
-        out.is_some_and(|s| str_of(s, "why").starts_with(gates::NOT_TOUCHED))
+        out.is_some_and(|s| {
+            let why = str_of(s, "why");
+            why.starts_with(gates::NOT_TOUCHED) || why == gates::NO_TOUCHED_TESTS
+        })
     };
     let mut asked = if bp.gate_key() == "gates" {
         bp.checks().into_iter().filter(|c| c.kind == "machine" && c.triggered_by("touch")).map(|c| c.id).collect()

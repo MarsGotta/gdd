@@ -86,6 +86,9 @@ fn current_flags(command: &str, args: &mut [Value]) {
     }
 }
 
+/// Evidence a role's descendants can carry after the launch lock has gone.
+pub(crate) const ROLE_ORIGIN: &str = "GDD_ROLE_ORIGIN";
+
 pub fn disabled() -> bool {
     std::env::var("GDD_NO_JOURNAL").is_ok_and(|v| !v.is_empty() && v != "0")
 }
@@ -139,8 +142,16 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
                 "wrote".into(),
                 json!({"line": n, "ts": ev["ts"], "event": ev["event"], "step": ev.get("step")}),
             );
+            if command == "approve" && ev["of"] == "brief" {
+                m.insert("brief_approval".into(), ev.clone());
+            }
             if command == "waiver" && crate::limits::is_cap_waiver(&ev) {
                 m.insert("cap_waiver".into(), ev);
+                if let Ok(origin) = std::env::var(ROLE_ORIGIN)
+                    && matches!(origin.as_str(), "role" | "judge")
+                {
+                    m.insert("role_origin".into(), json!(origin));
+                }
             }
         }
     }

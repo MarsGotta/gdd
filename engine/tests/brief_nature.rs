@@ -437,3 +437,20 @@ fn debt_cannot_take_a_product_edit_from_a_later_seal() {
     assert_eq!(next.facts["refused"], "nature-mismatch", "{}", next.out);
     assert!(next.has("src/ui/widget.rs"), "{}", next.out);
 }
+
+#[test]
+fn a_reviewer_is_asked_whether_a_new_product_file_fits_a_tidy() {
+    let bp = BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
+        .replace("brief-approval, seal", "seal").replace("checks:", "gates:").replace("    cases: each change\n", "");
+    let r = Repo::with(&bp);
+    assert_eq!(r.gdd(&["brief", "promo", "--nature", "tidy"]).code, 0);
+    let file = "src/ui/promo.txt";
+    r.commit_on("work/promo", Some("main"), &[(file, "Free shipping\n")], "Add a promotion");
+    let build = r.report("promo", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", "promo"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let review = r.gdd(&["launch", "promo", "review"]);
+    let prompt = review.facts["prompt"].as_str().expect(&review.out);
+    assert!(prompt.contains("fit the tidy nature") && prompt.contains(file), "{prompt}");
+}

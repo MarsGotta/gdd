@@ -20,7 +20,7 @@ fn repo() -> Repo {
 fn test_correction(r: &Repo, files: &[&str]) -> String {
     let commit = r.git(&["rev-parse", "main"]);
     let proof = serde_json::json!({"what": "widget selector", "commit": commit, "result": "visible",
-        "command": "sh tests/run.sh", "output": "/tmp/widget.out"});
+        "command": "sh tests/run.sh", "output": "tests/run.sh"});
     let cases = files.iter().map(|file| format!("test-edit: {file} | widget-text")).collect::<Vec<_>>().join("\n");
     report_block("gdd-build", "done").replace("caught: none", &format!("caught: none\n{cases}\nproof: {proof}"))
 }

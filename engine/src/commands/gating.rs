@@ -205,7 +205,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         let l = if only.is_some() {
             let l = load(ctx, id)?;
-            l.project.require_current_approval()?;
+            l.project.require_change_approval(id, &l.state.progress)?;
             l
         } else {
             load_attempt(ctx, id, "gates", out)?
@@ -613,6 +613,26 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         if failures.is_empty() {
             return Ok(());
         }
+        let shipped = if trigger == "after-ship" {
+            let previous = log::events(&l.entries).into_iter().rev()
+                .filter(|(_, event)| log::is_step(event, "gates") && event["trigger"] == trigger)
+                .filter_map(|(_, event)| event["head"].as_str())
+                .find(|commit| *commit != head);
+            l.project.log_ids().into_iter().filter(|id| log_kind(id) == LogKind::Change).filter(|id| {
+                let entries = l.project.read_log(id);
+                log::events(&entries).iter().any(|(_, event)| log::is_step(event, "ship"))
+                    && crate::closing::shipped_in(&entries).is_some_and(|commit|
+                        git::is_ancestor(&ctx.root, &commit, &head)
+                            && !previous.is_some_and(|base| git::is_ancestor(&ctx.root, &commit, base)))
+            }).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let shipped = if shipped.is_empty() {
+            String::new()
+        } else {
+            format!(" Review shipped changes: {}. Decide whether the product or the gate needs a fix.", shipped.join(", "))
+        };
         let mut opened = vec![];
         change_backlog(&ctx.root, |text| {
             let mut board = text.to_owned();
@@ -628,7 +648,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
                 let tail = crate::report::bounded_lines(gate.tail.lines()).join(" / ").replace('|', "&#124;");
                 let item = backlog::Item {
                     id,
-                    what: format!("{failure}{trigger} pass. {tail}"),
+                    what: format!("{failure}{trigger} pass.{shipped} {tail}"),
                     color: "yellow".into(),
                     state: "todo".into(),
                     ..backlog::Item::default()
@@ -1130,7 +1150,7 @@ pub(super) fn last_ran(l: &Loaded, check: &str) -> Option<usize> {
 }
 
 /// Tests on the seal also count for touch activation, even though the build diff starts there.
-fn gate_touch_paths(l: &Loaded, touched: &[String]) -> R<Vec<String>> {
+pub(super) fn gate_touch_paths(l: &Loaded, touched: &[String]) -> R<Vec<String>> {
     let mut selected = touched.to_vec();
     if l.bp.gate_key() == "gates" {
         let sealed = l.state.progress.checks_sealed.keys().cloned().collect();
@@ -1193,7 +1213,7 @@ fn plan_for(
         let files = mutation_tests(ctx, l, start)?;
         for gate in plan.iter_mut().filter(|gate| super::sealing::mutation_gate(&l.bp, &gate.check)) {
             let selected = gates::paths_for(&ctx.root, &files, &gate.looks_at).map_err(Fail::usage)?;
-            gate.skipped = selected.is_empty().then(|| "the change touched no tests this gate looks at".into());
+            gate.skipped = selected.is_empty().then(|| gates::NO_TOUCHED_TESTS.into());
             if l.bp.gate_key() == "checks" {
                 gate.tier = "before review".into();
             }

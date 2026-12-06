@@ -380,3 +380,46 @@ fn where_no_yes_is_asked_a_gap_comes_before_the_checks() {
     let (step, n) = next_step(&r, "m3");
     assert_eq!(step, "checks", "{}", n.out);
 }
+
+#[test]
+fn a_cold_reading_that_writes_the_project_cannot_report_its_step() {
+    let r = Repo::new();
+    let mut setup = BLUEPRINT.replace("the Agent tool, with its model field", "sh -c 'exit 2' <model> <prompt>");
+    setup = setup.replace("    light: model-a", "    read_only: sh reader.sh <model> <prompt>\n    light: model-a");
+    r.write("gdd/blueprint.md", &setup);
+    r.write("reader.sh", r#"printf 'changed by reader\n' > src/ui/page.txt
+git add src/ui/page.txt
+git commit -qm 'Reader wrote product'
+git update-ref refs/heads/gdd-seal/cold HEAD
+cat <<'REPORT'
+pass
+```gdd-report
+skill: gdd-review 0.24.0
+result: pass
+caught: none
+```
+REPORT
+"#);
+    r.commit("Configure a cold reader");
+    let brief = sealed_brief(&r, "cold");
+    let started = r.gdd(&["brief", "cold", &brief[0], &brief[1], "--paths", "src/core/app.txt"]);
+    assert_eq!(started.code, 0, "{}", started.out);
+    let read = r.gdd(&["launch", "cold", "reading", "--run"]);
+    assert_eq!(read.facts["refused"], "reading-wrote-product", "{}", read.out);
+    assert!(r.log_lines("cold").iter().all(|line| line["step"] != "reading"));
+    assert_eq!(r.git(&["log", "-1", "--format=%s"]), "Reader wrote product");
+}
+
+#[test]
+fn the_reading_can_check_next_without_changing_the_project_journal() {
+    let bp = BLUEPRINT.replace("    light: model-a", "    read_only: sh reader.sh <model> <prompt>\n    light: model-a");
+    let r = Repo::with(&bp);
+    yellow_brief(&r, "read-only", "src/core/app.txt");
+    r.write("reader.sh", &format!("{} next read-only >/dev/null || exit 1\ncat <<'REPORT'\n{}\nREPORT\n",
+        gdd::gates::quote(BIN), review_text("pass", "yellow", "")));
+    let read = r.gdd(&["launch", "read-only", "reading", "--run"]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_eq!(r.log_lines("read-only").last().unwrap()["step"], "reading");
+    assert!(!r.read("gdd/log/read-only.engine.jsonl").lines().any(|line|
+        serde_json::from_str::<serde_json::Value>(line).unwrap()["command"] == "next"));
+}

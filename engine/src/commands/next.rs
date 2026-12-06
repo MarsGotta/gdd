@@ -203,7 +203,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         };
         let mut l = load_next(ctx, id)?;
         if id != "blueprint" {
-            l.project.require_current_approval()?;
+            l.project.require_change_approval(id, &l.state.progress)?;
         }
         let automated = for_run(ctx, &l, id);
         if automated.command.starts_with(&format!("gdd judge {id} clash --with ")) {
@@ -216,9 +216,8 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if !questions.is_empty() {
             out.fact("questions", json!(questions));
         }
-        if !s.git.nature_expands.is_empty() {
-            out.say(format!("Review whether these paths fit the {} nature: {}.",
-                s.progress.nature(), s.git.nature_expands.join(", ")));
+        if let Some(line) = brief::nature_review(s) {
+            out.say(line);
             out.fact("nature_review", json!(s.git.nature_expands));
         }
         if !s.progress.builder_test_edits.is_empty() {

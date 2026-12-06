@@ -184,6 +184,13 @@ impl Project {
 
     fn read_approved_plan(&self, entry: &Entry) -> Option<PlanFiles> {
         let event = entry.event()?;
+        if event["brief_approval"].is_object()
+            && !crate::journal::read(&self.journal_path("blueprint")).iter().any(|call|
+                call["command"] == "ship" && call["plan_approval"] == *event
+                    && crate::journal::wrote(call, entry.line, event))
+        {
+            return None;
+        }
         let identity = event["plan"].as_str()?;
         let files = event["files"].as_object()?;
         let split = approved_file(files, PLAN_FILES[0]).is_some();
@@ -247,14 +254,94 @@ impl Project {
         self.plan_identity(&self.plan_files_in_copy(bp.split())?)
     }
 
-    pub(crate) fn config_blob_at(&self, at: &str) -> Option<String> {
+    fn plan_files_at(&self, at: &str) -> Option<PlanFiles> {
         let at = self.plan_commit(at)?;
         let markdown = crate::git::blob_at(&self.root, &at, MARKDOWN);
         let gates = crate::git::blob_at(&self.root, &at, PLAN_FILES[0]);
         if markdown.is_some() == gates.is_some() {
             return None;
         }
-        let files = plan_files(gates.is_some(), |path| Ok(crate::git::blob_at(&self.root, &at, path))).ok()?;
+        plan_files(gates.is_some(), |path| Ok(crate::git::blob_at(&self.root, &at, path))).ok()
+    }
+
+    pub(crate) fn config_blob_at(&self, at: &str) -> Option<String> {
+        self.plan_identity(&self.plan_files_at(at)?).ok()
+    }
+
+    /// The landed plan must differ from the last approved plan only in the file
+    /// that the person saw with the brief.
+    pub(crate) fn shipped_gate_plan(
+        &self, entries: &[Entry], file: &str, base: &str, hash: &str, landed: &str,
+    ) -> Option<(String, PlanFiles, Value)> {
+        let previous = entries.iter().rfind(|entry| is_blueprint_approval(entry))?;
+        let event = previous.event()?;
+        let journal = crate::journal::read(&self.journal_path("blueprint"));
+        if log::voided(entries).contains(&previous.line)
+            || !journal.iter().any(|call| crate::journal::wrote(call, previous.line, event))
+        {
+            return None;
+        }
+        let files = self.plan_with_gate(previous, file, base, hash)?;
+        (files == self.plan_files_at(landed)?).then_some(())?;
+        let identity = self.plan_identity(&files).ok()?;
+        Some((identity, files, event["approved_zones"].clone()))
+    }
+
+    fn plan_with_gate(&self, approval: &Entry, file: &str, base: &str, hash: &str) -> Option<PlanFiles> {
+        let mut files = self.read_approved_plan(approval).or_else(|| {
+            let hash = self.approved_identity(approval)?;
+            (file == MARKDOWN).then(|| BTreeMap::from([(MARKDOWN, hash)]))
+        })?;
+        let old = files.get_mut(file)?;
+        if old != base || old == hash {
+            return None;
+        }
+        *old = hash.into();
+        Some(files)
+    }
+
+    pub(crate) fn gate_approval<'a>(&self, id: &str, p: &Progress, entries: &'a [Entry]) -> Option<(usize, &'a Value)> {
+        let (file, hash) = p.gate_plan()?;
+        if !p.gate_plan_approved() {
+            return None;
+        }
+        let calls = crate::journal::read(&self.journal_path(id));
+        p.gate_signatures(file, hash).find_map(|line| {
+            let event = entries.iter().find(|entry| entry.line == line)?.event()?;
+            let owns = p.answerers.is_empty() || p.approved_by.get(&line)
+                .is_some_and(|who| p.answerers.iter().any(|owners| owners.contains(who)));
+            (owns && event["seat"].is_null() && calls.iter().any(|call|
+                call["command"] == "approve" && crate::journal::wrote(call, line, event)
+                    && call.get("brief_approval").is_none_or(|recorded| recorded == event)))
+                .then_some((line, event))
+        })
+    }
+
+    /// The difference must be the exact gate file from this open change's recorded checks seal.
+    fn sealed_gate_plan(&self, approval: &Entry, id: &str, p: &Progress) -> Option<String> {
+        if p.shipped.is_some() || p.brief_stopped.is_some() {
+            return None;
+        }
+        let (file, hash) = p.gate_plan()?;
+        let line = p.gate_plan_line?;
+        let start = p.start.as_deref()?;
+        if crate::git::commit_of(&self.root, &crate::seal::seal_ref(id)).as_deref() != Some(start) {
+            return None;
+        }
+        let entries = self.read_log(id);
+        let event = entries.iter().find(|entry| entry.line == line)?.event()?;
+        let sealed = event["seal"]["commit"].as_str()?;
+        if event["seal"]["checks"][file] != hash
+            || crate::git::blob_at(&self.root, sealed, file).as_deref() != Some(hash)
+            || !crate::git::is_ancestor(&self.root, sealed, start)
+            || !crate::journal::read(&self.journal_path(id)).iter().any(|call|
+                matches!(call["command"].as_str(), Some("launch" | "report")) && crate::journal::wrote(call, line, event))
+        {
+            return None;
+        }
+        let base = crate::git::blob_at(&self.root, p.base.as_deref()?, file)?;
+        let files = self.plan_with_gate(approval, file, &base, hash)?;
+        (self.plan_files_at(start)? == files).then_some(())?;
         self.plan_identity(&files).ok()
     }
 
@@ -280,8 +367,17 @@ impl Project {
         self.read_log("blueprint").iter().any(is_blueprint_approval)
     }
 
-    /// Work needs the person's approval of the plan in the copy and on main.
     pub(crate) fn require_current_approval(&self) -> R<()> {
+        self.require_plan_approval(None)
+    }
+
+    pub(crate) fn require_change_approval(&self, id: &str, progress: &Progress) -> R<()> {
+        self.require_plan_approval(Some((id, progress)))
+    }
+
+    /// Work needs the person's approval of the plan in the copy and on main. The change that
+    /// added a gate can carry its sealed edit while the brief and shipping record the approval.
+    fn require_plan_approval(&self, change: Option<(&str, &Progress)>) -> R<()> {
         let entries = self.read_log("blueprint");
         let journal = crate::journal::read(&self.journal_path("blueprint"));
         let written = crate::journal::lines_written(&journal, &entries);
@@ -312,13 +408,24 @@ impl Project {
         let copy = self.plan_files_in_copy(split).and_then(|files| self.plan_identity(&files)).ok();
         let main = crate::git::main_branch(&self.root);
         let tip = crate::git::commit_of(&self.root, &crate::git::branch_ref(&main));
-        if copy.as_ref() != Some(&approved) {
+        let main_plan = tip.as_deref().and_then(|at| self.config_blob_at(at));
+        let copy_differs = copy.as_ref() != Some(&approved);
+        let main_differs = tip.is_some() && main_plan.as_ref() != Some(&approved);
+        let sealed = if copy_differs || main_differs {
+            change.and_then(|(id, p)| self.sealed_gate_plan(last, id, p))
+        } else {
+            None
+        };
+        if copy_differs && sealed.as_ref().is_none_or(|sealed| copy.as_ref() != Some(sealed)) {
             return Err(Fail::refuse(
                 "needs-approval", "the blueprint changed after its last approval in this copy",
                 format!("show the person the current plan files and record their approval: {}", self.approval_command()),
             ));
         }
-        if tip.as_ref().is_some_and(|at| self.config_blob_at(at).as_ref() != Some(&approved)) {
+        // An external merge can land the gate before ship --done records its plan approval.
+        let landed_gate = sealed.as_ref().is_some_and(|sealed| main_plan.as_ref() == Some(sealed))
+            && change.is_some_and(|(id, p)| self.gate_approval(id, p, &self.read_log(id)).is_some());
+        if main_differs && !landed_gate {
             return Err(Fail::refuse(
                 "needs-approval", format!("the blueprint in {main} differs from what the person approved"),
                 format!("bring the approved files to {main}, or show the person what changed and record their approval: {}", self.approval_command()),

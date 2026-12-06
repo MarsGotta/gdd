@@ -240,3 +240,21 @@ fn base_reproduction_runs_the_gates_that_produce_its_inputs() {
     assert_eq!(gates.facts["debt_found"][0]["base"], base);
     assert_eq!(gates.facts["debt_found"][0]["what"], "old assertion");
 }
+
+#[test]
+fn the_builder_gets_debt_for_planned_and_touched_pieces() {
+    let r = Repo::new();
+    r.write("gdd/debt.md", &format!("{DEBT}| src/core | scenarios | | existing filters |\n| src/pay | checks | | unrelated debt |\n"));
+    r.commit("Record the debt in each piece");
+    approve_debt(&r);
+    let id = "debt-prompt";
+    assert_eq!(r.gdd(&["brief", id, "--nature", "tidy", "--paths", PAGE]).code, 0);
+    let first = r.gdd(&["launch", id, "build"]);
+    let prompt = first.facts["prompt"].as_str().expect(&first.out);
+    assert!(prompt.contains("old assertion") && !prompt.contains("existing filters"), "{prompt}");
+    r.commit_on("work/debt-prompt", Some("main"), &[("src/core/app.txt", "change\n")], "Touch the core piece");
+    let next = r.gdd(&["launch", id, "build"]);
+    let prompt = next.facts["prompt"].as_str().expect(&next.out);
+    assert!(prompt.contains("old assertion") && prompt.contains("existing filters"), "{prompt}");
+    assert!(!prompt.contains("unrelated debt"), "{prompt}");
+}

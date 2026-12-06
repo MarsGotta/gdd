@@ -26,7 +26,7 @@ fn repo(tests_are_protected: bool) -> Repo {
 fn correction(r: &Repo) -> String {
     let commit = r.git(&["rev-parse", "main"]);
     let proof = serde_json::json!({"what": "widget selector", "commit": commit, "result": "visible",
-        "command": "sh tests/run.sh", "output": "/tmp/widget.out"});
+        "command": "sh tests/run.sh", "output": "tests/run.sh"});
     report_block("gdd-build", "done").replace("caught: none", &format!(
         "caught: none\ntest-edit: src/ui/widget.test.js | widget-text\nproof: {proof}"
     ))
@@ -99,21 +99,17 @@ fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
 }
 
 #[test]
-fn a_protected_change_fails_its_seal_if_the_builder_edits_tests() {
+fn a_protected_change_sends_test_edits_back_as_a_proposal() {
     let r = repo(true);
     assert_ok(r.gdd(&["brief", "private-widget", "--nature", "around", "--paths", "src/ui/widget.js"]));
-    build(
-        &r,
-        "private-widget",
-        &[
-            ("src/ui/private/widget.js", "// product\n"),
-            ("src/ui/widget.test.js", "// a changed test\n"),
-        ],
-    );
-    let run = r.gdd(&["gates", "private-widget"]);
-    assert_ne!(run.code, 0, "{}", run.out);
-    assert_eq!(run.facts["gates"][0]["gate"], "seal", "{}", run.out);
-    assert_eq!(run.facts["gates"][0]["result"], "fail");
+    r.commit_on("work/private-widget", Some("main"), &[
+        ("src/ui/private/widget.js", "// product\n"),
+        ("src/ui/widget.test.js", "// a changed test\n"),
+    ], "Build and change a test");
+    let report = r.report("private-widget", "build", &correction(&r), &[]);
+    assert_eq!(report.facts["refused"], "test-proposal", "{}", report.out);
+    assert!(report.facts["instead"].as_str().unwrap().contains("proposes:"), "{}", report.out);
+    assert!(r.log_lines("private-widget").iter().all(|event| event["step"] != "build"));
 }
 
 #[test]
@@ -308,7 +304,7 @@ fn a_tidy_test_correction_needs_a_real_scenario_and_proof() {
     let missing = r.report("tidy-widget", "build", &report, &[]);
     assert_eq!(missing.facts["refused"], "test-edit-scenario", "{}", missing.out);
     let add = |scenario: &str| report.replace("caught: none", &format!(
-        "caught: none\ntest-edit: src/ui/widget.test.js | {scenario}\nproof: {{\"what\":\"widget label\",\"commit\":\"{base}\",\"result\":\"visible\",\"command\":\"sh tests/run.sh\",\"output\":\"/tmp/widget.out\"}}"
+        "caught: none\ntest-edit: src/ui/widget.test.js | {scenario}\nproof: {{\"what\":\"widget label\",\"commit\":\"{base}\",\"result\":\"visible\",\"command\":\"sh tests/run.sh\",\"output\":\"tests/run.sh\"}}"
     ));
     let unknown = r.report("tidy-widget", "build", &add("not-a-scenario"), &[]);
     assert_eq!(unknown.facts["refused"], "test-edit-scenario", "{}", unknown.out);

@@ -150,7 +150,7 @@ pub(super) fn plan_for(
             && (crate::judged::test_path(path) || declared.contains(path))).cloned().collect::<Vec<_>>();
         for gate in plan.iter_mut().filter(|gate| bp.mutates_tests(&gate.check)) {
             let hits = gates::paths_for(&root, &tests, &gate.looks_at).map_err(Fail::usage)?;
-            gate.skipped = hits.is_empty().then(|| "the change touched no tests this gate looks at".into());
+            gate.skipped = hits.is_empty().then(|| gates::NO_TOUCHED_TESTS.into());
         }
     }
     Ok((plan, other))
@@ -177,7 +177,7 @@ fn preview(
     let (plan, other) = plan_for(out, root, bp, sample, files)?;
     let root = root.canonicalize().map_err(|e| crate::out::io(root, e))?;
     show_gaps(out, bp, "sampled", |when: &[String]| git::match_paths(&root, files, when))?;
-    show_plan(out, &plan);
+    show_plan(out, &plan, &[]);
     if !other.is_empty() {
         out.say(format!("  reviewer or person: {}", other.join(", ")));
     }
@@ -299,20 +299,24 @@ fn show_kinds(out: &mut Out, root: &Path, bp: &Blueprint) -> R<()> {
     Ok(())
 }
 
-pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned]) {
+pub(super) fn show_plan(out: &mut Out, plan: &[gates::Planned], by_touch: &[String]) {
     let skipped = gating::show_skipped(plan, &[], &[], out);
     let checks: Vec<_> = plan
         .iter()
         .filter(|p| p.skipped.is_none())
         .map(|p| p.check.as_str())
         .collect();
-    if checks.is_empty() {
+    if checks.is_empty() && by_touch.is_empty() {
         out.say("  no machine gates apply");
-    } else {
+    } else if !checks.is_empty() {
         out.say(format!(
             "  machine gates that apply: {}",
             checks.join(", ")
         ));
+    }
+    if !by_touch.is_empty() {
+        out.say(format!("  machine gates chosen from what the change touches: {}", by_touch.join(", ")));
+        out.fact("gates_by_touch", json!(by_touch));
     }
     out.fact("gates", json!(checks));
     out.fact("skipped", json!(skipped));

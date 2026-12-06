@@ -584,6 +584,13 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
             return Ok(());
         };
         let mut fields = verdict_fields(verdict, a)?;
+        for change in l.project.log_ids().into_iter().filter(|change| log_kind(change) == LogKind::Change) {
+            let entries = l.project.read_log(&change);
+            let progress = state::Progress::of(&change, &entries);
+            if progress.goal.as_ref().is_some_and(|goal| goal["id"] == id) {
+                super::thresholds::check_participant(&l.project, &change, &entries, a.who.unwrap_or_default())?;
+            }
+        }
         let eligible: Vec<_> = used.members.iter()
             .filter(|m| !m.closed && !m.unadjusted && m.undone.is_none() && m.since.is_some())
             .collect();
