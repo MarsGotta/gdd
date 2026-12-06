@@ -222,7 +222,15 @@ fn debt_cannot_seal_a_product_edit() {
 
 #[test]
 fn undo_runs_the_gates_on_the_revert_without_a_build_report() {
-    let r = Repo::new();
+    undo_round(Repo::new());
+}
+
+#[test]
+fn an_undo_with_a_parallel_cap_opens_its_follow_up_without_hanging() {
+    undo_round(Repo::with(&BLUEPRINT.replace("contract: gdd/1", "contract: gdd/1\nparallel: 2")));
+}
+
+fn undo_round(r: Repo) {
     let path = "src/ui/page.txt";
     let original = r.read(path);
     assert_eq!(r.gdd(&["brief", "shipped", "--paths", path]).code, 0);

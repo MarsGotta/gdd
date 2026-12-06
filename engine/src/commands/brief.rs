@@ -1842,6 +1842,8 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             ev["undo_question"] = json!({"about": target, "what": "Which check was missing?"});
         }
         let line = write(&l, id, &ev)?;
+        // The brief is written: the admission is no longer needed, and the follow-up locks the backlog too.
+        drop(_admission);
         if let Some(target) = undoes {
             super::closing::undo_follow_up(&l.project, target, out);
         }
