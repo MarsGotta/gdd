@@ -17,7 +17,8 @@ pub struct Colored {
 
 const DEFAULT_PROTECTED: &[&str] = &[
     "gdd/blueprint.md", "gdd/gates.yaml", "gdd/protected", "gdd/trust.feature",
-    "gdd/constitution.md", "gdd/check.sh", "gdd/limits.sh", "gdd/gates/**",
+    "gdd/constitution.md", "gdd/check.sh", "gdd/limits.sh", "gdd/debt.md", "gdd/exam.md", "gdd/gates/**",
+    "AGENTS.md", "CLAUDE.md", ".agents/**", ".claude/**",
     ".github/CODEOWNERS", ".github/workflows/**", ".gitlab-ci.yml", ".circleci/**",
     "Jenkinsfile", "**/migrations/**", "**/deploy/**", "**/secrets/**",
 ];

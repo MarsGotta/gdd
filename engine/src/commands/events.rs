@@ -778,7 +778,7 @@ pub(super) fn approval_action<'a>(
             ));
         }
         if a.of == "brief" {
-            gate_context_answered(&l, id)?;
+            gate_context_answered(l, id)?;
         }
         if a.of == "blueprint" {
             research_recorded(l)?;
