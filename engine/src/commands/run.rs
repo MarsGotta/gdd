@@ -125,6 +125,7 @@ pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
     if irreversible || matches!(of, "waiver" | "parts") {
         event["decline"] = json!(yes);
     }
+    attach_cap_minutes(l, &mut event);
     Ok(Some(event))
 }
 
@@ -222,6 +223,18 @@ fn emit(mut stream: impl Write, event: Value) -> std::io::Result<()> {
     stream.flush()
 }
 
+fn attach_cap_minutes(l: &Loaded, event: &mut Value) {
+    if let Some(minutes) = super::counting::cap_minutes(l) {
+        event["step_minutes"] = json!(minutes);
+    }
+}
+
+fn say_cap_minutes(event: &Value) {
+    if let Some(minutes) = event.get("step_minutes") {
+        eprintln!("{}", super::counting::minutes_line(minutes));
+    }
+}
+
 fn emit_waiting(stream: impl Write, event: Value) -> std::io::Result<i32> {
     eprintln!(
         "waiting for the person: {}\nanswer: {}",
@@ -233,6 +246,7 @@ fn emit_waiting(stream: impl Write, event: Value) -> std::io::Result<i32> {
             eprintln!("{label}: {command}");
         }
     }
+    say_cap_minutes(&event);
     emit(stream, event)?;
     Ok(0)
 }
@@ -289,6 +303,7 @@ fn run_one(
     mut stream: impl Write, receipt: &mut Out,
 ) -> std::io::Result<i32> {
     let mut last_warning = None;
+    let mut showed_cap = false;
     loop {
         let read = || -> R<_> {
             let l = next::load_next(ctx, id)?;
@@ -348,14 +363,27 @@ fn run_one(
                 n.command
             };
             eprintln!("{}\ninstead: {instead}", n.say);
-            emit(&mut stream, stopped_event(&n.say, &instead))?;
+            let mut event = stopped_event(&n.say, &instead);
+            attach_cap_minutes(&l, &mut event);
+            say_cap_minutes(&event);
+            emit(&mut stream, event)?;
             return Ok(i32::from(n.blocked.is_some()));
         };
         if *remaining == 0 {
             let why = format!("reached the run limit of {max_steps} steps");
             eprintln!("{why}\ninstead: {}", n.command);
-            emit(&mut stream, stopped_event(&why, &n.command))?;
+            let mut event = stopped_event(&why, &n.command);
+            attach_cap_minutes(&l, &mut event);
+            say_cap_minutes(&event);
+            emit(&mut stream, event)?;
             return Ok(0);
+        }
+        if !showed_cap && l.state.limits.spent {
+            let mut event = json!({"event": "warning", "id": id});
+            attach_cap_minutes(&l, &mut event);
+            say_cap_minutes(&event);
+            emit(&mut stream, event)?;
+            showed_cap = true;
         }
         emit(
             &mut stream,

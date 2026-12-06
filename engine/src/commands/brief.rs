@@ -261,6 +261,9 @@ pub fn goal(ctx: &Ctx, id: &str, what: &str, know: &str, place: &str) -> Out {
 pub(super) fn recorded_goal<'a>(entries: &'a [Entry], id: &str) -> Option<&'a Value> {
     log::events(entries).into_iter().find_map(|(_, v)| {
         (log::kind(v) == "goal" && v["goal"]["id"] == id).then_some(&v["goal"])
+    }).or_else(|| {
+        let (_, release) = crate::closing::release_goal(entries)?;
+        (release["goal"]["id"] == id).then_some(&release["goal"])
     })
 }
 

@@ -80,8 +80,32 @@ fn spent_cap_names_repeated_work_and_each_of_the_three_commands() {
     let r = project(PLAN);
     brief(&r, "page", "src/ui/page.txt");
     three_stops(&r, "34");
+    let mut entries = r.log_lines("page");
+    for (index, event) in entries.iter_mut().filter(|v| v["step"] == "build").enumerate() {
+        event["report"]["seconds"] = [30, 60, 90][index].into();
+    }
+    let evidence = [
+        serde_json::json!({"event": "ask", "of": "decision", "what": "Which option?", "ts": "2026-12-06T09:00:00Z"}),
+        serde_json::json!({"event": "answer", "of": "decision", "ask": 1, "what": "First", "ts": "2026-12-06T09:30:00Z"}),
+        serde_json::json!({"event": "step", "step": "reading", "ts": "2026-12-06T09:32:00Z"}),
+    ].into_iter().map(|mut event| {
+        event["brief"] = "page".into();
+        event["contract"] = "gdd/2".into();
+        event
+    });
+    r.write_as_it_is("gdd/log/page.jsonl", &evidence.chain(entries).map(|event| format!("{event}\n")).collect::<String>());
     for args in [vec!["next", "page"], vec!["run", "page"], vec!["waiting"]] {
         let out = r.gdd(&args);
+        let run_event = || -> serde_json::Value {
+            out.out.lines().rev().find_map(|line| serde_json::from_str(line).ok()).unwrap()
+        };
+        let times = match args[0] {
+            "next" => out.facts["step_minutes"].clone(),
+            "run" => run_event()["step_minutes"].clone(),
+            _ => out.facts["cap_times"][0]["step_minutes"].clone(),
+        };
+        assert_eq!(times["build"], 3.0, "{}\n{}", out.out, out.err);
+        assert_eq!(times["reading"], 2.0, "{}\n{}", out.out, out.err);
         for word in [
             "src/ui/page.txt",
             "third stop",

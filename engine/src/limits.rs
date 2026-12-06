@@ -38,6 +38,7 @@ pub struct Limits {
     pub minutes: i64,
     /// Seconds spent waiting for a person, from each ask to the event after it.
     pub waited: i64,
+    pub step_minutes: BTreeMap<String, f64>,
     pub builds: i64,
     pub checks: i64,
     pub brief_versions: usize,
@@ -178,6 +179,8 @@ fn counted_step(v: &Value) -> &str {
 #[derive(Default)]
 struct Tally {
     first: Option<i64>,
+    previous: Option<i64>,
+    step_seconds: BTreeMap<String, f64>,
     asked: i64,
     waiting: bool,
     waited: i64,
@@ -212,7 +215,11 @@ impl Tally {
             return;
         }
         let t = ts(v);
+        let mut elapsed = None;
         if let Some(t) = t {
+            elapsed = self.previous.replace(t).map(|previous| {
+                if self.waiting { 0.0 } else { (t - previous).max(0) as f64 }
+            });
             if self.first.is_none() {
                 self.first = Some(t);
             }
@@ -239,6 +246,7 @@ impl Tally {
             self.raised.insert(cap.to_string(), to);
         }
         let st = counted_step(v);
+        self.time_step(v, elapsed);
         if st == "ship"
             && let Some(t) = t
         {
@@ -310,7 +318,26 @@ impl Tally {
         if let Some(t) = ts(v) {
             self.first = Some(self.first.map_or(t, |f| f.min(t)));
         }
+        self.time_step(v, None);
         self.used(v, late);
+    }
+
+    fn time_step(&mut self, v: &Value, elapsed: Option<f64>) {
+        let step = counted_step(v);
+        if self.shipped.is_some() || !matches!(step, "judgment" | "reading" | "checks" | "build" | "gates" | "review") {
+            return;
+        }
+        let measured = |value: &Value| value.as_f64().filter(|s| *s >= 0.0);
+        let seconds = if step == "gates" {
+            let mut timings = v["gates"].as_array().into_iter().flatten()
+                .filter_map(|gate| measured(&gate["seconds"]))
+                .chain(measured(&v["install"]["seconds"]))
+                .peekable();
+            timings.peek().is_some().then(|| timings.sum())
+        } else {
+            measured(&v["report"]["seconds"])
+        };
+        *self.step_seconds.entry(step.into()).or_default() += seconds.or(elapsed).unwrap_or_default();
     }
 
     /// What an event used, voided or not: a launch, a time sent back, the seconds of its checks
@@ -430,6 +457,7 @@ pub fn count_with(
     let minutes = t.minutes(now);
     let Tally {
         waited,
+        step_seconds,
         builds,
         checks,
         review,
@@ -572,6 +600,9 @@ pub fn count_with(
     l.spent = spent;
     l.minutes = minutes;
     l.waited = waited;
+    l.step_minutes = step_seconds.into_iter()
+        .map(|(step, seconds)| (step, (seconds / 0.6).round() / 100.0))
+        .collect();
     l.builds = builds;
     l.checks = checks;
     l.brief_versions = events.iter().filter(|v| step(v) == "brief" && result(v) != "stopped").count();

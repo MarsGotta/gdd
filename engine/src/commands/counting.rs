@@ -2,6 +2,22 @@
 
 use super::*;
 
+pub(super) fn cap_minutes(l: &Loaded) -> Option<&std::collections::BTreeMap<String, f64>> {
+    let limits = &l.state.limits;
+    (l.state.progress.shipped.is_none()
+        && (limits.spent || !limits.stop.is_empty()
+            || l.state.progress.open_ask().is_some_and(|ask| ask.spent_limit)))
+        .then_some(&limits.step_minutes)
+}
+
+pub(super) fn minutes_line(minutes: &Value) -> String {
+    let parts: Vec<_> = minutes.as_object().into_iter().flatten()
+        .map(|(step, minutes)| format!("{step} {:.2}", minutes.as_f64().unwrap_or_default()))
+        .collect();
+    let time = if parts.is_empty() { "none recorded".into() } else { parts.join(", ") };
+    format!("Minutes by step (excluding waits for the person). {time}.")
+}
+
 /// The builder's diff is advice for the review and summary, independent of the round budget.
 fn change_size(
     root: &Path,

@@ -64,6 +64,9 @@ Every cap a row gives, the `_allowed` columns, and the tiers of its gates come f
 | next | step | the next step the tool derives |
 | tokens | tokens | the sum of the steps' `report.tokens` |
 | role_seconds | seconds | the sum of the steps' `report.seconds` |
+| assistant_tokens | tokens | attributed assistant input plus output |
+| assistant_input_tokens, assistant_output_tokens, assistant_cache_read_tokens, assistant_cache_write_tokens | tokens | attributed shares of the hook's reported counters |
+| assistant_seconds | seconds | attributed share of the hook's reported time |
 | suspect_times | count | role steps written in the same second as the step before |
 | verify_errors, verify_warnings | count | `gdd verify` of the log, without git, with the journal telling the layer's own lines apart |
 | invocations, refusals | count | journal lines of the change, and those that refused |
@@ -82,6 +85,14 @@ To compare what the builder declared with what the brief left open, use the step
 Each row represents one gate that ran or was skipped. It identifies the change, run number, log line, head, start, gate and tier (`each round` or `before review`). A run of what a change owed, made once it shipped, is a run like the rest here, and counts against no cap in `changes`. A run gives the command, exit code, measured seconds and result (`pass` or `fail`). An omission has `result: "skipped"` and its logged reason in `why`. Its command, exit and seconds are null. A path filter can exclude a gate, or a failure can stop a later tier. Old logs can only show the omissions they recorded.
 
 `failure_cause` compares a failure with the next pass of that gate in the same change. It gives `gate` for changes confined to the gate's paths, `product` for changes elsewhere, `environment` for the same head or an empty diff, and `open` when no pass follows. A head Git cannot compare leaves the cause null, as do passes, skips and gates that only report. See the [README](README.md#how-a-changes-state-is-derived) for the paths counted as the gate's.
+
+`slow` marks a run that took more than five seconds and more than twice that gate's median across its last ten timed runs in the project. The layer needs at least three earlier runs with timings and leaves out probes. `recent_median_seconds` holds the median used for the flag. The summary lists flagged runs with their change id and log line. The sitting counts them per gate. `selected_by` gives the selecting paths the step recorded when available.
+
+## What the sitting uses
+
+For each configured shared limit, the sitting takes the latest 20 shipped changes. `caps` gives the sample size, how many it could measure, how many reached the current value, and the median and highest use. A change contributes no measurement for that limit if its color overrides it, its token reading is incomplete or its line count is unavailable. With at least five measurements, the sitting proposes raising a cap if at least half the measured changes reached it. It proposes lowering one if the highest use was at most half the cap. The proposal rounds 125% of the highest use up to a whole unit, with a minimum of one and at least one above the current cap for an increase.
+
+The sitting counts one run per gate and top folder of its `selected_by` paths. Root files count under `.`. For older runs it reads the touched paths from the step, then Git, then the brief's paths. Product failures use `failure_cause`. A touch gate can qualify for `proposals.narrow` for a folder after `adjust.silent_runs` runs (ten when absent), with no product failure or unresolved rejection there. Adjust takes these figures to the person.
 
 ## claims
 
@@ -106,6 +117,12 @@ The reading step keeps unnumbered clarifications under `missing`. Only numbered 
 change; ts; command; args (as journaled, free text as `<text>`); exit; ms; wrote_line (the log line the call wrote, if any); refused (a short code: `needs-approval`, `cap-spent`, `not-merged`, `out-of-order`, `not-leavable`, `no-report`, `no-verdict`, `not-started`, `timeout`, `unbacked-fix`, `unbacked-pass`, `unbacked-drop`, `no-part`, `unbacked-contest`, `contest-upheld`, `bad-blueprint`, `hash-mismatch`, `seal-mismatch`, `wrong-commit`...); and for `launch --run`: role, model, adapter, started, seconds_to_first_output, seconds, timed_out, tokens, and input_tokens, output_tokens, cache_read_tokens, cache_write_tokens for the launch.
 
 A launch records tokens only when its environment reports them, read by an adapter chosen by the launched program (`--adapter` overrides it). A step's `tokens` is fresh input plus cache writes plus output; cache reads are kept apart in the journal, because a long session repeats them on every turn. The steps table also gives `tokens_read`, the round’s input including cache reads and writes. Codex already includes cached input in its input total. Claude reports fresh input, cache reads and cache writes separately. A Codex build or checks step keeps the thread id and cumulative readings. The first reading in a new thread counts in full. Later rounds subtract the previous reading for that role in the same thread. The steps and engine tables give the resulting round counts. An intervening step with no thread record or a counter that went backwards leaves the affected count null. Older steps can lack these measurements.
+
+## Assistant usage
+
+A hook supplies a UTC window and the numbers it measured with `gdd usage`. Metrics looks for each change with at least one journal call timestamped in that window, including both endpoints at the journal's one-second resolution. Each qualifying change gets an equal share. Selecting a single id for export leaves the denominator alone. A window with no matching activity adds nothing. Fields the hook omitted remain unknown until a reading supplies them.
+
+The summary adds the assistant's shares for the changes you selected. It gives input, output and cache counters separately so provider-specific cache accounting stays visible. `assistant_tokens` sums input and output as supplied. Assistant usage spends no cap.
 
 ## Whole-environment cost and active attention
 
@@ -138,7 +155,7 @@ Setup uses the same units. Agree a positive whole denominator before comparing c
 ## What it can answer, and what it can't
 
 - **Layer calls per change.** Read `changes.invocations` for the change id. It counts one journal entry for an explicit `next`, one for a launch that both runs and reports, and two for a manual `launch` followed by `report`. Printing the next command after a write adds zero. To see where the calls went, group that change's `engine` rows by `command`. Calls without a change id belong to the project journal. Waits in the calling tool can only be counted in its trace.
-- **Cost and turns.** The role totals use the steps’ reports. The journal records calls, refusals and the model’s usage breakdown. The orchestrator's own tokens and turns are invisible to the tool: it never sees the conversation that calls it. The environment can export a total that includes them. Join it by change id with `--observations`.
+- **Cost and turns.** The role totals use the steps’ reports. The journal records calls, refusals and the model’s usage breakdown. The assistant’s hook supplies its own token and time readings. Use `--observations` to join a whole-environment total or the person's active time by change id.
 - **No run stuck or voided by bookkeeping.** Roles that never started or timed out, and every refusal with its reason, are in `engine`; changes stopped and why in `changes`.
 - **Every log passing verify.** `verify_errors` and `verify_warnings` per change; `gdd verify --all` gives the same with git as well.
 - **Time and scenarios.** Minutes of work per change and per step, waits for the person apart, the minutes after the gates first all passed, and the scenarios of each brief.

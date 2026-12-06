@@ -288,6 +288,11 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if !s.limits.stop.is_empty() {
             out.say(format!("no room left: {}", s.limits.stop.join(", ")));
         }
+        if let Some(minutes) = super::counting::cap_minutes(&l) {
+            let minutes = json!(minutes);
+            out.say(super::counting::minutes_line(&minutes));
+            out.fact("step_minutes", minutes);
+        }
         if s.progress.shipped.is_none()
             && let Some(warning) = &s.limits.repetition_notice
         {
@@ -418,6 +423,7 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     }
     out.fact("provisional", json!(provisional));
     show_work_under_way(ctx, &project, &bp, out);
+    super::own_steps::say_sitting_due(ctx, &bp, &items, out);
     super::alongside::say(ctx, &bp, None, &[], out);
     // While they are set up, one change of the product goes alongside them (decision 140).
     let alongside = legacy && standing.is_some_and(|s| s != "done")

@@ -79,6 +79,45 @@ fn close_of(next: &Run) -> &serde_json::Value {
 }
 
 #[test]
+fn the_first_release_carries_the_product_question_through_close() {
+    let r = from_a_release();
+    r.write("gdd/constitution.md", "# Constitution\n\n## The product\n\n- **How we'll know it serves:** People finish a purchase. Stop if support calls rise.\n");
+    r.commit("Agree on the product signal");
+    r.write("gdd/constitution.md", "# Draft edited after the release commit\n");
+    let release = r.gdd(&["release", "--where", "production"]);
+    assert_eq!(release.code, 0, "{}", release.out);
+    let goal = &release.facts["goal"];
+    assert_eq!(goal["id"], "first-version", "{}", release.out);
+    assert_eq!(goal["know"], "People finish a purchase. Stop if support calls rise.");
+    assert_eq!(goal["where"], "production");
+    let again = r.gdd(&["release", "--where", "production"]);
+    assert!(again.facts["goal"].is_null(), "{}", again.out);
+    let sitting = r.gdd(&["sitting"]);
+    assert_eq!(sitting.facts["open_goals"][0]["goal"], *goal);
+    assert_eq!(r.gdd(&["next"]).facts["sitting_due"]["reasons"], json!(["open_goals"]));
+    let look = r.gdd(&["close", "first-version"]);
+    assert_eq!(look.code, 0, "{}", look.out);
+    assert!(look.has("Stop if support calls rise."), "{}", look.out);
+    assert_eq!(verdict(&r, "first-version", "not-yet").code, 0);
+    let closed = verdict(&r, "first-version", "yes");
+    assert_eq!(closed.code, 0, "{}", closed.out);
+    assert_eq!(r.gdd(&["sitting"]).facts["open_goals"], json!([]));
+    assert_eq!(r.gdd(&["verify", "--all"]).code, 0);
+}
+
+#[test]
+fn a_first_release_with_no_filled_product_signal_says_why() {
+    let r = from_a_release();
+    r.write("gdd/constitution.md", "# Constitution\n\n## The product\n\n- **How we'll know it serves:** <the signal>\n");
+    r.commit("Keep the template");
+    let release = r.gdd(&["release"]);
+    assert_eq!(release.code, 0, "{}", release.out);
+    assert!(release.has("How we'll know it serves"), "{}", release.out);
+    assert!(release.facts["goal"].is_null());
+    assert_eq!(r.gdd(&["sitting"]).facts["open_goals"], json!([]));
+}
+
+#[test]
 fn a_change_that_promised_nothing_counts_its_days_from_the_release_that_holds_it() {
     let (r, start) = (from_a_release(), gdd::time::now());
     green_shipped(&r, "g1");

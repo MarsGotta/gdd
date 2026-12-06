@@ -3,6 +3,123 @@ use common::*;
 use serde_json::{Value, json};
 
 #[test]
+fn sitting_uses_shipped_changes_to_propose_more_or_less_room() {
+    let r = Repo::new();
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.write("gdd/gates.yaml", "contract: gdd/2\ngates: []\nlimits:\n  rounds_per_change: 2\n  minutes_per_change: 120\n  tokens_per_change: 5\n");
+    for (index, rounds) in [1, 2, 2, 3, 5, 9].into_iter().enumerate() {
+        let id = format!("caps-{index}");
+        let mut events = vec![json!({"event": "step", "step": "brief", "ts": "2026-12-01T10:00:00Z"})];
+        events.extend((0..rounds).map(|_| json!({"event": "step", "step": "gates", "ts": "2026-12-01T10:05:00Z"})));
+        if index < 5 {
+            events.push(json!({"event": "step", "step": "ship", "where": "main", "ts": "2026-12-01T10:20:00Z"}));
+        }
+        r.write_as_it_is(&format!("gdd/log/{id}.jsonl"), &events.into_iter().map(|mut event| {
+            event["brief"] = json!(id);
+            event["contract"] = json!("gdd/2");
+            format!("{event}\n")
+        }).collect::<String>());
+    }
+    let sitting = r.gdd(&["sitting"]);
+    assert_eq!(sitting.code, 0, "{}", sitting.out);
+    let caps = &sitting.facts["caps"];
+    assert_eq!(caps["rounds_per_change"], json!({"cap": 2, "sample": 5, "measured": 5, "reached": 4, "median": 2.0, "highest": 5.0}));
+    assert_eq!(caps["minutes_per_change"]["highest"], 20.0);
+    assert_eq!(caps["tokens_per_change"]["measured"], 0);
+    let proposals = sitting.facts["proposals"]["caps"].as_array().unwrap();
+    assert_eq!(proposals.len(), 2);
+    assert_eq!(proposals.iter().find(|p| p["key"] == "rounds_per_change").unwrap()["to"], 7);
+    assert_eq!(proposals.iter().find(|p| p["key"] == "minutes_per_change").unwrap()["to"], 25);
+    for command in ["next", "waiting"] {
+        assert!(r.gdd(&[command]).facts["sitting_due"]["reasons"].as_array().unwrap().contains(&json!("caps")));
+    }
+}
+
+#[test]
+fn a_slow_gate_is_reported_when_it_runs_and_in_both_overviews() {
+    let r = Repo::new();
+    r.write("tests/run.sh", "sleep 5.1\n");
+    r.commit("Measure this gate");
+    let mut history = String::new();
+    for (minute, seconds) in [(0, 100), (1, 100)].into_iter().chain((2..12).map(|m| (m, 1))) {
+        history.push_str(&format!("{}\n", json!({
+            "contract": "gdd/2", "brief": "history", "event": "step", "step": "gates",
+            "ts": format!("2026-12-01T10:{minute:02}:00Z"),
+            "gates": [{"gate": "tests", "seconds": seconds, "result": "pass"}]
+        })));
+    }
+    r.write_as_it_is("gdd/log/history.jsonl", &history);
+    let id = "slow-gate";
+    assert_eq!(r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/slow-gate", Some("main"), &[("src/ui/page.txt", "a new page\n")], "Build the page");
+    assert_eq!(r.report(id, "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    let gates = r.gdd(&["gates", id]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert!(gates.has("tests took longer than usual"), "{}", gates.out);
+    let step = r.log_lines(id).pop().unwrap();
+    assert_eq!(step["slow_gates"]["tests"], json!({"median_seconds": 1.0, "runs": 10}));
+    let m = r.gdd(&["metrics", id, "--format", "json"]);
+    let data: Value = serde_json::from_str(&m.out).unwrap();
+    let row = data["tables"]["gates"].as_array().unwrap().iter().find(|r| r["gate"] == "tests").unwrap();
+    assert_eq!(row["slow"], true);
+    assert_eq!(row["recent_median_seconds"], 1.0);
+    assert!(r.gdd(&["metrics", id, "--summary"]).has("tests took longer than usual"));
+    let sitting = r.gdd(&["sitting"]);
+    assert_eq!(sitting.facts["gates"]["tests"]["slow_runs"], 1, "{}", sitting.out);
+    assert_eq!(sitting.facts["gates"]["tests"]["slow"][0]["change"], id, "{}", sitting.out);
+}
+
+#[test]
+fn narrow_proposals_follow_the_paths_that_selected_each_gate() {
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "adjust:\n  silent_runs: 2\ncontext: []"));
+    let start = r.git(&["rev-parse", "main"]);
+    let head = r.commit_on("work/folder", Some("main"), &[("src/ui/page.txt", "a new page\n")], "Edit product");
+    let evidence = [
+        json!({"start": start, "head": start, "gates": [{"gate": "tests", "result": "fail", "selected_by": ["services/a"]}]}),
+        json!({"start": start, "head": head, "gates": [{"gate": "tests", "result": "pass", "selected_by": ["services/b", "docs/a", "docs/b"]}]}),
+        json!({"touched": ["docs/c"], "gates": [{"gate": "tests", "result": "pass"}]}),
+        json!({"touched": ["docs/d"], "gates": [{"gate": "tests", "result": "pass", "selected_by": []}]}),
+    ];
+    let lines = evidence.into_iter().enumerate().map(|(index, mut event)| {
+        event["event"] = json!("step");
+        event["step"] = json!("gates");
+        event["contract"] = json!("gdd/2");
+        event["brief"] = json!("folder");
+        event["ts"] = json!(format!("2026-12-01T10:0{index}:00Z"));
+        format!("{event}\n")
+    }).collect::<String>();
+    r.write_as_it_is("gdd/log/folder.jsonl", &lines);
+    let sitting = r.gdd(&["sitting"]);
+    let folders = &sitting.facts["gates"]["tests"]["folders"];
+    assert_eq!(folders["docs"]["runs"], 2, "{}", sitting.out);
+    assert_eq!(folders["services"]["product_failures"], 1, "{}", sitting.out);
+    assert_eq!(sitting.facts["proposals"]["narrow"], json!([
+        {"gate": "tests", "folder": "docs", "runs": 2, "product_failures": 0}
+    ]));
+    for command in ["next", "waiting"] {
+        assert!(r.gdd(&[command]).facts["sitting_due"]["reasons"].as_array().unwrap().contains(&json!("narrowing")));
+    }
+}
+
+#[test]
+fn an_open_adjustment_makes_a_sitting_due_until_it_is_done() {
+    let r = Repo::new();
+    let backlog = r.read("gdd/backlog.md");
+    let board = format!("{backlog}\n| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n| adjust-gate | Review the gate | yellow | 1 | | todo |\n");
+    r.write_as_it_is("gdd/backlog.md", &board);
+    for command in ["next", "waiting"] {
+        let out = r.gdd(&[command]);
+        assert_eq!(out.facts["sitting_due"]["reasons"], json!(["adjustment_items"]), "{}", out.out);
+        assert_eq!(out.facts["sitting_due"]["adjustment_items"], json!(["adjust-gate"]));
+    }
+    assert_eq!(r.read("gdd/backlog.md"), board);
+    r.write_as_it_is("gdd/backlog.md", &board.replace("| todo |\n", "| done |\n"));
+    for command in ["next", "waiting"] {
+        assert!(r.gdd(&[command]).facts["sitting_due"].is_null());
+    }
+}
+
+#[test]
 fn sitting_reports_the_runs_and_proposes_changes_for_the_person() {
     let bp = BLUEPRINT
         .replace(
@@ -86,6 +203,12 @@ fn sitting_reports_the_runs_and_proposes_changes_for_the_person() {
     assert_eq!(got.facts["gates"]["slow"]["median_seconds"], 3.0);
     assert_eq!(got.facts["gates"]["tests"]["failures"]["environment"], 1);
     assert_eq!(got.facts["zones"]["ui"]["hidden_first_pass"], 1);
+    for command in ["next", "waiting"] {
+        let out = r.gdd(&[command]);
+        for reason in ["open_goals", "trust", "retiring"] {
+            assert!(out.facts["sitting_due"]["reasons"].as_array().unwrap().contains(&json!(reason)), "{}", out.out);
+        }
+    }
     assert_eq!(r.read("gdd/blueprint.md"), bp);
     assert_eq!(r.read("gdd/backlog.md"), board);
 }

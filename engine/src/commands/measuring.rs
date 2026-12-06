@@ -195,6 +195,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
             })
             .collect();
         let mut t = metrics::tables_in(&bp, &inputs, &named, time::now(), use_git.then_some(&ctx.root), &blueprint_log);
+        metrics::add_assistant_usage(&project, &mut t);
         // Journals of ids with no log of their own, such as blueprint.engine.jsonl, or a call
         // refused before its change wrote anything: every call of the layer is in `engine`.
         if a.ids.is_empty() {

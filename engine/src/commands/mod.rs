@@ -82,6 +82,45 @@ pub struct Ctx {
     pub head: Option<String>,
 }
 
+pub struct UsageArgs<'a> {
+    pub environment: &'a str,
+    pub session: &'a str,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub model: Option<&'a str>,
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub cache_read: Option<u64>,
+    pub cache_write: Option<u64>,
+    pub seconds: Option<f64>,
+}
+
+pub fn usage(ctx: &Ctx, a: &UsageArgs) -> Out {
+    run("usage", |out| {
+        let is_identifier = |s: &str| !s.is_empty() && s.len() <= 256
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/:+@".contains(&b));
+        if !is_identifier(a.environment) || !is_identifier(a.session) || !a.model.is_none_or(is_identifier) {
+            return Err(Fail::refuse("usage", "environment, session and model take identifiers",
+                "run gdd usage --help and pass the identifiers supplied by the hook"));
+        }
+        if a.seconds.is_some_and(|seconds| !seconds.is_finite() || seconds < 0.0) {
+            return Err(Fail::refuse("usage", "seconds must be a finite nonnegative number",
+                "run gdd usage --help and pass the elapsed seconds supplied by the hook"));
+        }
+        let reading = json!({
+            "environment": a.environment, "session": a.session, "model": a.model,
+            "from": a.from, "to": a.to, "input": a.input, "output": a.output,
+            "cache_read": a.cache_read, "cache_write": a.cache_write, "seconds": a.seconds,
+        });
+        if crate::journal::usage_window(&reading).is_none() {
+            return Err(Fail::refuse("usage", "from and to must be UTC times in chronological order",
+                "pass --from and --to in YYYY-MM-DDTHH:MM:SSZ form, with optional fractional seconds"));
+        }
+        out.fact("recorded", crate::journal::record_usage(&ctx.root, &reading));
+        Ok(())
+    })
+}
+
 pub fn upgrade_blueprint(ctx: &Ctx, split: bool) -> Out {
     run("upgrade-blueprint", |out| {
         const FILE: &str = "gdd/blueprint.md";

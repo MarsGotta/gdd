@@ -95,6 +95,58 @@ fn usage_sum(usage: &Value, key: &str) -> Value {
 }
 
 const TIMED: [&str; 5] = ["checks", "build", "gates", "review", "reading"];
+const ASSISTANT_USAGE: [(&str, &str); 5] = [
+    ("input", "assistant_input_tokens"),
+    ("output", "assistant_output_tokens"),
+    ("cache_read", "assistant_cache_read_tokens"),
+    ("cache_write", "assistant_cache_write_tokens"),
+    ("seconds", "assistant_seconds"),
+];
+
+pub(crate) fn add_assistant_usage(project: &crate::project::Project, tables: &mut Tables) {
+    let journal = crate::journal::read(&project.journal_path("blueprint"));
+    let readings: Vec<_> = journal.iter().filter(|call| call["command"] == "usage")
+        .filter_map(|call| {
+            let reading = &call["usage"];
+            Some((crate::journal::usage_window(reading)?, reading))
+        }).collect();
+    if readings.is_empty() {
+        return;
+    }
+
+    // Include every change in the denominator, even when metrics is showing only one.
+    let activity: Vec<_> = project.log_ids().into_iter()
+        .filter(|id| log_kind(id) == LogKind::Change)
+        .map(|id| {
+            let mut times: Vec<_> = crate::journal::read(&project.journal_path(&id)).iter()
+                .filter_map(ts).collect();
+            times.sort_unstable();
+            (id, times)
+        }).collect();
+    let mut shares = BTreeMap::<&str, [Option<f64>; 5]>::new();
+    for ((from, to), reading) in readings {
+        let active: Vec<_> = activity.iter().filter(|(_, times)| {
+            times.get(times.partition_point(|&time| time < from)).is_some_and(|&time| time <= to)
+        }).collect();
+        let count = active.len() as f64;
+        for (id, _) in active {
+            let totals = shares.entry(id).or_default();
+            for ((key, _), total) in ASSISTANT_USAGE.iter().zip(totals) {
+                if let Some(value) = reading[*key].as_f64().filter(|n| *n >= 0.0) {
+                    *total = Some(total.unwrap_or_default() + value / count);
+                }
+            }
+        }
+    }
+    for row in &mut tables.changes {
+        let Some(totals) = row["change"].as_str().and_then(|id| shares.get(id)) else { continue };
+        for ((_, column), total) in ASSISTANT_USAGE.iter().zip(totals) {
+            row.insert((*column).into(), json!(total));
+        }
+        let tokens = [totals[0], totals[1]].into_iter().flatten().reduce(|a, b| a + b);
+        row.insert("assistant_tokens".into(), json!(tokens));
+    }
+}
 
 fn cap_keys() -> [(&'static str, &'static str, &'static str); 6] {
     [
@@ -331,6 +383,8 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
                 ("command", g["command"].clone()),
                 ("exit", g["exit"].clone()),
                 ("seconds", g["seconds"].clone()),
+                ("slow", json!(!v["slow_gates"][&c].is_null())),
+                ("recent_median_seconds", v["slow_gates"][&c]["median_seconds"].clone()),
                 (
                     "result",
                     if skipped {
@@ -340,6 +394,7 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
                     },
                 ),
                 ("why", g["why"].clone()),
+                ("selected_by", g["selected_by"].clone()),
                 ("failure_cause", Value::Null),
             ]));
         }
@@ -348,17 +403,75 @@ fn check_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, events: &Events, la
 
 pub(crate) fn gate_history(id: &str, entries: &[Entry], root: &Path) -> Vec<Row> {
     let events = log::events(entries);
-    let sealed = crate::state::Progress::of(id, entries).sealed;
+    let progress = crate::state::Progress::of(id, entries);
     let mut rows = Vec::new();
     check_rows(&mut rows, &mut Totals::default(), id, &events, &[]);
-    attribute_failures(&mut rows, &sealed, Some(root));
-    let times: BTreeMap<_, _> = events.iter().map(|(line, v)| (*line, &v["ts"])).collect();
+    attribute_failures(&mut rows, &progress.sealed, Some(root));
+    let by_line: BTreeMap<_, _> = events.into_iter().collect();
+    let mut touched = BTreeMap::new();
     for row in &mut rows {
-        if let Some(ts) = row["line"].as_u64().and_then(|line| times.get(&(line as usize))) {
-            row.insert("ts".into(), (*ts).clone());
+        let event = by_line[&(row["line"].as_u64().unwrap_or_default() as usize)];
+        row.insert("ts".into(), event["ts"].clone());
+        if log_kind(id) != LogKind::Change || row["result"] == "skipped" || row["selected_by"].is_array() {
+            continue;
         }
+        let paths = touched.entry(row["line"].as_u64()).or_insert_with(|| {
+            if let Some(paths) = event["touched"].as_array().or_else(|| event["round_color"]["paths"].as_array()) {
+                return json!(paths);
+            }
+            let from_git = || {
+                let start = event["start"].as_str()?;
+                let head = event["head"].as_str()?;
+                let base = crate::git::merge_base(root, start, head);
+                crate::git::diff_names(root, base.as_deref().unwrap_or(start), head).ok()
+            };
+            json!(from_git().as_ref().unwrap_or(&progress.paths))
+        });
+        row.insert("selected_by".into(), paths.clone());
     }
     rows
+}
+
+pub(crate) fn slow_gates(project: &crate::project::Project, runs: &[crate::gates::Ran]) -> Map<String, Value> {
+    let mut history: BTreeMap<_, Vec<_>> = runs.iter()
+        .filter(|run| run.seconds.is_some_and(|s| s > 5.0))
+        .map(|run| (run.check.as_str(), Vec::new())).collect();
+    if history.is_empty() {
+        return Map::new();
+    }
+    let now = crate::time::now();
+    for id in project.log_ids() {
+        for (_, event) in log::events(&project.read_log(&id)) {
+            if step(event) != "gates" || !event["probe"].is_null() {
+                continue;
+            }
+            let Some(at) = ts(event).filter(|&t| t <= now) else { continue };
+            for gate in event["gates"].as_array().into_iter().flatten() {
+                if let Some(times) = history.get_mut(str_of(gate, "gate"))
+                    && let Some(seconds) = gate["seconds"].as_f64().filter(|s| *s >= 0.0)
+                    && matches!(gate["result"].as_str(), Some("pass" | "fail" | "reported"))
+                {
+                    times.push((at, seconds));
+                }
+            }
+        }
+    }
+    runs.iter().filter_map(|run| {
+        let times = history.get_mut(run.check.as_str())?;
+        if times.len() < 3 {
+            return None;
+        }
+        times.sort_by_key(|&(at, _)| at);
+        let sample = &times[times.len().saturating_sub(10)..];
+        let median = median(sample.iter().map(|&(_, seconds)| seconds).collect());
+        (run.seconds? > 2.0 * median).then(|| (run.check.clone(), json!({
+            "median_seconds": median, "runs": sample.len()
+        })))
+    }).collect()
+}
+
+pub(crate) fn slow_gate_line(gate: &str, seconds: f64, median: f64) -> String {
+    format!("{gate} took longer than usual. {seconds:.2} s, recent median {median:.2} s.")
 }
 
 /// Work back through one change's runs so the nearest subsequent pass wins. Skips and runs
@@ -805,6 +918,12 @@ fn change_row(
         ),
         ("next", json!(state.next.step)),
         ("tokens", json!(n.tokens)),
+        ("assistant_tokens", Value::Null),
+        ("assistant_input_tokens", Value::Null),
+        ("assistant_output_tokens", Value::Null),
+        ("assistant_cache_read_tokens", Value::Null),
+        ("assistant_cache_write_tokens", Value::Null),
+        ("assistant_seconds", Value::Null),
         (
             "role_seconds",
             json!((n.role_seconds * 100.0).round() / 100.0),
@@ -993,8 +1112,29 @@ pub fn summary(t: &Tables) -> Vec<String> {
     undone_lines(&mut out, &changes);
     trust_lines(&mut out, t);
     role_costs(&mut out, t);
+    assistant_costs(&mut out, &changes);
     engine_costs(&mut out, t);
     out
+}
+
+fn assistant_costs(out: &mut Vec<String>, changes: &[&Row]) {
+    let total = |key| changes.iter().filter_map(|row| row[key].as_f64()).reduce(|a, b| a + b);
+    let mut readings = Vec::new();
+    for (column, unit) in [
+        ("assistant_tokens", "tokens"),
+        ("assistant_input_tokens", "input tokens"),
+        ("assistant_output_tokens", "output tokens"),
+        ("assistant_cache_read_tokens", "cache-read tokens"),
+        ("assistant_cache_write_tokens", "cache-write tokens"),
+        ("assistant_seconds", "seconds"),
+    ] {
+        if let Some(value) = total(column) {
+            readings.push(format!("{value:.2} {unit}"));
+        }
+    }
+    if !readings.is_empty() {
+        out.push(format!("Assistant usage. {}.", readings.join(", ")));
+    }
 }
 
 /// Where the time went: the share of each step, and the minutes of work by color.
@@ -1098,6 +1238,10 @@ fn gates_lines(out: &mut Vec<String>, t: &Tables, changes: &[&Row]) {
     }
     let mut checks: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for c in &t.checks {
+        if let (Some(seconds), Some(median)) = (c["seconds"].as_f64(), c["recent_median_seconds"].as_f64()) {
+            let detail = slow_gate_line(c["gate"].as_str().unwrap_or_default(), seconds, median);
+            out.push(format!("{}:{} {detail}", cell(&c["change"]), cell(&c["line"])));
+        }
         if let Some(s) = c["seconds"].as_f64() {
             checks
                 .entry(c["gate"].as_str().unwrap_or("").to_string())

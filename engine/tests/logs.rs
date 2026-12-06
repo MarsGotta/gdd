@@ -664,6 +664,59 @@ fn metrics_read_external_cost_attention_and_preparation_once() {
 }
 
 #[test]
+fn assistant_usage_is_shared_across_active_changes_and_kept_out_of_caps() {
+    let r = Repo::new();
+    for (id, ts) in [
+        ("usage-a", "2026-12-06T09:00:00Z"),
+        ("usage-b", "2026-12-06T09:01:00Z"),
+        ("usage-later", "2026-12-06T10:00:00Z"),
+    ] {
+        let out = r.gdd_env(&["brief", id, "--paths", "src/ui/page.txt"], &[("GDD_NOW", ts)]);
+        assert_eq!(out.code, 0, "{}", out.out);
+    }
+    let got = r.gdd(&["usage", "--environment", "assistant", "--session", "sample-1",
+        "--from", "2026-12-06T09:00:00.015Z", "--to", "2026-12-06T09:01:00+00:00",
+        "--model", "provider/model", "--input", "11", "--output", "4", "--cache-read", "2",
+        "--cache-write", "3", "--seconds", "8.5"]);
+    assert_eq!(got.code, 0, "{}", got.out);
+    assert_eq!(got.out.lines().count(), 1);
+    let journal = r.read("gdd/log/blueprint.engine.jsonl");
+    let receipt: serde_json::Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(receipt["command"], "usage");
+    assert!(receipt["args"].is_null());
+    assert_eq!(receipt["usage"]["input"], 11);
+    assert_eq!(receipt["usage"]["model"], "provider/model");
+    let unused = r.gdd(&["usage", "--environment", "assistant", "--session", "sample-2",
+        "--from", "2026-12-06T11:00:00Z", "--to", "2026-12-06T11:00:01Z", "--input", "99"]);
+    assert_eq!(unused.code, 0, "{}", unused.out);
+    assert_eq!(unused.out.lines().count(), 1);
+    let filtered = r.gdd(&["metrics", "usage-a", "--format", "json"]);
+    let data: serde_json::Value = serde_json::from_str(&filtered.out).unwrap();
+    let row = &data["tables"]["changes"][0];
+    assert_eq!(row["assistant_input_tokens"], 5.5);
+    assert_eq!(row["assistant_output_tokens"], 2.0);
+    assert_eq!(row["assistant_cache_read_tokens"], 1.0);
+    assert_eq!(row["assistant_cache_write_tokens"], 1.5);
+    assert_eq!(row["assistant_tokens"], 7.5);
+    assert_eq!(row["assistant_seconds"], 4.25);
+    assert_eq!(row["tokens"], 0);
+    let summary = r.gdd(&["metrics", "--summary"]);
+    assert!(summary.has("Assistant usage. 15.00 tokens"), "{}", summary.out);
+    assert!(summary.has("8.50 seconds"), "{}", summary.out);
+}
+
+#[test]
+fn usage_succeeds_in_one_line_outside_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = std::process::Command::new(BIN).current_dir(dir.path())
+        .args(["usage", "--environment", "hook", "--session", "sample", "--from",
+            "2026-12-06T09:00:00Z", "--to", "2026-12-06T09:00:00Z"]).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+    assert_eq!(String::from_utf8_lossy(&result.stdout).lines().count(), 1);
+    assert!(!dir.path().join("gdd").exists());
+}
+
+#[test]
 fn observations_check_the_shape_of_each_external_reading() {
     use serde_json::json;
     let r = Repo::new();

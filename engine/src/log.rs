@@ -498,6 +498,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
         ("close", _) => vec![
             ("goal_id", Str, May),
             ("changes", Arr, May),
+            ("release", Int, May),
             ("verdict", OneOf(&crate::closing::VERDICTS), Must),
             ("who", Str, Must),
             ("where", Str, Must),
@@ -595,7 +596,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("found", Int, Writes),
         ],
         // What the main branch holds at `head` is in use, and where, when someone said.
-        ("step", "release") => vec![("head", Str, Must), ("where", Str, May)],
+        ("step", "release") => vec![("head", Str, Must), ("where", Str, May), ("goal", Obj, May)],
         // What Prepare looked up, each copy in gdd/context/ by its blob, or why nothing was.
         ("step", "inventory") => vec![("head", Str, Must), ("proposals", Arr, Must), ("debt", Arr, Must)],
         ("step", "research") => vec![("sources", Arr, May), ("none", Str, May)],
@@ -740,12 +741,12 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         });
         a.check(key, t, need, value, "");
     }
-    if event == "close" && (obj.contains_key("goal_id") || obj.contains_key("changes"))
+    if event == "close" && (obj.contains_key("goal_id") || obj.contains_key("changes") || obj.contains_key("release"))
         && !(crate::valid_id(str_of(v, "goal_id"))
-            && v["changes"].as_array().is_some_and(|ids| !ids.is_empty()
+            && v["changes"].as_array().is_some_and(|ids| (!ids.is_empty() || v["release"].as_u64().is_some_and(|line| line > 0))
                 && ids.iter().all(|id| id.as_str().is_some_and(crate::state::product_id))))
     {
-        a.errors.push("a goal verdict needs its goal_id and the ids of its shipped changes".into());
+        a.errors.push("a goal verdict needs its goal_id and the ids of its shipped changes or its release line".into());
     }
     if is_step(v, "adjust") {
         let reduction = matches!(v["action"].as_str(), Some("relax" | "retire"));

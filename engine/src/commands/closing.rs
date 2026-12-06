@@ -412,6 +412,18 @@ pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
         if let Some(place) = &place {
             m.insert("where".into(), json!(place));
         }
+        if !log::events(&l.entries).iter().any(|(_, event)| step(event) == "release") {
+            let signal = git::show(&ctx.root, &head, "gdd/constitution.md").as_deref().and_then(closing::product_signal);
+            if let Some(signal) = signal {
+                let id = (1..).map(|n| if n == 1 { "first-version".into() } else { format!("first-version-{n}") })
+                    .find(|id: &String| !l.project.has_log(id) && super::brief::recorded_goal(&l.entries, id).is_none())
+                    .unwrap();
+                m.insert("goal".into(), json!({"id": id, "what": "Find out whether the first version serves its users",
+                    "know": signal, "where": place.as_deref().unwrap_or("the first release")}));
+            } else {
+                out.say("The released constitution has no filled 'How we'll know it serves' product line. There is no first-version goal to follow.");
+            }
+        }
         let ev = new_event("blueprint", "step", &time::now_string(), m);
         let line = write(&l, "blueprint", &ev)?;
         out.say(format!(
@@ -419,6 +431,9 @@ pub fn release(ctx: &Ctx, place: Option<&str>, at: Option<&str>) -> Out {
             git::short(&head),
             place.map_or(String::new(), |p| format!(", {p}"))
         ));
+        if let Some(goal) = ev.get("goal") {
+            super::brief::show_goal(out, goal);
+        }
         // Whether a release is what puts a change in use is the main branch's blueprint to say.
         let own = l.project.blueprint_at(&git::branch_ref(&main)).unwrap_or_else(|| l.bp.clone());
         if own.closes_from_release() {
@@ -460,20 +475,36 @@ struct GoalMember {
     unadjusted: bool,
 }
 
-struct GoalUse {
+struct GoalUse<'a> {
     goal: Value,
     members: Vec<GoalMember>,
+    release: Option<(usize, &'a Value)>,
+    release_closed: bool,
 }
 
-impl GoalUse {
+impl GoalUse<'_> {
     fn waiting_since(&self) -> Option<i64> {
         self.members.iter().filter(|m| !m.closed && m.undone.is_none())
-            .filter_map(|m| m.since).min()
+            .filter_map(|m| m.since)
+            .chain(self.open_release().and_then(|(_, release)| log::ts(release)))
+            .min()
+    }
+
+    fn open_release(&self) -> Option<(usize, &Value)> {
+        self.release.filter(|_| !self.release_closed)
     }
 }
 
-fn goals_in_use(project: &Project, bp: &Blueprint, entries: &[Entry], now: i64) -> std::collections::BTreeMap<String, GoalUse> {
+fn goals_in_use<'a>(project: &Project, bp: &Blueprint, entries: &'a [Entry], now: i64) -> std::collections::BTreeMap<String, GoalUse<'a>> {
     let mut goals = std::collections::BTreeMap::new();
+    if let Some((line, release)) = closing::release_goal(entries) {
+        let id = str_of(&release["goal"], "id");
+        let closed = log::events(entries).iter().any(|(_, event)| log::kind(event) == "close"
+            && event["goal_id"] == id && event["release"] == line as u64
+            && matches!(event["verdict"].as_str(), Some("yes" | "no")));
+        goals.insert(id.into(), GoalUse { goal: release["goal"].clone(), members: Vec::new(),
+            release: Some((line, release)), release_closed: closed });
+    }
     let mut reverts = None;
     let named = closing::named(entries);
     for id in project.log_ids().into_iter().filter(|id| log_kind(id) == LogKind::Change) {
@@ -494,6 +525,8 @@ fn goals_in_use(project: &Project, bp: &Blueprint, entries: &[Entry], now: i64) 
         let in_use = goals.entry(goal_id.to_owned()).or_insert_with(|| GoalUse {
             goal: super::brief::recorded_goal(entries, goal_id).unwrap_or(goal).clone(),
             members: Vec::new(),
+            release: None,
+            release_closed: false,
         });
         in_use.members.push(GoalMember { id, progress: p, held, since, undone: r.and_then(|r| closing::undone(r, &change)), closed, unadjusted });
     }
@@ -516,7 +549,8 @@ pub(super) fn say_open_goals(project: &Project, bp: &Blueprint, now: i64, out: &
         out.say(format!("Goal {id} has been in use for {} and waits for a verdict. {}. Run gdd close {id}.",
             time::waited(now - since), str_of(goal, "what")));
         json!({"id": id, "goal": goal, "since": time::format(*since), "seconds": now - since,
-            "changes": used.members.iter().map(|m| &m.id).collect::<Vec<_>>()})
+            "changes": used.members.iter().map(|m| &m.id).collect::<Vec<_>>(),
+            "release": used.release.map(|(line, _)| line)})
     }).collect();
     if let Some(cap) = bp.front["open_goals"].as_u64().or_else(|| bp.front["limits"]["open_goals"].as_u64())
         && rows.len() as u64 > cap
@@ -539,11 +573,15 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let used = all.get(id).ok_or_else(|| Fail::refuse(
             "out-of-order", format!("Goal {id} has no shipped changes"), "run gdd waiting to see the goals in use",
         ))?;
-        if used.members.iter().all(|m| m.closed) {
+        if used.open_release().is_none() && used.members.iter().all(|m| m.closed) {
             return Err(Fail::refuse("out-of-order", format!("Goal {id} is closed"), "run gdd waiting for the goals that still need a verdict"));
         }
         out.fact("goal_id", id);
         super::brief::show_goal(out, &used.goal);
+        if let Some((line, release)) = used.release {
+            out.say(format!("First release at {}, blueprint log line {line}.", git::short(str_of(release, "head"))));
+            out.fact("release", line);
+        }
         let evidence: Vec<_> = used.members.iter().map(|m| {
             let p = &m.progress;
             let (line, place) = p.shipped.as_ref().unwrap();
@@ -597,7 +635,9 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let eligible: Vec<_> = used.members.iter()
             .filter(|m| !m.closed && !m.unadjusted && m.undone.is_none() && m.since.is_some())
             .collect();
-        if eligible.is_empty() || verdict == "yes" && eligible.iter().any(|m| !m.progress.owes().is_empty()) {
+        let release = used.open_release().map(|(line, _)| line);
+        if eligible.is_empty() && release.is_none()
+            || verdict == "yes" && eligible.iter().any(|m| !m.progress.owes().is_empty()) {
             return Err(Fail::refuse(
                 "out-of-order", "a goal verdict needs a change in use with its adjustment recorded, and a yes needs its owed gates paid",
                 format!("run gdd close {id} to see which changes are in use, or gdd next <change> for the work it still needs"),
@@ -611,12 +651,17 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         let members: Vec<_> = eligible.iter().map(|m| m.id.as_str()).collect();
         fields.push(("goal_id", json!(id)));
         fields.push(("changes", json!(members)));
+        if let Some(release) = release {
+            fields.push(("release", json!(release)));
+        }
         let event = new_event("blueprint", "close", &time::now_string(), obj(fields));
         let line = write(&l, "blueprint", &event)?;
         out.fact("line", line);
         out.fact("verdict", verdict);
         out.say(if verdict == "not-yet" {
             format!("The goal stays in use awaiting a verdict. Recorded at blueprint log line {line}.")
+        } else if members.is_empty() {
+            format!("Recorded {verdict} for goal {id} at blueprint log line {line}.")
         } else {
             format!("Recorded {verdict} for goal {id} and {} at blueprint log line {line}.", members.join(", "))
         });

@@ -411,13 +411,19 @@ pub fn waiting(ctx: &Ctx) -> Out {
                 time::waited(now - t)
             ));
         }
-        let goals = project.blueprint().ok().or_else(|| project.blueprint_at(&git::branch_ref(&git::main_branch(&ctx.root))))
-            .map_or(0, |bp| super::closing::say_open_goals(&project, &bp, now, out));
+        let bp = project.blueprint().ok().or_else(|| project.blueprint_at(&git::branch_ref(&git::main_branch(&ctx.root))));
+        let goals = bp.as_ref().map_or(0, |bp| super::closing::say_open_goals(&project, bp, now, out));
         let mut pending = Vec::new();
         let mut errors = Vec::new();
         let mut repetitions = Vec::new();
+        let mut cap_times = Vec::new();
         for id in project.log_ids() {
             match super::next::load_next(ctx, &id).and_then(|l| {
+                if let Some(minutes) = super::counting::cap_minutes(&l) {
+                    let minutes = json!(minutes);
+                    out.say(format!("{id}. {}", super::counting::minutes_line(&minutes)));
+                    cap_times.push(json!({"id": id, "step_minutes": minutes}));
+                }
                 if l.state.progress.shipped.is_none()
                     && l.state.progress.brief_stopped.is_none()
                     && let Some(warning) = &l.state.limits.repetition_notice
@@ -450,7 +456,14 @@ pub fn waiting(ctx: &Ctx) -> Out {
         if open.is_empty() && goals == 0 && pending.is_empty() && errors.is_empty() {
             out.say("nothing waits for the person");
         }
+        if let Some(bp) = &bp {
+            let items = backlog::read(&std::fs::read_to_string(project.path("gdd/backlog.md")).unwrap_or_default()).items;
+            super::own_steps::say_sitting_due(ctx, bp, &items, out);
+        }
         out.fact("errors", json!(errors));
+        if !cap_times.is_empty() {
+            out.fact("cap_times", json!(cap_times));
+        }
         if !repetitions.is_empty() {
             out.fact("repeats", json!(repetitions));
         }

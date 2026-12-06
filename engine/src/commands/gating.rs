@@ -341,7 +341,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         out.say(format!("order: {order}"));
         out.fact("order", order);
         let debt = comparison_debt(&l, &paths, &plan, &commands)?;
-        let Judged { installed, ran, skipped, place, outputs, debt_paid, debt_found } =
+        let Judged { installed, ran, skipped, place, outputs, debt_paid, debt_found, slow } =
             judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change(debt.as_ref()), out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
@@ -362,6 +362,9 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             ("head", json!(head)),
             ("gates", json!(gates)),
         ]);
+        if !slow.is_empty() {
+            m.insert("slow_gates".into(), json!(slow));
+        }
         if !debt_found.is_empty() {
             out.fact("debt_found", json!(debt_found));
             m.insert("debt_found".into(), json!(debt_found));
@@ -599,7 +602,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         }
         gates::order(&mut plan, &l.entries);
         let commands = fill_commands(ctx, &l, &format!("--{trigger}"), &head, &[], &plan)?;
-        let Judged { installed, ran, place, outputs, .. } = judge(
+        let Judged { installed, ran, place, outputs, slow, .. } = judge(
             ctx, l.bp.install(), id, at, &head, (&plan, &commands), &[], &[], Pass::Project(trigger), out,
         )?;
         let mut fields = obj(vec![
@@ -612,6 +615,9 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         ]);
         if let Some(i) = installed {
             fields.insert("install".into(), i);
+        }
+        if !slow.is_empty() {
+            fields.insert("slow_gates".into(), json!(slow));
         }
         let line = write(&l, id, &new_event(id, "step", &time::now_string(), fields))?;
         out.say(format!("ran {trigger} gates on {main} at {}; wrote the blueprint log, line {line}; outputs in {}", git::short(&head), outputs.display()));
@@ -792,6 +798,7 @@ struct Judged {
     outputs: PathBuf,
     debt_paid: Vec<Value>,
     debt_found: Vec<Value>,
+    slow: Map<String, Value>,
 }
 
 /// Run a plan on one commit: in the directory given, or in a fresh copy with what `install`, the
@@ -874,6 +881,15 @@ fn judge(
             ),
         ));
     }
+    let slow = if probe { Map::new() } else { metrics::slow_gates(&Project::open(&ctx.root), &ran) };
+    if !slow.is_empty() {
+        for run in &ran {
+            if let Some(median) = slow.get(&run.check).and_then(|v| v["median_seconds"].as_f64()) {
+                out.say(metrics::slow_gate_line(&run.check, run.seconds.unwrap_or_default(), median));
+            }
+        }
+        out.fact("slow_gates", json!(slow));
+    }
     Ok(Judged {
         installed,
         ran,
@@ -882,6 +898,7 @@ fn judge(
         outputs,
         debt_paid,
         debt_found,
+        slow,
     })
 }
 
@@ -1085,7 +1102,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, ou
     // Nothing stops the rest here: every check it owes runs, whatever another one gives, since
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.
-    let Judged { installed, ran, place, outputs, .. } =
+    let Judged { installed, ran, place, outputs, slow, .. } =
         judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], Pass::Change(None), out)?;
     let mut m = obj(vec![
         ("step", json!("gates")),
@@ -1097,6 +1114,9 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, ou
     ]);
     if let Some(i) = installed {
         m.insert("install".into(), i);
+    }
+    if !slow.is_empty() {
+        m.insert("slow_gates".into(), json!(slow));
     }
     let line = write(l, id, &new_event(id, "step", &time::now_string(), m))?;
     out.say(format!(

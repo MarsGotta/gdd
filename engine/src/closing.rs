@@ -4,7 +4,7 @@
 
 use crate::blueprint::Blueprint;
 use crate::git::{Reverts, Undone};
-use crate::log::{self, Entry, str_of};
+use crate::log::{self, Entry, step, str_of};
 use crate::state::{LogKind, Next, Progress};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -254,6 +254,38 @@ pub const RELEASE: &str = "gdd release --where \"<where it is in use>\"";
 
 /// When a release is recorded: it is a fact of the world, never the orchestrator's guess.
 pub const RELEASE_WHEN: &str = "Record the release only once what the main branch holds is in use, when the person says so or the release runs this itself, never on a guess";
+
+pub(crate) fn product_signal(constitution: &str) -> Option<String> {
+    let product = constitution.lines()
+        .skip_while(|line| !line.trim().eq_ignore_ascii_case("## The product"))
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with("## "));
+    let mut signal = None;
+    let mut stop = None;
+    for line in product {
+        let line = line.trim().trim_start_matches("- ").trim_start_matches("**");
+        let Some((label, value)) = line.split_once(':') else { continue };
+        let value = value.trim().trim_start_matches("**").trim();
+        if value.is_empty() || value.starts_with('<') || value.trim_end_matches('.').eq_ignore_ascii_case("not known yet") {
+            continue;
+        }
+        match label.trim_end_matches("**").to_ascii_lowercase().as_str() {
+            "how we'll know it serves" | "how we’ll know it serves" => signal = Some(value),
+            "what would make us stop" | "what would make us stop?" => stop = Some(value),
+            _ => {}
+        }
+    }
+    signal.map(|signal| match stop {
+        Some(stop) => format!("{signal} / What would make us stop? {stop}"),
+        None => signal.to_owned(),
+    })
+}
+
+pub(crate) fn release_goal(entries: &[Entry]) -> Option<(usize, &Value)> {
+    log::events(entries).into_iter()
+        .find(|(_, event)| step(event) == "release")
+        .filter(|(_, event)| event["goal"]["id"].as_str().is_some_and(crate::valid_id))
+}
 
 /// Where a change that shipped stands at Close.
 #[derive(Debug, Clone, PartialEq)]

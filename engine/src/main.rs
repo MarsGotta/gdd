@@ -69,6 +69,29 @@ enum Cmd {
     },
     /// Show gate and zone numbers, adjustment proposals and goals awaiting a verdict.
     Sitting,
+    /// Record the assistant's measured use for a window without recording conversation text.
+    Usage {
+        #[arg(long)]
+        environment: String,
+        #[arg(long)]
+        session: String,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        input: Option<u64>,
+        #[arg(long)]
+        output: Option<u64>,
+        #[arg(long)]
+        cache_read: Option<u64>,
+        #[arg(long)]
+        cache_write: Option<u64>,
+        #[arg(long)]
+        seconds: Option<f64>,
+    },
     /// Measure candidate gates on the current commit and print proposed YAML.
     Inventory {
         #[arg(long = "command", value_name = "ID=CMD")]
@@ -551,7 +574,7 @@ fn refused_by_clap(e: clap::Error, raw: &[String]) -> ! {
 impl Cmd {
     fn guarded(&self, mode: &str) -> bool {
         if mode == "judge" {
-            return !matches!(self, Self::Next { .. } | Self::Waiting | Self::Limits { .. });
+            return !matches!(self, Self::Next { .. } | Self::Waiting | Self::Limits { .. } | Self::Usage { .. });
         }
         self.person_decision().is_some()
             || matches!(self, Self::Run { .. } | Self::Judge { .. })
@@ -626,9 +649,8 @@ fn main() {
     {
         automation_failure(name, fail);
     }
-    // A repository git refuses to read is said at once, whatever the command: only a verify that
-    // asked for no git goes on without it.
-    let without_git = matches!(&cli.command, Cmd::Verify { no_git: true, .. });
+    // Usage hooks and a verify that asked for no git can work without consulting git.
+    let without_git = matches!(&cli.command, Cmd::Verify { no_git: true, .. } | Cmd::Usage { .. });
     if !without_git && let Some(fail) = c::git_reads(&ctx) {
         let out = gdd::out::Out::new(matches.subcommand_name().unwrap_or("gdd")).with_fail(fail);
         if matches!(cli.command, Cmd::Run { .. }) {
@@ -995,6 +1017,12 @@ fn main() {
         },
         Cmd::Confirm { id, scenario, who } => ("confirm", Some(id.clone()), c::confirm(&ctx, id, scenario, who)),
         Cmd::Sitting => ("sitting", None, c::sitting(&ctx)),
+        Cmd::Usage { environment, session, from, to, model, input, output, cache_read, cache_write, seconds } => (
+            "usage", None, c::usage(&ctx, &c::UsageArgs {
+                environment, session, from, to, model: model.as_deref(), input: *input, output: *output,
+                cache_read: *cache_read, cache_write: *cache_write, seconds: *seconds,
+            }),
+        ),
         Cmd::Inventory { commands } => ("inventory", None, c::inventory(&ctx, commands)),
         Cmd::Waiting => ("waiting", None, c::waiting(&ctx)),
         Cmd::Metrics {
@@ -1052,7 +1080,7 @@ fn main() {
             "--from",
         ],
     );
-    if !matches!(cli.command, Cmd::Gates { list: true, .. }) {
+    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. }) {
         gdd::journal::record(
             &ctx.root,
             if out.facts.get("goal_id").is_some_and(serde_json::Value::is_string) && name == "close" { None } else { id.as_deref() },

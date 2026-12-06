@@ -416,6 +416,88 @@ struct ZoneChange {
     hidden_first_pass: bool,
 }
 
+fn cap_history(
+    project: &Project,
+    bp: &Blueprint,
+    mut shipped: Vec<(i64, String)>,
+    out: &mut Out,
+) -> Vec<Value> {
+    let Some(caps) = bp.front["limits"].as_object() else {
+        out.fact("caps", Map::new());
+        return Vec::new();
+    };
+    shipped.sort_by(|a, b| b.cmp(a));
+    shipped.truncate(20);
+    let mut usage = std::collections::BTreeMap::new();
+    for (at, id) in &shipped {
+        let entries = project.read_log(id);
+        let active = log::events(&entries).into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+        let voided = log::voided_events(&entries).into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+        let limits = limits::count_with(bp, id, &active, &voided, *at);
+        let mut used = std::collections::BTreeMap::new();
+        for line in limits.lines {
+            if bp.cap_own(&limits.color, line.key).is_some()
+                || line.key == "tokens_per_change" && (limits.reports == 0 || limits.no_tokens > 0)
+            {
+                continue;
+            }
+            let value = used.entry(line.key).or_insert(0.0_f64);
+            *value = value.max(line.used);
+        }
+        if bp.cap_all("lines_per_change").is_some() && bp.cap_own(&limits.color, "lines_per_change").is_none() {
+            let p = state::Progress::of(id, &entries);
+            let head = p.last_gates.as_ref().and_then(|run| run.head.clone())
+                .or_else(|| crate::closing::shipped_in(&entries));
+            if let (Some(start), Some(head)) = (p.start, head)
+                && let Some(lines) = git::changed_lines(&project.root, &start, &head)
+            {
+                used.insert("lines_per_change", lines as f64);
+            }
+        }
+        for (key, value) in used {
+            usage.entry(key).or_insert_with(Vec::new).push(value);
+        }
+    }
+    let mut rows = Map::new();
+    let mut proposals = Vec::new();
+    for key in caps.keys() {
+        let Some(cap) = bp.cap_all(key) else { continue };
+        let uses = usage.remove(key.as_str()).unwrap_or_default();
+        let reached = uses.iter().filter(|&&used| used >= cap as f64).count();
+        let measured = uses.len();
+        let mut figures = json!({"cap": cap, "sample": shipped.len(), "measured": measured,
+            "reached": reached, "median": null, "highest": null});
+        if let Some(highest) = uses.iter().copied().reduce(f64::max) {
+            let median = metrics::median(uses);
+            figures["median"] = json!(median);
+            figures["highest"] = json!(highest);
+            out.say(format!("{key}. {reached} of {measured} measurements reached {cap} across {} shipped changes. Median {median:.2}, highest {highest:.2}.", shipped.len()));
+            if measured >= 5 {
+                let with_room = ((highest * 1.25).ceil() as i64).max(1);
+                let proposed = if reached * 2 >= measured {
+                    with_room.max(cap.saturating_add(1))
+                } else if highest <= cap as f64 / 2.0 {
+                    with_room
+                } else {
+                    cap
+                };
+                if proposed != cap {
+                    out.say(format!("Consider setting {key} to {proposed} in Adjust."));
+                    let mut proposal = figures.clone();
+                    proposal["key"] = json!(key);
+                    proposal["to"] = json!(proposed);
+                    proposals.push(proposal);
+                }
+            }
+        } else {
+            out.say(format!("{key}. No measurements from the latest {} shipped changes.", shipped.len()));
+        }
+        rows.insert(key.clone(), figures);
+    }
+    out.fact("caps", rows);
+    proposals
+}
+
 fn zone_change(entries: &[Entry], p: &state::Progress) -> ZoneChange {
     let events = log::events(entries);
     let mut new = std::collections::BTreeSet::new();
@@ -459,15 +541,85 @@ fn zone_change(entries: &[Entry], p: &state::Progress) -> ZoneChange {
     }
 }
 
+fn gate_folders(gate: &str, runs: &[metrics::Row], bp: &Blueprint, narrow: &mut Vec<Value>, out: &mut Out) -> Map<String, Value> {
+    let mut counts = std::collections::BTreeMap::new();
+    for row in runs.iter().filter(|row| row.get("change").and_then(Value::as_str).is_some_and(|id| log_kind(id) == LogKind::Change)) {
+        let folders: std::collections::BTreeSet<_> = row["selected_by"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).filter(|path| !path.is_empty() && !crate::judged::is_bookkeeping(path))
+            .map(|path| path.split_once('/').map_or(".", |(folder, _)| folder)).collect();
+        for folder in folders {
+            let (runs, product, unresolved) = counts.entry(folder).or_insert((0, 0, 0));
+            *runs += 1;
+            *product += usize::from(row["failure_cause"] == "product");
+            *unresolved += usize::from(row["result"] == "reported" || row["result"] == "fail"
+                && (row["failure_cause"] == "open" || row["failure_cause"].is_null()));
+        }
+    }
+    let threshold = bp.adjust_figure("silent_runs").unwrap_or(10);
+    let touch_gate = gate != "seal" && bp.check(gate).is_some_and(|check| check.kind == "machine" && check.triggered_by("touch"));
+    counts.into_iter().map(|(folder, (runs, product_failures, unresolved))| {
+        out.say(format!("{gate} ran {runs} times for {folder}, with {product_failures} product failures."));
+        if touch_gate && runs >= threshold && product_failures == 0 && unresolved == 0 {
+            out.say(format!("Consider narrowing {gate}'s looks_at to leave out {folder}."));
+            narrow.push(json!({"gate": gate, "folder": folder, "runs": runs, "product_failures": product_failures}));
+        }
+        (folder.into(), json!({"runs": runs, "product_failures": product_failures, "unresolved": unresolved}))
+    }).collect()
+}
+
 pub fn sitting(ctx: &Ctx) -> Out {
+    sitting_with(ctx, None, None)
+}
+
+pub(super) fn say_sitting_due(ctx: &Ctx, bp: &Blueprint, items: &[backlog::Item], out: &mut Out) {
+    let goals = out.facts.get("open_goals");
+    let sitting = sitting_with(ctx, Some(bp), goals);
+    let proposals = sitting.facts.get("proposals").unwrap_or(&Value::Null);
+    let adjustments: Vec<_> = items.iter()
+        .filter(|item| (item.id.starts_with("adjust-") || item.id.starts_with("harden-"))
+            && !matches!(item.state.as_str(), "done" | "dropped"))
+        .map(|item| &item.id).collect();
+    let mut reasons = Vec::new();
+    if goals.and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
+        reasons.push(("open_goals", "goals in use await a verdict"));
+    }
+    if !adjustments.is_empty() {
+        reasons.push(("adjustment_items", "adjustment items are open"));
+    }
+    for (key, reason, what) in [
+        ("trusted_zones", "trust", "zones could earn trust"),
+        ("silent_gates", "retiring", "gates could retire"),
+        ("narrow", "narrowing", "gate coverage could narrow"),
+        ("caps", "caps", "caps could change"),
+    ] {
+        if proposals[key].as_array().is_some_and(|rows| !rows.is_empty()) {
+            reasons.push((reason, what));
+        }
+    }
+    if !reasons.is_empty() {
+        let why: Vec<_> = reasons.iter().map(|(_, what)| *what).collect();
+        out.say(format!("A sitting is due. {}. Run gdd sitting when the person is ready.", why.join(", ")));
+        out.fact("sitting_due", json!({
+            "reasons": reasons.iter().map(|(reason, _)| *reason).collect::<Vec<_>>(),
+            "adjustment_items": adjustments,
+            "command": "gdd sitting",
+        }));
+    }
+}
+
+fn sitting_with(ctx: &Ctx, blueprint: Option<&Blueprint>, open_goals: Option<&Value>) -> Out {
     run("sitting", |out| {
         use std::collections::BTreeMap;
         let project = Project::open(&ctx.root);
         let main = git::branch_ref(&git::main_branch(&ctx.root));
-        let bp = project.blueprint()?;
+        let bp = blueprint.cloned().map_or_else(|| project.blueprint(), Ok)?;
+        if let Some(goals) = open_goals {
+            out.fact("open_goals", goals.clone());
+        }
         let mut gates: BTreeMap<String, Vec<metrics::Row>> = bp.checks().into_iter().map(|g| (g.id, Vec::new())).collect();
         let mut changes: BTreeMap<String, Vec<(String, ZoneChange)>> = BTreeMap::new();
         let mut no_gate = BTreeMap::new();
+        let mut shipped = Vec::new();
         let mut zones: BTreeMap<_, _> = bp.zones().into_iter().map(|zone| {
             let state = bp.front["zones"].as_array().into_iter().flatten()
                 .find(|row| row["id"] == zone.id).and_then(|row| row["state"].as_str());
@@ -538,6 +690,9 @@ pub fn sitting(ctx: &Ctx) -> Out {
                     for zone in hits {
                         changes.entry(zone).or_default().push((id.clone(), result));
                     }
+                    if let Some(at) = p.shipped_at {
+                        shipped.push((at, id));
+                    }
                 }
             }
         }
@@ -548,6 +703,7 @@ pub fn sitting(ctx: &Ctx) -> Out {
         out.fact("unwatched", json!(no_gate.into_iter().map(|(id, (_, paths))| (id, paths)).collect::<BTreeMap<_, _>>()));
         let mut gate_rows = Map::new();
         let mut silent = Vec::new();
+        let mut narrow = Vec::new();
         let silent_after = bp.adjust_figure("silent_runs");
         for (gate, mut runs) in gates {
             runs.sort_by_key(|row| row.get("ts").and_then(Value::as_str).and_then(time::parse));
@@ -569,7 +725,20 @@ pub fn sitting(ctx: &Ctx) -> Out {
             let median_said = median.map_or_else(|| "no times".into(), |seconds| format!("{seconds:.1} s median"));
             out.say(format!("{gate}. {} runs, {} product failures, {} gate failures, {} environment failures, {} open. {median_said}. Last product failure {}.",
                 runs.len(), causes["product"], causes["gate"], causes["environment"], causes["open"], last_caught.unwrap_or("unrecorded")));
-            gate_rows.insert(gate, json!({"runs": runs.len(), "failures": causes, "median_seconds": median, "last_caught": last_caught}));
+            let mut slow = Vec::new();
+            for row in &runs {
+                if let (Some(seconds), Some(median)) = (
+                    row.get("seconds").and_then(Value::as_f64),
+                    row.get("recent_median_seconds").and_then(Value::as_f64),
+                ) {
+                    let detail = metrics::slow_gate_line(&gate, seconds, median);
+                    out.say(format!("{}:{} {detail}", row["change"].as_str().unwrap_or_default(), row["line"]));
+                    slow.push(json!({"change": row["change"], "line": row["line"], "seconds": seconds, "median_seconds": median}));
+                }
+            }
+            let folders = gate_folders(&gate, &runs, &bp, &mut narrow, out);
+            gate_rows.insert(gate, json!({"runs": runs.len(), "failures": causes, "median_seconds": median,
+                "last_caught": last_caught, "slow_runs": slow.len(), "slow": slow, "folders": folders}));
         }
         let mut zone_rows = Map::new();
         let mut trusted = Vec::new();
@@ -610,8 +779,10 @@ pub fn sitting(ctx: &Ctx) -> Out {
         out.fact("debt", json!(debt));
         out.fact("gates", gate_rows);
         out.fact("zones", zone_rows);
+        let caps = cap_history(&project, &bp, shipped, out);
         let mut proposals = json!({
-            "trusted_zones": trusted, "silent_gates": silent, "open_goals": out.facts["open_goals"]
+            "trusted_zones": trusted, "silent_gates": silent, "open_goals": out.facts["open_goals"],
+            "caps": caps, "narrow": narrow,
         });
         if bp.split() {
             proposals["trust_rules"] = json!(trust_rules);

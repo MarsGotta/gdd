@@ -1213,6 +1213,22 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 316. **Send a fresh reader to the person’s seat.** The orchestrator had to launch the seat and retype its answer. The layer can now give the active independent seat a pending yes or cap question and its evidence through the deep read-only launch, using the reviewer family when configured. It records only a decision that fits the question and its delegation. The journal keeps the launch and verify warns when a seat decision came in by hand.
 
+# Decisions
+
+306. **Show where a change spent its minutes.** The cap named the rounds and repeated obstacles. Now Next, Run and Waiting give the same minutes by step. Use measured role and gate time where the log gives it and use event times for older steps, leaving out waits for the person.
+
+307. **Take cap proposals to Adjust with their figures.** The sitting uses the last twenty things shipped to show how often each shared cap was reached, the median and the highest use. From five measurements on, reaching it half the time suggests more room. A highest use of half the cap or less suggests a smaller one. The proposal leaves about a quarter above the observed peak for the person to weigh.
+
+308. **Say when a gate took longer than usual.** Once three timed runs exist, use up to the last ten for that gate. Record a run above five seconds and above twice their median. The gates show it when it happens, and both Metrics and the sitting can look it up.
+
+309. **Show which folders made a gate run.** Count one run per top folder of its selecting paths, using the paths the change touched when an older run gives no selection. When a folder reaches the number of silent runs used by Adjust and has neither a product failure nor an unexplained rejection, the sitting can propose leaving that folder out of the gate's `looks_at`.
+
+310. **Tell the assistant when a sitting is due.** Project Next and Waiting list the reasons when a goal awaits a verdict, an adjustment is open or the sitting has a proposal about trust, retiring or narrowing a gate, or a cap. The person chooses when to sit.
+
+311. **Ask whether the first version serves once it is in use.** The first release copies the product's signal from the constitution at the released commit. That goal belongs to the release and can go through Close even if no shipped change names it. An old constitution with no filled product signal gets a line explaining what was missing.
+
+312. **Count the assistant's use at the source.** Hook calls record the session identifiers, UTC window and supplied numbers in the blueprint journal. Metrics divides each reading evenly among the changes with journal activity in that window, even when the report shows only one of them. The assistant's use has its own figures and spends none of the change's caps.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

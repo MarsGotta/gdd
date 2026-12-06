@@ -168,15 +168,58 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
             }
         }
     }
-    let line = Value::Object(m).to_string();
     let path = dir.join(format!("{id}.engine.jsonl"));
+    append(&path, &Value::Object(m));
+}
+
+fn append(path: &Path, event: &Value) -> bool {
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
-        let _ = writeln!(f, "{line}");
+        return f.write_all(format!("{event}\n").as_bytes()).is_ok();
     }
+    false
+}
+
+fn usage_time(value: &Value) -> Option<(i64, &str)> {
+    let value = value.as_str()?;
+    let utc = value.strip_suffix('Z').or_else(|| value.strip_suffix("+00:00"))?;
+    let (whole, digits) = match utc.split_once('.') {
+        Some((whole, digits)) if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) => {
+            (whole, digits.trim_end_matches('0'))
+        }
+        Some(_) => return None,
+        None => (utc, ""),
+    };
+    let seconds = crate::time::parse(whole)?;
+    (crate::time::format(seconds).strip_suffix('Z') == Some(whole)).then_some((seconds, digits))
+}
+
+pub(crate) fn usage_window(usage: &Value) -> Option<(i64, i64)> {
+    let from = usage_time(&usage["from"])?;
+    let to = usage_time(&usage["to"])?;
+    (from <= to).then_some((from.0, to.0))
+}
+
+pub(crate) fn record_usage(root: &Path, usage: &Value) -> bool {
+    if disabled() || std::env::var(ROLE_ORIGIN).is_ok_and(|origin| matches!(origin.as_str(), "role" | "judge")) {
+        return false;
+    }
+    let Ok(root) = root.canonicalize() else { return false };
+    let Some(project) = root.ancestors().map(crate::project::Project::open)
+        .find(|project| project.has_blueprint() || project.path(".git").exists())
+        .filter(crate::project::Project::has_blueprint)
+    else { return false };
+    let path = project.journal_path("blueprint");
+    if !path.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok()) {
+        return false;
+    }
+    append(&path, &json!({
+        "schema": SCHEMA, "command": "usage", "brief": "blueprint", "exit": 0,
+        "ts": crate::time::now_string(), "usage": usage,
+    }))
 }
 
 /// A missing branch or seal is a known state too. Older journal lines lack this whole object.
