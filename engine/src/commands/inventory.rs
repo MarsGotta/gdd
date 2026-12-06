@@ -63,6 +63,21 @@ fn failure_word(line: &str) -> bool {
     }) || line.starts_with("not ok ")
 }
 
+fn unittest_id(line: &str) -> Option<String> {
+    let name = line.strip_prefix("FAIL: ").or_else(|| line.strip_prefix("ERROR: "))
+        .or_else(|| line.strip_suffix(" ... FAIL")).or_else(|| line.strip_suffix(" ... ERROR"))?;
+    let (test, qualified) = name.split_once(" (")?;
+    let qualified = qualified.strip_suffix(')')?;
+    if test.is_empty() || test.contains(char::is_whitespace) || qualified.is_empty() {
+        return None;
+    }
+    Some(if qualified.rsplit('.').next() == Some(test) {
+        qualified.to_owned()
+    } else {
+        format!("{qualified}.{test}")
+    })
+}
+
 /// Collect runner IDs and keep unfamiliar failure lines visible even when some IDs parse.
 pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut ids = BTreeSet::new();
@@ -72,8 +87,19 @@ pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, 
     let mut pytest_errors = BTreeSet::new();
     let mut diagnostics = Vec::new();
     let mut cargo_test = None;
+    let mut unittest_counts = Vec::new();
+    let mut unittest = BTreeSet::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if let Some(id) = line.strip_prefix("gdd-failure:") {
+        if let Some(summary) = line.strip_prefix("FAILED (").and_then(|s| s.strip_suffix(')')) {
+            unittest_counts.push((line, summary.split(", ").filter_map(|field| {
+                let (name, count) = field.split_once('=')?;
+                matches!(name, "failures" | "errors" | "unexpected successes")
+                    .then(|| count.parse::<usize>().ok()).flatten()
+            }).sum::<usize>()));
+        } else if let Some(id) = unittest_id(line) {
+            unittest.insert(id.clone());
+            ids.insert(id);
+        } else if let Some(id) = line.strip_prefix("gdd-failure:") {
             if custom_ids && !id.trim().is_empty() {
                 ids.insert(id.trim().to_owned());
             } else {
@@ -132,8 +158,20 @@ pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, 
             unknown.retain(|line| !line.starts_with("error: test failed, to rerun pass "));
         }
     }
+    for (line, count) in unittest_counts {
+        if count == 0 || count > unittest.len() {
+            unknown.insert(line.to_owned());
+        }
+    }
     if ids.is_empty() && unknown.is_empty() && !custom_ids {
-        ids.extend(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned));
+        ids.extend(text.lines().map(str::trim).filter(|line| {
+            !line.is_empty() && !line.starts_with("Ran ") && *line != "OK"
+                && !line.trim_matches(['=', '-']).is_empty()
+                && !line.split_whitespace().next().is_some_and(|word| {
+                    word.parse::<usize>().is_ok()
+                        && line.split_whitespace().nth(1).is_some_and(|label| matches!(label, "passed" | "skipped" | "deselected"))
+                })
+        }).map(str::to_owned));
     }
     (ids, unknown)
 }
@@ -144,6 +182,52 @@ fn path_in(text: &str) -> Option<&str> {
     (!name.is_empty() && !path.starts_with(['/', ':']) && !path.contains("..")
         && ext.chars().all(|c| c.is_ascii_alphanumeric()) && !ext.is_empty())
         .then_some(path)
+}
+
+fn inventory_pieces(l: &Loaded, head: &str, candidates: &[Value], failures: &[Value]) -> R<Vec<Value>> {
+    let root = &l.project.root;
+    let mut scopes: BTreeMap<String, Vec<String>> = l.bp.checks().into_iter()
+        .filter(|gate| gate.id != "seal" && gate.command.is_some())
+        .map(|gate| (gate.id, gate.when)).collect();
+    for gate in candidates {
+        scopes.entry(str_of(gate, "id").into()).or_default();
+    }
+    let text = git::show(root, head, "gdd/debt.md").unwrap_or_default();
+    let mut pieces: BTreeSet<String> = backlog::debt_rows(&text).into_iter().map(|row| row.piece).collect();
+    let at = git::branch_ref(&git::main_branch(root));
+    let mut debt: Vec<Value> = backlog::debt(&l.project, &at).iter().map(backlog::Debt::record).collect();
+    debt.extend(failures.iter().filter(|row| row["piece"].is_string()).cloned());
+    pieces.extend(debt.iter().filter_map(|row| row["piece"].as_str().map(str::to_owned)));
+    pieces.extend(scopes.values().flatten().filter(|path| !color::excludes(path)).cloned());
+    if pieces.is_empty() {
+        pieces.insert(".".into());
+    }
+    let tree = git::out(root, &["ls-tree", "-r", "--name-only", "-z", head]).map_err(Fail::usage)?;
+    let tracked: Vec<_> = tree.split_terminator(char::from(0)).map(str::to_owned).collect();
+    let mut result = Vec::new();
+    for piece in pieces {
+        let paths = git::match_paths(root, &tracked, std::slice::from_ref(&piece)).map_err(Fail::usage)?;
+        let mut looks = Vec::new();
+        for (gate, scope) in &scopes {
+            if scope.is_empty() || !gates::paths_for(root, &paths, scope).map_err(Fail::usage)?.is_empty() {
+                looks.push(gate);
+            }
+        }
+        let missing = |kind: &str| {
+            debt.iter().filter(|row| row["piece"] == piece && row["kind"] == kind)
+                .map(|row| str_of(row, "what")).collect::<BTreeSet<_>>()
+        };
+        let mut checks = missing("checks");
+        if looks.is_empty() {
+            checks.insert("No machine gate looks at this piece");
+        }
+        let failures: BTreeSet<_> = debt.iter().filter(|row| row["piece"] == piece && row["kind"] == "failures")
+            .map(|row| (str_of(row, "gate"), str_of(row, "what"))).collect();
+        result.push(json!({"piece": piece, "gates": looks, "missing_scenarios": missing("scenarios"),
+            "missing_checks": checks, "failures": failures.into_iter()
+                .map(|(gate, what)| json!({"gate": gate, "what": what})).collect::<Vec<_>>()}));
+    }
+    Ok(result)
 }
 
 pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
@@ -207,18 +291,19 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     gates::PAST_ITS_TIMEOUT,
                 );
                 let mut failures = BTreeSet::new();
+                let mut details = BTreeSet::new();
                 if !ran.passed {
                     let bytes = std::fs::read(&output).unwrap_or_default();
                     let text = String::from_utf8_lossy(&bytes);
                     let custom_ids = l.bp.check(&id).is_some_and(|gate| gate.custom_failure_ids);
                     let (ids, unknown) = failure_lines(&text, custom_ids);
                     failures.extend(ids);
-                    failures.extend(unknown);
+                    details.extend(unknown);
                     named_paths.extend(text.split_whitespace().filter_map(path_in)
                         .filter(|path| git::blob_at(&ctx.root, &head, path).is_some())
                         .map(str::to_owned));
-                    if failures.is_empty() {
-                        failures.insert(
+                    if failures.is_empty() && details.is_empty() {
+                        details.insert(
                             ran.tail
                                 .lines()
                                 .last()
@@ -230,14 +315,14 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                         );
                     }
                 }
-                attempts.push((ran, failures));
+                attempts.push((ran, failures, details));
             }
-            let [(a, first), (b, second)] = attempts.as_slice() else {
+            let [(a, first, first_details), (b, second, second_details)] = attempts.as_slice() else {
                 unreachable!()
             };
             let passes = a.passed && b.passed;
             let seconds = (a.seconds.unwrap_or_default() + b.seconds.unwrap_or_default()) / 2.0;
-            let same_twice = a.exit == b.exit && first == second;
+            let same_twice = a.exit == b.exit && first == second && first_details == second_details;
             let mut proposal = json!({
                 "id": id, "type": "machine", "command": command, "on": "touch",
                 "passes": passes, "seconds": seconds, "same_twice": same_twice
@@ -255,6 +340,8 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             }
             proposals.push(proposal);
         }
+        let pieces = inventory_pieces(&l, &head, &proposals, &debt)?;
+        let baselines = backlog::debt_baselines(&git::show(&ctx.root, &head, "gdd/debt.md").unwrap_or_default());
         let ev = new_event(
             "blueprint",
             "step",
@@ -264,6 +351,8 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                 ("head", json!(head)),
                 ("proposals", json!(proposals)),
                 ("debt", json!(debt)),
+                ("pieces", json!(pieces)),
+                ("baselines", json!(baselines)),
             ]),
         );
         let line = write(&l, "blueprint", &ev)?;
@@ -285,8 +374,6 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
         for item in &debt {
             if item["piece"].is_null() {
                 out.say(format!("{} failed without a path. Identify its piece before recording debt. {}", item["gate"], item["what"]));
-            } else {
-                out.say(format!("Proposed failure debt for {} on {}. {}", item["gate"], item["piece"], item["what"]));
             }
         }
         out.say(format!(
@@ -298,6 +385,12 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
         out.fact("head", head);
         out.fact("gates", json!(proposals));
         out.fact("debt", json!(debt));
+        out.fact("baselines", json!(baselines));
+        for piece in &pieces {
+            out.say(format!("Piece {}. Gates {}. Missing scenarios {}. Missing checks {}. Existing failures {}.",
+                str_of(piece, "piece"), piece["gates"], piece["missing_scenarios"], piece["missing_checks"], piece["failures"]));
+        }
+        out.fact("pieces", json!(pieces));
         Ok(())
     })
 }

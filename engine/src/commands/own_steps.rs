@@ -340,10 +340,24 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str, who: &str) -> Out {
     run_change(ctx, id, "confirm", |out| {
         check_product_id(id)?;
         check_id(scenario)?;
+        if std::env::var_os(super::run::AUTOMATION).is_some() {
+            return Err(super::run::automation_refusal("confirm"));
+        }
         let who = super::closing::one_line("--who", Some(who))?.unwrap();
         let l = load(ctx, id)?;
         if l.state.progress.shipped.is_some() {
             return Err(Fail::refuse("out-of-order", format!("{id} has shipped"), "open a debt change to confirm the scenario"));
+        }
+        if l.state.progress.nature() != "debt" {
+            return Err(Fail::refuse("observed", format!("{id} is not a debt change recording existing behavior"),
+                format!("open the debt change first with gdd brief {id} --nature debt")));
+        }
+        super::thresholds::check_own_decision(&l, id, &who)?;
+        if l.state.progress.seat.as_ref().is_some_and(|(_, agent, _)| log::same_name(agent, &who))
+            || matches!(who.to_ascii_lowercase().trim_start_matches('@'), "orchestrator" | "gdd" | "gdd-build" | "gdd-checks" | "gdd-review" | "gdd-brief")
+        {
+            return Err(Fail::refuse("needs-person", "confirming observed behavior belongs to the person",
+                format!("have the person run gdd confirm {id} {scenario} --who <person>")));
         }
         let listing = git::run(&ctx.root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(glob)**/*.feature"])
             .map_err(Fail::usage)?;
@@ -378,10 +392,9 @@ pub fn confirm(ctx: &Ctx, id: &str, scenario: &str, who: &str) -> Out {
         let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(io)?;
         temp.write_all(confirmed.as_bytes()).map_err(io)?;
         temp.as_file().set_permissions(std::fs::metadata(path).map_err(io)?.permissions()).map_err(io)?;
-        let mut event = new_event(id, "confirm", &time::now_string(), obj(vec![
+        let event = new_event(id, "confirm", &time::now_string(), obj(vec![
             ("scenario", json!(scenario)), ("file", json!(file)), ("text", json!(snapshot)), ("who", json!(who)),
         ]));
-        super::thresholds::use_seat(ctx, &l, id, &mut event, "confirm")?;
         if std::fs::read_to_string(path).map_err(io)? != *original {
             return Err(Fail::refuse("file-moved", format!("{file} changed during confirmation"),
                 format!("review its current text and run gdd confirm {id} {scenario} --who <person>")));

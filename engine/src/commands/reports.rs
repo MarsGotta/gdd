@@ -605,7 +605,7 @@ fn report_checks(
     for file in changed.iter().filter(|file| file.ends_with(".feature")) {
         if let Some(text) = git::show(&ctx.root, &tip, file) {
             let original = git::show(&ctx.root, &from, file).unwrap_or_default();
-            let confirmations = (p.nature() != "new").then_some(l.entries.as_slice());
+            let confirmations = (p.nature() == "debt").then_some(l.entries.as_slice());
             super::brief::check_observed(id, file, &text, &original, confirmations)?;
         }
     }
@@ -1239,6 +1239,11 @@ fn report_build(
         }
         m.insert("proposes".into(), json!(diff));
     }
+    if l.bp.gate_key() == "gates" && !edits.is_empty() && !stopped {
+        let (scenarios, proof) = super::sealing::test_corrections(ctx, l, &edits, r)?;
+        m.insert("test_scenarios".into(), json!(scenarios));
+        m.insert("proof".into(), proof);
+    }
     m.insert("test_edits".into(), json!(edits));
     Ok(())
 }
@@ -1400,7 +1405,12 @@ fn report_review(
     let mut edits = BTreeMap::new();
     for edit in &r.test_edits {
         let parsed = edit.rsplit_once('|').map(|(path, answer)| (path.trim(), answer.trim()));
-        if let Some((path, answer @ ("kept" | "loosened"))) = parsed
+        let parsed = parsed.and_then(|(path, answer)| match answer {
+            "yes" | "kept" => Some((path, "kept")),
+            "no" | "loosened" => Some((path, "loosened")),
+            _ => None,
+        });
+        if let Some((path, answer)) = parsed
             && required.iter().any(|file| file == path)
             && edits.insert(path, answer).is_none()
         {
@@ -1536,7 +1546,7 @@ fn unreviewed_tests(id: &str, why: &str) -> Fail {
     Fail::refuse(
         "test-edits-unreviewed",
         format!("the review must say whether each test still demands what the scenario says: {why}"),
-        format!("have the reviewer send the whole report again with a `test-edit: <file> | kept` or `test-edit: <file> | loosened` line for each listed file: gdd launch {id} review"),
+        format!("have the reviewer send the whole report again with a `test-edit: <file> | yes` or `test-edit: <file> | no` line for each listed file: gdd launch {id} review"),
     )
 }
 

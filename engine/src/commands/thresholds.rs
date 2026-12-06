@@ -136,10 +136,8 @@ pub(super) fn use_seat(ctx: &Ctx, l: &Loaded, id: &str, event: &mut Value, actio
             "ask the person to give the waiver in their own name",
         ));
     }
-    if action != "confirm" {
-        event["event"] = json!("seat");
-        event["action"] = json!(action);
-    }
+    event["event"] = json!("seat");
+    event["action"] = json!(action);
     event["agent"] = json!(agent);
     event["who"] = json!(who);
     event["seat"] = json!(line);

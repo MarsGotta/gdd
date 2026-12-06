@@ -30,3 +30,33 @@ fn inventory_measures_two_commands_without_changing_the_blueprint() {
     let verified = repo.gdd(&["verify", "blueprint"]);
     assert_eq!(verified.code, 0, "{}", verified.out);
 }
+
+#[test]
+fn inventory_groups_coverage_and_all_three_debt_classes_by_piece() {
+    let bp = common::BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    when: [src/ui/**]\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    r.write("gdd/debt.md", "# Debt\n\n| Piece | Kind | Gate | What |\n|---|---|---|---|\n| src/ui | scenarios | | Focus a link |\n| src/ui | checks | | Check keyboard focus |\n\n| Gate | Command | Baseline | Measured at | Zone | Backlog |\n|---|---|---|---|---|---|\n| tests | sh tests/run.sh | 3 failures | 2026-12-05 | src/ui | repair |\n");
+    r.write("src/ui/widget.py", "# existing test subject\n");
+    r.commit("Record the inventory inputs");
+    let inventory = r.gdd(&["inventory", "--command",
+        "tests=printf 'FAILED src/ui/widget.py::test_focus - missing focus\\n'; exit 1"]);
+    assert_eq!(inventory.code, 0, "{}", inventory.out);
+    assert_eq!(inventory.facts["baselines"][0]["baseline"], "3 failures");
+    let pieces = inventory.facts["pieces"].as_array().unwrap();
+    let ui = pieces.iter().find(|row| row["piece"] == "src/ui").unwrap();
+    assert!(ui["gates"].as_array().unwrap().iter().any(|gate| gate == "tests"));
+    assert_eq!(ui["missing_scenarios"][0], "Focus a link");
+    assert_eq!(ui["missing_checks"][0], "Check keyboard focus");
+    assert!(pieces.iter().any(|row| row["failures"][0]["what"] == "src/ui/widget.py::test_focus"));
+}
+
+#[test]
+fn inventory_keeps_summary_lines_out_of_failure_debt() {
+    let r = Repo::new();
+    let run = r.gdd(&["inventory", "--command",
+        "test=printf 'FAILED (failures=1)\\n4 passed\\n'; exit 1"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.facts["debt"].as_array().unwrap().is_empty(), "{}", run.out);
+    assert_eq!(run.facts["gates"][0]["state"], "reports");
+}

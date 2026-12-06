@@ -1,6 +1,7 @@
 //! The seal: what judges a change, kept on its own branch.
 
 use super::*;
+use std::collections::BTreeMap;
 
 /// Whether a path is one of the files that judge every change, which the team always approves:
 /// the blueprint, the constitution, the project's gates, its runner and its counter, the
@@ -44,27 +45,11 @@ pub(super) fn test_files(l: &Loaded, bp: &Blueprint, paths: Vec<String>) -> R<Ve
     Ok(paths.into_iter().filter(|path| test_file(l, path, &declared)).collect())
 }
 
-/// Recognize a narrower literal path under an existing directory scope.
-fn narrower_piece(piece: &str, previous: &str) -> bool {
-    let literal = |path: &str| !path.starts_with(['/', ':'])
-        && !path.contains(['*', '?', '[', '\\'])
-        && !path.split('/').any(|part| matches!(part, "." | ".."));
-    let candidate = piece.strip_prefix(":(literal)").unwrap_or(piece).trim_end_matches('/');
-    let prior = previous.strip_prefix(":(literal)")
-        .or_else(|| previous.strip_prefix(":(glob)").and_then(|path| path.strip_suffix("/**")))
-        .unwrap_or(previous).trim_end_matches('/');
-    literal(candidate) && !candidate.is_empty()
-        && (previous == ":(glob)**" || literal(prior) && !prior.is_empty()
-            && candidate.strip_prefix(prior).is_some_and(|suffix| suffix.starts_with('/')))
-}
-
-/// A change can pay down rows. New scopes and new failure ids need the person's plan.
 pub(super) fn debt_reduction(before: &str, after: &str) -> R<()> {
     let before = backlog::debt_rows(before);
     let after = backlog::debt_rows(after);
     let added = after.difference(&before).find(|row| !before.difference(&after).any(|old| {
-        row.kind == old.kind && row.gate == old.gate && row.what == old.what
-            && narrower_piece(&row.piece, &old.piece)
+        row.narrows(old)
     }));
     if let Some(row) = added {
         return Err(Fail::refuse(
@@ -88,7 +73,7 @@ pub(super) fn check_scenarios_on_seal(ctx: &Ctx, l: &Loaded, base: &str, seal: &
     for file in changes(ctx, base, seal)?.into_iter().filter(|file| file.ends_with(".feature")) {
         if let Some(text) = git::show(&ctx.root, seal, &file) {
             let original = git::show(&ctx.root, base, &file).unwrap_or_default();
-            super::brief::check_observed(&l.state.id, &file, &text, &original, Some(&l.entries))?;
+            super::brief::check_observed(&l.state.id, &file, &text, &original, (l.state.progress.nature() == "debt").then_some(&l.entries))?;
         }
     }
     Ok(())
@@ -164,11 +149,15 @@ pub(super) fn check_undo(ctx: &Ctx, l: &Loaded, start: &str, head: &str) -> R<()
     let expected = fields.next().filter(|tree| log::is_hash(tree))
         .ok_or_else(|| problem(format!("Git could not compute the revert of {target}")))?;
     let conflicts: Vec<_> = fields.filter(|path| !path.is_empty()).collect();
+    let accounting = |path: &str| path.starts_with("gdd/log/") || crate::judged::is_bookkeeping(path);
     let actual = changes(ctx, start, head)?;
+    if let Some(path) = actual.iter().find(|path| accounting(path)) {
+        return Err(problem(format!("the revert touches accounting file {path}")));
+    }
     let different = changes(ctx, expected, head)?;
     if let Some(path) = different.iter().find(|path| {
         !conflicts.contains(&path.as_str())
-            && !(crate::judged::is_bookkeeping(path) && !actual.contains(path))
+            && !accounting(path)
     }) {
         return Err(problem(format!("{path} differs from the revert of {target}")));
     }
@@ -249,6 +238,46 @@ pub(super) fn builder_test_edits_at(ctx: &Ctx, l: &Loaded, bp: &Blueprint, start
     let mut edits = test_files(l, bp, paths)?;
     edits.retain(|path| git::blob_at(&ctx.root, start, path).is_some());
     Ok(edits)
+}
+
+pub(super) fn test_correction_record(l: &Loaded) -> Option<&Value> {
+    l.state.progress.last_build.and_then(|(line, _)| l.entries.get(line - 1))
+        .and_then(Entry::event).filter(|event| event["test_scenarios"].is_object())
+}
+
+pub(super) fn test_corrections(
+    ctx: &Ctx, l: &Loaded, files: &[String], report: &report::RoleReport,
+) -> R<(BTreeMap<String, String>, Value)> {
+    let id = &l.state.id;
+    let instead = format!("report each correction as test-edit: <file> | <scenario-id> with proof, then run gdd report {id} build <file>");
+    let fail = |why: String| Fail::refuse("test-edit-scenario", why, &instead);
+    let p = &l.state.progress;
+    let mut ids = super::brief::scenario_ids(&ctx.root, &p.brief_files);
+    // A correction can refer to an existing scenario outside the change's brief.
+    for commit in [p.start.as_deref(), p.base.as_deref().filter(|_| p.retires)].into_iter().flatten() {
+        let paths = git::out(&ctx.root, &["ls-tree", "-r", "--name-only", "-z", commit, "--", "features/"])
+            .map_err(&fail)?;
+        let blobs = paths.split_terminator(char::from(0)).filter(|path| path.ends_with(".feature"))
+            .filter_map(|path| Some((path.to_owned(), git::blob_at(&ctx.root, commit, path)?))).collect();
+        ids.extend(super::brief::scenario_ids(&ctx.root, &blobs));
+    }
+    let mut scenarios = BTreeMap::new();
+    for edit in &report.test_edits {
+        let Some((file, case)) = edit.rsplit_once('|') else {
+            return Err(fail(format!("no scenario explains {edit}")));
+        };
+        let (file, case) = (file.trim(), case.trim().trim_start_matches("@id:"));
+        if !files.iter().any(|path| path == file) || !ids.contains(case)
+            || scenarios.insert(file.to_owned(), case.to_owned()).is_some()
+        {
+            return Err(fail(format!("{edit} must name one changed test and an existing scenario that explains it")));
+        }
+    }
+    if let Some(file) = files.iter().find(|file| !scenarios.contains_key(*file)) {
+        return Err(fail(format!("no scenario explains the correction of {file}")));
+    }
+    let proof = super::measuring::proof(report.proof.as_deref(), &instead)?;
+    Ok((scenarios, proof))
 }
 
 pub(super) fn check_build_test_edits(ctx: &Ctx, l: &Loaded, edits: &[String], head: &str) -> R<()> {
@@ -532,7 +561,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
             if text == original {
                 continue;
             }
-            let confirmations = (l.state.progress.nature() != "new").then_some(l.entries.as_slice());
+            let confirmations = (l.state.progress.nature() == "debt").then_some(l.entries.as_slice());
             super::brief::check_observed(id, file, &text, &original, confirmations)?;
         }
         let msg = format!("Seal {id}: what judges it, before anyone builds");

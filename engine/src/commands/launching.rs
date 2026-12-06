@@ -1031,9 +1031,26 @@ fn prompt_for(
         s.push(relay(&l.entries, role, setup));
     }
     s.extend(super::waiting::role_answers(&l.entries, role));
+    if role == "build" && l.bp.gate_key() == "gates" {
+        s.push(format!("For each existing test you correct, give test-edit: <file> | <scenario-id> and the measurement as proof: {} in your gdd-report block.", super::measuring::PROOF));
+    }
+    if role == "review" && p.retires {
+        let brief = l.entries.iter().rev().filter_map(Entry::event).find(|v| log::is_step(v, "brief"));
+        let retirement = brief.and_then(|v| v["retirement"].as_str())
+            .or_else(|| brief.and_then(|v| v["request"].as_str()))
+            .unwrap_or("Read the brief and compare its scenarios with the base to identify what it retires.");
+        s.push(format!("This change retires existing behavior. {retirement} Answer yes for a correction that drops only the retired demand and keeps the remaining demands of its scenario."));
+        let changed = super::brief::retired_scenario_ids(&root, p);
+        if !changed.is_empty() {
+            s.push(format!("Base scenarios revised or taken out by the brief: {}.", changed.into_iter().collect::<Vec<_>>().join(", ")));
+        }
+    }
     if role == "review" && !p.builder_test_edits.is_empty() {
+        if let Some(corrections) = super::sealing::test_correction_record(l) {
+            s.push(format!("Test corrections and their scenarios: {}. Measurement: {}.", corrections["test_scenarios"], corrections["proof"]));
+        }
         s.push(format!(
-            "The builder edited these tests: {}. For each file, does it still demand what the scenario says? Add a `test-edit: <file> | kept` or `test-edit: <file> | loosened` line to your gdd-report block.",
+            "The builder edited these tests: {}. For each file, does it still demand what the scenario says? Add a `test-edit: <file> | yes` or `test-edit: <file> | no` line to your gdd-report block.",
             p.builder_test_edits.join(", ")
         ));
     }
@@ -1166,7 +1183,7 @@ fn prompt_for(
         }
         _ => {}
     }
-    s.push("If you need a decision, continue the work that can proceed. In the gdd-report block give one `question:` line and a `proof:` line with what you measured, the version, the result and how to repeat it. Add `question-scope: goal` if it changes the goal or `question-scope: protected` if it concerns a protected zone.".into());
+    s.push(format!("If you need a decision, continue the work that can proceed. In the gdd-report block give one question: line and a proof: line in this form: {}. Add question-scope: goal if it changes the goal or question-scope: protected if it concerns a protected zone.", super::measuring::PROOF));
     s.push("End your last message with its gdd-report block, filled in.".into());
     (s.join("\n"), reviewed)
 }
@@ -1582,7 +1599,15 @@ fn merged_tests_only(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
     ]);
     m.insert("seal_only".into(), json!(true));
     m.insert("head".into(), json!(merged));
-    m.insert("test_edits".into(), json!(super::sealing::builder_test_edits(ctx, l, Some(&merged))?));
+    let edits = super::sealing::builder_test_edits(ctx, l, Some(&merged))?;
+    if !edits.is_empty() && let Some(previous) = super::sealing::test_correction_record(l) {
+        let cases: Map<String, Value> = edits.iter().filter_map(|path| {
+            Some((path.clone(), previous["test_scenarios"].get(path)?.clone()))
+        }).collect();
+        m.insert("test_scenarios".into(), json!(cases));
+        m.insert("proof".into(), previous["proof"].clone());
+    }
+    m.insert("test_edits".into(), json!(edits));
     m.insert("by".into(), json!("layer"));
     let line = write(l, id, &new_event(id, "step", &time::now_string(), m))?;
     out.say(format!(

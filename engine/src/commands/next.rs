@@ -211,6 +211,13 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if !s.progress.builder_test_edits.is_empty() {
             out.say(format!("Tests edited by the builder: {}", s.progress.builder_test_edits.join(", ")));
             out.fact("test_edits", json!(s.progress.builder_test_edits));
+            if let Some(corrections) = super::sealing::test_correction_record(&l) {
+                out.say(format!("Scenarios for the test corrections: {}.", corrections["test_scenarios"]));
+                out.fact("test_scenarios", corrections["test_scenarios"].clone());
+            }
+        }
+        if s.progress.briefs == 0 && log_kind(id) == LogKind::Change {
+            super::closing::say_open_goals(&l.project, &l.bp, time::now(), out);
         }
         if l.entries.is_empty() {
             out.say(format!("{id} has no log yet"));
@@ -231,8 +238,11 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if s.progress.shipped.is_none()
             && let Some((paths, color)) = brief::touched_color(ctx, &l)?
         {
+            backlog::show_debt(&l.project, &paths, out);
             out.fact("touched", json!(paths));
             out.fact("touched_color", color);
+        } else if s.progress.shipped.is_none() {
+            backlog::show_debt(&l.project, &s.progress.paths, out);
         }
         if let Some(st) = &s.progress.start {
             out.say(format!(

@@ -2,6 +2,23 @@
 
 use super::*;
 
+pub(super) const PROOF: &str =
+    r#"{"what":"<measurement>","commit":"<commit hash>","result":"<result>","command":"<command>","output":"<path>"}"#;
+
+pub(super) fn proof(text: Option<&str>, instead: &str) -> R<Value> {
+    let value = text.and_then(|text| serde_json::from_str::<Value>(text).ok()).unwrap_or_default();
+    let fail = |why: String| Fail::refuse("measurement", why, format!("{instead}. Use {PROOF}"));
+    for key in ["what", "commit", "result", "command", "output"] {
+        let Some(field) = value[key].as_str().filter(|s| !s.trim().is_empty() && !s.trim().starts_with('<')) else {
+            return Err(fail(format!("the proof must supply {key}")));
+        };
+        if key == "commit" && !log::is_hash(field) {
+            return Err(fail("the proof's commit must be a full Git commit hash".into()));
+        }
+    }
+    Ok(value)
+}
+
 pub struct MetricsArgs<'a> {
     pub ids: &'a [String],
     pub format: &'a str,

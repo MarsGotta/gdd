@@ -925,7 +925,8 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                         crate::ship::UNJUDGED
                     ),
                     None => format!(
-                        "it wrote the layer's own logs, which nobody keeps: tell the person (gdd ask {id} --of stop \"<what went in>\"), and undoing it is theirs: git revert the commit named above in {main} (with -m 1 for a merge); then the change ships again, and gdd ship {id} --done {place}"
+                        "it wrote the layer's own logs, which nobody keeps: tell the person (gdd ask {id} --of stop \"<what went in>\"), and undoing it in {main} is theirs. For a merge, use the merge commit named above. {} Then the change ships again, and gdd ship {id} --done {place}",
+                        crate::ship::revert_merge("<merge>")
                     ),
                 },
                 _ => format!(

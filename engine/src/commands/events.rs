@@ -663,6 +663,7 @@ pub struct Approval<'a> {
     /// For an approval of the change: the line of the question it answers.
     pub ask: Option<usize>,
     pub files: &'a [String],
+    pub proof: Option<&'a str>,
 }
 
 /// The question an approval of the change answers, by the line `--ask` gives: the one that waits,
@@ -689,6 +690,51 @@ fn question_answered<'a>(l: &'a Loaded, id: &str, ask: Option<usize>) -> R<&'a s
         (Some(line), None) => format!("the question of line {line} no longer waits about {id}: it was answered, or it is no question about the change"),
     };
     Err(Fail::refuse("out-of-order", why, again))
+}
+
+fn zone_moves(l: &Loaded, who: &str, after: &[Value]) -> Vec<Value> {
+    let previous = log::events(&l.entries).into_iter().rev()
+        .find(|(_, v)| log::kind(v) == "approval" && v["of"] == "blueprint");
+    let before = if let Some((_, event)) = previous {
+        event["approved_zones"].as_array().cloned().or_else(|| {
+            let hash = event["plan"].as_str().or_else(|| event["files"][crate::blueprint::MARKDOWN].as_str())?;
+            Some(zone_snapshot(&l.project.blueprint_blob(hash)?.zones()))
+        }).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut moves = Vec::new();
+    for zone in after {
+        if !before.contains(zone) {
+            let mut change = zone.clone();
+            change["move"] = json!(if zone["date"].is_string() { "earned-trust" } else { "protected" });
+            change["who"] = json!(who);
+            moves.push(change);
+        }
+    }
+    for zone in &before {
+        if !after.iter().any(|new| (zone["rule"].is_string() && new["rule"] == zone["rule"])
+            || (zone["path"].is_string() && new["path"] == zone["path"]))
+        {
+            let mut change = zone.clone();
+            change["move"] = json!("provisional");
+            change["who"] = json!(who);
+            moves.push(change);
+        }
+    }
+    moves
+}
+
+fn zone_snapshot(zones: &[crate::blueprint::Zone]) -> Vec<Value> {
+    zones.iter().filter_map(|zone| {
+        if let Some(date) = &zone.trusted_on {
+            Some(json!({"rule": zone.id, "reason": zone.trust_reason, "date": date, "paths": zone.paths}))
+        } else if zone.color == "red" {
+            zone.paths.first().map(|path| json!({"path": path, "owner": zone.who, "irreversible": zone.irreversible}))
+        } else {
+            None
+        }
+    }).collect()
 }
 
 pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
@@ -820,7 +866,30 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         // What a person approves is what they saw: the commit that was judged, and the question
         // that showed it to them.
         let mut ev = ev;
-        if let Some((digest, _)) = plan {
+        if let Some((digest, snapshot_files)) = plan {
+            if l.bp.split() {
+                let plan = Blueprint::from_files(|file| match std::fs::read_to_string(l.project.path(file)) {
+                    Ok(text) => Ok(Some(text)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(error) => Err(format!("{file}: {error}")),
+                }).map_err(Fail::usage)?;
+                let zones = plan.map_or_else(Vec::new, |bp| bp.zones());
+                let snapshot = zone_snapshot(&zones);
+                let moves = zone_moves(&l, a.who, &snapshot);
+                if !moves.is_empty() || a.proof.is_some() {
+                    let proof = super::measuring::proof(a.proof,
+                        "have the person give gdd approve blueprint the measurement with --proof")?;
+                    ev["proof"] = proof;
+                }
+                if !moves.is_empty() {
+                    ev["zone_moves"] = json!(moves);
+                }
+                if l.project.approve_plan(&l.bp, a.files)?.as_ref().map(|(_, files)| files) != Some(&snapshot_files) {
+                    return Err(Fail::refuse("file-moved", "the plan files changed during approval",
+                        "show the person the current files and record their approval again"));
+                }
+                ev["approved_zones"] = json!(snapshot);
+            }
             ev["plan"] = json!(digest);
         }
         if let Some(saw) = &judged {
@@ -834,6 +903,9 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             return Err(Fail::refuse("needs-person", "the new gate needs the person's approval with the brief", way_on(&l, id)));
         }
         let line = write(&l, id, &ev)?;
+        if ev["zone_moves"].is_array() {
+            out.fact("zone_moves", ev["zone_moves"].clone());
+        }
         if seated {
             out.say(format!("wrote the seat's yes to the {}, line {line}", a.of));
         } else {
@@ -1028,7 +1100,8 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                     return Err(Fail::refuse(
                         "unjudged",
                         format!("{why}, and it wrote the layer's own logs or backlog, which nobody keeps"),
-                        format!("it can only be reverted, which is the person's: git revert {at} in {main} (with -m 1 for a merge); then the change ships again, and gdd ship {id} --done <where>"),
+                        format!("Ask the person to undo it in {main}. {} Then ship again and record it with gdd ship {id} --done <where>.",
+                            if git::parents(&ctx.root, at).len() > 1 { crate::ship::revert_merge(at) } else { format!("git revert {at}") }),
                     ));
                 }
                 Ok(_) => {

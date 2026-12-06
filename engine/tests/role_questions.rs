@@ -7,6 +7,12 @@ fn question(proof: &str) -> String {
     )
 }
 
+fn proof(r: &Repo) -> String {
+    let commit = r.git(&["rev-parse", "main"]);
+    format!("proof: {}", serde_json::json!({"what": "accessibility label", "commit": commit,
+        "result": "found two labels", "command": "sh tests/a11y.sh", "output": "/tmp/a11y.out"}))
+}
+
 fn brief(r: &Repo, id: &str) {
     let run = r.gdd(&["brief", id, "--paths", "src/ui/page.txt"]);
     assert_eq!(run.code, 0, "{}", run.out);
@@ -16,7 +22,7 @@ fn brief(r: &Repo, id: &str) {
 fn a_role_can_ask_without_spending_a_stop_and_gets_the_answer_in_its_next_prompt() {
     let r = Repo::new();
     brief(&r, "label");
-    let report = r.report("label", "build", &question("proof: On brief v1, the accessibility check found two labels. Repeat with sh tests/a11y.sh."), &[]);
+    let report = r.report("label", "build", &question(&proof(&r)), &[]);
     assert_eq!(report.code, 0, "{}", report.out);
     let next = r.gdd(&["next", "label"]);
     assert!(next.out.starts_with("Question "), "{}", next.out);
@@ -61,6 +67,7 @@ fn a_role_can_ask_without_spending_a_stop_and_gets_the_answer_in_its_next_prompt
     assert!(!next.has("Which label should"), "{}", next.out);
     let build = r.gdd(&["launch", "label", "build"]);
     assert_eq!(build.code, 0, "{}", build.out);
+    assert!(build.has("proof: line in this form") && build.has("<commit hash>") && build.has("<path>"), "{}", build.out);
     assert!(
         build.has("Use Search as the accessible name."),
         "{}",
@@ -96,9 +103,7 @@ fn the_orchestrator_cannot_answer_for_a_protected_zone() {
     let report = r.report(
         "payments",
         "build",
-        &question(
-            "proof: Checked the label on v1 and found two choices. Repeat with sh tests/a11y.sh.",
-        ),
+        &question(&proof(&r)),
         &[],
     );
     assert_eq!(report.code, 0, "{}", report.out);
@@ -122,13 +127,30 @@ fn the_orchestrator_cannot_answer_for_a_protected_zone() {
 }
 
 #[test]
+fn a_question_needs_every_measurement_field() {
+    let r = Repo::new();
+    brief(&r, "measurement");
+    for proof in ["proof: I think so".to_owned(), proof(&r).replace("output", "file")] {
+        let run = r.report("measurement", "build", &question(&proof), &[]);
+        assert_eq!(run.facts["refused"], "measurement", "{}", run.out);
+        assert!(run.facts["instead"].as_str().unwrap().contains("output"));
+    }
+}
+
+#[test]
 fn the_build_report_keeps_its_round_when_it_also_asks() {
     let r = Repo::new();
     brief(&r, "label");
     r.commit_on("work/label", Some("main"), &[("src/ui/page.txt", "built\n")], "Build");
+    let proof = proof(&r);
     let report = r.report("label", "build",
-        "```gdd-report\nskill: gdd-build\nresult: done\nquestion: Which label should I use?\nproof: The accessibility check found two labels at v1. Repeat with sh tests/a11y.sh.\ncaught: none\n```", &[]);
+        &format!("```gdd-report\nskill: gdd-build\nresult: done\nquestion: Which label should I use?\n{proof}\ncaught: none\n```"), &[]);
     assert_eq!(report.code, 0, "{}", report.out);
+    let entries = r.log_lines("label");
+    let build = entries.last().unwrap();
+    assert_eq!(build["step"], "build");
+    assert_eq!(build["report"]["round"], 1);
+    assert_eq!(build["role_question"]["measurement"]["output"], "/tmp/a11y.out");
     let next = r.gdd(&["next", "label"]);
     assert_eq!(next.facts["state"]["next"]["step"], "gates", "{}", next.out);
     assert_eq!(next.facts["questions"][0]["role"], "build");

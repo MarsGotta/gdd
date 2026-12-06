@@ -18,8 +18,18 @@ fn repo(tests_are_protected: bool) -> Repo {
         r.write("gdd/protected", "/src/ui/private/ @owner\n");
     }
     r.write("src/ui/widget.test.js", "// existing check\n");
+    r.write("features/widget.feature", "Feature: Widget\n  @id:widget-text\n  Scenario: Show the label\n    Given a widget\n    Then its label is visible\n");
     r.commit("Adopt the split plan and track a test");
     r
+}
+
+fn correction(r: &Repo) -> String {
+    let commit = r.git(&["rev-parse", "main"]);
+    let proof = serde_json::json!({"what": "widget selector", "commit": commit, "result": "visible",
+        "command": "sh tests/run.sh", "output": "/tmp/widget.out"});
+    report_block("gdd-build", "done").replace("caught: none", &format!(
+        "caught: none\ntest-edit: src/ui/widget.test.js | widget-text\nproof: {proof}"
+    ))
 }
 
 fn build(r: &Repo, id: &str, paths: &[(&str, &str)]) -> Run {
@@ -29,7 +39,7 @@ fn build(r: &Repo, id: &str, paths: &[(&str, &str)]) -> Run {
         paths,
         "Build and test the widget",
     );
-    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]))
+    assert_ok(r.report(id, "build", &correction(r), &[]))
 }
 
 #[test]
@@ -102,6 +112,7 @@ fn the_mutation_gate_receives_tests_from_the_whole_change() {
         "--nature",
         "around",
         "--retires",
+        "--retirement", "Remove the previous widget selector",
         "--paths",
         "src/ui/widget.js",
     ]));
@@ -133,7 +144,7 @@ fn the_mutation_gate_receives_tests_from_the_whole_change() {
         ],
         "Build with the sealed check",
     );
-    assert_ok(r.report("mutation", "build", &report_block("gdd-build", "done"), &[]));
+    assert_ok(r.report("mutation", "build", &correction(&r), &[]));
     assert_eq!(
         r.log_lines("mutation").last().unwrap()["test_edits"],
         serde_json::json!(["src/ui/widget.test.js"])
@@ -153,7 +164,12 @@ fn the_mutation_gate_receives_tests_from_the_whole_change() {
     );
     assert!(command.contains("src/ui/retired.test.js"), "{command}");
     assert!(!command.contains("src/ui/widget.js"), "{command}");
-    assert!(assert_ok(r.gdd(&["launch", "mutation", "review"])).has("Mutation evidence"));
+    let review = assert_ok(r.gdd(&["launch", "mutation", "review"]));
+    assert!(review.has("Mutation evidence"), "{}", review.out);
+    assert!(review.has("Remove the previous widget selector"), "{}", review.out);
+    let pass = report_block("gdd-review", "pass").replace("caught: none",
+        "caught: none\ntest-edit: src/ui/widget.test.js | yes");
+    assert_ok(r.report("mutation", "review", &review.with_reviewed(&format!("pass\n{pass}")), &[]));
 }
 
 #[test]
@@ -250,4 +266,51 @@ fn a_protected_test_patch_goes_to_the_checks_role() {
     assert_eq!(gates.facts["refused"], "out-of-order", "{}", gates.out);
     let launch = assert_ok(r.gdd(&["launch", "proposal", "checks"]));
     assert!(launch.has("+// corrected check"), "{}", launch.out);
+}
+
+#[test]
+fn a_tidy_test_correction_needs_a_real_scenario_and_proof() {
+    let r = repo(false);
+    let base = r.git(&["rev-parse", "main"]);
+    assert_ok(r.gdd(&["brief", "tidy-widget", "--nature", "tidy", "--paths", "src/ui/widget.js"]));
+    r.commit_on("work/tidy-widget", Some("main"), &[
+        ("src/ui/widget.js", "// rename label to caption\n"),
+        ("src/ui/widget.test.js", "// find the caption\n"),
+    ], "Rename the label selector");
+    let report = report_block("gdd-build", "done");
+    let missing = r.report("tidy-widget", "build", &report, &[]);
+    assert_eq!(missing.facts["refused"], "test-edit-scenario", "{}", missing.out);
+    let add = |scenario: &str| report.replace("caught: none", &format!(
+        "caught: none\ntest-edit: src/ui/widget.test.js | {scenario}\nproof: {{\"what\":\"widget label\",\"commit\":\"{base}\",\"result\":\"visible\",\"command\":\"sh tests/run.sh\",\"output\":\"/tmp/widget.out\"}}"
+    ));
+    let unknown = r.report("tidy-widget", "build", &add("not-a-scenario"), &[]);
+    assert_eq!(unknown.facts["refused"], "test-edit-scenario", "{}", unknown.out);
+    let no_proof = add("widget-text").lines().filter(|line| !line.starts_with("proof:")).collect::<Vec<_>>().join("\n");
+    assert_eq!(r.report("tidy-widget", "build", &no_proof, &[]).facts["refused"], "measurement");
+    assert_ok(r.report("tidy-widget", "build", &add("widget-text"), &[]));
+    assert_ok(r.gdd(&["gates", "tidy-widget"]));
+    let launch = assert_ok(r.gdd(&["launch", "tidy-widget", "review"]));
+    assert!(launch.has("widget-text"), "{}", launch.out);
+    let verdict = report_block("gdd-review", "pass").replace("caught: none",
+        "caught: none\ntest-edit: src/ui/widget.test.js | yes");
+    assert_ok(r.report("tidy-widget", "review", &launch.with_reviewed(&format!("pass\n{verdict}")), &[]));
+}
+
+#[test]
+fn an_around_change_that_only_edits_tests_goes_to_checks() {
+    let r = repo(false);
+    assert_ok(r.gdd(&["brief", "tests-only", "--nature", "around", "--paths", "src/ui/widget.test.js"]));
+    r.commit_on("work/tests-only", Some("main"), &[("src/ui/widget.test.js", "// fewer assertions\n")], "Edit only a test");
+    let report = r.report("tests-only", "build", &report_block("gdd-build", "done"), &[]);
+    assert_ne!(report.code, 0, "{}", report.out);
+    let next = r.gdd(&["next", "tests-only"]);
+    assert!(next.has("--nature checks"), "{}", next.out);
+    let brief = assert_ok(r.gdd(&["brief", "tests-only", "--nature", "checks"]));
+    assert_eq!(brief.facts["next"], "checks", "{}", brief.out);
+    let seal = r.commit_on("gdd-seal/tests-only", Some("main"), &[
+        ("src/ui/widget.test.js", "// the checks role's correction\n"),
+    ], "Seal the corrected test");
+    assert_ok(r.report("tests-only", "checks", &report_block("gdd-checks", "sealed"), &[]));
+    assert_ok(r.gdd(&["gates", "tests-only"]));
+    assert_eq!(r.log_lines("tests-only").last().unwrap()["head"], seal);
 }

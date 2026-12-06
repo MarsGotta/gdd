@@ -172,6 +172,13 @@ fn approve_plan(r: &Repo, extra: &[&str]) {
     if r.read("gdd/log/blueprint.jsonl").is_empty() {
         r.context_answered();
     }
+    let proof = serde_json::json!({
+        "what": "coverage of the plan's zones",
+        "commit": r.git(&["rev-parse", "HEAD"]),
+        "result": "the tests cover the UI and payment paths",
+        "command": "sh tests/run.sh",
+        "output": "/tmp/plan-coverage.out",
+    }).to_string();
     let mut args = vec![
         "approve",
         "blueprint",
@@ -181,6 +188,8 @@ fn approve_plan(r: &Repo, extra: &[&str]) {
         "Person",
         "--where",
         "conversation",
+        "--proof",
+        &proof,
         "gdd/gates.yaml",
         "gdd/protected",
         "gdd/trust.feature",

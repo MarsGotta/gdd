@@ -9,6 +9,7 @@ pub struct BriefArgs<'a> {
     pub goal: Option<&'a str>,
     pub nature: Option<&'a str>,
     pub retires: bool,
+    pub retirement: Option<&'a str>,
     pub color: Option<&'a str>,
     pub why: &'a str,
     pub files: &'a [String],
@@ -779,8 +780,13 @@ fn confirmation(scenario: &Scenario<'_>) -> String {
 }
 
 pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, confirmations: Option<&[Entry]>) -> R<()> {
-    for s in feature(text, true).scenarios {
+    let changed = changed_feature(text, original);
+    for s in &changed.scenarios {
         if s.tags().any(|tag| tag == "@observed") {
+            if confirmations.is_none() {
+                return Err(Fail::refuse("observed", format!("{file}:{} uses @observed outside an existing-behavior debt change", s.line),
+                    format!("remove the tag for a scenario that describes intended behavior, or open a debt change with gdd brief {id} --nature debt")));
+            }
             let scenario = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
             let instead = scenario.map_or_else(
                 || format!("give the scenario an @id, then have the person run gdd confirm {id} <scenario> --who <person>"),
@@ -791,7 +797,7 @@ pub(super) fn check_observed(id: &str, file: &str, text: &str, original: &str, c
     }
     if let Some(entries) = confirmations {
         let events = log::events(entries);
-        for s in changed_feature(text, original).scenarios {
+        for s in changed.scenarios {
             let case = s.tags().find_map(|tag| tag.strip_prefix("@id:")).filter(|s| crate::valid_id(s));
             let confirmed = case.is_some_and(|case| {
                 let snapshot = confirmation(&s);
@@ -1229,7 +1235,10 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             None
         };
 
-        let retires = a.retires || l.state.progress.retires;
+        let retirement = super::closing::one_line("--retirement", a.retirement)?
+            .or_else(|| l.entries.iter().rev().filter_map(Entry::event)
+                .find_map(|v| v["retirement"].as_str().map(str::to_owned)));
+        let retires = a.retires || retirement.is_some() || l.state.progress.retires;
         let promised = promised(a)?;
         if let Some(differs) = copy_differs(&l) {
             out.act(differs);
@@ -1252,7 +1261,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             }
         }
         let mut trust_lost = vec![];
-        if let Some(f) = a.fixes.filter(|f| *f != "none") {
+        if let Some(f) = undoes.or(a.fixes.filter(|f| *f != "none")) {
             check_product_id(f)?;
             let fixed = state::Progress::of(f, &l.project.read_log(f));
             if f == id || fixed.shipped.is_none() {
@@ -1273,7 +1282,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                             .find_map(|start| touched(ctx, start, shipped).ok())
                     });
                 if paths.is_none() {
-                    out.act(format!("Git could not read the judged or shipped diff for {f}. This fix revokes every trusted rule in the plan"));
+                    out.act(format!("Git could not read the judged or shipped diff for {f}. This change revokes every trusted rule in the plan"));
                 }
                 trust_lost = color::trust_lost(&ctx.root, &l.bp, paths.as_deref()).map_err(Fail::usage)?;
                 color::remove_lost_trust(&mut l.bp, trust_lost.iter());
@@ -1389,6 +1398,9 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             }
             if retires {
                 command.push_str(" --retires");
+                if let Some(what) = &retirement {
+                    command.push_str(&format!(" --retirement {}", gates::quote(what)));
+                }
             }
             (files, command)
         };
@@ -1487,7 +1499,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             if let Ok(text) = std::fs::read_to_string(ctx.root.join(file)) {
                 let original = git::show(&ctx.root, &base, file.trim_start_matches("./")).unwrap_or_default();
                 if text != original {
-                    check_observed(id, file, &text, &original, (nature != "new").then_some(&l.entries))?;
+                    check_observed(id, file, &text, &original, (nature == "debt").then_some(&l.entries))?;
                 }
             }
             check_form(ctx, &base, file, out, &mut faults)?;
@@ -1788,6 +1800,9 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         }
         if retires {
             ev["retires"] = json!(true);
+            if let Some(retirement) = retirement {
+                ev["retirement"] = json!(retirement);
+            }
         }
         if let Some(goal) = &goal {
             ev["goal"] = goal.clone();
@@ -1822,7 +1837,13 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         if !unchecked.is_empty() {
             ev["unchecked"] = json!(unchecked);
         }
+        if let Some(target) = undoes {
+            ev["undo_question"] = json!({"about": target, "what": "Which check was missing?"});
+        }
         let line = write(&l, id, &ev)?;
+        if let Some(target) = undoes {
+            super::closing::undo_follow_up(&l.project, target, out);
+        }
         if !trust_lost.is_empty() {
             out.say(format!("provisional again after {id}: {}", trust_lost.iter()
                 .map(|loss| str_of(loss, "rule")).collect::<Vec<_>>().join(", ")));
@@ -1841,6 +1862,8 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             out.say(format!("  zone {z}: {}", ps.join(", ")));
         }
         super::zones::show_plan(out, &plan);
+        let debt_paths = touched_color(ctx, &l)?.map_or_else(|| planned.clone(), |(paths, _)| paths);
+        backlog::show_debt(&l.project, &debt_paths, out);
         if !c.uncovered.is_empty() && !l.bp.split() {
             out.act(format!(
                 "no zone covers {}: never green; propose its zone in the backlog",
@@ -1867,6 +1890,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         // Said once, when the change starts: a later version of its brief starts nothing.
         if log_kind(id) == LogKind::Change && l.state.progress.brief_line.is_none() {
             setup_ahead(ctx, &l.bp, &c, &planned, out);
+            super::closing::say_open_goals(&l.project, &l.bp, time::now(), out);
         }
         if let Some(closes) = closes {
             out.act(format!(
@@ -2033,7 +2057,7 @@ fn show_clashes(ctx: &Ctx, project: &Project, id: &str, brief: &Value, out: &mut
     }
     out.fact("clashes", json!(clashes));
     if !open_goals.is_empty() {
-        out.fact("open_goals", json!(open_goals));
+        out.fact("other_open_goals", json!(open_goals));
     }
 }
 
@@ -2052,6 +2076,15 @@ fn ids_it_changes(original: &str, text: &str) -> Vec<String> {
         .filter(|id| crate::valid_id(id))
         .map(str::to_string)
         .collect()
+}
+
+pub(super) fn retired_scenario_ids(root: &Path, p: &state::Progress) -> BTreeSet<String> {
+    let Some(base) = &p.base else { return BTreeSet::new() };
+    p.brief_files.iter().filter(|(file, _)| file.ends_with(".feature")).flat_map(|(file, blob)| {
+        let original = git::show(root, base, file).unwrap_or_default();
+        let current = git::blob_text(root, blob).unwrap_or_default();
+        ids_it_changes(&original, &current)
+    }).collect()
 }
 
 /// Tests that cite a scenario the base had and this version changes or takes out (decision 218).

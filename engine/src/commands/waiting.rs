@@ -66,7 +66,7 @@ pub(super) fn question_fields(
         !text.trim().is_empty() && !text.starts_with('<') && !text.eq_ignore_ascii_case("none")
     };
     let again = format!(
-        "have the role resend one `question:` line and a `proof:` with what it measured, the version, the result and how to repeat it: gdd report {id} {role} <file>"
+        "have the role resend one `question:` line and a `proof:` with the measurement, commit, result, repeat command and output path: gdd report {id} {role} <file>"
     );
     let what = r
         .question
@@ -81,9 +81,10 @@ pub(super) fn question_fields(
             Fail::refuse(
                 "question-without-proof",
                 "a role's question needs proof",
-                &again,
+                format!("{again}. Use {}", super::measuring::PROOF),
             )
         })?;
+    let measurement = super::measuring::proof(Some(proof), &again)?;
     let person = match r.question_scope.as_deref() {
         None => protected_question(l, what)? || protected_question(l, proof)?,
         Some("goal" | "protected") => true,
@@ -99,6 +100,7 @@ pub(super) fn question_fields(
         ("role", json!(role)),
         ("what", json!(what)),
         ("proof", json!(proof)),
+        ("measurement", measurement),
         ("version", json!(l.state.progress.version)),
         ("head", json!(l.state.git.head)),
         ("person_required", json!(person)),

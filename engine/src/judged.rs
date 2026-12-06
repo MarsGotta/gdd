@@ -16,6 +16,7 @@ pub struct GitView {
     pub seal_tip: Option<String>,
     pub nature_mismatch: Vec<String>,
     pub nature_expands: Vec<String>,
+    pub tests_only: bool,
     pub around_judges: bool,
     pub merge_changes_product: bool,
     /// Past gates that failed, the seal moved and the head took it in together with something
@@ -80,6 +81,25 @@ fn surrounding_path(path: &str) -> bool {
     path.split('/').any(|part| matches!(part, "doc" | "docs" | "documentation" | ".github" | ".gitlab" | "ci"))
         || name.starts_with("readme") || name.starts_with("changelog") || name.starts_with("license")
         || name.ends_with(".md") || name.ends_with(".rst") || name.ends_with(".feature")
+}
+
+pub(crate) fn only_tests(
+    root: &std::path::Path, bp: &crate::blueprint::Blueprint, id: &str, p: &Progress, gv: &GitView,
+) -> bool {
+    if bp.gate_key() != "gates" || p.shipped.is_some() || p.skips_build() || p.brief_line.is_none()
+        || p.brief_stopped.is_some() || p.kind != Some(LogKind::Change)
+    {
+        return false;
+    }
+    let from = if p.sealed_any { p.start.as_deref() } else { gv.main_tip.as_deref() };
+    let Some((from, head)) = from.zip(gv.head.as_deref()) else { return false };
+    let Some(base) = crate::git::merge_base(root, from, head) else { return false };
+    let Ok(mut paths) = crate::git::diff_names(root, &base, head) else { return false };
+    let brief = format!("gdd/briefs/{id}.md");
+    paths.retain(|file| file != &brief && !bookkeeping_known(root, id, head, file));
+    let declared = declared_tests(root, bp, &paths).unwrap_or_default();
+    !paths.is_empty() && paths.iter().all(|file| !file.ends_with(".feature")
+        && (test_path(file) || declared.contains(file)))
 }
 
 /// The orchestrator's bookkeeping, by name: what the layer itself commits as bookkeeping. That is
@@ -229,8 +249,8 @@ impl GitView {
             return gv;
         }
         let p = Progress::of(id, entries);
-        if p.checks_only() && gv.branch.is_none() && gv.head.is_none() && gv.seal_tip.is_some() {
-            gv.branch = Some(format!("gdd-seal/{id}"));
+        if p.checks_only() && branch.is_none() && head.is_none() {
+            gv.branch = gv.seal_tip.as_ref().map(|_| format!("gdd-seal/{id}"));
             gv.head = gv.seal_tip.clone();
         }
         if p.brief_stopped.is_none() && p.shipped.is_none()
@@ -244,8 +264,8 @@ impl GitView {
             };
             let base = crate::git::merge_base(root, from, head).unwrap_or_else(|| from.clone());
             let mut paths = crate::git::diff_names(root, &base, head).unwrap_or_default();
-            let declared = crate::project::Project::open(root).blueprint_at(&base)
-                .and_then(|bp| declared_tests(root, &bp, &paths).ok()).unwrap_or_default();
+            let bp = crate::project::Project::open(root).blueprint_at(&base);
+            let declared = bp.as_ref().and_then(|bp| declared_tests(root, bp, &paths).ok()).unwrap_or_default();
             let tests = |file: &String| test_path(file) || declared.contains(file);
             gv.nature_expands = paths.iter().filter(|file| {
                 !tests(file) && !surrounding_path(file) && !is_bookkeeping(file)
@@ -264,7 +284,7 @@ impl GitView {
             } else {
                 paths.retain(|f| match p.nature() {
                     "text" => tests(f) || code_path(f),
-                    "tidy" => tests(f),
+                    "tidy" => tests(f) && bp.as_ref().is_none_or(|bp| bp.gate_key() == "checks"),
                     "fix" => false,
                     _ => !bookkeeping_known(root, id, head, f) && (
                         !(tests(f) || f.ends_with(".feature") || f == "gdd/debt.md" || *f == format!("gdd/briefs/{id}.md"))
@@ -483,6 +503,7 @@ impl GitView {
             seal_brought_more: false,
             nature_mismatch: vec![],
             nature_expands: vec![],
+            tests_only: false,
             around_judges: false,
             behind_main: vec![],
             seal_tip: crate::git::commit_of(root, &format!("refs/heads/gdd-seal/{id}")),

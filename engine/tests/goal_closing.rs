@@ -58,6 +58,12 @@ fn one_verdict_closes_two_shipped_changes() {
     assert_eq!(look.code, 0, "{}", look.out);
     assert_eq!(look.facts["changes"].as_array().unwrap().len(), 2);
     assert!(look.has("Support inbox"), "{}", look.out);
+    for run in [r.gdd(&["next", "upcoming"]), r.gdd(&["brief", "upcoming", "--nature", "tidy"])] {
+        assert_eq!(run.facts["open_goals"].as_array().unwrap().len(), 1, "{}", run.out);
+        assert_eq!(run.facts["open_goals"][0]["id"], "coupon-help");
+        assert_eq!(run.out.lines().filter(|line| line.starts_with("Goal coupon-help has been")).count(), 1);
+    }
+    assert!(look.has("which gate was missing"), "{}", look.out);
     let verdict = r.gdd(&[
         "close",
         "coupon-help",
@@ -69,11 +75,13 @@ fn one_verdict_closes_two_shipped_changes() {
         "Support inbox",
         "--saw",
         "Two fewer coupon questions",
+        "--missing-gate", "Expired coupon coverage",
     ]);
     assert_eq!(verdict.code, 0, "{}", verdict.out);
     let records = r.log_lines("blueprint");
     let closed = records.last().unwrap();
     assert_eq!(closed["goal_id"], "coupon-help");
+    assert_eq!(closed["missing_gate"], "Expired coupon coverage");
     assert_eq!(closed["changes"].as_array().unwrap().len(), 2);
     for id in ["coupon-form", "coupon-errors"] {
         let next = r.gdd(&["next", id]);

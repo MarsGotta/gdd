@@ -332,11 +332,15 @@ fn a_touch_outside_the_brief_can_make_the_change_undelegatable() {
     assert_eq!(waiver.facts["refused"], "seat-irreversible", "{}", waiver.out);
 }
 
-fn approve_plan(r: &Repo, protection: &str) {
+fn approve_plan(r: &Repo, protection: &str) -> Run {
     r.context_answered();
+    let commit = r.git(&["rev-parse", "HEAD"]);
+    let proof = serde_json::json!({"what":"zone coverage", "commit":commit, "result":"the gates cover the UI",
+        "command":"sh tests/run.sh", "output":"/tmp/zone.out"}).to_string();
     let approval = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person",
-        "--where", "conversation", "gdd/gates.yaml", protection, "gdd/trust.feature"]);
+        "--where", "conversation", "--proof", &proof, "gdd/gates.yaml", protection, "gdd/trust.feature"]);
     assert_eq!(approval.code, 0, "{}", approval.out);
+    approval
 }
 
 fn emergency_plan() -> Repo {
@@ -450,4 +454,64 @@ fn an_owed_gate_uses_its_approved_split_plan_after_the_plan_changes() {
     let verify = r.gdd(&["verify", "page"]);
     assert_eq!(verify.code, 0, "{}", verify.out);
     assert!(!verify.has("the approved blueprint for the owed gate slow is unavailable"), "{}", verify.out);
+}
+
+
+#[test]
+fn approving_a_zone_move_records_its_measurement_and_actor_once() {
+    let r = split_repo(Some("/src/pay/ @owner\n"), TRUST);
+    r.context_answered();
+    let args = ["approve", "blueprint", "--of", "blueprint", "--who", "Person",
+        "--where", "conversation", "gdd/gates.yaml", "gdd/protected", "gdd/trust.feature"];
+    let missing = r.gdd(&args);
+    assert_eq!(missing.facts["refused"], "measurement", "{}", missing.out);
+    let approve = approve_plan(&r, "gdd/protected");
+    let moves = approve.facts["zone_moves"].as_array().unwrap();
+    assert_eq!(moves.len(), 2);
+    assert_eq!(moves[0]["path"], "/src/pay/");
+    assert_eq!(moves[0]["owner"], "@owner");
+    assert_eq!(moves[1]["rule"], "ui");
+    assert_eq!(moves[1]["date"], "2026-12-05");
+    assert!(moves[1]["reason"].as_str().unwrap().contains("caught the regressions"));
+    assert!(moves.iter().all(|change| change["who"] == "Person"));
+    let same = r.gdd(&args);
+    assert_eq!(same.code, 0, "{}", same.out);
+    assert!(same.facts["zone_moves"].is_null());
+    r.write("gdd/trust.feature", "Feature: Trusted zones\n");
+    let removal = approve_plan(&r, "gdd/protected");
+    assert_eq!(removal.facts["zone_moves"][0]["move"], "provisional");
+    assert_eq!(removal.facts["zone_moves"][0]["rule"], "ui");
+}
+
+#[test]
+fn an_undo_returns_the_shipped_zone_to_provisional_and_opens_one_question() {
+    let r = Repo::new();
+    assert_eq!(r.gdd(&["upgrade-blueprint", "--split"]).code, 0);
+    r.write("gdd/trust.feature", TRUST);
+    r.commit("Adopt split plan and grant trust");
+    let path = "src/ui/page.txt";
+    let original = r.read(path);
+    assert_eq!(r.gdd(&["brief", "shipped-ui", "--nature", "tidy", "--paths", path]).code, 0);
+    r.commit_on("work/shipped-ui", Some("main"), &[(path, "Changed\n")], "Change page");
+    assert_eq!(r.report("shipped-ui", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "shipped-ui"]).code, 0);
+    let pass = r.review_pass("shipped-ui", "green", "");
+    assert_eq!(r.report("shipped-ui", "review", &pass, &[]).code, 0);
+    let description = r.gdd(&["ship", "shipped-ui", "--describe"]);
+    assert!(description.has(":(exclude)gdd/log/**"), "{}", description.out);
+    assert!(description.has(":(exclude)gdd/backlog.md"), "{}", description.out);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge change", "work/shipped-ui"]);
+    assert_eq!(r.gdd(&["ship", "shipped-ui", "--done", "main"]).code, 0);
+    r.commit_on("work/undo-ui", Some("main"), &[(path, &original)], "Revert the product diff");
+    let args = ["brief", "undo-ui", "--nature", "undo", "--undoes", "shipped-ui", "--paths", path];
+    for _ in 0..2 {
+        let undo = r.gdd(&args);
+        assert_eq!(undo.code, 0, "{}", undo.out);
+        assert_eq!(undo.facts["undo_follow_up"], "undo-check-shipped-ui");
+    }
+    let log = r.log_lines("undo-ui");
+    assert_eq!(log[0]["undo_question"]["about"], "shipped-ui");
+    assert_eq!(log[0]["trust_lost"][0]["rule"], "ui");
+    assert_eq!(r.read("gdd/backlog.md").matches("Which check was missing for shipped-ui?").count(), 1);
+    color_is(&r, &[path], "yellow");
 }

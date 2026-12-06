@@ -226,12 +226,15 @@ pub fn describe(
         if color == "red" {
             "No way to undo it was written: on red, the person decides knowing that.".into()
         } else {
-            // The change's log comes in with the merge and goes on after it, so git can't take
-            // it out with the rest: the way back says what to do where it stops.
-            "Revert its merge commit (`git revert -m 1 <merge>`). Where git stops on the change's log or the backlog, which went on after the merge, keep them as they are and go on: `git checkout HEAD -- gdd/log gdd/backlog.md`, then `git revert --continue`.".into()
+            revert_merge("<merge>")
         }
     }));
     out.join("\n")
+}
+
+/// Reverse the product patch even when the merge included a log that has since grown.
+pub(crate) fn revert_merge(commit: &str) -> String {
+    format!("To git revert a merge while keeping its accounting, apply and stage the inverse with git diff --binary {commit} {commit}^1 -- . ':(exclude)gdd/log/**' ':(exclude)gdd/backlog.md' | git apply --3way --index. Commit it with a message body of This reverts commit {commit}.")
 }
 
 // ----- what went into the main branch -----

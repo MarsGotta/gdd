@@ -527,6 +527,11 @@ fn next_in_setup(
 }
 
 fn nature_mismatch(id: &str, p: &Progress, git: &GitView) -> Option<Next> {
+    if git.tests_only && p.brief_stopped.is_none() {
+        return Some(blocked("brief", "checks-only",
+            format!("{id} only edits tests, which belong to the checks role"),
+            format!("gdd brief {id} --nature checks")));
+    }
     if git.nature_mismatch.is_empty() || p.brief_stopped.is_some() {
         return None;
     }

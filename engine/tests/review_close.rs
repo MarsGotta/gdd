@@ -12,8 +12,23 @@ fn repo() -> Repo {
     r.write("gdd/trust.feature", "Feature: Trusted zones\n  Rule: ui\n    2026-12-05 because its gates caught regressions.\n    Scenario: UI files\n      Given a change that touches \"src/ui/**\"\n      Then its color is green\n");
     r.write("src/ui/widget.test.js", "// existing check\n");
     r.write("src/ui/testdata/golden.json", "{\"total\": 3}\n");
+    r.write("features/widget.feature", "Feature: Widget\n  @id:widget-text\n  Scenario: Show the label\n    Given a widget\n    Then its label is visible\n");
     r.commit("Adopt the split plan and track a test");
     r
+}
+
+fn test_correction(r: &Repo, files: &[&str]) -> String {
+    let commit = r.git(&["rev-parse", "main"]);
+    let proof = serde_json::json!({"what": "widget selector", "commit": commit, "result": "visible",
+        "command": "sh tests/run.sh", "output": "/tmp/widget.out"});
+    let cases = files.iter().map(|file| format!("test-edit: {file} | widget-text")).collect::<Vec<_>>().join("\n");
+    report_block("gdd-build", "done").replace("caught: none", &format!("caught: none\n{cases}\nproof: {proof}"))
+}
+
+fn approve_debt(r: &Repo) {
+    r.context_answered();
+    ok(r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person",
+        "--where", "conversation", "gdd/blueprint.md", "gdd/debt.md"]));
 }
 
 #[test]
@@ -75,7 +90,7 @@ fn build_records_the_head_for_its_test_edits() {
         ],
         "build",
     );
-    ok(r.report("w", "build", &report_block("gdd-build", "done"), &[]));
+    ok(r.report("w", "build", &test_correction(&r, &["src/ui/widget.test.js"]), &[]));
     assert_eq!(r.log_lines("w").last().unwrap()["head"], b1);
     assert_eq!(
         r.log_lines("w").last().unwrap()["test_edits"],
@@ -132,6 +147,7 @@ fn debt_repo() -> Repo {
         "FAILED tests/test_old.py::test_known - assert 1 == 2\n",
     );
     r.commit("Record approved debt");
+    approve_debt(&r);
     r
 }
 
@@ -316,6 +332,8 @@ fn an_undo_cannot_carry_an_unreported_test_edit() {
         ],
         "Revert with a test edit",
     );
+    ok(r.gdd(&["approve", "u", "--of", "brief", "--version", "1",
+        "--who", "Person", "--where", "conversation"]));
     let run = r.gdd(&["gates", "u"]);
     assert_eq!(run.facts["refused"], "test-edits-unreported", "{}", run.out);
 }
@@ -341,7 +359,7 @@ fn the_build_report_finds_django_swift_and_fixture_tests() {
         ],
         "build",
     );
-    ok(r.report("lay", "build", &report_block("gdd-build", "done"), &[]));
+    ok(r.report("lay", "build", &test_correction(&r, &["src/ui/tests.py", "src/ui/WidgetTests/WidgetTests.swift", "src/ui/testdata/golden.json"]), &[]));
     assert_eq!(
         r.log_lines("lay").last().unwrap()["test_edits"],
         serde_json::json!([
@@ -438,10 +456,10 @@ fn the_plan_can_name_tests_in_a_project_specific_layout() {
     r.commit_on(
         "work/examples",
         Some("main"),
-        &[(path, "[]")],
+        &[(path, "[]"), ("src/ui/widget.js", "// product\n")],
         "Edit example",
     );
-    ok(r.report("examples", "build", &report_block("gdd-build", "done"), &[]));
+    ok(r.report("examples", "build", &test_correction(&r, &[path]), &[]));
     assert_eq!(
         r.log_lines("examples").last().unwrap()["test_edits"],
         serde_json::json!([path])
@@ -457,6 +475,7 @@ fn an_explicit_failure_id_format_keeps_unrecognized_errors_blocking() {
     let r = Repo::with(&bp);
     r.write("gdd/debt.md", DEBT);
     r.commit("Record approved debt");
+    approve_debt(&r);
     ok(debt_build(
         &r,
         "custom",
@@ -483,6 +502,9 @@ fn comparison_uses_debt_at_main_instead_of_the_brief_start() {
     ok(r.report("old", "build", &report_block("gdd-build", "done"), &[]));
     r.write("gdd/debt.md", "# All paid\n");
     r.commit("Remove paid debt on main");
+    let refused = r.gdd(&["gates", "old"]);
+    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
+    approve_debt(&r);
     let run = r.gdd(&["gates", "old"]);
     assert_ne!(run.code, 0, "{}", run.out);
     assert!(run.has("tests/test_old.py::test_known"), "{}", run.out);
@@ -506,27 +528,15 @@ fn a_new_source_file_in_tidy_needs_a_reviewer() {
 }
 
 #[test]
-fn a_scenario_added_under_checks_needs_a_named_confirmation() {
+fn a_checks_scenario_can_describe_intended_behavior_but_cannot_be_observed() {
     let r = Repo::new();
     ok(r.gdd_as_is(&["brief", "observations", "--nature", "checks"]));
     let file = "features/cart.feature";
     let scenario = "Feature: Cart\n  @id:valid-coupon @brief:observations\n  Scenario: A valid coupon\n    Given a valid coupon\n    When a customer uses it\n    Then the cart applies the discount\n";
+    r.write(file, &scenario.replace("@brief:observations", "@brief:observations @observed"));
+    assert_eq!(r.gdd_as_is(&["confirm", "observations", "valid-coupon", "--who", "Person"]).facts["refused"], "observed");
+    assert_eq!(r.gdd_as_is(&["seal", "observations", file]).facts["refused"], "observed");
     r.write(file, scenario);
-    assert_eq!(
-        r.gdd_as_is(&["seal", "observations", file]).facts["refused"],
-        "observed"
-    );
-    r.write(
-        file,
-        &scenario.replace("@brief:observations", "@brief:observations @observed"),
-    );
-    assert_ne!(
-        r.gdd_as_is(&["confirm", "observations", "valid-coupon"])
-            .code,
-        0
-    );
-    ok(r.gdd_as_is(&["confirm", "observations", "valid-coupon", "--who", "Person"]));
-    assert_eq!(r.log_lines("observations").last().unwrap()["who"], "Person");
     ok(r.gdd_as_is(&["seal", "observations", file]));
 }
 
@@ -584,13 +594,13 @@ fn gates_expect_the_reported_contents_of_each_edited_test() {
     let reported = r.commit_on(
         "work/same-path",
         Some("main"),
-        &[(path, "// retarget the check\n")],
+        &[(path, "// retarget the check\n"), ("src/ui/widget.js", "// product\n")],
         "Retarget test",
     );
     ok(r.report(
         "same-path",
         "build",
-        &report_block("gdd-build", "done"),
+        &test_correction(&r, &[path]),
         &[],
     ));
     r.commit_on(
@@ -619,7 +629,7 @@ fn layer_review_checks_git_when_an_old_build_step_lacks_the_edits() {
         ],
         "Correct the check and build",
     );
-    ok(r.report("old-log", "build", &report_block("gdd-build", "done"), &[]));
+    ok(r.report("old-log", "build", &test_correction(&r, &[path]), &[]));
     ok(r.gdd(&["gates", "old-log"]));
     let mut entries = r.log_lines("old-log");
     for entry in &mut entries {
@@ -630,7 +640,9 @@ fn layer_review_checks_git_when_an_old_build_step_lacks_the_edits() {
         fields.remove("round_color");
         fields.remove("nature_review");
         fields.remove("around_judges");
-        fields.remove("test_edits");
+        for key in ["test_edits", "test_scenarios", "proof"] {
+            fields.remove(key);
+        }
     }
     let text = entries
         .iter()
@@ -677,7 +689,7 @@ fn gates_refuse_a_head_from_before_the_reported_test_edit() {
         &[("src/ui/widget.test.js", "// retarget the check\n")],
         "Correct the check",
     );
-    ok(r.report("earlier", "build", &report_block("gdd-build", "done"), &[]));
+    ok(r.report("earlier", "build", &test_correction(&r, &["src/ui/widget.test.js"]), &[]));
     let run = r.gdd(&["--head", &before, "gates", "earlier"]);
     assert_eq!(run.facts["refused"], "test-edits-unreported", "{}", run.out);
 }
@@ -687,14 +699,15 @@ fn a_rebrief_can_record_existing_test_edits_for_an_exact_undo() {
     let r = repo();
     let test = "src/ui/widget.test.js";
     let original = r.read(test);
+    let page = r.read(PAGE);
     ok(r.gdd(&["brief", "shipped", "--nature", "around", "--paths", test]));
     r.commit_on(
         "work/shipped",
         Some("main"),
-        &[(test, "// fix what the test looks at\n")],
+        &[(test, "// fix what the test looks at\n"), (PAGE, "Relabel the page\n")],
         "Retarget test",
     );
-    ok(r.report("shipped", "build", &report_block("gdd-build", "done"), &[]));
+    ok(r.report("shipped", "build", &test_correction(&r, &[test]), &[]));
     ok(r.gdd(&["gates", "shipped"]));
     let review = r.review_pass("shipped", "yellow", "").replace(
         "caught: none",
@@ -727,9 +740,11 @@ fn a_rebrief_can_record_existing_test_edits_for_an_exact_undo() {
     r.commit_on(
         "work/undo-tests",
         Some("main"),
-        &[(test, &original)],
+        &[(test, &original), (PAGE, &page)],
         "Revert the correction",
     );
+    ok(r.gdd(&["approve", "undo-tests", "--of", "brief", "--version", "1",
+        "--who", "Person", "--where", "conversation"]));
     assert_eq!(
         r.gdd(&["gates", "undo-tests"]).facts["refused"],
         "test-edits-unreported"

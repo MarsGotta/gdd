@@ -900,22 +900,119 @@ pub(crate) fn debt_rows(text: &str) -> std::collections::BTreeSet<Debt> {
     rows
 }
 
-/// The committed list, less the rows a subsequent comparison recorded as paid.
-pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
-    let Some(text) = crate::git::show(&project.root, at, "gdd/debt.md") else {
-        return vec![];
-    };
-    let mut outstanding = debt_rows(&text);
-    if !outstanding.is_empty() {
-        for id in project.log_ids() {
-            for (_, event) in crate::log::events(&project.read_log(&id)) {
-                if crate::log::is_step(event, "gates") {
-                    for paid in event["debt_paid"].as_array().into_iter().flatten().filter_map(Debt::from_record) {
-                        outstanding.remove(&paid);
-                    }
-                }
-            }
+/// Keep the numerical baselines available to inventory. A count cannot identify a failing test.
+pub(crate) fn debt_baselines(text: &str) -> Vec<serde_json::Value> {
+    let mut table = false;
+    let mut baselines = Vec::new();
+    for line in text.lines() {
+        let Some(row) = cells(line) else { table = false; continue };
+        if row.iter().map(|s| s.to_ascii_lowercase()).eq(
+            ["gate", "command", "baseline", "measured at", "zone", "backlog"].map(str::to_owned)
+        ) {
+            table = true;
+        } else if table && !separator(&row) && let [gate, command, baseline, at, zone, item] = row.as_slice()
+            && crate::valid_id(gate)
+        {
+            baselines.push(serde_json::json!({"gate": gate, "command": clean(command), "baseline": baseline,
+                "measured_at": at, "zone": zone, "backlog": item}));
         }
     }
-    outstanding.into_iter().collect()
+    baselines
+}
+
+/// All debt the layer reproduced, and payments that keep those failures from coming back as debt.
+fn debt_history(project: &crate::project::Project) -> (std::collections::BTreeSet<Debt>, std::collections::BTreeSet<Debt>) {
+    let mut found = std::collections::BTreeSet::new();
+    let mut paid = std::collections::BTreeSet::new();
+    for id in project.log_ids() {
+        let entries = project.read_log(&id);
+        for (_, event) in crate::log::events(&entries).into_iter().filter(|(_, event)| crate::log::is_step(event, "gates")) {
+            found.extend(event["debt_found"].as_array().into_iter().flatten().filter_map(Debt::from_record));
+            paid.extend(event["debt_paid"].as_array().into_iter().flatten().filter_map(Debt::from_record));
+        }
+    }
+    (found, paid)
+}
+
+/// Recognize a narrower literal path under an existing directory scope.
+fn narrower_piece(piece: &str, previous: &str) -> bool {
+    let literal = |path: &str| !path.starts_with(['/', ':'])
+        && !path.contains(['*', '?', '[', '\\'])
+        && !path.split('/').any(|part| matches!(part, "." | ".."));
+    let candidate = piece.strip_prefix(":(literal)").unwrap_or(piece).trim_end_matches('/');
+    let prior = previous.strip_prefix(":(literal)")
+        .or_else(|| previous.strip_prefix(":(glob)").and_then(|path| path.strip_suffix("/**")))
+        .unwrap_or(previous).trim_end_matches('/');
+    literal(candidate) && !candidate.is_empty()
+        && (previous == ":(glob)**" || literal(prior) && !prior.is_empty()
+            && candidate.strip_prefix(prior).is_some_and(|suffix| suffix.starts_with('/')))
+}
+
+/// Current authority comes from the newest approval. Older approvals show which rows were removed.
+fn approved_debt(project: &crate::project::Project) -> (std::collections::BTreeSet<Debt>, std::collections::BTreeSet<Debt>) {
+    let entries = project.read_log("blueprint");
+    let voided = crate::log::voided(&entries);
+    let mut current = std::collections::BTreeSet::new();
+    let mut historical = std::collections::BTreeSet::new();
+    let mut blobs = std::collections::BTreeMap::new();
+    for entry in &entries {
+        let Some(event) = entry.event().filter(|event| crate::log::kind(event) == "approval"
+            && matches!(event["of"].as_str(), Some("blueprint" | "debt"))) else { continue };
+        current.clear();
+        if voided.contains(&entry.line) {
+            continue;
+        }
+        let Some(blob) = event["files"].as_object()
+            .and_then(|files| crate::project::approved_file(files, "gdd/debt.md")) else { continue };
+        let rows = blobs.entry(blob).or_insert_with(|| crate::git::blob_text(&project.root, blob)
+            .map_or_else(Default::default, |text| debt_rows(&text)));
+        current.extend(rows.iter().cloned());
+        historical.extend(rows.iter().cloned());
+    }
+    (current, historical)
+}
+
+impl Debt {
+    pub(crate) fn narrows(&self, before: &Debt) -> bool {
+        self.kind == before.kind && self.gate == before.gate && self.what == before.what
+            && (self.piece == before.piece || narrower_piece(&self.piece, &before.piece))
+    }
+}
+
+pub(crate) fn debt_status(project: &crate::project::Project, at: &str) -> (Vec<Debt>, Vec<Debt>) {
+    let (mut outstanding, mut paid) = debt_history(project);
+    let current = crate::git::show(&project.root, at, "gdd/debt.md")
+        .map_or_else(Default::default, |text| debt_rows(&text));
+    let (approved, historical) = approved_debt(project);
+    for row in &historical {
+        if !current.iter().any(|current| current.narrows(row)) {
+            paid.insert(row.clone());
+        }
+    }
+    outstanding.extend(current.into_iter().filter(|row| {
+        row.kind != "failures" || approved.iter().any(|old| row.narrows(old))
+    }));
+    outstanding.retain(|row| !paid.iter().any(|old| row.narrows(old)));
+    (outstanding.into_iter().collect(), paid.into_iter().collect())
+}
+
+pub(crate) fn debt(project: &crate::project::Project, at: &str) -> Vec<Debt> {
+    debt_status(project, at).0
+}
+
+pub(crate) fn show_debt(project: &crate::project::Project, paths: &[String], out: &mut crate::out::Out) {
+    if paths.is_empty() {
+        return;
+    }
+    let at = crate::git::branch_ref(&crate::git::main_branch(&project.root));
+    let rows: Vec<_> = debt(project, &at).into_iter().filter(|row| {
+        crate::git::match_paths(&project.root, paths, std::slice::from_ref(&row.piece))
+            .is_ok_and(|files| !files.is_empty())
+    }).collect();
+    if !rows.is_empty() {
+        for row in &rows {
+            out.say(format!("Debt on {} ({}). {}", row.piece, row.kind, row.what));
+        }
+        out.fact("debt", serde_json::json!(rows.iter().map(Debt::record).collect::<Vec<_>>()));
+    }
 }

@@ -40,7 +40,10 @@ fn judgment_repo(read_only: bool) -> Repo {
     r
 }
 
-fn question(r: &Repo, id: &str, role: &str, what: &str, proof: &str) -> usize {
+fn question(r: &Repo, id: &str, role: &str, what: &str, result: &str) -> usize {
+    let commit = r.git(&["rev-parse", "main"]);
+    let proof = serde_json::json!({"what": "accessibility label", "commit": commit, "result": result,
+        "command": "sh tests/run.sh", "output": "/tmp/a11y.out"});
     let q = r.report(
         id,
         role,
@@ -389,7 +392,7 @@ fn a_citation_of_a_sealed_scenario_can_be_clarified_within_the_goal() {
         (
             "help",
             "Can we change the text?",
-            "I reproduced this at `features/help.feature:4:2` on v1.",
+            "features/help.feature:4:2",
         ),
     ] {
         let [brief, feature] = sealed_brief(&r, id);

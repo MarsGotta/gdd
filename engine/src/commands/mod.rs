@@ -339,6 +339,7 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let now = time::now();
     let state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
     let mut l = Loaded { project, bp, entries, state, fresh_launch: None };
+    l.state.git.tests_only = crate::judged::only_tests(&ctx.root, &l.bp, id, &l.state.progress, &l.state.git);
     let paths = brief::gate_paths(ctx, &l.bp, &l.state)?;
     l.state.progress.gate_proofs_due = reports::gate_proofs_due(&l.project, &l.bp, &l.state.progress, &l.entries, &paths)?;
     let p = &l.state.progress;
@@ -488,6 +489,10 @@ fn main_blueprint(ctx: &Ctx) -> Option<Blueprint> {
 /// Refuse a step the state doesn't allow yet, with what moves the work instead. `head` is the
 /// commit a gates step would judge.
 fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
+    if l.state.git.tests_only && matches!(step, "build" | "gates" | "review" | "ship") {
+        return Err(Fail::refuse("checks-only", format!("{id} only edits tests, which belong to the checks role"),
+            format!("gdd brief {id} --nature checks")));
+    }
     if l.bp.gate_key() == "gates" && matches!(step, "checks" | "build")
         && (l.state.next.step == "reading"
             || l.state.next.step == "brief" && l.state.progress.nature() == "new"

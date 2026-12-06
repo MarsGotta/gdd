@@ -265,6 +265,7 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
         goal: goal.as_deref(),
         nature: Some(nature.map_or(p.nature(), |v| str_of(v, "nature"))),
         retires: nature.is_some_and(|v| v["retires"] == true),
+        retirement: None,
         color: None,
         why: "",
         files: &files,

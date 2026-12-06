@@ -166,7 +166,8 @@ fn reply(r: &Repo, result: Value) {
 }
 
 fn question(r: &Repo, id: &str) -> usize {
-    let q = r.report(id, "build", "```gdd-report\nskill: gdd-build\nquestion: What is the label?\nproof: On v1 there were two names. Repeat with the accessibility check.\n```", &[]);
+    let head = r.git(&["rev-parse", "main"]);
+    let q = r.report(id, "build", &format!("```gdd-report\nskill: gdd-build\nquestion: What is the label?\nproof: {{\"what\":\"accessible name\",\"commit\":\"{head}\",\"result\":\"two names\",\"command\":\"sh tests/run.sh\",\"output\":\"/tmp/a11y.out\"}}\n```"), &[]);
     assert_eq!(q.code, 0, "{}", q.out);
     q.facts["line"].as_u64().unwrap() as usize
 }
@@ -446,7 +447,14 @@ fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
     let checks = r.report(id, "checks", &proof(&[("search-1", 1), ("search-2", 2)]), &[]);
     assert_eq!(checks.code, 0, "{}", checks.out);
     r.commit_on("work/search", Some("gdd-seal/search"), &[("src/core/app.txt", "ok label\n")], "Build the status");
-    let q = r.report(id, "build", "```gdd-report\nskill: gdd-build\nresult: done\nquestion: Can @id:search-1 say ready instead?\nproof: The result at v1 says ready. Repeat by reading the status.\n```", &[]);
+    let measurement = serde_json::json!({
+        "what": "the search status",
+        "commit": r.git(&["rev-parse", "work/search"]),
+        "result": "the displayed status should read ready",
+        "command": "cat src/core/app.txt",
+        "output": "/tmp/search-status.out",
+    });
+    let q = r.report(id, "build", &format!("```gdd-report\nskill: gdd-build\nresult: done\nquestion: Can @id:search-1 say ready instead?\nproof: {measurement}\n```"), &[]);
     assert_eq!(q.code, 0, "{}", q.out);
     reply(&r, serde_json::json!({"decision":"answer","text":"Use ready for the status.","correction":{"scenario":"search-1","from":"it says ok","to":"it says ready"}}));
     let before = r.git(&["rev-parse", "gdd-seal/search"]);

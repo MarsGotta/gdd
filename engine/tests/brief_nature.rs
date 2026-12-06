@@ -65,12 +65,10 @@ fn a_new_change_without_a_goal_is_refused() {
     }
 }
 
-fn confirmed_brief(r: &Repo, id: &str) -> [String; 2] {
+fn sealed_brief(r: &Repo, id: &str) -> [String; 2] {
     let docs = brief_md(r, id);
     let feature = format!("features/{id}.feature");
-    r.write(&feature, &ok_feature(id).replace(&format!("@id:{id}-1"), &format!("@id:{id}-1 @observed")));
-    let confirm = r.gdd(&["confirm", id, &format!("{id}-1"), "--who", "Person"]);
-    assert_eq!(confirm.code, 0, "{}", confirm.out);
+    r.write(&feature, &ok_feature(id));
     let seal = r.gdd(&["seal", id, &docs, &feature]);
     assert_eq!(seal.code, 0, "{}", seal.out);
     [docs, feature]
@@ -79,7 +77,7 @@ fn confirmed_brief(r: &Repo, id: &str) -> [String; 2] {
 #[test]
 fn tidy_goes_straight_to_build_even_with_a_sealed_brief() {
     let r = Repo::new();
-    let files = confirmed_brief(&r, "a1");
+    let files = sealed_brief(&r, "a1");
     let brief = r.gdd_as_is(&["brief", "a1", &files[0], &files[1], "--nature", "tidy"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     assert_eq!(brief.facts["next"], "build", "{}", brief.out);
@@ -299,7 +297,7 @@ fn around_requires_a_person_when_its_seal_has_judging_files() {
     let r = Repo::new();
     r.write("src/ui/config.txt", "disabled\n");
     r.commit("Track the existing configuration");
-    let files = confirmed_brief(&r, "a1");
+    let files = sealed_brief(&r, "a1");
     let brief = r.gdd_as_is(&["brief", "a1", &files[0], &files[1], "--nature", "around"]);
     assert_eq!(brief.facts["next"], "build", "{}", brief.out);
     r.commit_on(

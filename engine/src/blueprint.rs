@@ -102,6 +102,7 @@ pub struct Zone {
     pub(crate) owners: Vec<String>,
     pub(crate) irreversible: bool,
     pub(crate) trusted_on: Option<String>,
+    pub(crate) trust_reason: Option<String>,
 }
 
 impl Zone {
@@ -283,6 +284,7 @@ fn protected_zones(text: &str, strict: bool) -> Result<Vec<Zone>, String> {
             irreversible: entry.split_whitespace().skip(1).chain(comment.split_whitespace())
                 .any(|word| word == "irreversible"),
             trusted_on: None,
+            trust_reason: None,
         });
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -336,7 +338,8 @@ fn trusted_zones(text: &str) -> Result<Vec<Zone>, String> {
                 return Err(problem("add at least one Scenario"));
             }
             zones.push(Zone { id: title.into(), color: "green".into(), paths, gates: None,
-                who: None, owners: vec![], irreversible: false, trusted_on: Some(date.into()) });
+                who: None, owners: vec![], irreversible: false, trusted_on: Some(date.into()),
+                trust_reason: Some(if description.is_empty() { title.replace(date, "").trim().into() } else { description }) });
         }
     }
     Ok(zones)
@@ -948,6 +951,7 @@ impl Blueprint {
                     owners: vec![],
                     irreversible: z["irreversible"] == true,
                     trusted_on: None,
+                    trust_reason: None,
                 })
             })
             .collect()

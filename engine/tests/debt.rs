@@ -17,6 +17,13 @@ fn build(r: &Repo, id: &str, page: &str) {
     assert_eq!(report.code, 0, "{}", report.out);
 }
 
+fn approve_debt(r: &Repo) {
+    r.context_answered();
+    let approval = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Person",
+        "--where", "conversation", "gdd/blueprint.md", "gdd/debt.md"]);
+    assert_eq!(approval.code, 0, "{}", approval.out);
+}
+
 #[test]
 fn comparison_warns_about_old_failures_and_blocks_a_new_one() {
     let bp = BLUEPRINT.replace(
@@ -26,6 +33,7 @@ fn comparison_warns_about_old_failures_and_blocks_a_new_one() {
     let r = Repo::with(&bp);
     r.write("gdd/debt.md", DEBT);
     r.commit("Record approved debt");
+    approve_debt(&r);
     build(&r, "old", "old assertion\n");
     let old = r.gdd(&["gates", "old"]);
     assert_eq!(old.code, 0, "{}", old.out);
@@ -47,6 +55,7 @@ fn a_failure_that_disappeared_blocks_if_it_comes_back() {
     let r = Repo::with(&bp);
     r.write("gdd/debt.md", DEBT);
     r.commit("Record approved debt");
+    approve_debt(&r);
     build(&r, "fixed", "fixed\n");
     let fixed = r.gdd(&["gates", "fixed"]);
     assert_eq!(fixed.code, 0, "{}", fixed.out);
@@ -84,4 +93,75 @@ fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
     assert!(!r.read(path).contains("@observed"));
     let seal = r.gdd_as_is(&["seal", "a1", path]);
     assert_eq!(seal.code, 0, "{}", seal.out);
+}
+
+#[test]
+fn unittest_failure_seen_on_base_is_recorded_and_shown_once() {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    command: 'cat src/ui/page.txt; exit 1'");
+    let r = Repo::with(&bp);
+    let failure = "test_label (test_widget.WidgetTests.test_label) ... FAIL\nFAIL: test_label (test_widget.WidgetTests.test_label)\nFAILED (failures=1)\n";
+    r.write(PAGE, failure);
+    let base = r.commit("The baseline already fails");
+    build(&r, "old-label", &format!("{failure}\n"));
+    let gates = r.gdd(&["gates", "old-label"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let events = r.log_lines("old-label");
+    let debt = &events.last().unwrap()["debt_found"][0];
+    assert_eq!(debt["base"], base);
+    assert_eq!(debt["what"], "test_widget.WidgetTests.test_label");
+    assert_eq!(debt["gate"], "tests");
+    let next = r.gdd(&["next", "old-label"]);
+    assert_eq!(next.facts["debt"].as_array().unwrap().len(), 1, "{}", next.out);
+    let next_brief = r.gdd(&["brief", "another-label", "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(next_brief.facts["debt"].as_array().unwrap().len(), 1, "{}", next_brief.out);
+}
+
+#[test]
+fn an_unapproved_row_cannot_excuse_a_new_failure() {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    command: 'cat src/ui/page.txt; exit 1'");
+    let r = Repo::with(&bp);
+    r.write(PAGE, "different output on base\n");
+    r.write("gdd/debt.md", DEBT);
+    r.commit("Add an unapproved debt row");
+    build(&r, "regression", "old assertion\n");
+    let gates = r.gdd(&["gates", "regression"]);
+    assert_eq!(gates.code, 1, "{}", gates.out);
+}
+
+#[test]
+fn a_role_cannot_confirm_an_observed_scenario() {
+    let r = Repo::new();
+    assert_eq!(r.gdd_as_is(&["brief", "observe", "--nature", "debt"]).code, 0);
+    let path = "features/widget.feature";
+    r.write(path, "Feature: Widget\n  @id:label @brief:observe @observed\n  Scenario: Show a label\n    Given a widget\n    Then the label is visible\n");
+    let result = r.gdd_env(&["confirm", "observe", "label", "--who", "Person"], &[("GDD_AUTOMATION", "role")]);
+    assert_eq!(result.facts["refused"], "automation-guard", "{}", result.out);
+    let seat = r.gdd(&["seat", "observe", "--agent", "Reader", "--who", "Person", "--why", "Independent review"]);
+    assert_eq!(seat.code, 0, "{}", seat.out);
+    let refused = r.gdd(&["confirm", "observe", "label", "--who", "Reader"]);
+    assert_eq!(refused.facts["refused"], "needs-person", "{}", refused.out);
+    assert!(r.read(path).contains("@observed"));
+}
+
+#[test]
+fn base_reproduction_runs_the_gates_that_produce_its_inputs() {
+    let bp = BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
+        .replace("checks:", "gates:")
+        .replace("    cases: each change\n", "")
+        .replace("  - id: tests\n", "  - id: prepare-input\n    type: machine\n    command: touch .ready\n  - id: tests\n    after: [prepare-input]\n")
+        .replace("    command: sh tests/run.sh",
+            "    debt: compare\n    command: 'test -f .ready || exit 2; cat src/ui/page.txt; exit 1'");
+    let r = Repo::with(&bp);
+    r.write(PAGE, "old assertion\n");
+    let base = r.commit("The gate fails when its input is ready");
+    let brief = r.gdd(&["brief", "base-input", "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on("work/base-input", Some("main"), &[(PAGE, "old assertion\n\n")], "Edit the page");
+    assert_eq!(r.report("base-input", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    let gates = r.gdd(&["gates", "base-input"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert_eq!(gates.facts["debt_found"][0]["base"], base);
+    assert_eq!(gates.facts["debt_found"][0]["what"], "old assertion");
 }

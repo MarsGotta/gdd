@@ -117,6 +117,9 @@ enum Cmd {
         /// For an approval of the change: the line of the question it answers, as gdd ask printed it.
         #[arg(long)]
         ask: Option<usize>,
+        /// The measurement supporting a change of zones in the plan.
+        #[arg(long)]
+        proof: Option<String>,
         files: Vec<String>,
     },
     /// Record the person's delegation to an independent agent for this change.
@@ -176,6 +179,9 @@ enum Cmd {
         /// What they saw: their words, or what you showed them when they only answered.
         #[arg(long)]
         saw: Option<String>,
+        /// The person's answer about which gate was missing.
+        #[arg(long, requires = "verdict")]
+        missing_gate: Option<String>,
         /// What comes next, when they already said it: a backlog item, adjust or none.
         #[arg(long)]
         then: Option<String>,
@@ -399,6 +405,9 @@ struct BriefCommand {
     /// The change retires something that used to be true.
     #[arg(long, conflicts_with = "stop")]
     retires: bool,
+    /// What stops being true for users of the old behavior.
+    #[arg(long)]
+    retirement: Option<String>,
     /// Drop the change, saying why: a brief step whose result is stopped.
     #[arg(long)]
     stop: Option<String>,
@@ -655,6 +664,7 @@ fn main() {
             who,
             place,
             saw,
+            missing_gate,
             then,
         } => (
             "close",
@@ -667,6 +677,7 @@ fn main() {
                     who: who.as_deref(),
                     place: place.as_deref(),
                     saw: saw.as_deref(),
+                    missing_gate: missing_gate.as_deref(),
                     then: then.as_deref(),
                 },
             ),
@@ -683,6 +694,7 @@ fn main() {
             who,
             place,
             ask,
+            proof,
             files,
         } => (
             "approve",
@@ -697,6 +709,7 @@ fn main() {
                     place,
                     ask: *ask,
                     files,
+                    proof: proof.as_deref(),
                 },
             ),
         ),
@@ -763,6 +776,7 @@ fn main() {
                     goal: args.goal.as_deref(),
                     nature: args.nature.as_deref(),
                     retires: args.retires,
+                    retirement: args.retirement.as_deref(),
                     color: args.color.as_deref(),
                     why: &args.why,
                     files: &args.files,

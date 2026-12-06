@@ -1,7 +1,9 @@
 # Known debt
 
-What already failed a gate when GDD arrived, or a gate a person waived. A baseline only goes down, and lowering it needs no approval. Raising one, or adding a line, loosens a gate, so the person approves it.
+Keep what a piece still owes in one table. Use a Git pathspec for the piece and fill in the gate for each known failure.
 
-| Gate | Command | Baseline | Measured at | Zone | Backlog |
-|---|---|---|---|---|---|
-| <gate id> | `<command>` | <number and unit> | <commit>, <date> | <zone> | <item id> |
+| Piece | Kind | Gate | What |
+|---|---|---|---|
+| | scenarios | | |
+| | checks | | |
+| | failures | | |

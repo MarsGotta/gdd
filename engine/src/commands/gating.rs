@@ -1,6 +1,7 @@
 //! Run the gates that apply on one commit.
 
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Place {
@@ -12,7 +13,7 @@ enum Place {
 
 #[derive(Clone, Copy)]
 enum Pass<'a> {
-    Change(&'a [backlog::Debt]),
+    Change(Option<&'a DebtComparison<'a>>),
     Probe(Option<&'a str>),
     Project(&'a str),
 }
@@ -148,7 +149,8 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
                 git::short(head)
             ),
             format!(
-                "tell the person what happened: gdd ask {id} --of stop \"<what was merged before its gates, and by whom>\". Undoing that merge in {main} is theirs (git revert -m 1 <the merge>); the work then comes back as new commits on its branch, a round the builder reports, and its gates judge it"
+                "tell the person what happened: gdd ask {id} --of stop \"<what was merged before its gates, and by whom>\". Undoing that merge in {main} is theirs. {} The work comes back as new commits on its branch, a round the builder reports and the gates judge.",
+                crate::ship::revert_merge("<merge>")
             ),
         ));
     }
@@ -326,9 +328,9 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         check_hidden_examples(ctx, id, &l.bp, &head, hidden_commit, hidden_required || runs_hidden && !l.bp.front["hidden"].is_null())?;
         out.say(format!("order: {order}"));
         out.fact("order", order);
-        let debt = comparison_debt(&l, &paths, &plan)?;
-        let Judged { installed, ran, skipped, place, outputs, debt_paid } =
-            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change(&debt), out)?;
+        let debt = comparison_debt(&l, &head, &paths, &plan, &commands)?;
+        let Judged { installed, ran, skipped, place, outputs, debt_paid, debt_found } =
+            judge(ctx, l.bp.install(), id, at, &head, (&plan, &commands), &reporting, &maps, Pass::Change(debt.as_ref()), out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
@@ -348,6 +350,10 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             ("head", json!(head)),
             ("gates", json!(gates)),
         ]);
+        if !debt_found.is_empty() {
+            out.fact("debt_found", json!(debt_found));
+            m.insert("debt_found".into(), json!(debt_found));
+        }
         if !legacy && log_kind(id) == LogKind::Change {
             let p = &l.state.progress;
             let from = if p.checks_only() { p.base.as_deref().unwrap_or(&start) } else { &start };
@@ -729,6 +735,7 @@ struct Judged {
     place: &'static str,
     outputs: PathBuf,
     debt_paid: Vec<Value>,
+    debt_found: Vec<Value>,
 }
 
 /// Run a plan on one commit: in the directory given, or in a fresh copy with what `install`, the
@@ -762,13 +769,11 @@ fn judge(
     let project = matches!(pass, Pass::Project(_));
     // A probe consults the seal before spending time preparing the selected check.
     let (seal, checks) = plan.split_at(usize::from(probe && plan.first().is_some_and(|gate| gate.check == "seal")));
-    let debt = match pass {
-        Pass::Change(debt) => debt,
-        _ => &[],
-    };
+    let debt = match pass { Pass::Change(debt) => debt, _ => None };
     let mut debt_paid = Vec::new();
+    let mut debt_found = Vec::new();
     let mut ran = run_checks(
-        (&dir, &outputs), (seal, commands), reporting, maps, false, (&[], &mut debt_paid), out,
+        (&dir, &outputs), (seal, commands), reporting, maps, false, (None, &mut debt_paid, &mut debt_found), out,
     );
     let installed = (|| -> R<_> {
         if (probe && ran.iter().any(gates::Ran::blocks)) || ((probe || project) && checks.is_empty()) {
@@ -778,7 +783,7 @@ fn judge(
             install_in(&dir, &outputs, cmd, (&command, head), crate::blueprint::CHECK_TIMEOUT, out)
         }).transpose()?;
         ran.extend(run_checks(
-            (&dir, &outputs), (checks, commands), reporting, maps, project, (debt, &mut debt_paid), out,
+            (&dir, &outputs), (checks, commands), reporting, maps, project, (debt, &mut debt_paid, &mut debt_found), out,
         ));
         Ok(installed)
     })();
@@ -820,6 +825,7 @@ fn judge(
         place: place.label(),
         outputs,
         debt_paid,
+        debt_found,
     })
 }
 
@@ -1021,7 +1027,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, ou
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.
     let Judged { installed, ran, place, outputs, .. } =
-        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], Pass::Change(&[]), out)?;
+        judge(ctx, install, id, at, &head, (&plan, &commands), &[], &[], Pass::Change(None), out)?;
     let mut m = obj(vec![
         ("step", json!("gates")),
         ("start", json!(start)),
@@ -1382,64 +1388,139 @@ fn started(check: &str, output: &Path) {
     eprintln!("{check:<10} started, output in {}", output.display());
 }
 
-/// Compare only the recorded failures of pieces the running gate actually looks at.
-fn comparison_debt(l: &Loaded, paths: &[String], plan: &[gates::Planned]) -> R<Vec<backlog::Debt>> {
+struct DebtComparison<'a> {
+    root: &'a Path,
+    plan: &'a [gates::Planned],
+    commands: &'a BTreeMap<String, String>,
+    base: String,
+    install: Option<String>,
+    pieces: BTreeMap<String, Vec<String>>,
+    outstanding: Vec<backlog::Debt>,
+    paid: Vec<backlog::Debt>,
+}
+
+fn comparison_debt<'a>(
+    l: &'a Loaded, head: &str, paths: &[String], plan: &'a [gates::Planned],
+    commands: &'a BTreeMap<String, String>,
+) -> R<Option<DebtComparison<'a>>> {
     let compares: Vec<_> = plan.iter().filter(|p| {
         p.check != "seal" && p.skipped.is_none()
             && l.bp.front[l.bp.gate_key()].as_array().into_iter().flatten()
                 .any(|gate| gate["id"] == p.check && gate["debt"] == "compare")
     }).collect();
     if compares.is_empty() {
-        return Ok(vec![]);
+        return Ok(None);
     }
-    let outstanding = backlog::debt(&l.project, &git::branch_ref(&l.state.git.main));
+    let main = git::branch_ref(&l.state.git.main);
     let root = &l.project.root;
-    let mut relevant = Vec::new();
     let problem = |why| Fail::refuse("bad-debt", why, "fix the path patterns in gdd/debt.md on main and bring the seal up to date");
+    let mut pieces = BTreeMap::new();
+    let mut outstanding = Vec::new();
+    let mut paid = Vec::new();
+    let (rows, payments) = backlog::debt_status(&l.project, &main);
     for plan in compares {
         let seen = gates::paths_for(root, paths, &plan.looks_at).map_err(&problem)?;
-        for row in outstanding.iter().filter(|r| r.kind == "failures" && r.gate == plan.check) {
-            if !git::match_paths(root, &seen, std::slice::from_ref(&row.piece)).map_err(&problem)?.is_empty() {
-                relevant.push(row.clone());
+        for (source, relevant) in [(&rows, &mut outstanding), (&payments, &mut paid)] {
+            for row in source.iter().filter(|row| row.kind == "failures" && row.gate == plan.check) {
+                if !git::match_paths(root, &seen, std::slice::from_ref(&row.piece)).map_err(&problem)?.is_empty() {
+                    relevant.push(row.clone());
+                }
             }
         }
+        pieces.insert(plan.check.clone(), seen.into_owned());
     }
-    Ok(relevant)
+    Ok(Some(DebtComparison {
+        root, plan, commands, base: git::merge_base(root, &main, head).unwrap_or_default(),
+        install: l.bp.install(), pieces, outstanding, paid,
+    }))
 }
 
-fn compare_failures(ran: &mut gates::Ran, output: &Path, debt: &[backlog::Debt], custom_ids: bool, paid: &mut Vec<Value>, out: &mut Out) {
-    let rows: Vec<_> = debt.iter().filter(|row| row.gate == ran.check).collect();
-    if rows.is_empty() {
-        return;
+impl DebtComparison<'_> {
+    fn reproduce(&self, gate: &gates::Planned, command: &str, output: &Path) -> Option<(std::collections::BTreeSet<String>, PathBuf)> {
+        let tmp = tempfile::tempdir().ok()?;
+        let dir = tmp.path().join("tree");
+        git::clone_at(self.root, &dir, &self.base).ok()?;
+        if let Some(install) = &self.install {
+            let path = output.with_extension("base-install.out");
+            started("install (base)", &path);
+            if !gates::run_check(&dir, "install", install, &path, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL).passed {
+                return None;
+            }
+        }
+        // Recreate the gate's inputs in the same dependency order as the judged pass.
+        let active = || self.plan.iter().filter(|p| p.check != "seal" && p.skipped.is_none());
+        let mut dependencies: std::collections::BTreeSet<_> = gate.after.iter().map(String::as_str).collect();
+        for producer in active().rev() {
+            if dependencies.contains(producer.check.as_str()) {
+                dependencies.extend(producer.after.iter().map(String::as_str));
+            }
+        }
+        for producer in active().filter(|p| dependencies.contains(p.check.as_str())) {
+            let path = output.with_extension(format!("base-{}.out", producer.check));
+            let command = self.commands.get(&producer.check)?;
+            started(&format!("{} (base)", producer.check), &path);
+            let run = gates::run_check(&dir, &producer.check, command, &path, 5, producer.timeout, gates::PAST_ITS_TIMEOUT);
+            if !run.failing_on(&path, &producer.fails_on).failing_for(producer.fails_for.as_ref()).passed {
+                return None;
+            }
+        }
+        let path = output.with_extension("base.out");
+        started(&format!("{} (base)", gate.check), &path);
+        let run = gates::run_check(&dir, &gate.check, command, &path, 5, gate.timeout, gates::PAST_ITS_TIMEOUT);
+        if run.passed || !matches!(run.exit, Some(1..=125)) {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        let (ids, _) = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes), gate.custom_failure_ids);
+        Some((ids, path))
     }
+}
+
+fn compare_failures(
+    ran: &mut gates::Ran, gate: &gates::Planned, command: &str, output: &Path, debt: &DebtComparison<'_>,
+    (paid, found): (&mut Vec<Value>, &mut Vec<Value>), out: &mut Out,
+) {
+    let Some(pieces) = debt.pieces.get(&ran.check) else { return };
+    let rows = debt.outstanding.iter().filter(|row| row.gate == ran.check);
     if ran.passed {
-        paid.extend(rows.into_iter().map(backlog::Debt::record));
+        paid.extend(rows.map(backlog::Debt::record));
         return;
     }
-    // Timeouts, shell errors and failures forced by fails_on have no comparable list.
     if !matches!(ran.exit, Some(1..=125)) {
         return;
     }
     let Ok(bytes) = std::fs::read(output) else { return };
-    let (failures, unknown) = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes), custom_ids);
-    if failures.is_empty() {
-        for failure in unknown {
-            out.say(format!("{} found an unrecognized failure. {failure}", ran.check));
-        }
-        return;
-    }
+    let (failures, unknown) = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes), gate.custom_failure_ids);
     let mut new = failures.clone();
     for row in rows {
         if failures.contains(&row.what) {
             new.remove(&row.what);
             out.say(format!("Warning. {} still owes {} on {}.", ran.check, row.what, row.piece));
-        } else if unknown.is_empty() {
+        } else if !failures.is_empty() && unknown.is_empty() {
             paid.push(row.record());
         }
     }
-    ran.reports |= new.is_empty() && unknown.is_empty();
+    let eligible = |id: &str| !debt.paid.iter().any(|row| row.gate == ran.check && row.what == id);
+    if !pieces.is_empty() && new.iter().any(|id| eligible(id))
+        && let Some((base, base_output)) = debt.reproduce(gate, command, output)
+    {
+        for failure in new.clone().into_iter().filter(|id| eligible(id) && base.contains(id)) {
+            for piece in pieces {
+                let row = backlog::Debt { piece: format!(":(literal){piece}"), kind: "failures".into(),
+                    gate: ran.check.clone(), what: failure.clone() };
+                let mut proof = row.record();
+                proof["base"] = json!(debt.base);
+                proof["command"] = json!(command);
+                proof["output"] = json!(base_output);
+                found.push(proof);
+            }
+            new.remove(&failure);
+            out.say(format!("Warning. {} already failed on base {}. {}.", ran.check, git::short(&debt.base), failure));
+        }
+    }
+    ran.reports |= !failures.is_empty() && new.is_empty() && unknown.is_empty();
     for failure in new.into_iter().chain(unknown) {
-        out.say(format!("{} found a new failure. {failure}", ran.check));
+        out.say(format!("{} found a new or unrecognized failure. {failure}", ran.check));
     }
 }
 
@@ -1451,7 +1532,7 @@ fn run_checks(
     reporting: &[String],
     maps: &[String],
     project: bool,
-    (debt, paid): (&[backlog::Debt], &mut Vec<Value>),
+    (debt, paid, found): (Option<&DebtComparison<'_>>, &mut Vec<Value>, &mut Vec<Value>),
     out: &mut Out,
 ) -> Vec<gates::Ran> {
     let mut ran: Vec<gates::Ran> = vec![];
@@ -1473,7 +1554,9 @@ fn run_checks(
         let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
         let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
         r.reports = reporting.contains(&p.check);
-        compare_failures(&mut r, &output, debt, p.custom_failure_ids, paid, out);
+        if let Some(debt) = debt {
+            compare_failures(&mut r, p, &command, &output, debt, (paid, found), out);
+        }
         let said = format!(
             "{:<10} {} exit {} in {} s",
             r.check,

@@ -3,12 +3,38 @@
 use super::*;
 use crate::closing::{self, Standing};
 
+pub(super) fn undo_follow_up(project: &Project, target: &str, out: &mut Out) {
+    let id = format!("undo-check-{target}");
+    let what = format!("Which check was missing for {target}?");
+    let item = backlog::Item {
+        id: id.clone(), what: what.clone(), color: "yellow".into(), state: "todo".into(),
+        ..backlog::Item::default()
+    };
+    let mut opened = false;
+    let written = change_backlog(&project.root, |text| {
+        if backlog::items(text).iter().any(|item| item.id == id) {
+            return Ok(None);
+        }
+        opened = true;
+        backlog::add(text, &item).map(Some).map_err(Fail::usage)
+    });
+    if written.is_ok() {
+        if opened {
+            out.say(format!("Opened {id} in the backlog. {what}"));
+        }
+        out.fact("undo_follow_up", id);
+    } else {
+        out.act(format!("The undo recorded its open question. Add it to the board with gdd backlog add {id} --what {} --color yellow.", gates::quote(&what)));
+    }
+}
+
 pub struct CloseArgs<'a> {
     /// `yes`, `not-yet` or `no`; without it the command only shows what to look at.
     pub verdict: Option<&'a str>,
     pub who: Option<&'a str>,
     pub place: Option<&'a str>,
     pub saw: Option<&'a str>,
+    pub missing_gate: Option<&'a str>,
     /// What comes next, when the person already said it: a backlog item, `adjust` or `none`.
     pub then: Option<&'a str>,
 }
@@ -70,6 +96,9 @@ fn verdict_fields(verdict: &str, a: &CloseArgs) -> R<Vec<(&'static str, Value)>>
         };
         fields.push((key, json!(value)));
     }
+    if let Some(gate) = one_line("--missing-gate", a.missing_gate)? {
+        fields.push(("missing_gate", json!(gate)));
+    }
     if let Some(then) = one_line("--then", a.then)? {
         fields.push(("then", json!(then)));
     }
@@ -98,9 +127,9 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
 
     let Some(verdict) = a.verdict else {
         return run("close", |out| {
-            if a.who.or(a.place).or(a.saw).or(a.then).is_some() {
+            if a.who.or(a.place).or(a.saw).or(a.then).or(a.missing_gate).is_some() {
                 return Err(Fail::usage(
-                    "--who, --where, --saw and --then go with --verdict: without it, gdd close only shows what to look at",
+                    "--who, --where, --saw, --missing-gate and --then go with --verdict: without it, gdd close only shows what to look at",
                 ));
             }
             look(&load(ctx, id)?, id, out)
@@ -468,6 +497,9 @@ fn goals_in_use(project: &Project, bp: &Blueprint, entries: &[Entry], now: i64) 
 }
 
 pub(super) fn say_open_goals(project: &Project, bp: &Blueprint, now: i64, out: &mut Out) -> usize {
+    if let Some(rows) = out.facts.get("open_goals").and_then(Value::as_array) {
+        return rows.len();
+    }
     let main = git::branch_ref(&git::main_branch(&project.root));
     let committed = project.blueprint_at(&main);
     let bp = committed.as_ref().unwrap_or(bp);
@@ -540,13 +572,13 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
         }).collect();
         out.fact("changes", json!(evidence));
         let Some(verdict) = a.verdict else {
-            if a.who.or(a.place).or(a.saw).or(a.then).is_some() {
-                return Err(Fail::usage("--who, --where, --saw and --then go with --verdict"));
+            if a.who.or(a.place).or(a.saw).or(a.then).or(a.missing_gate).is_some() {
+                return Err(Fail::usage("--who, --where, --saw, --missing-gate and --then go with --verdict"));
             }
             if let Some((_, last)) = log::events(&l.entries).into_iter().rfind(|(_, v)| v["goal_id"] == id) {
                 out.say(format!("{} last said {} after seeing {}.", str_of(last, "who"), str_of(last, "verdict"), str_of(last, "saw")));
             }
-            out.act(format!("Gather what is visible at the places listed above. Give each fact its date and source. Ask {} for the verdict, then record it with {}.",
+            out.act(format!("Gather what is visible at the places listed above. Give each fact its date and source. Ask {} whether the goal helped and which gate was missing, then record their answer with {}.",
                 bp.closing_who().unwrap_or_else(|| "the person who owns the goal".into()), closing::verdict_command(id)));
             return Ok(());
         };

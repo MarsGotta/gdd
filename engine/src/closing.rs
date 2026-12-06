@@ -489,7 +489,7 @@ pub fn waits_note(id: &str) -> String {
 /// The command that records the person's verdict.
 pub fn verdict_command(id: &str) -> String {
     format!(
-        "gdd close {id} --verdict <yes, not-yet or no> --who <person> --where <conversation, commit or pull request> --saw \"<what they saw: their words, or what you showed them>\""
+        "gdd close {id} --verdict <yes, not-yet or no> --who <person> --where <conversation, commit or pull request> --saw \"<what they saw: their words, or what you showed them>\" [--missing-gate \"<which gate was missing>\"]"
     )
 }
 

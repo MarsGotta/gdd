@@ -456,16 +456,19 @@ fn the_way_back_the_layer_prints_works_on_a_change_it_merged() {
     assert_eq!(r.report("g1", "review", &r.review_pass("g1", "green", ""), &[]).code, 0);
     // Its brief says nothing of undoing it, so the description gives the layer's own way back.
     let d = r.gdd(&["ship", "g1", "--describe"]);
-    let way = "Revert its merge commit (`git revert -m 1 <merge>`). Where git stops on the change's log or the backlog, which went on after the merge, keep them as they are and go on: `git checkout HEAD -- gdd/log gdd/backlog.md`, then `git revert --continue`.";
-    assert!(d.has(way), "{}", d.out);
+    let way = d.out.lines().find(|line| line.contains("apply and stage the inverse with")).unwrap();
+    let command = way.split_once("apply and stage the inverse with ").unwrap().1
+        .split_once(". Commit it").unwrap().0;
     let s = r.gdd(&["ship", "g1", "--merge"]);
     assert_eq!(s.code, 0, "{}", s.out);
     assert_eq!(r.git(&["status", "--porcelain"]), "", "the layer left the checkout clean");
-    // Followed as printed: git stops on the log, which the merge brought and the ship went on in.
     let merge = r.git(&["log", "--merges", "-1", "--format=%H"]);
-    assert!(!git_ok(&r.root, &["-c", "user.name=T", "-c", "user.email=t@example.com", "revert", "--no-edit", "-m", "1", &merge]));
-    r.git(&["checkout", "HEAD", "--", "gdd/log", "gdd/backlog.md"]);
-    r.git(&["-c", "core.editor=true", "revert", "--continue"]);
+    let command = command.replace("<merge>", &merge);
+    let status = std::process::Command::new("sh").arg("-c").arg(command)
+        .current_dir(&r.root).status().unwrap();
+    assert!(status.success(), "{}", d.out);
+    assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "src/ui/page.txt");
+    r.git(&["commit", "-qm", "Revert the page", "-m", &format!("This reverts commit {merge}.")]);
     // The page is as it was, the log is kept whole, and the layer reads the revert.
     assert_eq!(r.read("src/ui/page.txt"), "a page\n");
     assert_eq!(r.git(&["status", "--porcelain"]), "");

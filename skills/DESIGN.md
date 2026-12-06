@@ -1103,6 +1103,18 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 277. **Return a merge conflict to the builder and guard the project during a run.** After one of two changes to the same file shipped, the second builder could not launch to fix the conflict and could receive its own log through main. The layer keeps the change's accounting out of the incoming tree and sends the conflict back to the builder before running the gates again. While a run holds its lock, a role cannot start another change through a different id.
 
+278. **Name what each test correction must still demand.** A session test in Sapphik held up two lines of product code because it described an interface the change retired. The build report ties each correction to a scenario and its measurement. The reviewer answers yes or no for each, taking the stated retirement into account. A tidy can correct where a test looks, and a diff confined to tests goes to the checks role.
+
+279. **Count debt the layer can account for.** A handwritten failure row could excuse a new regression, and a unittest summary could stand in for a test. Keep debt by piece. On a comparison gate, use approved or recorded failures and keep the gate, test and base commit when a base run proves a failure was already there. A paid failure stays paid. Show a piece's debt when a change touches it.
+
+280. **Keep the question an undo leaves.** Reverting a merge could collide with its log, and the zones it touched kept their trust. The proposed revert leaves accounting out. An undo returns the touched trust rules to provisional and opens a backlog item asking which check was missing.
+
+281. **Bring the oldest open goal to the next brief.** Work could start while an outcome had gone weeks without a verdict. Show the goals awaiting a verdict at Brief and when Next starts a change. Keep the person's answer about the missing gate beside their verdict.
+
+282. **Put the inventory and the history where the person looks.** A list per gate left the person to assemble the gaps for each piece. Inventory groups coverage and debt by piece. A plan approval records each newly earned trust rule and protected path beside the approval, with the same history available for trust returned to provisional.
+
+283. **Record the measurement and who confirmed the observation.** A sentence like “I think so” gave the layer nothing to repeat, and an agent could confirm behavior it had only observed. Where proof is required, record what was measured, the commit, the result, the command and the output path. Debt scenarios can describe existing behavior as observed until the person confirms the exact text.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

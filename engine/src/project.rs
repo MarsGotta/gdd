@@ -23,7 +23,7 @@ fn is_blueprint_approval(entry: &Entry) -> bool {
 type PlanFiles = BTreeMap<&'static str, String>;
 const APPROVAL_FILES: [&str; 2] = ["gdd/constitution.md", "gdd/debt.md"];
 
-fn approved_file<'a>(files: &'a Map<String, Value>, path: &str) -> Option<&'a str> {
+pub(crate) fn approved_file<'a>(files: &'a Map<String, Value>, path: &str) -> Option<&'a str> {
     files.iter().find(|(file, _)| file.trim_start_matches("./") == path)?.1.as_str()
 }
 
@@ -152,7 +152,7 @@ impl Project {
                 .flat_map(|id| self.read_log(id))
                 .filter_map(|entry| {
                     let event = entry.event()?;
-                    (log::is_step(event, "brief") && event["fixes"].is_string())
+                    (log::is_step(event, "brief") && (event["fixes"].is_string() || event["undoes"].is_string()))
                         .then(|| event["trust_lost"].as_array().cloned()).flatten()
                 })
                 .flatten().collect();
