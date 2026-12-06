@@ -1331,13 +1331,13 @@ mod tests {
     fn template() -> String {
         std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../skills/gdd-prepare/assets/blueprint.md"),
+                .join("tests/fixtures/legacy-blueprint.md"),
         )
         .unwrap()
     }
 
     #[test]
-    fn reads_the_contract_template() {
+    fn reads_the_legacy_markdown_blueprint() {
         let b = Blueprint::parse(&template()).unwrap();
         assert_eq!(b.contract().as_deref(), Some("gdd/2"));
         assert_eq!(b.cap_all("lines_per_change"), Some(400));

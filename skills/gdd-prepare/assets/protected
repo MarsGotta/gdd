@@ -1,15 +1,18 @@
 # Replace @owner with the person or team who answers for these files.
 # Mark a path whose changes cannot be undone with an inline # irreversible.
-/gdd/blueprint.md @owner
+# The default list also covers /gdd/blueprint.md in legacy projects.
 /gdd/gates.yaml @owner
 /gdd/protected @owner
 /gdd/trust.feature @owner
-/gdd/gates/ @owner
 /gdd/constitution.md @owner
 /gdd/check.sh @owner
 /gdd/limits.sh @owner
+/gdd/gates/ @owner
 /.github/CODEOWNERS @owner
 /.github/workflows/ @owner
-# **/migrations/ @owner
-# /deploy/ @owner
-# /secrets/ @owner
+/.gitlab-ci.yml @owner
+/.circleci/ @owner
+/Jenkinsfile @owner
+migrations/ @owner
+deploy/ @owner
+secrets/ @owner

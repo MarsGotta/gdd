@@ -18,8 +18,8 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 - **An agent that loads skills.** Claude Code, Codex or Antigravity.
 - **[Rust](https://rustup.rs) 1.89 or later,** to build the layer, once for each copy of your project and for CI. The first build downloads its dependencies from crates.io. If the layer is unavailable, you can still follow the method by hand where your project allows it.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
-- **You, or your team.** GDD works on your own or with a team. With a team, the team approves the blueprint and anything that loosens it, as its `CODEOWNERS` say, and the author of a change approves what has to pass for it. On your own, you are both.
-- **Models for each kind of work.** The layer uses the plan's models for its calls. See [how it chooses a level](gdd-prepare/references/levels.md).
+- **You, or your team.** GDD works on your own or with a team. With a team, agree who owns the protected paths and who can approve the plan or loosen a gate. On your own, those decisions are yours.
+- **Models for each kind of work.** The plan names each environment's models. The layer uses light for mechanical work, standard for building and writing checks and deep for reviews and judgments. Protected work and a fresh attempt after a repetition can raise the level.
 - **Protected branches, if your platform has them.** The skills work without them, but then nothing stops the agent from touching what judges it ([what they don't guarantee](#what-they-dont-guarantee)).
 
 ## 1. Install the skills
@@ -64,15 +64,15 @@ To get a newer version later, the [commands to update](../README.md#install) are
 
 Ask your assistant to set up GDD. Together you mark what needs protection and who owns it. Keep the default caps. An existing project starts with `gdd inventory`, then records existing failures by piece. Write the project's known rules in the constitution.
 
-The plan has three files:
+The three files hold the plan.
 
 - `gdd/gates.yaml` for configuration, gates and caps.
-- `gdd/protected` for protected paths and owners. The layer can use `.github/CODEOWNERS` when this file is absent.
+- `gdd/protected` for protected paths and owners, starting with the plan, CI, gate configuration, migrations, deploy and secrets. The layer can use `.github/CODEOWNERS` when this file is absent.
 - `gdd/trust.feature` for dated decisions backed by evidence.
 
 Unprotected work starts provisional (yellow). Trust (green) is earned. If you have a Markdown plan, `gdd upgrade-blueprint` updates its contract, and `gdd upgrade-blueprint --split` moves it to the three files for your approval.
 
-The first project gate comes with the first change that needs it. A protected change ships once its gate has been proven and has judged it. The agent who builds the change stays out of setting up what judges it.
+You can start with just the seal. The checks role adds the first project gate with the change that needs it, and you approve it with the brief. For protected paths, the new gate has to reject a planted fault and pass on the change. Color determines who else looks. A reviewer looks at any paths the machine gates missed.
 
 ## 3. Ask for a change
 

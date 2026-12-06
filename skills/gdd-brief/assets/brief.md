@@ -19,7 +19,7 @@ backlog: <item id>
 Expected: <what changes for whoever uses it, in the person's words>
 Signal: <what will show it, from where the builder can't write>
 Where: <where it will be looked at>
-<Or, when the change promises nothing to whoever uses the product, as the blueprint's Closing says, only this line: Nothing to close: <why>>
+<Or, for work that adds no outcome of its own, only this line: Nothing to close: <why>>
 
 ## Rules
 

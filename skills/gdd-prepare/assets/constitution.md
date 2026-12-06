@@ -18,7 +18,7 @@ Five lines, each marked as seen or as assumed. "Not known yet" is an answer, and
 
 ## Commands
 
-Gates run these same commands, locally and in CI. Each row holds its whole command, never a pointer to another file.
+Record the full commands the project uses, locally and in CI. The plan says which of them the gates run and when.
 
 | What | Command |
 |---|---|

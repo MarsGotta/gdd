@@ -144,12 +144,12 @@ def sealed_change(repo, name, source):
 
 
 def counter_cases(shop):
-    """The project's counter, on the blueprint's own template and sample logs."""
+    """The legacy project counter, on a Markdown blueprint and sample logs."""
     counter = SKILLS / "gdd-prepare/assets/limits.sh"
-    template = (SKILLS / "gdd-prepare/assets/blueprint.md").read_text(encoding="utf-8")
+    template = (ROOT / "engine/tests/fixtures/legacy-blueprint.md").read_text(encoding="utf-8")
     late = "  - id: e2e\n    type: machine\n    command: sh e2e.sh\n    runs: before review\n  - id: review\n"
     if template.count("  - id: review\n") != 1:
-        failures.append("the blueprint's template no longer has one review gate to put a slow gate before")
+        failures.append("the legacy blueprint fixture no longer has one review gate to put a slow gate before")
         return
     blueprint = template.replace("  - id: review\n", late)
     old = ("---\ncontract: gdd/1\nlimits:\n  fix_rounds_per_gate: 2\n  rounds_per_change: 6\n"
@@ -439,7 +439,7 @@ def main():
     sealed_only = command("gdd-review/SKILL.md", r"git diff --name-only <base> <start>")
     bookkeeping = command("gdd-review/SKILL.md", r"git diff --name-only <start> HEAD -- gdd/log gdd/backlog\.md")
     exclude = command("gdd-review/SKILL.md", r"':\(exclude,glob\)<pattern>'")
-    seal = command("gdd-prepare/assets/blueprint.md", r"git diff --exit-code <start> HEAD -- [^\"\n]+")
+    seal = command("gdd-prepare/assets/gates.yaml", r"git diff --exit-code <start> HEAD -- [^\"\n]+")
     rule_tags = command("gdd-brief/SKILL.md", r"git grep --untracked -nE '[^`\n]+' -- features")
     cited = command("CONTRACT.md", r"git grep -nE \"gdd:<id>\(\[\^a-z0-9-\]\|\$\)\"")
     excluded = " ".join(exclude.replace("<pattern>", zone.strip("'").replace(":(glob)", "")) for zone in ZONES)

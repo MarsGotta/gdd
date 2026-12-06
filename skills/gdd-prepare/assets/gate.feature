@@ -2,11 +2,10 @@
 Feature: <Gate>
   <What this gate judges, in one sentence.>
 
-  Rule: When it asks for what
+  Rule: When it runs
 
-    Scenario: <a kind of change>
-      Given a <color> change
-      And it touches "<pathspec>"
+    Scenario: <what triggers this machine gate>
+      Given <a change that touches "<pathspec>", a scheduled pass or a deployment>
       Then the "<gate id>" gate applies
 
   Rule: It closes

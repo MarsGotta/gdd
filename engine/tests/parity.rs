@@ -204,7 +204,7 @@ fn every_fixture_variant_counts_the_same() {
 }
 
 fn template_with_late() -> String {
-    std::fs::read_to_string(repo_root().join("skills/gdd-prepare/assets/blueprint.md"))
+    std::fs::read_to_string(repo_root().join("engine/tests/fixtures/legacy-blueprint.md"))
         .unwrap()
         .replace("  - id: review\n", "  - id: e2e\n    type: machine\n    command: sh e2e.sh\n    runs: before review\n  - id: review\n")
 }

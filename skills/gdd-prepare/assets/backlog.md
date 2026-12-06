@@ -1,8 +1,6 @@
 # Backlog
 
-What to build, each item with its expected color. `State` is `todo`, `briefed` once it has a brief, `integrated` while it is in the main branch and awaits release, `done`, or `dropped` when the person decided not to build it, with who decided and their reason next to what it was. An item is done when what it builds is in use, not when its parts exist. Known debt and waived checks come here too, as items.
+Give each item its expected color. Product work starts at `todo` and becomes `briefed` when it has a brief. It is `integrated` while it waits on main for release and `done` once it is in use. For `dropped` items, record who dropped the work and why. Add gate failures and follow-up work as they come.
 
 | Id | What | Color | Phase | Brief | State |
 |---|---|---|---|---|---|
-| standing-checks | Set up the gates every change passes, and CI, and see each one close | red | 0 | | todo |
-| <id> | <what the person gets> | <color> | 1 | | todo |

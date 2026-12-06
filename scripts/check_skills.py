@@ -339,7 +339,7 @@ def main():
         problem("skills/gdd-prepare/assets/agents-block.md", f"{count} words, the limit is {BLOCK_WORDS}")
 
     commands = {}
-    for path in (CONTRACT, SKILLS / "gdd-prepare/assets/blueprint.md", SKILLS / "gdd-review/SKILL.md"):
+    for path in (CONTRACT, SKILLS / "gdd-prepare/assets/gates.yaml", SKILLS / "gdd-review/SKILL.md"):
         if path.is_file():
             commands[path] = {match.group(0).strip() for match in SEAL.finditer(path.read_text(encoding="utf-8"))}
     wanted = commands.get(CONTRACT, set())
@@ -381,14 +381,13 @@ def main():
         )
     everything = "\n".join(installed.values())
     files = sorted(set(re.findall(r"^\| `((?:gdd|features)/[^`<]*)", contract, re.M)))
-    blueprint = found.get("gdd-prepare/assets/blueprint.md", "")
+    blueprint = found.get("gdd-prepare/assets/gates.yaml", "")
     gates = sorted(set(re.findall(r"^  - id: ([a-z-]+)$", blueprint, re.M)))
     log = found.get("gdd/assets/log-events.jsonl", "")
     steps = sorted(set(re.findall(r'"step":"([a-z]+)"', log)))
     events = sorted(set(re.findall(r'"event":"([a-z]+)"', log)) - {"step"})
     prose = "\n".join((SKILLS / name / "SKILL.md").read_text(encoding="utf-8") for name in ALL)
-    examples = {"tests", "lint"}  # the template's examples of project gates
-    for kind, names in (("file", files), ("gate", [gate for gate in gates if gate not in examples])):
+    for kind, names in (("file", files), ("gate", gates)):
         for item in names:
             if f"`{item}" not in prose:
                 problem(CONTRACT, f"the {kind} `{item}` of the contract is named in no SKILL.md")

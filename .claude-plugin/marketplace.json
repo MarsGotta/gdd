@@ -1,6 +1,6 @@
 {
   "name": "gdd",
-  "description": "Gate-Driven Development (GDD): its eight skills and the agents that run its three roles.",
+  "description": "Gate-Driven Development (GDD) brings eight skills and three roles to build changes through gates and close goals in use.",
   "owner": {
     "name": "Marcela Gotta",
     "url": "https://gate-driven.dev"
@@ -9,7 +9,7 @@
     {
       "name": "gdd",
       "source": "./",
-      "description": "The eight skills of Gate-Driven Development (GDD) and the agents that run its three roles."
+      "description": "The eight skills of Gate-Driven Development (GDD). Prepare the project, brief changes and build them through the gates their paths call for. Review with fresh eyes where the risk calls for it, close each goal in use and adjust the gates with evidence."
     }
   ]
 }

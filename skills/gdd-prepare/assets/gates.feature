@@ -1,9 +1,8 @@
 @zone:<zone>
 Feature: <Zone> rules
 
-  # Repeat for each rule, always with both scenarios. For a proposed red zone rule, tag both
-  # with the reviewer gate id, and add a machine gate's tag to each one a test or a scan
-  # could observe, even before that test is written.
+  # Give each rule both scenarios. Tag the reviewer gate for a protected rule.
+  # Add the id of a machine gate where one checks the outcome.
   Rule: <what must never happen here, in the person's words>
 
     @check:<gate id>

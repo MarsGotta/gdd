@@ -24,7 +24,7 @@ fn fixture(v: &str, dir: &std::path::Path) {
 #[test]
 fn every_fixture_blueprint_reads() {
     let tmp = tempfile::tempdir().unwrap();
-    let t = std::fs::read_to_string(repo_root().join("skills/gdd-prepare/assets/blueprint.md"))
+    let t = std::fs::read_to_string(repo_root().join("engine/tests/fixtures/legacy-blueprint.md"))
         .unwrap();
     let template = Blueprint::parse(&t).unwrap();
     assert_eq!(template.zones().len(), 1);
