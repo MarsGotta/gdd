@@ -1239,6 +1239,18 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             .or_else(|| l.entries.iter().rev().filter_map(Entry::event)
                 .find_map(|v| v["retirement"].as_str().map(str::to_owned)));
         let retires = a.retires || retirement.is_some() || l.state.progress.retires;
+        if retires && !matches!(nature, "new" | "undo") {
+            return Err(Fail::refuse(
+                "retirement-nature", format!("changes with nature {nature} keep what must be true"),
+                format!("brief the changed behavior with gdd brief {id} --nature new --retires --retirement \"<what stops being true>\""),
+            ));
+        }
+        if retires && (retirement.is_none() || a.retires && a.retirement.is_none()) {
+            return Err(Fail::refuse(
+                "retirement-required", "the checks role needs to know what stops being true",
+                format!("add --retirement \"<what stops being true>\" to gdd brief {id}"),
+            ));
+        }
         let promised = promised(a)?;
         if let Some(differs) = copy_differs(&l) {
             out.act(differs);
@@ -1922,7 +1934,15 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             ));
         }
         if promises_nothing {
-            out.act("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words");
+            let fixed = a.fixes.or(l.state.progress.fixes.as_deref()).filter(|fixed| *fixed != "none");
+            let what = if let Some(fixed) = fixed {
+                format!("This fix closes once an adjustment record names {fixed}.")
+            } else if nature == "new" {
+                format!("This older brief closes after {} days in use if nothing is recorded against it.", l.bp.closing_days())
+            } else {
+                "This change has no goal of its own. Its work is done at ship.".into()
+            };
+            out.act(what);
         }
         out.fact("nature", nature);
         out.fact("retires", retires);

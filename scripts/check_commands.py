@@ -327,6 +327,15 @@ def layer_cases(binary):
         write(repo, "gdd/backlog.md", "# Backlog\n\n| Id | What | Color | Phase | Brief | State |\n|---|---|---|---|---|---|\n| standing-checks | Set up the checks | red | 0 | | done |\n")
         (repo / "gdd/log").mkdir(parents=True)
         base = commit(repo, "base")
+        for args in [
+            ("ask", "blueprint", "--of", "context", "What should the gates read?"),
+            ("answer", "blueprint", "Nothing beyond the fixture."),
+            ("step", "blueprint", "research", "--none", "The fixture uses the existing tests."),
+            ("approve", "blueprint", "--of", "blueprint", "--who", "Fixture owner",
+             "--where", "fixture", "gdd/blueprint.md"),
+        ]:
+            result = subprocess.run([binary, *args], cwd=repo, capture_output=True, text=True)
+            expect(f"the fixture can run {args[0]} for the plan", result.returncode == 0, result.stdout)
         briefed = gdd(repo, "brief", "g1", "--nature", "tidy", "--why", "a typo")
         expect("the layer writes the brief step of a green change", briefed.returncode == 0 and "green" in briefed.stdout, briefed.stdout[-300:])
 

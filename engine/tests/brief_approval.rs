@@ -196,6 +196,7 @@ fn approval_needs_a_seal_and_prints_no_rule_without_a_feature() {
     r.write("gdd/blueprint.md", &green);
     // On the main branch, where a change that starts from here reads it.
     r.commit("Green asks for the approval of its brief");
+    r.approve_fixture_plan();
     let file = "gdd/briefs/green.md";
     r.write(file, "Keep the spelling.\n");
     ok(&r, &["seal", "green", file]);

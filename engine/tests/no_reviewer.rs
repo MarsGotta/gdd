@@ -229,6 +229,7 @@ fn another_blueprint_taken_in_from_the_main_branch_has_the_change_reviewed_again
         .replace("    reviewer: when-needed\n", "");
     r.write("gdd/blueprint.md", &stricter);
     r.commit("The pages are yellow from here on");
+    r.approve_fixture_plan();
     r.merge_into("work/g1", &["main"]);
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.code, 0, "{}", g.out);

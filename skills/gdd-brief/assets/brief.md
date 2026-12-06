@@ -2,8 +2,6 @@
 contract: gdd/2
 id: <id>
 version: 1
-color: <expected color>
-zones: [<zone ids>]
 scenarios: [<ids of the scenarios it adds or changes>]
 backlog: <item id>
 ---

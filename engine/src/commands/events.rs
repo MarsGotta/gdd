@@ -919,9 +919,10 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         }
         // Whoever gave it, it is taken: the layer can't tell who typed. It says whom the zones name.
         let giving = str_of(&ev, "who");
+        let giving_name = state::owner_name(giving);
         let zones = if a.of == "change" { l.state.progress.touched_zones() } else { &l.state.progress.zones };
         let named = l.bp.answering_zones(zones)
-            .any(|zone| zone.owner_choices().iter().any(|who| log::same_name(who, giving)));
+            .any(|zone| zone.owner_choices().iter().any(|who| state::owner_name(who) == giving_name));
         // It is written as it came, whoever gave it: the layer can't tell who typed. It counts
         // for the zones that name nobody, and the others wait for whom they name.
         let missing = approvals_missing(&l, a.of, Some(giving)).filter(|_| matches!(a.of, "brief" | "change"));
@@ -1341,6 +1342,7 @@ pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn correct(
     ctx: &Ctx,
     id: &str,
@@ -1349,6 +1351,7 @@ pub fn correct(
     void: bool,
     who: Option<&str>,
     why: Option<&str>,
+    undo: Option<&str>,
 ) -> Out {
     run_change(ctx, id, "correct", |out| {
         let l = load(ctx, id)?;
@@ -1358,6 +1361,18 @@ pub fn correct(
             )));
         }
         let mut m = obj(vec![("line", json!(line)), ("what", json!(what))]);
+        if let Some(undo) = super::closing::one_line("--undo", undo)? {
+            l.project.require_current_approval()?;
+            if !super::shipping::needs_undo_amendment(&l) || l.state.progress.brief_line != Some(line) {
+                return Err(Fail::refuse(
+                    "undoing-form",
+                    "an undo amendment belongs to the current brief event of an open red change without a brief file or undo instructions",
+                    way_on(&l, id),
+                ));
+            }
+            m.insert("what".into(), json!(format!("Undo: {undo}")));
+            m.insert("undoing".into(), json!({"undo": undo}));
+        }
         if void {
             // Nothing that judged a change stops counting once it shipped. A verdict written
             // wrong is the exception: voiding it leaves the change in use, waiting for the right one.

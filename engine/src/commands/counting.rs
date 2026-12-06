@@ -38,7 +38,9 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
                 format!("gdd/log/{id}.jsonl is missing"),
             ));
         }
-        project.require_current_approval()?;
+        if project.has_plan_approval() {
+            project.require_current_approval()?;
+        }
         let entries = project.read_log(id);
         // The caps of a change in flight are those of the blueprint its gates read.
         let gv = GitView::for_log(&ctx.root, id, ctx.branch.as_deref(), ctx.head.as_deref(), &entries);

@@ -442,7 +442,7 @@ fn a_local_merge_waits_for_what_main_changed_since_the_gates() {
         n.out
     );
     assert!(
-        n.has("merge main into work/w1, gdd gates w1, gdd ship w1 --merge"),
+        n.has("gdd seal w1 --merge-main"),
         "{}",
         n.out
     );
@@ -455,14 +455,15 @@ fn a_local_merge_waits_for_what_main_changed_since_the_gates() {
         s.out
     );
     assert!(
-        s.has("merge main into work/w1, gdd gates w1"),
+        s.has("gdd seal w1 --merge-main"),
         "and the way on: {}",
         s.out
     );
     assert_eq!(r.git(&["rev-parse", "main"]), main, "nothing merged");
     assert_eq!(r.git(&["rev-parse", "work/w1"]), head, "nothing committed");
     // Up to date, its gates catch what the merge would have put on main.
-    r.merge_into("work/w1", &["main"]);
+    assert_eq!(r.gdd(&["seal", "w1", "--merge-main"]).code, 0);
+    r.merge_into("work/w1", &["gdd-seal/w1"]);
     let g = r.gdd(&["gates", "w1"]);
     assert_eq!(g.code, 1, "{}", g.out);
     assert_eq!(g.facts["passed"], false, "{}", g.out);
@@ -508,7 +509,7 @@ fn a_sealed_change_behind_main_is_sent_through_its_seal() {
     let s = r.gdd(&["ship", id, "--merge"]);
     assert_eq!(s.facts["refused"], "behind-main", "{}", s.out);
     assert!(
-        s.has("gdd seal w2 --merge-main, merge gdd-seal/w2 into work/w2, gdd gates w2"),
+        s.has("gdd seal w2 --merge-main"),
         "{}",
         s.out
     );

@@ -114,6 +114,21 @@ fn follow_main(ctx: &Ctx, id: &str, main: &str, from: &str, tip: &str, out: &mut
 /// written: no check of the blueprint, so nothing of the gates is left for it.
 pub(super) const UNDOING: &str = "undoing-it";
 
+pub(super) fn needs_undo_amendment(l: &Loaded) -> bool {
+    let p = &l.state.progress;
+    p.kind == Some(LogKind::Change)
+        && p.color_now() == Some("red")
+        && p.brief_line.is_some()
+        && !p.has_brief()
+        && p.undoing.is_none()
+        && p.shipped.is_none()
+}
+
+pub(super) fn undo_amendment_command(l: &Loaded, id: &str) -> Option<String> {
+    let line = l.state.progress.brief_line.filter(|_| needs_undo_amendment(l))?;
+    Some(format!("gdd correct {id} --line {line} --undo \"<how to undo the change>\""))
+}
+
 /// Why a red change doesn't ship yet: its brief says there is no way back and no person decided
 /// it ships knowing that, or its brief step is from before the layer read how it is undone.
 pub(super) fn no_way_back(l: &Loaded, id: &str) -> Option<String> {
@@ -146,6 +161,9 @@ pub(super) fn no_way_back(l: &Loaded, id: &str) -> Option<String> {
 /// they ask for it themselves. Where the brief itself says there is none, which the person
 /// approved, the ship waits for their decision, and theirs alone.
 pub(super) fn way_back_or_decision(l: &Loaded, id: &str) -> String {
+    if let Some(command) = undo_amendment_command(l, id) {
+        return format!("have the orchestrator record how to undo the judged change: {command}");
+    }
     let waiver = format!("gdd waiver {id} --who <person> --gate {UNDOING} --why \"<their words>\" --backlog <item>");
     if l.state.progress.undoing.is_some() {
         return format!("it waits for the person's decision that it ships knowing that, for this brief and no other: once they say so, {waiver}");
@@ -614,7 +632,7 @@ fn merge_judged(
                     }
                 ),
                 format!(
-                    "bring the change up to date first: gdd seal {id} --merge-main, merge it into {branch}, gdd gates {id}"
+                    "bring the change up to date with gdd seal {id} --merge-main, then follow gdd next {id}"
                 ),
             ));
         }

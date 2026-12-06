@@ -129,7 +129,7 @@ pub(super) fn level_of(
         return legacy.unwrap_or_else(|| "standard".into());
     }
     let level = match work {
-        "review" | "judgment" => 2,
+        "review" | "reading" | "judgment" => 2,
         "build" | "checks" => 1,
         _ => 0,
     };

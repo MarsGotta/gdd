@@ -149,11 +149,11 @@ fn the_three_lines_of_a_promise_go_together_and_only_where_no_brief_file_says_th
     let both = r.gdd(&[&["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "src/core/app.txt"][..], &PROMISE].concat());
     assert_eq!(both.code, 2, "{}", both.out);
     assert!(both.has("with a brief file, its `## Closing it` says how the change closes"), "{}", both.out);
-    // With a request and none of the three, one line says when to give them.
+    // Text maintenance finishes at ship when it has no goal of its own.
     let none = r.gdd_as_is(&["brief", "g1", "--nature", "text", "--paths", PAGE, "--request", "Fix the typo in the footer"]);
     assert_eq!(none.code, 0, "{}", none.out);
     assert!(
-        none.has("it promises nothing to whoever uses the product, so it closes by itself: where the request says what it should change for them, brief it again with --expected, --signal and --where, in the person's words"),
+        none.has("This change has no goal of its own. Its work is done at ship."),
         "{}",
         none.out
     );
@@ -266,6 +266,7 @@ fn a_change_in_flight_obeys_the_blueprint_its_gates_read_until_it_takes_the_main
     assert_ne!(stricter, roomy);
     r.write("gdd/blueprint.md", &stricter);
     r.commit("Green asks for the person's review");
+    r.approve_fixture_plan();
     // Until it takes the main branch in, the order of its steps and its caps are the old one's.
     let n = r.gdd(&["next", "g1"]);
     assert!(!n.has("the person reviews the change"), "{}", n.out);
@@ -294,10 +295,9 @@ fn output_that_is_not_utf8_is_still_read() {
     assert!(tail.ends_with("its output holds \"Ran 0 tests\", which the blueprint's fails_on says is no pass"), "{tail}");
 }
 
-/// A draft of the blueprint in the copy still changed a change in flight: `gdd next` said ship,
-/// `gdd ship --bookkeeping` asked for an approval, and taking the draft away unblocked it.
+/// A draft in the copy stops shipping until the copy holds the approved plan.
 #[test]
-fn a_draft_of_the_blueprint_in_the_copy_changes_nothing_of_a_change_in_flight() {
+fn an_unapproved_draft_stops_shipping_without_changing_the_review() {
     let r = Repo::new();
     r.write(".gitignore", "");
     r.commit("Track the logs");
@@ -309,11 +309,14 @@ fn a_draft_of_the_blueprint_in_the_copy_changes_nothing_of_a_change_in_flight() 
     // Someone drafts a blueprint where green asks for the person's review, and commits nothing.
     let draft = BLUEPRINT.replacen("    checks: [seal, tests, slow, review]\n", "    checks: [seal, tests, slow, review, person-review]\n", 1);
     r.write("gdd/blueprint.md", &draft);
-    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"], before.facts["state"]["next"]);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["refused"], "needs-approval");
     let d = r.gdd(&["ship", "g1", "--describe"]);
     assert_eq!(d.code, 0, "{}", d.out);
     let b = r.gdd(&["ship", "g1", "--bookkeeping"]);
-    assert_eq!(b.code, 0, "the ships read the blueprint its gates read: {}", b.out);
+    assert_eq!(b.facts["refused"], "needs-approval", "{}", b.out);
+    r.git(&["restore", "gdd/blueprint.md"]);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"], before.facts["state"]["next"]);
+    assert_eq!(r.gdd(&["ship", "g1", "--bookkeeping"]).code, 0);
 }
 
 /// `Índice` and `índice` are one file on a disk that folds case, and the comparison was ASCII only.
@@ -343,16 +346,15 @@ fn a_fails_on_string_with_an_accent_matches_output_in_latin1() {
     assert!(g.has("its output holds \"Catálogo: 0 pruebas\""), "{}", g.out);
 }
 
-/// A copy's blueprint half written stopped a change that doesn't read it; and at Close an
-/// uncommitted edit of the copy closed a change no release held.
+/// An unreadable draft waits for approval. Close still uses the approved plan on main.
 #[test]
-fn the_copys_blueprint_stops_and_closes_nothing_of_a_change() {
+fn an_unapproved_copy_stops_gates_and_cannot_change_when_a_change_is_in_use() {
     let r = Repo::new();
     green_built(&r, "g1");
     r.write("gdd/blueprint.md", "---\ncontract: gdd/1\nchecks: [half\n");
-    assert_eq!(r.gdd(&["next", "g1"]).code, 0);
+    assert_eq!(r.gdd(&["next", "g1"]).facts["refused"], "needs-approval");
     let g = r.gdd(&["gates", "g1"]);
-    assert_eq!(g.code, 0, "{}", g.out);
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
     // Close reads the blueprint the main branch holds.
     let from_release = BLUEPRINT.replace("context: []", "closing:\n  days: 7\n  from: release\ncontext: []");
     let r = Repo::with(&from_release);
@@ -365,12 +367,14 @@ fn the_copys_blueprint_stops_and_closes_nothing_of_a_change() {
     r.write("gdd/blueprint.md", &from_release.replace("  from: release\n", ""));
     let later = gdd::time::format(gdd::time::now() + 9 * 86_400);
     let n = r.gdd_env(&["next", "g1"], &[("GDD_NOW", &later)]);
-    assert_eq!(n.facts["state"]["close"], "unreleased", "{}", n.out);
+    assert_eq!(n.facts["refused"], "needs-approval", "{}", n.out);
+    let close = r.gdd_env(&["close", "g1"], &[("GDD_NOW", &later)]);
+    assert!(close.has("no release holds it yet"), "{}", close.out);
+    r.git(&["restore", "gdd/blueprint.md"]);
     assert!(r.gdd_env(&["next"], &[("GDD_NOW", &later)]).has("no release holds it yet: g1"));
 }
 
-/// A log that sets up checks obeys the committed blueprint, as a change does: with the zone
-/// turned green and its checks deleted in the copy only, nothing of it reads differently.
+/// Setup follows the approved plan, too. Drafting a different plan stops that work.
 #[test]
 fn a_setup_log_reads_the_committed_blueprint_and_not_the_copys() {
     let r = Repo::new();
@@ -387,6 +391,9 @@ fn a_setup_log_reads_the_committed_blueprint_and_not_the_copys() {
         .replace("    checks: [brief-approval, seal, tests, review, person-review]\n", "    checks: [seal]\n");
     assert_ne!(greener, BLUEPRINT);
     r.write("gdd/blueprint.md", &greener);
+    let refused = r.gdd(&["launch", "gates-pay", "checks"]);
+    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
+    r.git(&["restore", "gdd/blueprint.md"]);
     assert_eq!(asked(&r), committed);
 }
 

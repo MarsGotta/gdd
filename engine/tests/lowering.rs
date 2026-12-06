@@ -396,6 +396,7 @@ fn a_color_never_goes_under_the_floor_its_brief_logged() {
     // Once the zone is green in the blueprint, a new brief logs that floor, and then it lowers.
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("  - id: core\n    color: yellow", "  - id: core\n    color: green"));
     r.commit("The core is green from here on");
+    r.approve_fixture_plan();
     refused("the old floor", &lower(&r, "y1", "green"), "under-floor", "brief the change again");
     // The change obeys the blueprint its seal holds: it takes the main branch's in first.
     assert_eq!(r.gdd(&["seal", "y1", "--merge-main"]).code, 0);
@@ -565,10 +566,12 @@ fn color_reads_the_changes_blueprint_and_labels_a_draft_preview() {
     let r = Repo::new();
     assert_eq!(r.gdd(&["brief", "g1", "--paths", PAGE.0]).code, 0);
     r.commit_on("work/g1", Some("main"), &[PAGE], "Build");
+    let live_color = state(&r, "g1")["color"].clone();
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("id: ui\n    color: green", "id: ui\n    color: red"));
+    assert_eq!(r.gdd(&["next", "g1"]).facts["refused"], "needs-approval");
     for args in [vec!["color", "g1"], vec!["color", "g1", "--paths", PAGE.0]] {
         let c = r.gdd(&args);
-        assert_eq!(c.facts["color"], state(&r, "g1")["color"], "{}", c.out);
+        assert_eq!(c.facts["color"], live_color, "{}", c.out);
         assert_eq!(c.facts["rose"], false, "{}", c.out);
     }
     let draft = r.gdd(&["color", "--paths", PAGE.0]);
@@ -613,9 +616,15 @@ fn shipped_color_uses_the_copy_when_the_judged_start_has_no_blueprint() {
     r.git(&["commit", "-qm", "Leave the blueprint in the working copy"]);
     // Keep the copy across the branch checkouts that build the change.
     r.write(".git/info/exclude", "gdd/blueprint.md\n");
-    reviewed(&r, "page", &[PAGE], "green");
-    r.git(&["merge", "-q", "--no-ff", "-m", "Merge page", "work/page"]);
-    assert_eq!(r.gdd(&["ship", "page", "--done", "main"]).code, 0);
+    let start = r.git(&["rev-parse", "main"]);
+    let judged = r.commit_on("work/page", Some("main"), &[PAGE], "Build page");
+    r.git(&["merge", "-q", "--ff-only", "work/page"]);
+    // Historical records can still be read even when the project's old plan was never committed.
+    let gates = json!({"contract":"gdd/1", "ts":"2026-12-01T10:00:00Z", "brief":"page",
+        "event":"step", "step":"gates", "head":judged, "start":start, "gates":[]});
+    let ship = json!({"contract":"gdd/1", "ts":"2026-12-01T10:01:00Z", "brief":"page",
+        "event":"step", "step":"ship", "head":judged, "where":"main"});
+    r.write("gdd/log/page.jsonl", &format!("{gates}\n{ship}\n"));
     // Close now reads a red main, but the fallback the gates used is the working copy.
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("id: ui\n    color: green", "id: ui\n    color: red"));
     r.git(&["add", "-f", "gdd/blueprint.md"]);

@@ -624,21 +624,22 @@ fn a_red_checks_step_logged_before_the_rule_reads_as_before() {
 #[test]
 fn an_edit_of_the_copys_blueprint_that_nobody_committed_decides_nothing_for_a_change() {
     let r = Repo::new();
+    r.approve_fixture_plan();
     let greener = BLUEPRINT.replace("  - id: core\n    color: yellow\n", "  - id: core\n    color: green\n");
     assert_ne!(greener, BLUEPRINT);
     r.write("gdd/blueprint.md", &greener);
-    // Its brief reads the blueprint the main branch holds: the core is yellow there.
     let b = r.gdd(&["brief", "y1", "--paths", "src/core/app.txt"]);
-    assert_eq!(b.facts["refused"], "no-brief", "{}", b.out);
-    assert!(b.has("y1 is yellow"), "{}", b.out);
-    assert!(b.has("the copy's blueprint differs from the one this change obeys"), "{}", b.out);
-    assert!(b.has("When the copy's is the one the person approved, commit it to the main branch as the constitution says"), "{}", b.out);
+    assert_eq!(b.facts["refused"], "needs-approval", "{}", b.out);
+    r.git(&["restore", "gdd/blueprint.md"]);
     yellow_brief(&r, "y1", "src/core/app.txt");
     assert_eq!(r.log_lines("y1").pop().unwrap()["color"]["color"], "yellow");
     // And what a checks report must prove is what the blueprint its gates read asks for.
     let r = Repo::new();
     red_sealed(&r, "r1");
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("    cases: each change\n", ""));
+    let c = r.report("r1", "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_eq!(c.facts["refused"], "needs-approval", "{}", c.out);
+    r.git(&["restore", "gdd/blueprint.md"]);
     let c = r.report("r1", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(c.facts["refused"], "missing-proofs", "{}", c.out);
 }

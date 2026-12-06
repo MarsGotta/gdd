@@ -121,11 +121,12 @@ fn unittest_failure_seen_on_base_is_recorded_and_shown_once() {
 fn an_unapproved_row_cannot_excuse_a_new_failure() {
     let r = comparison("cat src/ui/page.txt; exit 1");
     r.write(PAGE, "different output on base\n");
+    r.commit("Set the comparison baseline");
+    build(&r, "regression", "old assertion\n");
     r.write("gdd/debt.md", DEBT);
     r.commit("Add an unapproved debt row");
-    build(&r, "regression", "old assertion\n");
     let gates = r.gdd(&["gates", "regression"]);
-    assert_eq!(gates.code, 1, "{}", gates.out);
+    assert_eq!(gates.facts["refused"], "needs-approval", "{}", gates.out);
 }
 
 #[test]

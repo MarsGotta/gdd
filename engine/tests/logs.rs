@@ -569,7 +569,7 @@ fn next_for_the_project() {
     assert_eq!(n.facts["project_gates"], "done");
     assert_eq!(n.facts["waiting"][0]["id"], "p1");
     assert_eq!(n.facts["backlog_next"], "g1");
-    assert!(n.has("no approval of the blueprint"));
+    assert!(n.has("the blueprint is approved as it is now"));
     let b = r.gdd(&["backlog", "list"]);
     assert_eq!(b.facts["items"].as_array().unwrap().len(), 4);
     assert_eq!(

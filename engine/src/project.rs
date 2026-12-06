@@ -276,12 +276,13 @@ impl Project {
         format!("gdd approve blueprint --of blueprint --who <person> --where <where> {paths}")
     }
 
-    /// Once the person has approved a plan by content, a draft in the copy or on main blocks work.
+    pub(crate) fn has_plan_approval(&self) -> bool {
+        self.read_log("blueprint").iter().any(is_blueprint_approval)
+    }
+
+    /// Work needs the person's approval of the plan in the copy and on main.
     pub(crate) fn require_current_approval(&self) -> R<()> {
         let entries = self.read_log("blueprint");
-        if !entries.iter().any(is_blueprint_approval) {
-            return Ok(());
-        }
         let journal = crate::journal::read(&self.journal_path("blueprint"));
         let written = crate::journal::lines_written(&journal, &entries);
         let Some((last, approved)) = entries.iter()
@@ -293,13 +294,21 @@ impl Project {
                 format!("show the person the current plan files and record their approval: {}", self.approval_command()),
             ));
         };
+        let split = self.path(PLAN_FILES[0]).is_file();
+        let covers_split = last.event().and_then(|v| v["files"].as_object())
+            .and_then(|files| approved_file(files, PLAN_FILES[0])).is_some();
+        if split && !covers_split {
+            return Err(Fail::refuse(
+                "needs-approval", "the last approval does not cover the split plan files",
+                format!("show the person the current plan files and record their approval: {}", self.approval_command()),
+            ));
+        }
         if log::voided(&entries).contains(&last.line) {
             return Err(Fail::refuse(
                 "needs-approval", "the person voided the last approval of the plan",
                 format!("show the person the current plan files and record their approval: {}", self.approval_command()),
             ));
         }
-        let split = self.path(PLAN_FILES[0]).is_file();
         let copy = self.plan_files_in_copy(split).and_then(|files| self.plan_identity(&files)).ok();
         let main = crate::git::main_branch(&self.root);
         let tip = crate::git::commit_of(&self.root, &crate::git::branch_ref(&main));

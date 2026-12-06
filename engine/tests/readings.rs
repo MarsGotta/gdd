@@ -30,6 +30,23 @@ fn next_step(r: &Repo, id: &str) -> (String, Run) {
 }
 
 #[test]
+fn a_cold_reading_uses_the_deep_model_on_the_work_based_ladder() {
+    let bp = BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
+        .replace("checks:", "gates:")
+        .replace("    cases: each change\n", "")
+        .replace("    level: light\n", "")
+        .replace("    level: standard\n", "");
+    let r = Repo::with(&bp);
+    yellow_brief(&r, "cold", "src/ui/page.txt");
+    let launch = r.gdd(&["launch", "cold", "reading"]);
+    assert_eq!(launch.facts["level"], "deep", "{}", launch.out);
+    assert!(launch.facts["prompt"].as_str().unwrap().contains("at the deep level"));
+    let read = r.report("cold", "reading", &reading(None, ""), &[]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_eq!(r.log_lines("cold").last().unwrap()["report"]["level"], "deep");
+}
+
+#[test]
 fn a_brief_whose_color_asks_for_three_readings_is_read_in_three_parts() {
     let r = Repo::with(&split_in_three());
     yellow_brief(&r, "s1", "src/pay/pay.txt");

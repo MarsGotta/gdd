@@ -142,7 +142,8 @@ fn role_repo() -> Repo {
 fn a_standalone_role_has_a_marker_and_cannot_brief_another_change() {
     let r = role_repo();
     brief(&r, "envcheck");
-    brief(&r, "other");
+    let b = r.gdd(&["brief", "other", "--nature", "text", "--paths", "src/ui/page.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
     let other = r.log_lines("other");
     let observed = r.dir.path().join("role-env");
     let responses = r.dir.path().join("role-responses");

@@ -790,6 +790,14 @@ impl Progress {
             };
         }
         match k {
+            "correction" if self.shipped.is_none()
+                && !self.has_brief()
+                && self.undoing.is_none()
+                && self.brief_line.is_some_and(|brief| v["line"].as_u64() == Some(brief as u64))
+                && v["undoing"]["undo"].as_str().is_some_and(|undo| !undo.trim().is_empty()) =>
+            {
+                self.undoing = Some(v["undoing"].clone());
+            }
             "ask" => {
                 if str_of(v, "of") == "stop"
                     && self
@@ -883,7 +891,7 @@ impl Progress {
                     self.approved_closing = self.closing.clone();
                 }
                 self.approvals.push((line, of.into(), hashes(&v["files"])));
-                self.approved_by.insert(line, str_of(v, "who").trim().to_lowercase());
+                self.approved_by.insert(line, owner_name(str_of(v, "who")));
                 if let (Some(head), "change") = (v["head"].as_str(), of) {
                     self.approved_heads.insert(line, head.into());
                 }
@@ -1834,7 +1842,7 @@ pub fn derive(
     // Whom the zones it touches name, each of whom approves what its color asks a person for.
     let who_for = |zones: &[String]| -> Vec<Vec<String>> {
         bp.answering_zones(zones).map(|zone| {
-            zone.owner_choices().iter().map(|who| who.trim().to_lowercase()).collect()
+            zone.owner_choices().iter().map(|who| owner_name(who)).collect()
         }).collect()
     };
     p.answerers = who_for(&p.zones);
@@ -1890,6 +1898,11 @@ pub fn derive(
         git,
         passed_on_head,
     }
+}
+
+pub(crate) fn owner_name(who: &str) -> String {
+    let who = who.trim();
+    who.strip_prefix('@').unwrap_or(who).to_lowercase()
 }
 
 #[cfg(test)]

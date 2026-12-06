@@ -138,6 +138,7 @@ pub fn close(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
     run_change(ctx, id, "close", |out| {
         let mut fields = verdict_fields(verdict, a)?;
         let l = load(ctx, id)?;
+        super::thresholds::check_own_decision(&l, id, a.who.unwrap_or_default())?;
         // A yes says it helped whoever uses it, and until a release holds it nobody does.
         let standing = in_use(&l, id)?;
         if matches!(standing, Standing::Unadjusted(_)) {
@@ -591,6 +592,11 @@ fn close_goal(ctx: &Ctx, id: &str, a: &CloseArgs) -> Out {
                 "out-of-order", "a goal verdict needs a change in use with its adjustment recorded, and a yes needs its owed gates paid",
                 format!("run gdd close {id} to see which changes are in use, or gdd next <change> for the work it still needs"),
             ));
+        }
+        let change_ctx = Ctx { head: None, branch: None, ..ctx.clone() };
+        for member in &eligible {
+            let change = load(&change_ctx, &member.id)?;
+            super::thresholds::check_own_decision(&change, &member.id, a.who.unwrap_or_default())?;
         }
         let members: Vec<_> = eligible.iter().map(|m| m.id.as_str()).collect();
         fields.push(("goal_id", json!(id)));

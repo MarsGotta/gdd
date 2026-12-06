@@ -208,7 +208,7 @@ fn bookkeeping_holds(
 
 impl GitView {
     /// Why a local merge of `id` waits, and the way on, while the main branch holds changes its
-    /// head doesn't: through its seal when the change has one.
+    /// head doesn't: take them through its seal.
     pub fn behind(&self, id: &str) -> Option<(String, String)> {
         let first = self.behind_main.first()?;
         let (main, branch) = (&self.main, self.branch.as_deref().unwrap_or("its branch"));
@@ -216,16 +216,11 @@ impl GitView {
             0 => String::new(),
             n => format!(" and {n} more"),
         };
-        let how = if self.seal_tip.is_some() {
-            format!("gdd seal {id} --merge-main, merge gdd-seal/{id} into {branch}")
-        } else {
-            format!("merge {main} into {branch}")
-        };
         Some((
             format!(
                 "{main} changed {first}{rest} since {branch} last took it in, and the gates of {id} never ran with it"
             ),
-            format!("bring the change up to date first: {how}, gdd gates {id}"),
+            format!("bring the change up to date with gdd seal {id} --merge-main, then follow gdd next {id}"),
         ))
     }
 
@@ -283,8 +278,10 @@ impl GitView {
                 gv.nature_expands.dedup();
             } else {
                 paths.retain(|f| match p.nature() {
-                    "text" => tests(f) || code_path(f),
-                    "tidy" => tests(f) && bp.as_ref().is_none_or(|bp| bp.gate_key() == "checks"),
+                    "text" | "tidy" => {
+                        (p.nature() == "text" && code_path(f) && !tests(f))
+                            || (tests(f) && bp.as_ref().is_none_or(|bp| bp.gate_key() == "checks"))
+                    }
                     "fix" => false,
                     _ => !bookkeeping_known(root, id, head, f) && (
                         !(tests(f) || f.ends_with(".feature") || f == "gdd/debt.md" || *f == format!("gdd/briefs/{id}.md"))

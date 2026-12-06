@@ -114,7 +114,14 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
     {
         let way = shipping::way_back_or_decision(&l, id);
         // Its brief says there is no way back: the ship waits for the person, who is asked.
-        l.state.next = if l.state.progress.undoing.is_some() {
+        l.state.next = if let Some(command) = shipping::undo_amendment_command(&l, id) {
+            state::Next {
+                step: "undo".into(),
+                say: format!("{why}: {way}"),
+                command,
+                blocked: None,
+            }
+        } else if l.state.progress.undoing.is_some() {
             state::Next {
                 step: "ask".into(),
                 say: format!("{why}: {way}"),
@@ -194,8 +201,14 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             }
             return next_project(ctx, out);
         };
-        let l = load_next(ctx, id)?;
-        l.project.require_current_approval()?;
+        let mut l = load_next(ctx, id)?;
+        if id != "blueprint" {
+            l.project.require_current_approval()?;
+        }
+        let automated = for_run(ctx, &l, id);
+        if automated.command.starts_with(&format!("gdd judge {id} clash --with ")) {
+            l.state.next = automated.clone();
+        }
         super::zones::warn_default_protection(&l.bp, out);
         let s = &l.state;
         let mut questions = vec![];
@@ -311,7 +324,6 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
                 out.fact("approvals_missing", fact);
             }
         }
-        let automated = for_run(ctx, &l, id);
         if let Some(mut pending) = super::run::pending(&l, id)? {
             pending["id"] = json!(id);
             out.fact("pending", pending);
@@ -339,7 +351,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
 fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     let project = Project::open(&ctx.root);
     if !project.has_blueprint() {
-        out.say("there is no gdd/blueprint.md: the next moment is Prepare, with gdd-prepare. With your first proposal, ask the person what the gates should read, such as a design or a prototype to follow, documents or the MCP servers of their tools, before any prepare step: gdd ask blueprint --of context \"<the question, in a line>\"");
+        out.say("there is no plan in gdd/gates.yaml or gdd/blueprint.md. Start with gdd-prepare and ask what the gates should read, such as a design or a prototype: gdd ask blueprint --of context \"<the question, in a line>\"");
         out.fact("blueprint", "missing");
         say_research(out);
         return Ok(());
@@ -366,7 +378,11 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
         out.say(format!("the blueprint: {p}"));
     }
     show_blueprint_approval(&project, &bp, out);
-    project.require_current_approval()?;
+    if project.has_plan_approval() {
+        project.require_current_approval()?;
+    } else {
+        out.act(format!("Before briefing a change, have the person approve the plan. {}", project.approval_command()));
+    }
     let path = project.path("gdd/backlog.md");
     let read = backlog::read(&std::fs::read_to_string(&path).unwrap_or_default());
     if !read.problems.is_empty() && path.is_file() {

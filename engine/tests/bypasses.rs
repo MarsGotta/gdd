@@ -1335,6 +1335,8 @@ fn a_seal_never_carries_a_change_to_what_judges_every_change() {
     // baseline, which a change lowers with no approval.
     r.write("docs/prices.csv", "item,price\n");
     r.write("gdd/debt.md", "# Known debt\n\n- one fewer\n");
+    r.git(&["add", "gdd/debt.md"]);
+    r.git(&["commit", "-qm", "Establish the debt baseline"]);
     let s = r.gdd(&[&["seal", "y1"][..], &brief, &["docs/prices.csv", "gdd/debt.md"]].concat());
     assert_eq!(s.code, 0, "{}", s.out);
     let b = r.gdd(&[&["brief", "y1"][..], &brief, &["--paths", "src/core/app.txt"]].concat());
@@ -1364,6 +1366,7 @@ fn a_blueprint_the_person_approved_reaches_a_seal_from_the_main_branch() {
     let slower = BLUEPRINT.replace("seconds_each_round: 120", "seconds_each_round: 240");
     r.write("gdd/blueprint.md", &slower);
     r.commit("The blueprint the person approved");
+    r.approve_fixture_plan();
     let m = r.gdd(&["seal", "y1", "--merge-main"]);
     assert_eq!(m.code, 0, "{}", m.out);
     let tip = r.git(&["rev-parse", "gdd-seal/y1"]);
@@ -1398,16 +1401,17 @@ fn an_edit_of_the_blueprint_nobody_committed_judges_nothing() {
     // The bypass: the copy's blueprint edited so that they always pass, and committed nowhere.
     r.write("gdd/blueprint.md", &weaker_blueprint());
     let g = r.gdd(&["gates", "y1"]);
-    assert_eq!((g.code, g.facts["refused"].is_null()), (1, true), "{}", g.out);
-    assert!(g.has("tests      FAIL"), "{}", g.out);
-    assert!(g.has("the gates read the blueprint as <start> holds it, and the copy's differs"), "{}", g.out);
-    let ran = r.log_lines("y1").pop().unwrap()["gates"][1].clone();
-    assert_eq!((ran["gate"].as_str(), ran["command"].as_str()), (Some("tests"), Some("sh tests/run.sh")));
+    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert!(r.log_lines("y1").iter().all(|v| v["step"] != "gates"));
+    r.write("gdd/blueprint.md", BLUEPRINT);
+    let g = r.gdd(&["gates", "y1"]);
+    assert_eq!(g.facts["gates"][1]["result"], "fail", "{}", g.out);
     // The legitimate path: the person's change to the blueprint lands on the main branch, the
     // change takes it in through its seal, and its next gates read it.
     let approved = BLUEPRINT.replace("    command: sh tests/run.sh\n", "    command: sh tests/run.sh || sh tests/y1.sh\n");
     r.write("gdd/blueprint.md", &approved);
     r.commit("The blueprint the person approved");
+    r.approve_fixture_plan();
     assert_eq!(r.gdd(&["seal", "y1", "--merge-main"]).code, 0);
     r.merge_into("work/y1", &["gdd-seal/y1"]);
     assert_eq!(r.report("y1", "build", &report_block("gdd-build", "done"), &[]).code, 0);

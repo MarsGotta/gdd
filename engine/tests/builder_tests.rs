@@ -43,6 +43,24 @@ fn build(r: &Repo, id: &str, paths: &[(&str, &str)]) -> Run {
 }
 
 #[test]
+fn a_text_change_can_correct_where_a_test_looks() {
+    let r = repo(false);
+    assert_ok(r.gdd(&["brief", "copy", "--nature", "text", "--paths", "src/ui/page.txt"]));
+    build(&r, "copy", &[
+        ("src/ui/page.txt", "Updated copy\n"),
+        ("src/ui/widget.test.js", "// look at the container\n"),
+    ]);
+    assert_ok(r.gdd(&["gates", "copy"]));
+    let launch = assert_ok(r.gdd(&["launch", "copy", "review"]));
+    assert!(launch.has("src/ui/widget.test.js"), "{}", launch.out);
+    let pass = launch.with_reviewed(&format!("pass\n{}", report_block("gdd-review", "pass")));
+    assert_eq!(r.report("copy", "review", &pass, &[]).facts["refused"], "test-edits-unreviewed");
+    let pass = pass.replace("caught: none", "caught: none\ntest-edit: src/ui/widget.test.js | kept");
+    assert_ok(r.report("copy", "review", &pass, &[]));
+    assert_eq!(r.log_lines("copy").iter().filter(|v| v["step"] == "brief").count(), 1);
+}
+
+#[test]
 fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
     let r = repo(false);
     assert_ok(r.gdd(&["brief", "widget", "--nature", "around", "--paths", "src/ui/widget.js"]));
@@ -104,32 +122,43 @@ fn the_mutation_gate_receives_tests_from_the_whole_change() {
     let plan = r.read("gdd/gates.yaml").replacen("gates:\n", "gates:\n- id: mutation\n  type: machine\n  mutates: touched-tests\n  command: printf '%s\\\\n' <touched>\n", 1);
     r.write("gdd/gates.yaml", &plan);
     r.commit("Configure a mutation gate");
+    let goal = r.fixture_goal();
+    let brief = brief_md(&r, "mutation");
+    let feature = "features/mutation.feature";
+    r.write(feature, &ok_feature("mutation"));
+    assert_ok(r.gdd(&["seal", "mutation", &brief, feature]));
     assert_ok(r.gdd(&[
         "brief",
         "mutation",
+        &brief,
+        feature,
         "--nature",
-        "around",
+        "new",
+        "--goal",
+        goal,
         "--retires",
         "--retirement", "Remove the previous widget selector",
         "--paths",
         "src/ui/widget.js",
     ]));
+    assert_ok(r.report("mutation", "reading", &report_block("gdd-review", "pass"), &[]));
     let sealed = r.commit_on(
         "gdd-seal/mutation",
-        Some("main"),
+        None,
         &[
             (
                 "src/ui/widget.test.js",
                 "// retired check fixed by checks\n",
             ),
             ("src/ui/retired.test.js", "// corrected during the sweep\n"),
+            ("tests/mutation.sh", "grep -q source src/ui/widget.js # gdd:mutation-1\n"),
         ],
         "Seal the retirement sweep",
     );
     assert_ok(r.report(
         "mutation",
         "checks",
-        &report_block("gdd-checks", "sealed"),
+        &sealed_case("mutation"),
         &[],
     ));
     r.commit_on(

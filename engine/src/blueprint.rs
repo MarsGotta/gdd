@@ -1233,6 +1233,12 @@ impl Blueprint {
             ("minutes", "minutes_per_change"),
             ("tokens", "tokens_per_change"),
         ] {
+            if self.counts_judged_rounds() {
+                if self.cap_all(key).is_none() {
+                    w.push(format!("the plan has no per-change cap on {name} ({key})"));
+                }
+                continue;
+            }
             let none = |color: &&&str| self.cap(color, key).is_none();
             let without: Vec<String> = colors.iter().filter(none).map(|c| c.to_string()).collect();
             if !without.is_empty() {

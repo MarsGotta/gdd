@@ -356,9 +356,9 @@ pub fn follow_up(id: &str, of: &str, version: i64, asked: usize) -> String {
 /// waits while the main branch holds changes the change lacks.
 fn ship_step(id: &str, git: &GitView) -> Next {
     let (behind, merge) = match git.behind(id) {
-        Some((why, way)) => (
-            format!(". A local merge waits: {why}"),
-            format!("{way}, gdd ship {id} --merge"),
+        Some((why, _)) => (
+            format!(". A local merge waits: {why}. Take main into the seal and follow the next step it gives"),
+            format!("gdd seal {id} --merge-main"),
         ),
         None => (String::new(), format!("gdd ship {id} --merge")),
     };

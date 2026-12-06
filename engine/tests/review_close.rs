@@ -313,6 +313,7 @@ fn an_undo_cannot_carry_an_unreported_test_edit() {
     let original = r.read(PAGE);
     ship_change(&r, "shipped", &["--goal", r.fixture_goal(), "--nature", "around"]);
     when_needed(&r);
+    r.approve_fixture_plan();
     ok(r.gdd(&[
         "brief",
         "u",

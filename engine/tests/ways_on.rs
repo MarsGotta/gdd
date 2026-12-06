@@ -448,7 +448,7 @@ fn one_change_goes_alongside_unfinished_standing_checks_and_its_gates_wait_for_t
     let n = next_of(&r, "g1");
     assert_eq!(step_of(&n), "gates", "{}", n.out);
     assert!(n.has("takes them in before its first gates"), "{}", n.out);
-    assert!(command_of(&n).contains("merge main into work/g1"), "{}", n.out);
+    assert!(command_of(&n).contains("gdd seal g1 --merge-main"), "{}", n.out);
     assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "project-gates");
     r.merge_into("work/g1", &["main"]);
     let g = r.gdd(&["gates", "g1"]);
@@ -515,6 +515,7 @@ fn only_the_standing_checks_come_before_every_change() {
 fn a_setup_logs_seal_is_the_checks_roles() {
     let r = Repo::new();
     r.write("gdd/debt.md", "# Known debt\n");
+    r.commit("Establish the debt baseline");
     for id in ["standing-checks", "gates-pay", "standing-checks-slow"] {
         let s = r.gdd(&["seal", id, "gdd/debt.md"]);
         assert_eq!(s.facts["refused"], "out-of-order", "{id}: {}", s.out);
@@ -582,7 +583,6 @@ fn backlog_list_names_the_line_it_cannot_read() {
 #[test]
 fn every_stopped_state_names_a_way_out() {
     let r = Repo::new();
-    let base = r.git(&["rev-parse", "main"]);
 
     // A dropped change: a new brief takes it up again.
     r.gdd(&["brief", "w1", "--paths", "src/ui/page.txt"]);
@@ -592,8 +592,11 @@ fn every_stopped_state_names_a_way_out() {
     assert!(command_of(&n).starts_with("gdd brief w1"), "{}", n.out);
     r.gdd(&["brief", "w1", "--paths", "src/ui/page.txt"]);
     assert_eq!(step_of(&next_of(&r, "w1")), "build");
+    let first = r;
 
     // A builder's CANNOT: a new brief takes it up again.
+    let r = Repo::new();
+    let base = r.git(&["rev-parse", "main"]);
     r.gdd(&["brief", "w2", "--paths", "src/ui/page.txt"]);
     r.commit_on("work/w2", Some(&base), &[("src/ui/page.txt", "x\n")], "Try");
     assert_eq!(cannot(&r, "w2", "build", "gdd-build").code, 0);
@@ -604,6 +607,8 @@ fn every_stopped_state_names_a_way_out() {
     assert_eq!(step_of(&next_of(&r, "w2")), "build");
 
     // A touched seal: the person is told, then a fix round puts back what judges it.
+    let r = Repo::new();
+    let base = r.git(&["rev-parse", "main"]);
     r.gdd(&["brief", "w3", "--paths", "src/ui/page.txt"]);
     r.commit_on(
         "work/w3",
@@ -646,6 +651,7 @@ fn every_stopped_state_names_a_way_out() {
     assert_eq!(step_of(&next_of(&r, "w3")), "review");
 
     // Checks that stopped twice: the person decides, then a new version of the brief.
+    let r = Repo::new();
     let id = "w4";
     r.write(
         &format!("gdd/briefs/{id}.md"),
@@ -717,6 +723,7 @@ fn every_stopped_state_names_a_way_out() {
     assert_eq!(step_of(&next_of(&r, id)), "checks");
 
     // Where git can't write, the way on is said, and once it can, it goes on.
+    let r = first;
     let git_dir = r.path(".git");
     if !lock(&git_dir, "a-w") {
         return;
@@ -847,20 +854,11 @@ fn the_standing_checks_of_a_project_with_no_code_are_the_seal_and_the_secret_sca
         l.out
     );
     // A project with nothing but its GDD files, its agents' files and its data.
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("shop");
-    std::fs::create_dir_all(root.join("gdd/log")).unwrap();
-    std::fs::create_dir_all(root.join("data")).unwrap();
-    std::fs::write(root.join("gdd/blueprint.md"), BLUEPRINT).unwrap();
-    std::fs::write(root.join("gdd/backlog.md"), BACKLOG).unwrap();
-    std::fs::write(root.join("AGENTS.md"), "# A shop\n").unwrap();
-    std::fs::write(root.join("data/products.json"), "[]\n").unwrap();
-    git(&root, &["init", "-q", "-b", "main", "."]);
-    git(&root, &["config", "user.name", "Test"]);
-    git(&root, &["config", "user.email", "test@example.com"]);
-    git(&root, &["add", "-A"]);
-    git(&root, &["commit", "-q", "-m", "The shop, before its code"]);
-    let l = run_gdd(&root, &["launch", "standing-checks", "checks"], &[]);
+    let shop = Repo::new();
+    shop.git(&["rm", "-r", "src", "tests"]);
+    shop.write("data/products.json", "[]\n");
+    shop.commit("The shop, before its code");
+    let l = shop.gdd(&["launch", "standing-checks", "checks"]);
     let prompt = l.facts["prompt"].as_str().unwrap();
     assert!(prompt.contains("no code yet"), "{prompt}");
     assert!(
@@ -1093,6 +1091,7 @@ fn a_fresh_copy_without_dependencies_is_the_environment_not_the_change() {
         ),
     );
     r.commit("The blueprint says how a fresh copy gets its dependencies");
+    r.approve_fixture_plan();
     // The gates read the blueprint the change holds: it takes the main branch in first.
     r.merge_into("work/g1", &["main"]);
     let g = r.gdd(&["gates", "g1"]);

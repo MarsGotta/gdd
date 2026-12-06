@@ -508,6 +508,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("line", Int, Must),
             ("what", Str, Must),
             ("void", Bool, May),
+            ("undoing", Obj, May),
         ],
         ("step", "brief") => vec![
             ("version", Int, Writes),

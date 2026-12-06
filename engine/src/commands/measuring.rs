@@ -114,7 +114,7 @@ pub fn metrics_cmd(ctx: &Ctx, a: &MetricsArgs) -> Out {
         let bp = if project.has_blueprint() {
             project.blueprint()?
         } else {
-            out.say("there is no gdd/blueprint.md: the tables have no caps and no tiers");
+            out.say("there is no plan in gdd/gates.yaml or gdd/blueprint.md. The tables have no caps or tiers.");
             Blueprint::parse("---\n---\n").map_err(|e| Fail::missing("an empty blueprint", e))?
         };
         let ids: Vec<String> = if a.ids.is_empty() {

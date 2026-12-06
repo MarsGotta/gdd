@@ -137,3 +137,14 @@ fn a_who_that_names_nobody_is_a_problem_of_the_blueprint() {
     let n = r.gdd(&["next"]);
     assert!(n.has("the blueprint: the zone ui has a who that names nobody"), "{}", n.out);
 }
+
+#[test]
+fn a_zone_owners_approval_counts_without_the_at_sign() {
+    let r = Repo::with(&BLUEPRINT.replace("  - id: core\n    color: yellow\n",
+        "  - id: core\n    color: yellow\n    who: '@ana'\n"));
+    yellow_brief(&r, "y1", "src/core/app.txt");
+    let named = approve(&r, "y1", "Ana");
+    assert_eq!(named.code, 0, "{}", named.out);
+    assert!(!named.has("covers none"), "{}", named.out);
+    assert_eq!(r.gdd(&["next", "y1"]).facts["state"]["next"]["step"], "checks");
+}

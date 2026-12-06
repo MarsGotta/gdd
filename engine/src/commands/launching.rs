@@ -331,6 +331,12 @@ fn brief_changes(s: &mut Vec<String>, l: &Loaded, id: &str, role: &str) {
     s.push(said.join("\n"));
 }
 
+fn retirement(l: &Loaded) -> Option<&str> {
+    let line = l.state.progress.brief_line?;
+    let brief = l.entries.iter().find(|e| e.line == line)?.event()?;
+    brief["retirement"].as_str()
+}
+
 /// What a role gets for a change: its brief, its seal, and what its own role needs.
 fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     let PromptFor {
@@ -437,6 +443,9 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
                 p.scenario_checks.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
         if p.retires && !p.checks_done {
+            if let Some(what) = retirement(l) {
+                s.push(format!("What stops being true: \"{what}\""));
+            }
             s.push("Look for the old checks the retirement leaves wrong and correct them before building. Report the sweep even if no test had to change.".into());
         }
         match p.nature() {
@@ -1039,11 +1048,10 @@ fn prompt_for(
         s.push(format!("For each existing test you correct, give test-edit: <file> | <scenario-id> and the measurement as proof: {} in your gdd-report block.", super::measuring::PROOF));
     }
     if role == "review" && p.retires {
-        let brief = l.entries.iter().rev().filter_map(Entry::event).find(|v| log::is_step(v, "brief"));
-        let retirement = brief.and_then(|v| v["retirement"].as_str())
-            .or_else(|| brief.and_then(|v| v["request"].as_str()))
-            .unwrap_or("Read the brief and compare its scenarios with the base to identify what it retires.");
-        s.push(format!("This change retires existing behavior. {retirement} Answer yes for a correction that drops only the retired demand and keeps the remaining demands of its scenario."));
+        let what = retirement(l).or(p.request.as_deref())
+            .map(|what| format!("What stops being true: \"{what}\""))
+            .unwrap_or_else(|| "Read the brief and compare its scenarios with the base to identify what it retires.".into());
+        s.push(format!("{what}\nAnswer yes for a correction that drops only the retired demand and keeps the remaining demands of its scenario."));
         let changed = super::brief::retired_scenario_ids(&root, p);
         if !changed.is_empty() {
             s.push(format!("Base scenarios revised or taken out by the brief: {}.", changed.into_iter().collect::<Vec<_>>().join(", ")));
@@ -1854,10 +1862,20 @@ pub(super) fn launch_judgment(
     crate::runs::write_new(&prompt_file, prompt.as_bytes()).map_err(|e| crate::out::io(&prompt_file, e))?;
     let mut argv = launch::argv(template, &model, prompt, &prompt_file.to_string_lossy())
         .map_err(|e| Fail::refuse("bad-launch", e, &retry))?;
+    let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
     let program = Path::new(&argv[0]);
     if program.is_relative() && program.components().count() > 1 {
-        argv[0] = ctx.root.join(program).canonicalize()
+        argv[0] = root.join(program).canonicalize()
             .map_err(|e| Fail::refuse("not-started", e.to_string(), &retry))?.to_string_lossy().into_owned();
+    }
+    let words = launch::split(template).map_err(Fail::usage)?;
+    for (arg, word) in argv.iter_mut().zip(words).skip(1) {
+        let path = Path::new(&word);
+        if !word.is_empty() && !word.starts_with('-') && !word.contains('<') && path.is_relative()
+            && root.join(path).exists()
+        {
+            *arg = root.join(path).to_string_lossy().into_owned();
+        }
     }
     let adapter = adapter_of(None, &argv[0])?;
     let scratch = tempfile::tempdir().map_err(|e| Fail::missing("judgment working directory", e.to_string()))?;

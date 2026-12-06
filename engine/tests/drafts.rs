@@ -36,7 +36,7 @@ fn a_draft_gives_the_front_matter_and_the_gates_table_and_writes_nothing() {
     assert_eq!(d.code, 0, "{}", d.out);
     assert_eq!(
         d.facts["draft"]["front_matter"],
-        "---\ncontract: gdd/1\nid: r1\nversion: 1\ncolor: red\nzones: [pay]\ntouches:\n  - 'src/pay/pay.txt'\n  - 'src/pay/new.txt'\nscenarios: [pay-1]\nbacklog: r1\n---\n",
+        "---\ncontract: gdd/1\nid: r1\nversion: 1\nscenarios: [pay-1]\nbacklog: r1\n---\n",
         "{}",
         d.out
     );
@@ -60,7 +60,7 @@ fn a_draft_after_a_brief_takes_the_next_version_and_the_files_item() {
     let d = r.gdd(&["color", "y1", "--paths", "src/core/app.txt", "--draft"]);
     assert_eq!(d.code, 0, "{}", d.out);
     let front = d.facts["draft"]["front_matter"].as_str().unwrap();
-    assert!(front.contains("\nversion: 2\ncolor: yellow\nzones: [core]\n"), "{front}");
+    assert!(front.contains("\nversion: 2\nscenarios:"), "{front}");
     assert!(front.contains("\nscenarios: [y1-1]\nbacklog: y1\n"), "{front}");
 }
 

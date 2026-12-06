@@ -258,7 +258,7 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
         goal: goal.as_deref(),
         nature: Some(nature.map_or(p.nature(), |v| str_of(v, "nature"))),
         retires: nature.is_some_and(|v| v["retires"] == true),
-        retirement: None,
+        retirement: nature.and_then(|v| v["retirement"].as_str()),
         color: None,
         why: "",
         files: &files,
@@ -432,7 +432,7 @@ fn prompt(
             json!({"goal": goal.ok_or_else(no_goal)?}),
         ),
         "nature" => (
-            "Use decision nature and one nature: new, fix, tidy (including performance), text, around, checks, undo, or debt. Use new for a change that sets a different product outcome, including a new absence. Add retires: true if it removes a promise. Estimate the repository-relative paths it touches in paths, an array of strings. For undo give the shipped change id in undoes.",
+            "Use decision nature and one nature: new, fix, tidy (including performance), text, around, checks, undo, or debt. Use new for a change that sets a different product outcome, including a new absence. If new or undo removes a promise, give retires: true and put what stops being true in retirement, on one line. Estimate the repository-relative paths it touches in paths, an array of strings. For undo give the shipped change id in undoes.",
             json!({"goal": goal.ok_or_else(no_goal)?, "person_answer": last_decision_answer(l, "nature", None)}),
         ),
         "scenarios" => (
@@ -513,6 +513,9 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
                 str_of(&result, "nature"),
                 "new" | "fix" | "tidy" | "text" | "around" | "checks" | "undo" | "debt"
             ) && result.get("retires").is_none_or(Value::is_boolean)
+                && (result["retires"] != true && result["retirement"].is_null()
+                    || matches!(str_of(&result, "nature"), "new" | "undo")
+                        && super::closing::one_line("retirement", result["retirement"].as_str()).is_ok_and(|v| v.is_some()))
                 && result.get("paths").is_none_or(|v| v.as_array().is_some_and(|paths| paths.iter().all(|p|
                     p.as_str().is_some_and(|p| color::clean_path(p).is_ok() && !p.contains(['\n', '\r', '\0'])))))
                 && result.get("undoes").is_none_or(|v| v.as_str().is_some_and(crate::valid_id))
@@ -549,7 +552,7 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
         .expect("a judgment has decision and text");
     map.retain(|key, _| {
         matches!(key.as_str(), "decision" | "text" | "action")
-            || map_nature && matches!(key.as_str(), "nature" | "retires" | "paths" | "undoes")
+            || map_nature && matches!(key.as_str(), "nature" | "retires" | "retirement" | "paths" | "undoes")
             || kind == "scenarios" && key == "undoing"
             || correction && key == "correction"
             || kind == "split" && key == "parts" && map_parts

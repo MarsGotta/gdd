@@ -209,16 +209,9 @@ fn draft_of(
         let (_, text) = read_backlog(ctx).ok()?;
         backlog::items(&text).into_iter().find(|i| i.id == id).map(|i| i.id)
     });
-    let touches: String = c.paths.iter().map(|p| format!("  - '{}'\n", p.replace('\'', "''"))).collect();
     let contract = bp.contract().unwrap_or_else(|| crate::OLD_CONTRACT.into());
     let front = format!(
-        "---\ncontract: {contract}\nid: {id}\nversion: {version}\ncolor: {}\nzones: [{}]\ntouches:\n{touches}scenarios: [{scenarios}]\nbacklog: {}\n---\n",
-        c.color,
-        if bp.split() {
-            c.zones.keys().map(|z| json!(z).to_string()).collect::<Vec<_>>().join(", ")
-        } else {
-            c.zones.keys().cloned().collect::<Vec<_>>().join(", ")
-        },
+        "---\ncontract: {contract}\nid: {id}\nversion: {version}\nscenarios: [{scenarios}]\nbacklog: {}\n---\n",
         item.as_deref().unwrap_or("<item id>"),
     );
     let applying: Vec<&str> = plan.iter().filter(|p| p.skipped.is_none()).map(|p| p.check.as_str()).collect();

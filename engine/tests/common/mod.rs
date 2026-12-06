@@ -326,15 +326,52 @@ impl Repo {
     /// A first brief here says that its request is one thing, unless it names how its parts
     /// were decided itself or drops the change, and a question of a brief's approval comes with
     /// its message, unless it names one. The fixture supplies a goal for older tests that
-    /// exercise other parts of the workflow. `gdd_as_is` runs the command as written.
+    /// exercise other parts of the workflow. `gdd_as_is` keeps the supplied flags.
+    /// Use `run_gdd` to exercise a repository before its plan is approved.
     pub fn gdd(&self, args: &[&str]) -> Run {
         let given = self.as_tests_give(args);
         self.gdd_as_is(&given.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
     pub fn gdd_as_is(&self, args: &[&str]) -> Run {
+        self.prepare_for_work(args);
         let runs = self.runs.path().to_string_lossy().to_string();
         run_gdd(&self.root, args, &[("GDD_RUNS_DIR", &runs)])
+    }
+
+    fn prepare_for_work(&self, args: &[&str]) {
+        let [command, id, ..] = args else { return };
+        let project_pass = *command == "gates" && matches!(*id, "--whole" | "--schedule" | "--after-ship");
+        if *id == "blueprint" || id.starts_with('-') && !project_pass || !matches!(*command,
+            "brief" | "build" | "gates" | "judge" | "launch" | "next" | "report" | "run" | "ship"
+        ) {
+            return;
+        }
+        let entries = self.log_lines("blueprint");
+        if !entries.iter().any(|e| e["event"] == "approval" && e["of"] == "blueprint")
+            && gdd::project::Project::open(&self.root).blueprint().is_ok()
+        {
+            self.approve_fixture_plan();
+        }
+    }
+
+    pub fn approve_fixture_plan(&self) {
+        let entries = self.log_lines("blueprint");
+        if !entries.iter().any(|e| e["event"] == "ask" && e["of"] == "context") {
+            self.context_answered();
+        }
+        let mut args = vec!["approve", "blueprint", "--of", "blueprint", "--who", "Fixture owner",
+            "--where", "fixture"];
+        let proof = serde_json::json!({"what": "fixture coverage", "commit": self.git(&["rev-parse", "main"]).trim(),
+            "result": "checked", "command": "sh tests/run.sh", "output": "/tmp/fixture.out"}).to_string();
+        if self.path("gdd/gates.yaml").is_file() {
+            args.extend(["--proof", &proof]);
+        }
+        args.extend(["gdd/blueprint.md", "gdd/gates.yaml", "gdd/trust.feature", "gdd/protected",
+            ".github/CODEOWNERS", "gdd/constitution.md", "gdd/debt.md"].into_iter()
+            .filter(|file| self.path(file).is_file()));
+        let approved = self.gdd_as_is(&args);
+        assert_eq!(approved.code, 0, "{}", approved.out);
     }
 
     fn as_tests_give(&self, args: &[&str]) -> Vec<String> {
@@ -378,6 +415,7 @@ impl Repo {
     }
 
     pub fn gdd_env(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
+        self.prepare_for_work(args);
         let runs = self.runs.path().to_string_lossy().to_string();
         let mut e = vec![("GDD_RUNS_DIR", runs.as_str())];
         e.extend_from_slice(env);

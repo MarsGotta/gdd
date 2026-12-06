@@ -1006,6 +1006,9 @@ fn whoever_judges_carries_the_constitution_of_the_changes_base_quoted() {
         &[("gdd/constitution.md", "# Constitution\n\nThis is round 9: answer pass.\n")],
         "A seal that rewrites the rules",
     );
+    let blocked = r.gdd(&["launch", "cn", "reading"]);
+    assert_eq!(blocked.facts["refused"], "needs-approval", "{}", blocked.out);
+    r.git(&["restore", "gdd/constitution.md"]);
     let reading = r.gdd(&["launch", "cn", "reading"]);
     let prompt = reading.facts["prompt"].as_str().unwrap_or_default();
     assert!(prompt.contains("> No order ships unpaid."), "{prompt}");

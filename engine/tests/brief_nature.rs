@@ -165,8 +165,16 @@ fn legacy_promise_flags_create_an_implicit_goal() {
 
 #[test]
 fn a_retirement_raises_color_once_and_requires_the_checks_sweep() {
-    let r = Repo::new();
-    let args = ["brief", "a1", "--nature", "tidy", "--retires"];
+    let r = Repo::with(&BLUEPRINT.replace(
+        "checks: [brief-approval, seal, tests, slow, review]",
+        "checks: [seal, tests, slow, review]",
+    ));
+    let goal = r.fixture_goal();
+    let missing = r.gdd(&["brief", "a1", "--goal", goal, "--retires"]);
+    assert_eq!(missing.facts["refused"], "retirement-required", "{}", missing.out);
+    let invalid = r.gdd(&["brief", "a1", "--nature", "tidy", "--retires", "--retirement", "Remove the old header"]);
+    assert_eq!(invalid.facts["refused"], "retirement-nature", "{}", invalid.out);
+    let args = ["brief", "a1", "--goal", goal, "--retires", "--retirement", "Remove the old header", "--paths", "src/ui/page.txt"];
     for _ in 0..2 {
         let brief = r.gdd_as_is(&args);
         assert_eq!(brief.code, 0, "{}", brief.out);
@@ -178,6 +186,10 @@ fn a_retirement_raises_color_once_and_requires_the_checks_sweep() {
             brief.out
         );
     }
+    let launch = r.gdd(&["launch", "a1", "checks"]);
+    assert!(launch.facts["prompt"].as_str().unwrap_or_default().contains("Remove the old header"), "{}", launch.out);
+    let missing = r.gdd(&["brief", "a1", "--goal", goal, "--retires"]);
+    assert_eq!(missing.facts["refused"], "retirement-required", "{}", missing.out);
     let report = r.report("a1", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(report.code, 0, "{}", report.out);
     assert_eq!(report.facts["next"], "build", "{}", report.out);

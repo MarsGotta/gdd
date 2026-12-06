@@ -238,23 +238,28 @@ fn five_clean_calls_record_their_own_context_and_cost() {
 #[test]
 fn the_work_based_ladder_runs_judgments_deep() {
     let r = judgment_repo();
-    r.write("gdd/blueprint.md", &format!(r#"---
+    r.write("gdd/blueprint.md", r#"---
 contract: gdd/2
 gates: []
 levels:
   fake:
-    read_only: sh '{}' <model> <prompt file>
+    read_only: sh .gdd/judge <model> <prompt file>
     light: model-a
     standard: model-b
     deep: model-c
 ---
-"#, r.path(".gdd/judge").display()));
+"#);
     r.commit("Use the work-based level ladder");
     let goal = r.gdd(&["goal", "search", "Show the search field.", "--know", "People find it", "--where", "Support inbox"]);
     assert_eq!(goal.code, 0, "{}", goal.out);
     reply(&r, serde_json::json!({"decision":"one","text":"One visible field."}));
-    let run = r.gdd(&["judge", "search", "split"]);
-    assert_eq!(run.code, 0, "{}", run.out);
+    r.approve_fixture_plan();
+    let run = own_config(&mut std::process::Command::new(BIN))
+        .current_dir(&r.root)
+        .env("GDD_RUNS_DIR", r.runs.path())
+        .args(["judge", "search", "split"])
+        .output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
     let log = r.log_lines("search");
     let judgment = log.last().unwrap();
     assert_eq!(judgment["report"]["level"], "deep");
@@ -681,6 +686,10 @@ fn merge_main_returns_the_conflict_to_the_builder_and_keeps_its_accounting_out()
     assert_eq!(r.report("first", "review", &r.review_pass("first", "green", ""), &[]).code, 0);
     let ship = r.gdd(&["ship", "first", "--merge"]);
     assert_eq!(ship.code, 0, "{}", ship.out);
+    let next = r.gdd(&["next", id]);
+    assert!(next.has("gdd seal second --merge-main"), "{}", next.out);
+    let refused = r.gdd(&["ship", id, "--merge"]);
+    assert!(refused.facts["instead"].as_str().unwrap_or_default().contains("gdd seal second --merge-main"), "{}", refused.out);
     assert!(r.git(&["ls-tree", "-r", "--name-only", "main", "--", "gdd/log"]).contains("second.jsonl"));
     assert_eq!(r.gdd(&["seal", id, "--merge-main"]).code, 0);
 
@@ -733,12 +742,16 @@ fn the_loop_raises_a_clash_before_the_checks_or_build() {
     r.write(".gdd/judge", r#"
 case "$(head -1 "$2")" in
     *"(split)"*) printf '%s\n' '{"decision":"one","text":"One behavior."}' ;;
-    *"(nature)"*) printf '%s\n' '{"decision":"nature","nature":"new","retires":true,"paths":["src/ui/page.txt"],"text":"Retire search."}' ;;
+    *"(nature)"*) printf '%s\n' '{"decision":"nature","nature":"new","retires":true,"retirement":"The search field is no longer available.","paths":["src/ui/page.txt"],"text":"Retire search."}' ;;
     *"(scenarios)"*) printf '%s\n' '{"decision":"draft","text":"Feature: Search\n  Rule: Search is removed\n    @brief:search @id:search-1\n    Scenario: The field is absent\n      When I open the page\n      Then the search field is absent"}' ;;
     *"(clash)"*) grep -q 'Show the search field.' "$2" || exit 9
         printf '%s\n' '{"decision":"clash","text":"These changes disagree on whether Search should appear."}' ;;
 esac
 "#);
+    let through_brief = r.gdd(&["run", "search", "--max-steps", "4"]);
+    assert_eq!(through_brief.code, 0, "{}", through_brief.err);
+    let next = r.gdd(&["next", "search"]);
+    assert_eq!(next.facts["state"]["next"]["command"], "gdd judge search clash --with old-search", "{}", next.out);
     let run = r.gdd(&["run", "search"]);
     let stream = events(&run);
     assert_eq!(stream.last().unwrap()["event"], "waiting", "{}", run.err);

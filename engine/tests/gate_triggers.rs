@@ -147,7 +147,7 @@ fn a_whole_pass_on_main_opens_one_item_per_failed_gate() {
     r.write(PAGE, "dirty working copy\n");
     let run = r.gdd(&["gates", "--whole"]);
     assert_eq!(run.code, 1, "{}", run.out);
-    let entries = r.log_lines("blueprint");
+    let entries: Vec<_> = r.log_lines("blueprint").into_iter().filter(|v| v["step"] == "gates").collect();
     assert_eq!(entries.len(), 1, "{}", run.out);
     assert_eq!(entries[0]["head"], head);
     assert_eq!(entries[0]["trigger"], "whole");

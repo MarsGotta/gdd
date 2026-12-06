@@ -780,7 +780,9 @@ fn a_new_version_of_a_brief_needs_new_checks_and_keeps_its_base() {
 /// its own copy of a test over the newer one the checks role sealed after it (decision 207).
 #[test]
 fn a_test_older_than_the_seal_is_restored_and_never_sealed_back() {
-    let r = Repo::new();
+    let r = Repo::with(&BLUEPRINT.replace("command: sh tests/run.sh", "command: sh tests/runner.sh"));
+    r.write("tests/runner.sh", "sh tests/run.sh\n");
+    r.commit("Use a gate entry point distinct from the test it runs");
     yellow_brief(&r, "so", "src/core/app.txt");
     approved(&r, "so");
     // The checks role seals its test and changes one of the main branch's.
@@ -3480,9 +3482,10 @@ fn a_provisional_color_waits_for_the_person_before_its_first_brief() {
     // An edit of the copy alone lifts nothing: the decision counts once it is on the main branch.
     r.write("gdd/blueprint.md", BLUEPRINT);
     let edited = r.gdd(&["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "src/core/app.txt"]);
-    assert_eq!(edited.facts["refused"], "provisional", "{}", edited.out);
+    assert_eq!(edited.facts["refused"], "needs-approval", "{}", edited.out);
     // The person decided yellow, and the main branch no longer has it as provisional.
     r.commit("Yellow, as the person decided");
+    r.approve_fixture_plan();
     let b = r.gdd(&["brief", "y1", "gdd/briefs/y1.md", "features/y1.feature", "--paths", "src/core/app.txt"]);
     assert_eq!(b.code, 0, "{}", b.out);
     assert!(!r.gdd(&["next"]).has("template's proposal"));

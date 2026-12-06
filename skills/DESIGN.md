@@ -1133,6 +1133,26 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 **Decision 272, keep provisional paths provisional in the split plan.** Matching each protected rule through a separate temporary Git index made the split plan take 6 to 8 seconds to classify one path. Match CODEOWNERS rules against the paths in memory and preserve the last matching line. The split plan already calls those paths “provisional (yellow)” in `gdd zones`. The test keeps that wording.
 
+**268. Choose the model level by the work.** A cold reading stood in for the person but ran light. It takes the review level, with explicit levels in older plans still applying.
+
+288. **Keep the judged build when adding its undo instructions.** A change without a brief file rose to red and had to build and be reviewed again just to say how to undo it. The orchestrator amends the current brief event with the undo instruction in the log. The brief version, build and decisions about the judged commit still hold.
+
+**278. Name what each test correction must still demand.** A text change that corrects where an existing test looks goes through the same review of the test correction as a tidy.
+
+289. **Name what the retirement sweep is looking for.** Checks could be asked to sweep away outdated expectations without knowing what the change was retiring. A retirement must say what stops being true, and the checks role receives those words. Work that keeps the existing behavior cannot declare a retirement.
+
+**274 and 277. Carry the goal through the change and return merge conflicts to the builder.** Next names the clash judgment and the seal merge that the run already uses.
+
+290. **Approve the plan before it can judge a change.** A project could brief, build and ship without any approval, and an approval for a Markdown blueprint could outlive a conversion to split files. The layer requires the person’s approval of the plan in use. Prepare and conversion can get the files ready for that approval.
+
+**242. Protection, trust and configuration each have one source.** An approval from a named owner counts whether they write the leading `@` or omit it.
+
+**275. Check the product after each judgment.** A launcher that named its script relative to the project could not find it from the judgment’s temporary directory. Resolve its project paths before starting it there.
+
+**251 and 283. Close each goal, and leave the person’s decisions to the person.** A participating agent cannot give a verdict on a change or its goal. The layer describes closing and confirming in those terms.
+
+**238 and 264. A brief can start without paths, and caps belong to the change.** The draft leaves estimates out of the brief. The help and diagnostics name the current plan files and the current caps.
+
 ## Still open
 
 - Which caps hold while the standing checks are set up. Their log has no brief, so only the caps written for every color reach it, and the blueprint's template writes rounds and minutes under each color: there, a trial that keeps sending the checks back is never stopped by a cap.

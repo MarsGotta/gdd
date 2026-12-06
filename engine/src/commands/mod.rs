@@ -433,7 +433,7 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
             }
             p.apply_round_color(&brief::round_color(&c, p.color_now()));
             p.change_answerers = l.bp.answering_zones(p.touched_zones()).map(|zone| {
-                zone.owner_choices().iter().map(|who| who.trim().to_lowercase()).collect()
+                zone.owner_choices().iter().map(|who| state::owner_name(who)).collect()
             }).collect();
         }
     }
@@ -501,10 +501,10 @@ fn approvals_missing(l: &Loaded, of: &str, giving: Option<&str>) -> Option<(Stri
     let since = if of == "brief" { p.brief_line } else { p.last_build.map(|b| b.0) }.unwrap_or(0);
     let lines = l.entries.iter().skip(since).filter_map(Entry::event);
     let approvals = lines.filter(|v| log::decision_kind(v) == "approval" && str_of(v, "of") == of);
-    let gave: Vec<String> = approvals.map(|v| str_of(v, "who")).chain(giving).map(|who| who.trim().to_lowercase()).collect();
+    let gave: Vec<String> = approvals.map(|v| str_of(v, "who")).chain(giving).map(state::owner_name).collect();
     let zones = if of == "change" { p.touched_zones() } else { &p.zones };
     let missing: Vec<_> = l.bp.answering_zones(zones)
-        .filter(|zone| !zone.owner_choices().iter().any(|who| gave.contains(&who.trim().to_lowercase())))
+        .filter(|zone| !zone.owner_choices().iter().any(|who| gave.contains(&state::owner_name(who))))
         .map(|zone| (zone.id, zone.who.unwrap())).collect();
     if gave.is_empty() || missing.is_empty() || p.shipped.is_some() {
         return None;
@@ -520,7 +520,7 @@ fn approvals_missing(l: &Loaded, of: &str, giving: Option<&str>) -> Option<(Stri
 /// Keep the refs the command actually judged, including when a role moved them during --run.
 fn load_attempt(ctx: &Ctx, id: &str, step: &str, out: &mut Out) -> R<Loaded> {
     let mut l = load(ctx, id)?;
-    if matches!(step, "brief" | "gates" | "review" | "build" | "checks" | "reading")
+    if matches!(step, "brief" | "gates" | "review" | "build" | "checks" | "reading" | "ship")
         && !(step == "gates" && !l.state.progress.owes().is_empty())
     {
         l.project.require_current_approval()?;

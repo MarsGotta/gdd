@@ -60,7 +60,7 @@ enum Cmd {
     Confirm {
         id: String,
         scenario: String,
-        /// The person who confirmed the scenario, or their independent seat.
+        /// The person who confirmed the scenario.
         #[arg(long)]
         who: String,
     },
@@ -200,13 +200,16 @@ enum Cmd {
         id: String,
         #[arg(long)]
         line: usize,
+        /// Record how to undo a red change whose brief has no file.
+        #[arg(long, conflicts_with_all = ["void", "what"])]
+        undo: Option<String>,
         #[arg(long)]
         void: bool,
         #[arg(long, requires = "void")]
         who: Option<String>,
         #[arg(long, requires = "void")]
         why: Option<String>,
-        #[arg(required_unless_present = "void")]
+        #[arg(required_unless_present_any = ["void", "undo"])]
         what: Option<String>,
     },
     /// Record what a goal is for and how someone will judge it in use.
@@ -254,7 +257,7 @@ enum Cmd {
         #[arg(long)]
         from: Option<String>,
     },
-    /// What the blueprint's limits still allow a change, as gdd/limits.sh counts it.
+    /// What the plan's limits still allow a change.
     Limits { id: String },
     /// Integrity of the logs, for CI: exit 1 on an error.
     Verify {
@@ -402,11 +405,11 @@ struct BriefCommand {
     /// The kind of work this change does. Defaults to new.
     #[arg(long, conflicts_with = "stop", value_parser = ["new", "fix", "tidy", "text", "around", "checks", "undo", "debt"])]
     nature: Option<String>,
-    /// The change retires something that used to be true.
+    /// The change retires something that used to be true. Give its description with --retirement.
     #[arg(long, conflicts_with = "stop")]
     retires: bool,
     /// What stops being true for users of the old behavior.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "stop")]
     retirement: Option<String>,
     /// Drop the change, saying why: a brief step whose result is stopped.
     #[arg(long)]
@@ -430,13 +433,13 @@ struct BriefCommand {
     /// The same, read from a file: a shell eats no quote of it.
     #[arg(long, conflicts_with = "request")]
     request_file: Option<String>,
-    /// The shipped change this one fixes: it closes once an adjustment record names that one.
+    /// The shipped change this one fixes. An adjustment record must name that change.
     #[arg(long)]
     fixes: Option<String>,
     /// The shipped change this undo reverts.
     #[arg(long, conflicts_with = "stop")]
     undoes: Option<String>,
-    /// The setup item of the backlog its gates wait for, such as the gate a new risk needs.
+    /// The backlog item whose gate setup this change awaits in a gdd/1 blueprint.
     #[arg(long)]
     waits_for: Option<String>,
     /// For a change with no brief file that promises something: what changes for whoever
@@ -563,6 +566,7 @@ impl Cmd {
         match self {
             Self::Approve { id, .. } | Self::Waiver { id, .. } | Self::Seat { id, .. }
             | Self::Lower { id, .. } | Self::Confirm { id, .. } | Self::Correct { id, void: true, .. }
+            | Self::Correct { id, undo: Some(_), .. }
             | Self::Answer { id, .. } | Self::Step { id, .. } | Self::Ship { id, describe: false, .. }
             | Self::Backlog { action: BacklogCmd::Drop { id, .. } | BacklogCmd::Done { id, who: Some(_), .. } }
                 => Some(Some(id)),
@@ -751,6 +755,7 @@ fn main() {
         Cmd::Correct {
             id,
             line,
+            undo,
             void,
             who,
             why,
@@ -758,7 +763,7 @@ fn main() {
         } => (
             "correct",
             Some(id.clone()),
-            c::correct(&ctx, id, *line, what.as_deref(), *void, who.as_deref(), why.as_deref()),
+            c::correct(&ctx, id, *line, what.as_deref(), *void, who.as_deref(), why.as_deref(), undo.as_deref()),
         ),
         Cmd::Goal { id, what, know, place } => (
             "goal",
@@ -1016,6 +1021,8 @@ fn main() {
             "--command",
             "--done",
             "--request",
+            "--retirement",
+            "--undo",
             "--expected",
             "--signal",
             "--stop",

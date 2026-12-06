@@ -47,7 +47,7 @@ fn one_verdict_closes_two_shipped_changes() {
     let r = Repo::with(&bp);
     goal(&r, "coupon-help");
     ship(&r, "coupon-form", &["--goal", "coupon-help", "--nature", "around"]);
-    ship(&r, "coupon-errors", &["--goal", "coupon-help", "--nature", "around"]);
+    ship(&r, "coupon-errors", &["--goal", "coupon-help", "--nature", "around", "--orchestrator", "Cart coordinator"]);
     let next = r.gdd(&["next", "coupon-form"]);
     assert_eq!(
         next.facts["state"]["next"]["step"], "in-use",
@@ -64,6 +64,9 @@ fn one_verdict_closes_two_shipped_changes() {
         assert_eq!(run.out.lines().filter(|line| line.starts_with("Goal coupon-help has been")).count(), 1);
     }
     assert!(look.has("which gate was missing"), "{}", look.out);
+    let own = r.gdd(&["close", "coupon-help", "--verdict", "yes", "--who", "cart coordinator",
+        "--where", "Support inbox", "--saw", "Two fewer coupon questions"]);
+    assert_eq!(own.facts["refused"], "own-decision", "{}", own.out);
     let verdict = r.gdd(&[
         "close",
         "coupon-help",
