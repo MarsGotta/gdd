@@ -280,7 +280,7 @@ fn a_junit_gate_compares_cases_in_the_head_and_base_reports() {
     let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
         "    debt: compare\n    junit: result.xml\n    command: sh tests/run.sh");
     let r = Repo::with(&bp);
-    r.write("tests/run.sh", "cp src/ui/page.txt result.xml; echo 'unstable diagnostic'; exit 1");
+    r.write("tests/run.sh", "cp src/ui/page.txt result.xml; exit 1");
     let old = r#"<?xml version="1.0"?><testsuites><testsuite><testcase time="0" name="cart &gt; pays" classname="cart.tests"><failure message="a > b"><![CDATA[<error/>]]></failure></testcase><testcase name="pending"><skipped/></testcase></testsuite></testsuites>"#;
     r.write(PAGE, old);
     r.commit("Keep the existing report failure on base");
@@ -310,5 +310,42 @@ fn a_missing_stale_or_broken_junit_report_cannot_pass_even_on_exit_zero() {
         let result = r.gdd(&["gates", id]);
         assert_eq!(result.code, 1, "{}", result.out);
         assert!(result.has("JUnit report result.xml"), "{}", result.out);
+    }
+}
+
+#[test]
+fn junit_cannot_cover_other_console_failures_or_a_policy_failure() {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    junit: result.xml\n    fails_on: [gateway unavailable]\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    r.write("tests/run.sh", r#"
+report='<testsuite><testcase classname="cart" name="pays"><failure/></testcase></testsuite>'
+case $(cat src/ui/page.txt) in
+  unmatched) printf 'FAILED cart::pays\nFAILED cart::refunds\n';;
+  unknown) printf 'FAILED cart::pays\nERROR worker stopped unexpectedly\n';;
+  policy) printf 'FAILED cart::pays\ngateway unavailable\n';;
+  empty) report='<testsuite/>';;
+  *) printf 'FAILED cart::pays\n';;
+esac
+printf '%s\n' "$report" > result.xml
+exit 1
+"#);
+    r.write(PAGE, "old\n");
+    r.commit("Start with one failure in the report and the console");
+    build(&r, "matched", "matched\n");
+    let matched = r.gdd(&["gates", "matched"]);
+    assert_eq!(matched.code, 0, "{}", matched.out);
+    assert_eq!(matched.facts["debt_found"][0]["what"], "cart::pays");
+
+    for (id, description) in [
+        ("unmatched", "cart::refunds"),
+        ("unknown", "ERROR worker stopped unexpectedly"),
+        ("policy", "fails_on"),
+        ("empty", "no failed or errored cases"),
+    ] {
+        build(&r, id, id);
+        let result = r.gdd(&["gates", id]);
+        assert_eq!(result.code, 1, "{id}. {}", result.out);
+        assert!(result.has(description), "{id}. {}", result.out);
     }
 }

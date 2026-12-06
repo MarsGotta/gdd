@@ -69,9 +69,8 @@ pub(crate) fn check_seat_launches(id: &str, entries: &[Entry], journal: &[Value]
             return None;
         }
         let launched = event["by"] == "layer" && journal.iter().any(|call| {
-            call["command"] == "launch" && call["brief"] == id && call["exit"] == 0
-                && call["launch"]["role"] == "seat" && call["launch"]["ran"] == true
-                && call["seat_answer"] == *event && crate::journal::wrote(call, entry.line, event)
+            call["brief"] == id && call["exit"] == 0
+                && crate::journal::seat_answer_receipt(call, event) && crate::journal::wrote(call, entry.line, event)
         });
         (!launched).then(|| Finding {
             log: id.into(), line: entry.line, level: "warning", code: "seat-not-launched",

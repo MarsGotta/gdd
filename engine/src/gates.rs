@@ -132,10 +132,12 @@ impl Ran {
         self.result() == "fail"
     }
 
-    /// The same run, failed where it exited 0 and its output holds one of the strings the
-    /// blueprint's `fails_on` lists: its tail ends naming the string, so whoever reads a failure
-    /// with exit 0 reads why.
-    pub fn failing_on(mut self, output: &Path, fails_on: &[String]) -> Ran {
+    /// Mark a plan-defined failure even when the runner has already failed.
+    /// The caller can keep this failure out of debt comparison.
+    pub fn failing_on(&mut self, output: &Path, fails_on: &[String]) -> bool {
+        if fails_on.is_empty() {
+            return false;
+        }
         // Output that is no UTF-8 is read both ways, with a mark for each stray byte and byte by
         // byte as Latin-1: a string with an accent matches the reading that kept it.
         let bytes = std::fs::read(output).unwrap_or_default();
@@ -145,12 +147,17 @@ impl Ran {
             std::borrow::Cow::Borrowed(_) => String::new(),
         };
         let holds = |one: &&String| text.contains(one.as_str()) || latin1.contains(one.as_str());
-        if let Some(held) = fails_on.iter().find(|one| self.passed && holds(one)) {
-            let why = format!("its output holds {held:?}, which the blueprint's fails_on says is no pass");
-            self.tail = if self.tail.is_empty() { why } else { format!("{}\n{why}", self.tail) };
+        if let Some(held) = fails_on.iter().find(holds) {
+            // Keep the existing diagnostic on an ordinary nonzero exit. With a JUnit report,
+            // explain why the console match also keeps the failure out of debt comparison.
+            if self.passed || self.junit_failures.is_some() {
+                let why = format!("its output holds {held:?}, which the blueprint's fails_on says is no pass");
+                self.tail = if self.tail.is_empty() { why } else { format!("{}\n{why}", self.tail) };
+            }
             self.passed = false;
+            return true;
         }
-        self
+        false
     }
 
     /// The same run, failed for what the layer saw and its command can't, said at the end of its

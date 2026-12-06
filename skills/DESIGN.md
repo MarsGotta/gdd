@@ -1249,6 +1249,16 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 321. **Pass session usage to the layer.** The assistant's session used tokens outside the layer's role launches. At Stop, the plugins give the layer the new token counts and their time range. Each project keeps the session's place in the transcript under `.gdd/`. The hook works in the background and passes only the counters and their identifying metadata. A repository can carry its own `.gdd/gdd`, so the hook only runs the local layer when Git confirms the file is untracked.
 
+313. **Compare the failures the runner recorded.** A gate could print a wall of diagnostics even when its runner knew which tests failed. A gate with `junit` reads failed and errored cases from the report it writes in the copy it judged. Inventory and the comparison at base use the same IDs. A missing, stale or unreadable report leaves a failed reading.
+
+314. **Show the checks the project runs in CI.** Workflow commands can do anything a shell can do on the person’s machine. Inventory proposes those commands with their scope. The person chooses which ones to measure explicitly.
+
+315. **Show where existing checks fit in the pyramid.** A list of timings left the person to work out how much product each command starts. Inventory proposes a scope from the words in the command and script or step name, explains the guess, and totals the candidates and seconds at each rung.
+
+316. **Send a fresh reader to the person’s seat.** The orchestrator had to launch the seat and retype its answer. The layer can now give the active independent seat a pending yes or cap question and its evidence through the deep read-only launch, using the reviewer family when configured. It records only a decision that fits the question and its delegation. The journal keeps the launch and verify warns when a seat decision came in by hand.
+
+317. **Keep the evidence and the decision apart.** A JUnit report cannot excuse console failures it leaves out or override the plan’s failure rules. The seat sees structured judgment results inside an evidence block. Its yes needs passing gates and review for the head the question names. Only a direct caller can run the seat, and verification checks the origin of its cap receipt.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

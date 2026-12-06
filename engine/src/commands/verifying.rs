@@ -51,8 +51,10 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             found.extend(verify::check_seat_launches(id, &entries, &journal));
             for entry in &entries {
                 let Some(event) = entry.event().filter(|event| crate::limits::is_cap_waiver(event)) else { continue };
-                let origin = journal.iter().filter(|call| call["command"] == "waiver"
-                    && call["cap_waiver"] == *event && crate::journal::wrote(call, entry.line, event))
+                let origin = journal.iter().filter(|call| {
+                    (call["command"] == "waiver" || crate::journal::seat_answer_receipt(call, event))
+                        && call["cap_waiver"] == *event && crate::journal::wrote(call, entry.line, event)
+                })
                     .find_map(|call| {
                         if call["git_hook_origin"] == true {
                             Some(("cap-waiver-from-git-hook", "a Git commit hook"))

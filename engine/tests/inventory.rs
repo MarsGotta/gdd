@@ -101,67 +101,56 @@ fn inventory_reads_the_junit_report_named_for_a_candidate() {
 }
 
 #[test]
-fn inventory_reads_local_ci_and_skips_steps_that_need_secrets_or_publish() {
+fn inventory_proposes_ci_steps_and_only_measures_explicit_or_project_commands() {
     let r = Repo::new();
-    r.write(".github/workflows/checks.yml", r#"
+    let marker = r.path("workflow-ran");
+    r.write(".github/workflows/checks.yml", &format!(r#"
 on: [push]
 jobs:
   checks:
     steps:
       - uses: actions/checkout@v4
-      - name: Lint
-        working-directory: src
-        run: |
-          test -d ui
-          : github-check
-      - name: Protected check
-        env:
-          CHECK_KEY: ${{ secrets.CHECK_KEY }}
-        run: ": protected"
-      - name: Check credentials
-        if: ${{ github.token }}
-        run: ": protected-job"
+      - name: Integration checks
+        run: touch '{}'
       - name: Publish
+        env:
+          TOKEN: ${{{{ secrets.TOKEN }}}}
         run: ": publish"
-  another:
-    env:
-      TOKEN: ${{ secrets.TOKEN }}
-    steps:
-      - run: ": inherited-secret"
-      - run: npm test
-"#);
-    r.write("package.json", r#"{"scripts":{"test":"false"}}"#);
+"#, marker.display()));
     r.write(".gitlab-ci.yml", r#"
 .hidden:
   script: ': ignore-template'
 unit:
   script:
-    - ': gitlab-one'
+    - ': unit'
     - >-
-      : gitlab-two
-deploy:
-  script: ': deploy'
-other:
-  script: ': "$SVC_AUTH"'
-secret:
-  secrets:
-    KEY:
-      vault: some/path
-  script: ': protected-gitlab'
+      : smoke
 "#);
+    r.write("Makefile", "test:
+	@true
+");
     r.commit("Record the local CI definitions");
+
     let run = r.gdd(&["inventory"]);
     assert_eq!(run.code, 0, "{}", run.out);
+    assert!(!marker.exists(), "a workflow ran during inventory");
+    assert!(run.has("gdd inventory --command"), "{}", run.out);
     let gates = run.facts["gates"].as_array().unwrap();
-    assert_eq!(gates.len(), 3, "{}", run.out);
-    assert!(gates.iter().all(|gate| gate["passes"] == true), "{}", run.out);
-    assert!(gates.iter().any(|gate| gate["command"].as_str().unwrap().contains("github-check")));
-    assert!(gates.iter().any(|gate| gate["command"] == ": gitlab-two"));
-    let skipped = run.facts["skipped"].as_array().unwrap();
-    assert_eq!(skipped.len(), 8, "{}", run.out);
-    assert!(skipped.iter().all(|entry| entry["why"].is_string() && entry["file"].is_string()));
-    assert!(skipped.iter().any(|entry| entry["name"] == "Protected check" && entry["step"] == 3));
-    assert!(!gates.iter().any(|gate| gate["command"].as_str().unwrap().contains("protected")));
+    let proposal = |name| gates.iter().find(|gate| gate["source"]["name"] == name).unwrap();
+    let actions = proposal("Integration checks");
+    assert_eq!(actions["scope"], "together");
+    assert_eq!(actions["source"]["step"], 2);
+    assert_eq!(actions["measured"], false);
+    assert!(actions["seconds"].is_null());
+    assert_eq!(proposal("Publish")["command"], ": publish");
+    assert!(gates.iter().any(|gate| gate["command"] == ": smoke" && gate["scope"] == "whole"));
+    assert!(gates.iter().any(|gate| gate["id"] == "make-test" && gate["passes"] == true));
+    assert_eq!(gates.len(), 5, "{}", run.out);
+
+    let selected = format!("{}={}", actions["id"].as_str().unwrap(), actions["command"].as_str().unwrap());
+    let run = r.gdd(&["inventory", "--command", &selected]);
+    assert_eq!(run.facts["gates"][0]["passes"], true, "{}", run.out);
+    assert!(marker.exists(), "the explicit command was skipped");
 }
 
 #[test]

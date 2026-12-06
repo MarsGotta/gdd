@@ -553,8 +553,7 @@ impl Project {
                         && !(legacy_export && event["contract"] == crate::OLD_CONTRACT)
                         && !journal.iter().any(|call| {
                             (call["command"] == "waiver"
-                                || call["command"] == "launch" && call["launch"]["role"] == "seat"
-                                    && call["launch"]["ran"] == true && call["seat_answer"] == *event)
+                                || crate::journal::seat_answer_receipt(call, event))
                                 && call["brief"] == id && call["exit"] == 0
                                 && crate::journal::wrote(call, entry.line, event)
                                 && call.get("cap_waiver").map_or_else(

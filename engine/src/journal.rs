@@ -89,6 +89,21 @@ fn current_flags(command: &str, args: &mut [Value]) {
 /// Evidence a role's descendants can carry after the launch lock has gone.
 pub(crate) const ROLE_ORIGIN: &str = "GDD_ROLE_ORIGIN";
 
+pub(crate) fn role_origin() -> Option<String> {
+    std::env::var(ROLE_ORIGIN).ok().filter(|origin| matches!(origin.as_str(), "role" | "judge"))
+}
+
+/// A commit hook inherits the repository index and the author environment from Git.
+pub(crate) fn git_hook_origin() -> bool {
+    ["GIT_EXEC_PATH", "GIT_PREFIX", "GIT_INDEX_FILE", "GIT_AUTHOR_DATE"]
+        .iter().all(|key| std::env::var_os(key).is_some())
+}
+
+pub(crate) fn seat_answer_receipt(call: &Value, event: &Value) -> bool {
+    call["command"] == "launch" && call["launch"]["role"] == "seat"
+        && call["launch"]["ran"] == true && call["seat_answer"] == *event
+}
+
 pub fn disabled() -> bool {
     std::env::var("GDD_NO_JOURNAL").is_ok_and(|v| !v.is_empty() && v != "0")
 }
@@ -153,16 +168,11 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
             }
             if (command == "waiver" || seat_answer) && crate::limits::is_cap_waiver(&ev) {
                 m.insert("cap_waiver".into(), ev);
-                // Commit hooks inherit the repository index and the author environment from Git.
                 // Keep the marker only, never the values from the caller's environment.
-                if ["GIT_EXEC_PATH", "GIT_PREFIX", "GIT_INDEX_FILE", "GIT_AUTHOR_DATE"]
-                    .iter().all(|key| std::env::var_os(key).is_some())
-                {
+                if git_hook_origin() {
                     m.insert("git_hook_origin".into(), json!(true));
                 }
-                if let Ok(origin) = std::env::var(ROLE_ORIGIN)
-                    && matches!(origin.as_str(), "role" | "judge")
-                {
+                if let Some(origin) = role_origin() {
                     m.insert("role_origin".into(), json!(origin));
                 }
             }

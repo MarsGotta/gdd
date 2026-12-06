@@ -1847,10 +1847,11 @@ impl DebtComparison<'_> {
             let path = output.with_extension(format!("base-{}.out", producer.check));
             let command = self.commands.get(&producer.check)?;
             started(&format!("{} (base)", producer.check), &path);
-            let run = super::inventory::with_junit(&dir, producer.junit.as_deref(), &path, || {
+            let mut run = super::inventory::with_junit(&dir, producer.junit.as_deref(), &path, || {
                 gates::run_check(&dir, &producer.check, command, &path, 5, producer.timeout, gates::PAST_ITS_TIMEOUT)
-                    .failing_on(&path, &producer.fails_on).failing_for(producer.fails_for.as_ref())
+                    .failing_for(producer.fails_for.as_ref())
             });
+            run.failing_on(&path, &producer.fails_on);
             if !run.passed {
                 if producer.junit.is_some() && run.junit_failures.is_none() {
                     out.say(format!("{} on base. {}", producer.check, run.tail.lines().last().unwrap_or_default()));
@@ -1860,9 +1861,12 @@ impl DebtComparison<'_> {
         }
         let path = output.with_extension("base.out");
         started(&format!("{} (base)", gate.check), &path);
-        let run = super::inventory::with_junit(&dir, gate.junit.as_deref(), &path, || {
+        let mut run = super::inventory::with_junit(&dir, gate.junit.as_deref(), &path, || {
             gates::run_check(&dir, &gate.check, command, &path, 5, gate.timeout, gates::PAST_ITS_TIMEOUT)
         });
+        if run.failing_on(&path, &gate.fails_on) || gate.fails_for.is_some() {
+            return None;
+        }
         if gate.junit.is_some() {
             if run.junit_failures.is_none() {
                 out.say(format!("{} on base. {}", gate.check, run.tail.lines().last().unwrap_or_default()));
@@ -1893,7 +1897,13 @@ fn compare_failures(
         if !matches!(ran.exit, Some(0..=125)) {
             return;
         }
-        (ids, Default::default())
+        let unknown = if let Some(exit @ 1..=125) = ran.exit {
+            let Ok(bytes) = std::fs::read(output) else { return };
+            super::inventory::junit_diagnostics(&String::from_utf8_lossy(&bytes), gate.custom_failure_ids, &ids, exit)
+        } else {
+            Default::default()
+        };
+        (ids, unknown)
     } else {
         if !matches!(ran.exit, Some(1..=125)) {
             return;
@@ -1967,13 +1977,11 @@ fn run_checks(
         let lines = if maps.contains(&p.check) { gates::MAP_LINES } else { 5 };
         let output = outputs.join(format!("{}.out", p.check));
         started(&p.check, &output);
-        let mut policy_failed = false;
         let mut r = super::inventory::with_junit(dir, p.junit.as_deref(), &output, || {
-            let run = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT)
-                .failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
-            policy_failed = !run.passed && run.exit == Some(0);
-            run
+            gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT)
+                .failing_for(p.fails_for.as_ref())
         });
+        let policy_failed = r.failing_on(&output, &p.fails_on) || p.fails_for.is_some();
         r.reports = reporting.contains(&p.check);
         if let Some(debt) = debt && !policy_failed {
             compare_failures(&mut r, p, &command, &output, debt, (paid, found), out);
