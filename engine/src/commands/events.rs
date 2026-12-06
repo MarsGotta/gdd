@@ -748,7 +748,13 @@ fn zone_snapshot(zones: &[crate::blueprint::Zone]) -> Vec<Value> {
 }
 
 pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
-    run_change(ctx, id, "approve", |out| {
+    run_change(ctx, id, "approve", approval_action(ctx, id, a, None))
+}
+
+pub(super) fn approval_action<'a>(
+    ctx: &'a Ctx, id: &'a str, a: &'a Approval<'a>, launched: Option<(&'a Loaded, &'a str)>,
+) -> impl FnOnce(&mut Out) -> R<()> + 'a {
+    move |out| {
         if !log::APPROVAL_OF.contains(&a.of) {
             return Err(Fail::usage(format!(
                 "--of is one of {}",
@@ -758,8 +764,9 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         if a.of == "brief" || (a.of == "change" && log_kind(id) == LogKind::Blueprint) {
             check_product_id(id)?;
         }
-        let l = load(ctx, id)?;
-        super::thresholds::check_own_decision(&l, id, a.who)?;
+        let loaded;
+        let l = if let Some((l, _)) = launched { l } else { loaded = load(ctx, id)?; &loaded };
+        super::thresholds::check_own_decision(l, id, a.who)?;
         let gate_plan = (a.of == "brief").then(|| l.state.progress.gate_plan()).flatten();
         if let Some((file, _)) = gate_plan
             && !a.files.iter().any(|path| path == file)
@@ -767,25 +774,25 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             return Err(Fail::refuse(
                 "needs-approval",
                 format!("approve the new gate in {file} with the brief"),
-                way_on(&l, id),
+                way_on(l, id),
             ));
         }
         if a.of == "brief" {
             gate_context_answered(&l, id)?;
         }
         if a.of == "blueprint" {
-            research_recorded(&l)?;
+            research_recorded(l)?;
         }
         let plan = if a.of == "blueprint" { l.project.approve_plan(&l.bp, a.files)? } else { None };
         // A change is approved as it was judged: its files as its judged head holds them, which
         // the orchestrator's copy, on the main branch, may not have at all. Where a question
         // showed the person a commit, their yes is for that one, whatever was judged since.
-        let question = if a.of == "change" { Some(question_answered(&l, id, a.ask)?) } else { None };
+        let question = if a.of == "change" { Some(question_answered(l, id, a.ask)?) } else { None };
         let shown = question.and_then(|q| q.head.clone());
         let judged = (a.of == "change")
             .then(|| {
                 shown
-                    .or(judged_commit(&l).map(|(_, j)| j))
+                    .or(judged_commit(l).map(|(_, j)| j))
                     .or(l.state.git.head.clone())
             })
             .flatten();
@@ -793,6 +800,12 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         for f in a.files {
             if let Some((file, hash)) = gate_plan.filter(|(file, _)| f == file) {
                 files.insert(file.into(), json!(hash));
+                continue;
+            }
+            if launched.is_some() && a.of == "brief"
+                && let Some(sealed) = l.state.progress.brief_files.get(f)
+            {
+                files.insert(f.clone(), json!(sealed));
                 continue;
             }
             let on_head = judged.as_ref().and_then(|j| git::blob_at(&ctx.root, j, f));
@@ -887,7 +900,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
                 }).map_err(Fail::usage)?;
                 let zones = plan.map_or_else(Vec::new, |bp| bp.zones());
                 let snapshot = zone_snapshot(&zones);
-                let mut moves = zone_moves(&l, a.who, &snapshot);
+                let mut moves = zone_moves(l, a.who, &snapshot);
                 let first = !l.entries.iter().any(|entry| entry.event().is_some_and(|event|
                     log::kind(event) == "approval" && event["of"] == "blueprint"
                         && event["files"].as_object().is_some_and(|files|
@@ -940,11 +953,19 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         if let Some(question) = question {
             ev["ask"] = json!(question.line);
         }
-        let seated = super::thresholds::use_seat(ctx, &l, id, &mut ev, "yes")?;
+        let seated = super::thresholds::use_seat(ctx, l, id, &mut ev, "yes")?;
         if seated && gate_plan.is_some() {
-            return Err(Fail::refuse("needs-person", "the new gate needs the person's approval with the brief", way_on(&l, id)));
+            return Err(Fail::refuse("needs-person", "the new gate needs the person's approval with the brief", way_on(l, id)));
         }
-        let line = write(&l, id, &ev)?;
+        if let Some((_, why)) = launched {
+            if !seated {
+                return Err(Fail::refuse("seat-scope", "the launch can only record an active seat's decision", way_on(l, id)));
+            }
+            ev["by"] = json!("layer");
+            ev["why"] = json!(why);
+            ev["ask"] = json!(a.ask);
+        }
+        let line = write(l, id, &ev)?;
         if ev["zone_moves"].is_array() {
             out.fact("zone_moves", ev["zone_moves"].clone());
         }
@@ -967,7 +988,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
             .any(|zone| zone.owner_choices().iter().any(|who| state::owner_name(who) == giving_name));
         // It is written as it came, whoever gave it: the layer can't tell who typed. It counts
         // for the zones that name nobody, and the others wait for whom they name.
-        let missing = approvals_missing(&l, a.of, Some(giving)).filter(|_| matches!(a.of, "brief" | "change"));
+        let missing = approvals_missing(l, a.of, Some(giving)).filter(|_| matches!(a.of, "brief" | "change"));
         if let Some((said, fact)) = missing {
             if !seated && !named {
                 out.say(format!("{} gave this approval, and no zone the change touches names them: it is written as it came, and covers none of those zones", a.who));
@@ -978,7 +999,7 @@ pub fn approve(ctx: &Ctx, id: &str, a: &Approval) -> Out {
         out.fact("line", line);
         out.fact("files", Value::Object(files));
         Ok(())
-    })
+    }
 }
 
 pub struct Waiver<'a> {
@@ -1043,7 +1064,13 @@ fn check_emergency(ctx: &Ctx, l: &Loaded, id: &str, check: &str) -> R<(usize, St
 }
 
 pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
-    run_change(ctx, id, "waiver", |out| {
+    run_change(ctx, id, "waiver", waiver_action(ctx, id, w, None))
+}
+
+pub(super) fn waiver_action<'a>(
+    ctx: &'a Ctx, id: &'a str, w: &'a Waiver<'a>, launched: Option<&'a Loaded>,
+) -> impl FnOnce(&mut Out) -> R<()> + 'a {
+    move |out| {
         if w.limit.is_some() != w.to.is_some() {
             return Err(Fail::usage(
                 "a waiver of a limit takes both --limit and --to",
@@ -1093,7 +1120,8 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         );
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
-        let l = load(ctx, id)?;
+        let loaded;
+        let l = if let Some(l) = launched { l } else { loaded = load(ctx, id)?; &loaded };
         if l.bp.counts_judged_rounds()
             && matches!(w.limit, Some("fix_rounds_per_gate" | "runs_before_review"))
         {
@@ -1102,7 +1130,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 format!("read the caps for {id}: gdd limits {id}"),
             ));
         }
-        if w.limit.is_some() && super::thresholds::participated(&l, &who) {
+        if w.limit.is_some() && super::thresholds::participated(l, &who) {
             return Err(Fail::refuse(
                 "own-cap", format!("{who} took part in {id} and cannot raise the cap they spend"),
                 format!("ask the person to decide, or seat an independent agent with gdd seat {id} --agent <agent> --who <person> --why <reason>"),
@@ -1132,10 +1160,16 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             m.insert("to".into(), json!(to));
         }
         let mut ev = new_event(id, "waiver", &time::now_string(), m);
-        let seated = super::thresholds::use_seat(ctx, &l, id, &mut ev, "waiver")?;
+        let seated = super::thresholds::use_seat(ctx, l, id, &mut ev, "waiver")?;
+        if launched.is_some() {
+            if !seated {
+                return Err(Fail::refuse("seat-scope", "the launch can only record an active seat's decision", way_on(l, id)));
+            }
+            ev["by"] = json!("layer");
+        }
         // A person keeps only what --done would let them keep at that commit (decision 212).
         if let Some(at) = &at {
-            let (start, judged) = super::shipping::judged_commit(&l).unwrap_or_default();
+            let (start, judged) = super::shipping::judged_commit(l).unwrap_or_default();
             let main = git::main_branch(&ctx.root);
             match crate::ship::went_in_at(&ctx.root, id, &main, &start, &judged, at) {
                 Err(crate::ship::NotIn { code: "unjudged", at: Some(a), .. }) if &a == at => {}
@@ -1179,15 +1213,15 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
                 format!(
                     "{id} is {color}: only a red change waits for its way to undo it, or for a person's decision to ship with none"
                 ),
-                way_on(&l, id),
+                way_on(l, id),
             ));
         }
-        let left_under = if leaves { Some(check_emergency(ctx, &l, id, w.check)?) } else { None };
+        let left_under = if leaves { Some(check_emergency(ctx, l, id, w.check)?) } else { None };
         if !leaves && w.limit.is_some() && l.state.progress.shipped.is_some() {
             return Err(Fail::refuse(
                 "out-of-order",
                 "the change already shipped: a limit is raised for work still to do, and it has none",
-                way_on(&l, id),
+                way_on(l, id),
             ));
         }
         // A waiver pins the plan that defined what it leaves for afterwards.
@@ -1227,7 +1261,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
             }
         }
         ev["opened_backlog"] = json!(opened);
-        let line = match write(&l, id, &ev) {
+        let line = match write(l, id, &ev) {
             Ok(line) => line,
             Err(error) => {
                 if opened && let Some((file, original)) = &mut board {
@@ -1238,7 +1272,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         };
         drop(board);
         if w.limit.is_some() {
-            out.journal = Some(json!({"cap_waiver": id}));
+            out.journal.get_or_insert_with(|| json!({}))["cap_waiver"] = json!(id);
         }
         let decision = if seated { "seat's waiver" } else { "waiver" };
         out.say(format!("wrote the {decision}, line {line}"));
@@ -1263,7 +1297,7 @@ pub fn waiver(ctx: &Ctx, id: &str, w: &Waiver) -> Out {
         }
         out.fact("line", line);
         Ok(())
-    })
+    }
 }
 
 /// A person lowers the color of one change. An agent only raises it, so who and why are theirs,

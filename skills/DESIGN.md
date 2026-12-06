@@ -1205,6 +1205,14 @@ The website tells a change in six steps, the ones of its delicate case. They are
 
 297. **The failing test in a fix is the one the checks role sealed.** A regression proof could name one test while the seal held another. Match the proof's `test` path to the checks sealed for that change.
 
+313. **Compare the failures the runner recorded.** A gate could print a wall of diagnostics even when its runner knew which tests failed. A gate with `junit` reads failed and errored cases from the report it writes in the copy it judged. Inventory and the comparison at base use the same IDs. A missing, stale or unreadable report leaves a failed reading.
+
+314. **Measure the project’s CI commands where they can run locally.** Inventory missed the checks a repository only named in CI. It reads committed GitHub Actions run steps and GitLab job scripts, and names the entries it skips for secrets, publishing, deployment or CI-only execution context.
+
+315. **Show where existing checks fit in the pyramid.** A list of timings left the person to work out how much product each command starts. Inventory proposes a scope from the words in the command and script or step name, explains the guess, and totals the candidates and seconds at each rung.
+
+316. **Send a fresh reader to the person’s seat.** The orchestrator had to launch the seat and retype its answer. The layer can now give the active independent seat a pending yes or cap question and its evidence through the deep read-only launch, using the reviewer family when configured. It records only a decision that fits the question and its delegation. The journal keeps the launch and verify warns when a seat decision came in by hand.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

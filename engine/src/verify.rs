@@ -62,6 +62,24 @@ pub fn check_log(
     f.list
 }
 
+pub(crate) fn check_seat_launches(id: &str, entries: &[Entry], journal: &[Value]) -> Vec<Finding> {
+    entries.iter().filter_map(|entry| {
+        let event = entry.event()?;
+        if log::kind(event) != "seat" || !matches!(event["action"].as_str(), Some("yes" | "waiver")) {
+            return None;
+        }
+        let launched = event["by"] == "layer" && journal.iter().any(|call| {
+            call["command"] == "launch" && call["brief"] == id && call["exit"] == 0
+                && call["launch"]["role"] == "seat" && call["launch"]["ran"] == true
+                && call["seat_answer"] == *event && crate::journal::wrote(call, entry.line, event)
+        });
+        (!launched).then(|| Finding {
+            log: id.into(), line: entry.line, level: "warning", code: "seat-not-launched",
+            what: "this seat decision has no launch from the layer. Use gdd launch <id> seat --run for a pending seat decision".into(),
+        })
+    }).collect()
+}
+
 /// What a pass over one log finds.
 struct Findings<'a> {
     log: &'a str,

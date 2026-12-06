@@ -542,7 +542,10 @@ impl Project {
                     crate::limits::is_cap_waiver(event)
                         && !(legacy_export && event["contract"] == crate::OLD_CONTRACT)
                         && !journal.iter().any(|call| {
-                            call["command"] == "waiver" && call["brief"] == id && call["exit"] == 0
+                            (call["command"] == "waiver"
+                                || call["command"] == "launch" && call["launch"]["role"] == "seat"
+                                    && call["launch"]["ran"] == true && call["seat_answer"] == *event)
+                                && call["brief"] == id && call["exit"] == 0
                                 && crate::journal::wrote(call, entry.line, event)
                                 && call.get("cap_waiver").map_or_else(
                                     || crate::journal::cap_waiver_args_match(call, event),

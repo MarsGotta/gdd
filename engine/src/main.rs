@@ -320,7 +320,7 @@ enum Cmd {
     /// The exact command and prompt of a role; with --run, launch it and write its step.
     Launch {
         id: String,
-        /// checks, build, review or reading.
+        /// checks, build, review, reading or seat.
         role: String,
         #[arg(long)]
         run: bool,

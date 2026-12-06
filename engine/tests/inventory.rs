@@ -86,3 +86,102 @@ fn inventory_without_a_plan_omits_unspecified_pieces_and_places_unittest_failure
     assert_eq!(fail.facts["pieces"][0]["failures"][0]["what"], "test_cart.CartTest.test_discount");
     assert!(!fail.has("failed without a path"), "{}", fail.out);
 }
+
+#[test]
+fn inventory_reads_the_junit_report_named_for_a_candidate() {
+    let bp = common::BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    junit: results.xml\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    let inventory = r.gdd(&["inventory", "--command", "tests=printf '%s' '<testsuite name=\"suite\"><testcase name=\" bad \"><error/></testcase></testsuite>' > results.xml"]);
+    assert_eq!(inventory.code, 0, "{}", inventory.out);
+    assert_eq!(inventory.facts["gates"][0]["passes"], false);
+    assert_eq!(inventory.facts["gates"][0]["same_twice"], true);
+    assert_eq!(inventory.facts["gates"][0]["junit"], "results.xml");
+    assert_eq!(inventory.facts["debt"][0]["what"], "suite::bad");
+}
+
+#[test]
+fn inventory_reads_local_ci_and_skips_steps_that_need_secrets_or_publish() {
+    let r = Repo::new();
+    r.write(".github/workflows/checks.yml", r#"
+on: [push]
+jobs:
+  checks:
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        working-directory: src
+        run: |
+          test -d ui
+          : github-check
+      - name: Protected check
+        env:
+          CHECK_KEY: ${{ secrets.CHECK_KEY }}
+        run: ": protected"
+      - name: Check credentials
+        if: ${{ github.token }}
+        run: ": protected-job"
+      - name: Publish
+        run: ": publish"
+  another:
+    env:
+      TOKEN: ${{ secrets.TOKEN }}
+    steps:
+      - run: ": inherited-secret"
+      - run: npm test
+"#);
+    r.write("package.json", r#"{"scripts":{"test":"false"}}"#);
+    r.write(".gitlab-ci.yml", r#"
+.hidden:
+  script: ': ignore-template'
+unit:
+  script:
+    - ': gitlab-one'
+    - >-
+      : gitlab-two
+deploy:
+  script: ': deploy'
+other:
+  script: ': "$SVC_AUTH"'
+secret:
+  secrets:
+    KEY:
+      vault: some/path
+  script: ': protected-gitlab'
+"#);
+    r.commit("Record the local CI definitions");
+    let run = r.gdd(&["inventory"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let gates = run.facts["gates"].as_array().unwrap();
+    assert_eq!(gates.len(), 3, "{}", run.out);
+    assert!(gates.iter().all(|gate| gate["passes"] == true), "{}", run.out);
+    assert!(gates.iter().any(|gate| gate["command"].as_str().unwrap().contains("github-check")));
+    assert!(gates.iter().any(|gate| gate["command"] == ": gitlab-two"));
+    let skipped = run.facts["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 8, "{}", run.out);
+    assert!(skipped.iter().all(|entry| entry["why"].is_string() && entry["file"].is_string()));
+    assert!(skipped.iter().any(|entry| entry["name"] == "Protected check" && entry["step"] == 3));
+    assert!(!gates.iter().any(|gate| gate["command"].as_str().unwrap().contains("protected")));
+}
+
+#[test]
+fn inventory_guesses_scopes_and_totals_the_pyramid() {
+    let r = Repo::new();
+    let run = r.gdd(&["inventory",
+        "--command", "format=: lint",
+        "--command", "contract=: unit",
+        "--command", "joint=: integration",
+        "--command", "startup=: smoke",
+    ]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    let gates = run.facts["gates"].as_array().unwrap();
+    let scopes = ["form", "piece", "together", "whole"];
+    for (gate, scope) in gates.iter().zip(scopes) {
+        assert_eq!(gate["scope"], scope);
+        assert_eq!(gate["scope_guess"], true);
+        assert!(gate["scope_reason"].as_str().is_some_and(|why| !why.is_empty()));
+        assert_eq!(run.facts["pyramid"][scope]["candidates"], 1);
+        assert_eq!(run.facts["pyramid"][scope]["seconds"], gate["seconds"]);
+    }
+    assert_eq!(r.log_lines("blueprint").last().unwrap()["pyramid"], run.facts["pyramid"]);
+}

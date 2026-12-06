@@ -274,3 +274,41 @@ fn the_builder_gets_debt_for_planned_and_touched_pieces() {
     assert!(prompt.contains("old assertion") && prompt.contains("existing filters"), "{prompt}");
     assert!(!prompt.contains("unrelated debt"), "{prompt}");
 }
+
+#[test]
+fn a_junit_gate_compares_cases_in_the_head_and_base_reports() {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    junit: result.xml\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    r.write("tests/run.sh", "cp src/ui/page.txt result.xml; echo 'unstable diagnostic'; exit 1");
+    let old = r#"<?xml version="1.0"?><testsuites><testsuite><testcase time="0" name="cart &gt; pays" classname="cart.tests"><failure message="a > b"><![CDATA[<error/>]]></failure></testcase><testcase name="pending"><skipped/></testcase></testsuite></testsuites>"#;
+    r.write(PAGE, old);
+    r.commit("Keep the existing report failure on base");
+    build(&r, "old-xml", &format!("{old}\n"));
+    let result = r.gdd(&["gates", "old-xml"]);
+    assert_eq!(result.code, 0, "{}", result.out);
+    assert_eq!(result.facts["debt_found"][0]["what"], "cart.tests::cart > pays");
+    assert_eq!(result.facts["gates"][1]["failure_ids"], serde_json::json!(["cart.tests::cart > pays"]));
+
+    let new = old.replace("</testsuite>", "<testcase name='disconnect &#x26; retry' classname='cart.tests'><error /></testcase></testsuite>");
+    build(&r, "new-xml", &new);
+    let result = r.gdd(&["gates", "new-xml"]);
+    assert_eq!(result.code, 1, "{}", result.out);
+    assert!(result.has("cart.tests::disconnect & retry"), "{}", result.out);
+}
+
+#[test]
+fn a_missing_stale_or_broken_junit_report_cannot_pass_even_on_exit_zero() {
+    let bp = BLUEPRINT.replace("    command: sh tests/run.sh",
+        "    debt: compare\n    junit: result.xml\n    command: sh tests/run.sh");
+    let r = Repo::with(&bp);
+    r.write("tests/run.sh", "case $(cat src/ui/page.txt) in stale) :;; broken) echo '<testsuite>' > result.xml;; *) rm -f result.xml;; esac");
+    r.write("result.xml", "<testsuite/>");
+    r.commit("Install a runner that can leave a bad report");
+    for id in ["stale", "broken", "missing"] {
+        build(&r, id, id);
+        let result = r.gdd(&["gates", id]);
+        assert_eq!(result.code, 1, "{}", result.out);
+        assert!(result.has("JUnit report result.xml"), "{}", result.out);
+    }
+}

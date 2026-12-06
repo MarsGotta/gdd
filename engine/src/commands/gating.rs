@@ -702,9 +702,15 @@ fn gate_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
 }
 
 fn check_facts(ran: &[gates::Ran]) -> Value {
-    json!(ran.iter().map(|r| json!({
-        "gate": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit,
-    })).collect::<Vec<_>>())
+    json!(ran.iter().map(|r| {
+        let mut fact = json!({
+            "gate": r.check, "result": r.result(), "seconds": r.seconds, "exit": r.exit,
+        });
+        if let Some(ids) = &r.junit_failures {
+            fact["failure_ids"] = json!(ids);
+        }
+        fact
+    }).collect::<Vec<_>>())
 }
 
 fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: Option<&str>, out: &mut Out) -> R<()> {
@@ -1541,7 +1547,7 @@ fn comparison_debt<'a>(
 }
 
 impl DebtComparison<'_> {
-    fn reproduce(&self, base: &str, gate: &gates::Planned, command: &str, output: &Path) -> Option<(std::collections::BTreeSet<String>, PathBuf)> {
+    fn reproduce(&self, base: &str, gate: &gates::Planned, command: &str, output: &Path, out: &mut Out) -> Option<(std::collections::BTreeSet<String>, PathBuf)> {
         let tmp = tempfile::tempdir().ok()?;
         let dir = tmp.path().join("tree");
         git::clone_at(self.root, &dir, base).ok()?;
@@ -1564,14 +1570,28 @@ impl DebtComparison<'_> {
             let path = output.with_extension(format!("base-{}.out", producer.check));
             let command = self.commands.get(&producer.check)?;
             started(&format!("{} (base)", producer.check), &path);
-            let run = gates::run_check(&dir, &producer.check, command, &path, 5, producer.timeout, gates::PAST_ITS_TIMEOUT);
-            if !run.failing_on(&path, &producer.fails_on).failing_for(producer.fails_for.as_ref()).passed {
+            let run = super::inventory::with_junit(&dir, producer.junit.as_deref(), &path, || {
+                gates::run_check(&dir, &producer.check, command, &path, 5, producer.timeout, gates::PAST_ITS_TIMEOUT)
+                    .failing_on(&path, &producer.fails_on).failing_for(producer.fails_for.as_ref())
+            });
+            if !run.passed {
+                if producer.junit.is_some() && run.junit_failures.is_none() {
+                    out.say(format!("{} on base. {}", producer.check, run.tail.lines().last().unwrap_or_default()));
+                }
                 return None;
             }
         }
         let path = output.with_extension("base.out");
         started(&format!("{} (base)", gate.check), &path);
-        let run = gates::run_check(&dir, &gate.check, command, &path, 5, gate.timeout, gates::PAST_ITS_TIMEOUT);
+        let run = super::inventory::with_junit(&dir, gate.junit.as_deref(), &path, || {
+            gates::run_check(&dir, &gate.check, command, &path, 5, gate.timeout, gates::PAST_ITS_TIMEOUT)
+        });
+        if gate.junit.is_some() {
+            if run.junit_failures.is_none() {
+                out.say(format!("{} on base. {}", gate.check, run.tail.lines().last().unwrap_or_default()));
+            }
+            return matches!(run.exit, Some(0..=125)).then_some((run.junit_failures?, path.with_extension("xml")));
+        }
         if run.passed || !matches!(run.exit, Some(1..=125)) {
             return None;
         }
@@ -1591,11 +1611,19 @@ fn compare_failures(
         paid.extend(rows.map(backlog::Debt::record));
         return;
     }
-    if !matches!(ran.exit, Some(1..=125)) {
-        return;
-    }
-    let Ok(bytes) = std::fs::read(output) else { return };
-    let (failures, unknown) = super::inventory::failure_lines(&String::from_utf8_lossy(&bytes), gate.custom_failure_ids);
+    let (failures, unknown) = if gate.junit.is_some() {
+        let Some(ids) = ran.junit_failures.clone() else { return };
+        if !matches!(ran.exit, Some(0..=125)) {
+            return;
+        }
+        (ids, Default::default())
+    } else {
+        if !matches!(ran.exit, Some(1..=125)) {
+            return;
+        }
+        let Ok(bytes) = std::fs::read(output) else { return };
+        super::inventory::failure_lines(&String::from_utf8_lossy(&bytes), gate.custom_failure_ids)
+    };
     let mut new = failures.clone();
     for row in rows {
         if failures.contains(&row.what) {
@@ -1608,7 +1636,7 @@ fn compare_failures(
     let eligible = |id: &str| !debt.paid.iter().any(|row| row.gate == ran.check && row.what == id);
     if !pieces.is_empty() && new.iter().any(|id| eligible(id))
         && let Some(base) = debt.base
-        && let Some((baseline_failures, base_output)) = debt.reproduce(base, gate, command, output)
+        && let Some((baseline_failures, base_output)) = debt.reproduce(base, gate, command, output, out)
     {
         for failure in new.clone().into_iter().filter(|id| eligible(id) && baseline_failures.contains(id)) {
             for piece in pieces {
@@ -1657,10 +1685,15 @@ fn run_checks(
         let lines = if maps.contains(&p.check) { gates::MAP_LINES } else { 5 };
         let output = outputs.join(format!("{}.out", p.check));
         started(&p.check, &output);
-        let r = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT);
-        let mut r = r.failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
+        let mut policy_failed = false;
+        let mut r = super::inventory::with_junit(dir, p.junit.as_deref(), &output, || {
+            let run = gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT)
+                .failing_on(&output, &p.fails_on).failing_for(p.fails_for.as_ref());
+            policy_failed = !run.passed && run.exit == Some(0);
+            run
+        });
         r.reports = reporting.contains(&p.check);
-        if let Some(debt) = debt {
+        if let Some(debt) = debt && !policy_failed {
             compare_failures(&mut r, p, &command, &output, debt, (paid, found), out);
         }
         let said = format!(

@@ -48,6 +48,7 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             let journal = crate::journal::read(&project.journal_path(id));
             let layer = crate::journal::lines_written(&journal, &entries);
             found.extend(verify::check_log(id, bp.as_ref(), &entries, &layer));
+            found.extend(verify::check_seat_launches(id, &entries, &journal));
             for entry in &entries {
                 let Some(event) = entry.event().filter(|event| crate::limits::is_cap_waiver(event)) else { continue };
                 let origin = journal.iter().filter(|call| call["command"] == "waiver"

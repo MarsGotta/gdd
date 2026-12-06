@@ -34,6 +34,7 @@ pub struct Planned {
     /// What in its output makes it fail whatever its exit, from its `fails_on` in the blueprint.
     pub fails_on: Vec<String>,
     pub custom_failure_ids: bool,
+    pub junit: Option<String>,
     /// Why it fails whatever its command gives, when the layer saw what the command can't: for
     /// the seal, a path that differs only by case from one it protects.
     pub fails_for: Option<String>,
@@ -58,6 +59,7 @@ impl Planned {
             timeout: check.timeout,
             fails_on: check.fails_on,
             custom_failure_ids: check.custom_failure_ids,
+            junit: check.junit,
             fails_for: None,
         }
     }
@@ -76,6 +78,7 @@ impl Planned {
             timeout: crate::blueprint::CHECK_TIMEOUT,
             fails_on: vec![],
             custom_failure_ids: false,
+            junit: None,
             fails_for: None,
         }
     }
@@ -102,6 +105,7 @@ pub struct Ran {
     /// Whether it only reports in this run, by its `state` or in quarantine: what it rejects
     /// stops nothing.
     pub reports: bool,
+    pub junit_failures: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Ran {
@@ -161,6 +165,9 @@ impl Ran {
             "tail": self.tail,
             "result": self.result(),
         });
+        if let Some(ids) = &self.junit_failures {
+            entry["failure_ids"] = serde_json::json!(ids);
+        }
         if self.reports {
             entry["reports"] = true.into();
         }
@@ -382,6 +389,7 @@ pub fn plan(
                 timeout: crate::blueprint::CHECK_TIMEOUT,
                 fails_on: vec![],
                 custom_failure_ids: false,
+                junit: None,
                 fails_for: None,
             });
             continue;
@@ -701,6 +709,7 @@ pub fn run_check(
         tail: t,
         passed: exit == Some(0),
         reports: false,
+        junit_failures: None,
     }
 }
 

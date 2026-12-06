@@ -3,7 +3,24 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn candidates(root: &Path, head: &str, given: &[String]) -> R<Vec<(String, String)>> {
+struct Candidate {
+    id: String,
+    command: String,
+    hint: String,
+    source: Option<Value>,
+    script: String,
+}
+
+impl Candidate {
+    fn new(id: impl Into<String>, command: impl Into<String>) -> Self {
+        let (id, command) = (id.into(), command.into());
+        Self { hint: format!("{id} {command}"), script: command.clone(), id, command, source: None }
+    }
+}
+
+fn candidates(
+    root: &Path, head: &str, tracked: &[String], given: &[String], skipped: &mut Vec<Value>,
+) -> R<Vec<Candidate>> {
     if !given.is_empty() {
         let mut ids = BTreeSet::new();
         return given
@@ -18,7 +35,7 @@ fn candidates(root: &Path, head: &str, given: &[String]) -> R<Vec<(String, Strin
                         "{id}: give each command a distinct id other than seal and a command to run"
                     )));
                 }
-                Ok((id.into(), command.into()))
+                Ok(Candidate::new(id, command))
             })
             .collect();
     }
@@ -27,21 +44,20 @@ fn candidates(root: &Path, head: &str, given: &[String]) -> R<Vec<(String, Strin
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     {
         for (name, script) in package["scripts"].as_object().into_iter().flatten() {
-            if (name.starts_with("test") || name.starts_with("lint") || name == "typecheck")
-                && script.is_string()
-            {
-                let id = name.to_ascii_lowercase().replace([':', '_', '.'], "-");
-                if crate::valid_id(&id) {
-                    found.insert(
-                        format!("npm-{id}"),
-                        format!("npm run {}", gates::quote(name)),
-                    );
-                }
+            if !(name.starts_with("test") || name.starts_with("lint") || name == "typecheck") {
+                continue;
+            }
+            let Some(script) = script.as_str() else { continue };
+            let id = name.to_ascii_lowercase().replace([':', '_', '.'], "-");
+            if crate::valid_id(&id) {
+                let mut candidate = Candidate::new(format!("npm-{id}"), format!("npm run {}", gates::quote(name)));
+                candidate.hint.push_str(&format!(" {script}"));
+                found.insert(candidate.id.clone(), candidate);
             }
         }
     }
     if git::show(root, head, "Cargo.toml").is_some() {
-        found.insert("cargo-test".into(), "cargo test".into());
+        found.insert("cargo-test".into(), Candidate::new("cargo-test", "cargo test"));
     }
     if let Some(makefile) = git::show(root, head, "Makefile") {
         for name in makefile
@@ -49,11 +65,187 @@ fn candidates(root: &Path, head: &str, given: &[String]) -> R<Vec<(String, Strin
             .filter_map(|line| line.split_once(':').map(|(target, _)| target))
         {
             if name.starts_with("test") && crate::valid_id(name) {
-                found.insert(format!("make-{name}"), format!("make {name}"));
+                let candidate = Candidate::new(format!("make-{name}"), format!("make {name}"));
+                found.insert(candidate.id.clone(), candidate);
             }
         }
     }
-    Ok(found.into_iter().collect())
+    ci_candidates(root, head, tracked, &mut found, skipped);
+    Ok(found.into_values().collect())
+}
+
+fn ci_id(text: &str) -> String {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty())
+        .collect::<Vec<_>>().join("-").to_ascii_lowercase()
+}
+
+fn ci_secrets(value: &Value) -> bool {
+    match value {
+        Value::String(text) => {
+            let text = text.to_ascii_lowercase();
+            let compact = text.replace(|c: char| c.is_whitespace() || c == '\'' || c == '"', "");
+            text.split("${{").skip(1).any(|expr| {
+                let expr = expr.split("}}").next().unwrap_or_default();
+                expr.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|word| word == "secrets")
+            }) || ["secrets.", "secrets[", "github.token", "github[token]"]
+                .iter().any(|context| compact.contains(context))
+        }
+        Value::Object(map) => map.values().any(ci_secrets),
+        Value::Array(values) => values.iter().any(ci_secrets),
+        _ => false,
+    }
+}
+
+fn publishes(text: &str) -> bool {
+    let words = ci_id(text);
+    words.split('-').any(|word| matches!(word, "deploy" | "deployment" | "publish"))
+        || ["git-push", "docker-push", "podman-push", "helm-push", "twine-upload",
+            "terraform-apply", "kubectl-apply", "kubectl-rollout", "helm-upgrade", "docker-login",
+            "aws-s3-sync", "aws-s3-cp", "nuget-push", "gem-push",
+            "gh-release", "semantic-release", "release-please", "cargo-release"]
+            .iter().any(|command| format!("-{words}-").contains(&format!("-{command}-")))
+}
+
+fn ci_script(script: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
+    match script {
+        Value::String(line) => Box::new(std::iter::once(line.as_str())),
+        Value::Array(lines) => Box::new(lines.iter().flat_map(ci_script)),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+fn ci_command_key(command: &str) -> &str {
+    match command.trim() {
+        "npm test" | "npm t" => "npm run test",
+        command => command,
+    }
+}
+
+fn ci_candidates(
+    root: &Path, head: &str, tracked: &[String], found: &mut BTreeMap<String, Candidate>, skipped: &mut Vec<Value>,
+) {
+    let mut automatic = BTreeMap::new();
+    let mut excluded = BTreeSet::new();
+    for file in tracked {
+        let gitlab = file == ".gitlab-ci.yml";
+        let github = Path::new(file).parent() == Some(Path::new(".github/workflows"))
+            && file.ends_with(".yml");
+        if !gitlab && !github {
+            continue;
+        }
+        let Some(text) = git::show(root, head, file) else { continue };
+        let Ok(ci) = crate::blueprint::read_yaml(&text) else {
+            skipped.push(json!({"file": file, "why": "could not read CI YAML"}));
+            continue;
+        };
+        let jobs = if gitlab { &ci } else { &ci["jobs"] };
+        for (job_name, job) in jobs.as_object().into_iter().flatten() {
+            if gitlab && (job_name.starts_with('.') || matches!(job_name.as_str(),
+                "default" | "variables" | "workflow" | "include" | "spec"))
+            {
+                continue;
+            }
+            // GitLab's script scalars/array entries have the same unit of inventory as Actions' run blocks.
+            let scripts: Vec<_> = if gitlab {
+                ci_script(&job["script"]).enumerate()
+                    .map(|(index, command)| (index + 1, &Value::Null, command)).collect()
+            } else {
+                job["steps"].as_array().into_iter().flatten().enumerate()
+                    .filter_map(|(index, step)| Some((index + 1, step, step["run"].as_str()?))).collect()
+            };
+            for (position, step, script) in scripts {
+                let name = step["name"].as_str().unwrap_or("");
+                let script = script.trim();
+                if script.is_empty() {
+                    continue;
+                }
+                let inherited = |field: &str| step[field].as_str()
+                    .or_else(|| job["defaults"]["run"][field].as_str())
+                    .or_else(|| ci["defaults"]["run"][field].as_str());
+                let directory = inherited("working-directory").unwrap_or(".");
+                let shell = inherited("shell").unwrap_or("sh");
+                let reason = if [step, job, &ci].iter().any(|scope|
+                    ci_secrets(&scope["env"]) || ci_secrets(&scope["if"]))
+                    || ci_secrets(&json!(script)) || !job["secrets"].is_null()
+                {
+                    Some("references CI secrets")
+                } else if [job_name.as_str(), name, str_of(job, "stage")].into_iter()
+                    .any(|label| publishes(label) || ci_id(label).split('-').any(|word| word == "release"))
+                    || publishes(script) || !job["environment"].is_null() || !job["release"].is_null()
+                {
+                    Some("deploys or publishes")
+                } else if script.match_indices('$').any(|(i, _)| script.as_bytes().get(i + 1)
+                    .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'{' | b'_')))
+                {
+                    Some("references variables whose values inventory cannot verify")
+                } else if !matches!(shell, "sh" | "bash")
+                    || Path::new(directory).components().any(|part| !matches!(part,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir))
+                    || directory.contains('$')
+                {
+                    Some("uses a CI shell or working directory inventory cannot replay")
+                } else {
+                    None
+                };
+                if let Some(why) = reason {
+                    skipped.push(json!({"file": file, "job": job_name, "step": position, "name": name, "why": why}));
+                    if why != "uses a CI shell or working directory inventory cannot replay" {
+                        excluded.insert(ci_command_key(script).to_owned());
+                    }
+                    continue;
+                }
+                let mut command = if shell == "bash" {
+                    format!("bash -e -o pipefail -c {}", gates::quote(script))
+                } else if script.contains('\n') {
+                    format!("sh -e -c {}", gates::quote(script))
+                } else {
+                    script.to_string()
+                };
+                if directory != "." {
+                    command = format!("cd {} && {{\n{command}\n}}", gates::quote(directory));
+                }
+                let base = format!("ci-{}-{}-{position}", ci_id(file), ci_id(job_name));
+                let mut id = base.clone();
+                let mut suffix = 2;
+                while found.contains_key(&id) || automatic.contains_key(&id) {
+                    id = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+                automatic.insert(id.clone(), Candidate {
+                    id, command, hint: format!("{job_name} {name} {script}"),
+                    source: Some(json!({"file": file, "job": job_name, "step": position, "name": name})),
+                    script: script.into(),
+                });
+            }
+        }
+    }
+    for candidate in automatic.values() {
+        excluded.remove(ci_command_key(&candidate.script));
+    }
+    found.retain(|_, candidate| !excluded.contains(ci_command_key(&candidate.script)));
+    let mut seen: BTreeSet<_> = found.values().map(|candidate| ci_command_key(&candidate.command).to_owned()).collect();
+    for (id, candidate) in automatic {
+        if seen.insert(ci_command_key(&candidate.command).to_owned()) {
+            found.insert(id, candidate);
+        }
+    }
+}
+
+const SCOPES: [&str; 4] = ["form", "piece", "together", "whole"];
+
+fn guessed_scope(hint: &str) -> (&'static str, String) {
+    let words = format!("-{}-", ci_id(hint));
+    for (scope, signals) in [
+        ("whole", &["e2e", "end-to-end", "smoke", "startup", "start", "boot", "browser", "system"][..]),
+        ("together", &["integration", "integrations", "contract-between", "cross-component"]),
+        ("form", &["lint", "format", "formatting", "fmt", "typecheck", "type-check", "static", "boundaries"]),
+        ("piece", &["unit", "component", "isolated"]),
+    ] {
+        if let Some(signal) = signals.iter().find(|signal| words.contains(&format!("-{signal}-"))) {
+            return (scope, format!("The command or its name contains {signal:?}."));
+        }
+    }
+    ("piece", "The command and its name give no clear scope. Starting guess for review.".into())
 }
 
 fn failure_word(line: &str) -> bool {
@@ -176,6 +368,197 @@ pub(super) fn failure_lines(text: &str, custom_ids: bool) -> (BTreeSet<String>, 
     (ids, unknown)
 }
 
+/// Read the report from this invocation, including when the runner exits successfully.
+/// Keep pre-existing reports in place in copies supplied through `--at`.
+pub(super) fn with_junit(
+    dir: &Path, report: Option<&str>, output: &Path, run: impl FnOnce() -> gates::Ran,
+) -> gates::Ran {
+    let Some(report) = report else { return run() };
+    let path = Path::new(report);
+    let resolve = || -> Result<(PathBuf, std::fs::Metadata), String> {
+        use std::path::Component;
+        if path.as_os_str().is_empty() || path.components().any(|part| {
+            match part {
+                Component::CurDir => false,
+                Component::Normal(name) => name.eq_ignore_ascii_case(".git"),
+                _ => true,
+            }
+        }) {
+            return Err("give a file path relative to the gate's copy".into());
+        }
+        let root = dir.canonicalize().map_err(|why| why.to_string())?;
+        let file = root.join(path).canonicalize().map_err(|why| why.to_string())?;
+        let metadata = file.metadata().map_err(|why| why.to_string())?;
+        if !file.starts_with(&root) || !metadata.is_file() {
+            return Err("expected a regular file inside the gate's copy".into());
+        }
+        Ok((file, metadata))
+    };
+    let previous = resolve().ok();
+    let mut ran = run();
+    let results = resolve().and_then(|(file, metadata)| {
+        if previous.is_some_and(|(old, before)| {
+            old == file && before.len() == metadata.len() && before.modified().ok() == metadata.modified().ok()
+        }) {
+            return Err("the command left a pre-existing report unchanged".into());
+        }
+        let xml = std::fs::read_to_string(file).map_err(|why| why.to_string())?;
+        let ids = junit_failures(&xml).ok_or("invalid JUnit XML or failures without test case IDs")?;
+        let copy = output.with_extension("xml");
+        crate::runs::write_new(&copy, xml.as_bytes())
+            .map_err(|why| format!("cannot keep the report in {}: {why}", copy.display()))?;
+        Ok(ids)
+    });
+    let why = match results {
+        Ok(ids) => {
+            let count = ids.len();
+            ran.junit_failures = Some(ids);
+            (count > 0).then(|| format!("{count} failed or errored test case IDs"))
+        }
+        Err(why) => Some(why),
+    };
+    ran.failing_for(why.map(|why| format!("JUnit report {report}: {why}")).as_ref())
+}
+
+fn xml_value(mut text: &str) -> Option<String> {
+    let mut value = String::new();
+    while let Some((before, rest)) = text.split_once('&') {
+        value.push_str(before);
+        let (entity, after) = rest.split_once(';')?;
+        value.push(match entity {
+            "amp" => '&',
+            "apos" => '\'',
+            "gt" => '>',
+            "lt" => '<',
+            "quot" => '"',
+            _ => {
+                let code = entity.strip_prefix('#')?;
+                let number = match code.strip_prefix('x') {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                    None => code.parse().ok()?,
+                };
+                char::from_u32(number).filter(|ch| *ch != '\0')?
+            }
+        });
+        text = after;
+    }
+    value.push_str(text);
+    Some(value)
+}
+
+#[derive(Default)]
+struct JunitElement<'a> {
+    tag: &'a str,
+    name: Option<String>,
+    classname: Option<String>,
+    failed: bool,
+    cases_before: usize,
+    expected_failures: usize,
+}
+
+fn junit_element(tag: &str, cases_before: usize) -> Option<JunitElement<'_>> {
+    let (name, mut rest) = tag.split_at(tag.find(char::is_whitespace).unwrap_or(tag.len()));
+    if name.is_empty() || name.contains(['<', '/', '\'', '"', '=']) {
+        return None;
+    }
+    let mut element = JunitElement { tag: name, cases_before, ..Default::default() };
+    while !rest.trim_start().is_empty() {
+        rest = rest.trim_start();
+        let end = rest.find(|ch: char| ch.is_whitespace() || ch == '=')?;
+        let key = &rest[..end];
+        let value = rest[end..].trim_start().strip_prefix('=')?.trim_start();
+        let quote = value.chars().next().filter(|ch| matches!(ch, '\'' | '"'))?;
+        let (value, after) = value[1..].split_once(quote)?;
+        if key.is_empty() || key.contains(['<', '/', '\'', '"']) || value.contains('<')
+            || (!after.is_empty() && !after.starts_with(char::is_whitespace))
+        {
+            return None;
+        }
+        match (name, key) {
+            ("testcase" | "testsuite", "name") => element.name = Some(xml_value(value)?),
+            ("testcase", "classname") => element.classname = Some(xml_value(value)?),
+            ("testsuite" | "testsuites", "failures" | "errors") => {
+                element.expected_failures = element.expected_failures.saturating_add(value.parse().ok()?);
+            }
+            _ => {}
+        }
+        rest = after;
+    }
+    Some(element)
+}
+
+// Follow the suite/case nesting and ignore extensions and test output. Still require a complete
+// document so a truncated report or a suite error without a case cannot look like success.
+fn junit_failures(xml: &str) -> Option<BTreeSet<String>> {
+    let mut rest = xml.trim_start_matches('\u{feff}');
+    let mut stack: Vec<JunitElement<'_>> = Vec::new();
+    let mut root = false;
+    let mut failed_cases = 0;
+    let mut failures = BTreeSet::new();
+    while let Some((text, markup)) = rest.split_once('<') {
+        if stack.is_empty() && !text.trim().is_empty() {
+            return None;
+        }
+        if let Some((prefix, suffix)) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")]
+            .into_iter().find(|(prefix, _)| markup.starts_with(prefix))
+        {
+            if prefix == "![CDATA[" && stack.is_empty() {
+                return None;
+            }
+            rest = markup[prefix.len()..].split_once(suffix)?.1;
+            continue;
+        }
+        if markup.starts_with('!') {
+            return None;
+        }
+        let mut quote = None;
+        let end = markup.char_indices().find(|&(_, ch)| match quote {
+            Some(open) if ch == open => { quote = None; false }
+            Some(_) => false,
+            None if matches!(ch, '\'' | '"') => { quote = Some(ch); false }
+            None => ch == '>',
+        })?.0;
+        rest = &markup[end + 1..];
+        let tag = &markup[..end];
+        if let Some(closing) = tag.strip_prefix('/') {
+            let element = stack.pop()?;
+            if element.tag != closing.trim_end() || element.expected_failures > failed_cases - element.cases_before {
+                return None;
+            }
+            if element.tag == "testcase" && element.failed {
+                let name = element.name.as_deref().map(str::trim).filter(|name| !name.is_empty())?;
+                let nonempty = |name| Some(str::trim(name)).filter(|name| !name.is_empty());
+                let class = element.classname.as_deref().and_then(nonempty)
+                    .or_else(|| stack.last().and_then(|suite| suite.name.as_deref()).and_then(nonempty));
+                failures.insert(class.map_or_else(|| name.to_owned(), |class| format!("{class}::{name}")));
+                failed_cases += 1;
+            }
+            continue;
+        }
+        let empty = tag.ends_with('/');
+        let element = junit_element(tag.strip_suffix('/').unwrap_or(tag), failed_cases)?;
+        if stack.is_empty() {
+            if root || !matches!(element.tag, "testsuites" | "testsuite") {
+                return None;
+            }
+            root = true;
+        }
+        if matches!(element.tag, "failure" | "error") && let Some(parent) = stack.last_mut() {
+            match parent.tag {
+                "testcase" => parent.failed = true,
+                "testsuite" | "testsuites" => return None,
+                _ => {}
+            }
+        }
+        if !empty {
+            stack.push(element);
+        } else if element.expected_failures > 0 {
+            return None;
+        }
+    }
+    (root && stack.is_empty() && rest.trim().is_empty()).then_some(failures)
+}
+
 fn path_in(text: &str) -> Option<&str> {
     let path = text.split(':').next()?.trim_matches(['\'', '"', '`', '(', ')', '[', ']', ',']);
     let (name, ext) = path.rsplit_once('.')?;
@@ -247,7 +630,6 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
         let head = git::commit_of(&ctx.root, "HEAD").ok_or_else(|| {
             Fail::missing("HEAD", "commit the project files, then run gdd inventory")
         })?;
-        let candidates = candidates(&ctx.root, &head, given)?;
         let project = Project::open(&ctx.root);
         let bp = project
             .checked_blueprint_at(&head)?
@@ -274,10 +656,22 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
         let tree = git::out(&ctx.root, &["ls-tree", "-r", "--name-only", "-z", &head]).map_err(Fail::usage)?;
         let tracked: Vec<_> = tree.split_terminator('\0').map(str::to_owned).collect();
         let paths: Vec<_> = tracked.iter().map(String::as_str).collect();
+        let mut skipped = Vec::new();
+        let candidates = candidates(&ctx.root, &head, &tracked, given, &mut skipped)?;
+        for entry in &skipped {
+            let file = str_of(entry, "file");
+            let where_ = entry["step"].as_u64().map(|step| {
+                format!(" job {} step {step} {}", str_of(entry, "job"), str_of(entry, "name"))
+            }).unwrap_or_default();
+            out.say(format!("Skipped {file}{where_}. {}", str_of(entry, "why")));
+        }
         let outputs = super::gating::runs_dir(&ctx.root, "blueprint", "inventory", out)?;
         let mut proposals = Vec::new();
         let mut debt = Vec::new();
-        for (id, command) in candidates {
+        for Candidate { id, command, hint, source, .. } in candidates {
+            let (scope, reason) = guessed_scope(&hint);
+            let gate = l.bp.check(&id);
+            let junit = gate.as_ref().and_then(|gate| gate.junit.as_deref());
             let mut attempts = Vec::new();
             let mut named_paths = BTreeSet::new();
             let mut unittest_paths = BTreeMap::new();
@@ -296,7 +690,7 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     "inventory {id}, run {attempt}, output in {}",
                     output.display()
                 );
-                let ran = gates::run_check(
+                let ran = with_junit(&dir, junit, &output, || gates::run_check(
                     &dir,
                     &id,
                     &command,
@@ -304,16 +698,22 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     5,
                     crate::blueprint::CHECK_TIMEOUT,
                     gates::PAST_ITS_TIMEOUT,
-                );
+                ));
                 let mut failures = BTreeSet::new();
                 let mut details = BTreeSet::new();
                 if !ran.passed {
                     let bytes = std::fs::read(&output).unwrap_or_default();
                     let text = String::from_utf8_lossy(&bytes);
-                    let custom_ids = l.bp.check(&id).is_some_and(|gate| gate.custom_failure_ids);
-                    let (ids, unknown) = failure_lines(&text, custom_ids);
-                    failures.extend(ids);
-                    details.extend(unknown);
+                    if let Some(ids) = &ran.junit_failures {
+                        failures.extend(ids.iter().cloned());
+                    } else if junit.is_none() {
+                        let custom_ids = gate.as_ref().is_some_and(|gate| gate.custom_failure_ids);
+                        let (ids, unknown) = failure_lines(&text, custom_ids);
+                        failures.extend(ids);
+                        details.extend(unknown);
+                    } else if let Some(why) = ran.tail.lines().last() {
+                        out.say(format!("{id}, run {attempt}. {why}"));
+                    }
                     for id in text.lines().filter_map(|line| unittest_id(line.trim())) {
                         let path = unittest_path(&id, &paths);
                         unittest_paths.insert(id, path);
@@ -344,8 +744,15 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             let same_twice = a.exit == b.exit && first == second && first_details == second_details;
             let mut proposal = json!({
                 "id": id, "type": "machine", "command": command, "on": "touch",
-                "passes": passes, "seconds": seconds, "same_twice": same_twice
+                "passes": passes, "seconds": seconds, "same_twice": same_twice,
+                "scope": scope, "scope_guess": true, "scope_reason": reason
             });
+            if let Some(source) = source {
+                proposal["source"] = source;
+            }
+            if let Some(path) = junit {
+                proposal["junit"] = json!(path);
+            }
             if !passes {
                 proposal["state"] = json!("reports");
                 debt.extend(first.union(second).map(|failure| {
@@ -360,6 +767,11 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             }
             proposals.push(proposal);
         }
+        let pyramid = Value::Object(SCOPES.into_iter().map(|scope| {
+            let at_scope = || proposals.iter().filter(|gate| gate["scope"] == scope);
+            let seconds = at_scope().filter_map(|gate| gate["seconds"].as_f64()).sum::<f64>();
+            (scope.into(), json!({"candidates": at_scope().count(), "seconds": seconds}))
+        }).collect());
         let pieces = inventory_pieces(&l, &head, &tracked, &proposals, &debt)?;
         let baselines = backlog::debt_baselines(&git::show(&ctx.root, &head, "gdd/debt.md").unwrap_or_default());
         let ev = new_event(
@@ -373,6 +785,8 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                 ("debt", json!(debt)),
                 ("pieces", json!(pieces)),
                 ("baselines", json!(baselines)),
+                ("skipped", json!(skipped)),
+                ("pyramid", pyramid.clone()),
             ]),
         );
         let line = write(&l, "blueprint", &ev)?;
@@ -383,11 +797,17 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             out.say(format!("{}:", l.bp.gate_key()));
             for gate in &proposals {
                 // JSON strings quote shell commands and are valid YAML scalars.
-                for (i, (key, value)) in gate.as_object().unwrap().iter().enumerate() {
+                for (i, (key, value)) in gate.as_object().unwrap().iter()
+                    .filter(|(key, _)| !matches!(key.as_str(), "scope_guess" | "scope_reason" | "source"))
+                    .enumerate()
+                {
                     out.say(format!(
                         "  {} {key}: {value}",
                         if i == 0 { "-" } else { " " }
                     ));
+                    if key == "scope" {
+                        out.say(format!("    # Guess. {}", str_of(gate, "scope_reason")));
+                    }
                 }
             }
         }
@@ -405,12 +825,19 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
         out.fact("head", head);
         out.fact("gates", json!(proposals));
         out.fact("debt", json!(debt));
+        out.fact("skipped", json!(skipped));
         out.fact("baselines", json!(baselines));
         for piece in &pieces {
             out.say(format!("Piece {}. Gates {}. Missing scenarios {}. Missing checks {}. Existing failures {}.",
                 str_of(piece, "piece"), piece["gates"], piece["missing_scenarios"], piece["missing_checks"], piece["failures"]));
         }
         out.fact("pieces", json!(pieces));
+        out.say("Pyramid based on the proposed scopes. Review each guess before approval.");
+        for scope in SCOPES {
+            out.say(format!("{scope}: {} candidates, {:.2} s", pyramid[scope]["candidates"],
+                pyramid[scope]["seconds"].as_f64().unwrap_or_default()));
+        }
+        out.fact("pyramid", pyramid);
         Ok(())
     })
 }

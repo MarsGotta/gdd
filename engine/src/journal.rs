@@ -145,7 +145,13 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
             if command == "approve" && ev["of"] == "brief" {
                 m.insert("brief_approval".into(), ev.clone());
             }
-            if command == "waiver" && crate::limits::is_cap_waiver(&ev) {
+            let seat_answer = command == "launch" && m.get("launch")
+                .is_some_and(|launch| launch["role"] == "seat" && launch["ran"] == true)
+                && ev["event"] == "seat" && ev["by"] == "layer";
+            if seat_answer {
+                m.insert("seat_answer".into(), ev.clone());
+            }
+            if (command == "waiver" || seat_answer) && crate::limits::is_cap_waiver(&ev) {
                 m.insert("cap_waiver".into(), ev);
                 // Commit hooks inherit the repository index and the author environment from Git.
                 // Keep the marker only, never the values from the caller's environment.

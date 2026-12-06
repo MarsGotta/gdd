@@ -41,7 +41,8 @@ fn participated_in(project: &Project, id: &str, entries: &[Entry], agent: &str) 
     coordinated(entries, agent) || entries.iter().filter_map(Entry::event)
         .any(|event| matches!(log::kind(event), "step" | "question") && named_agent(event, agent))
         || crate::journal::read(&project.journal_path(id)).iter()
-            .filter(|call| matches!(str_of(call, "command"), "launch" | "judge"))
+            .filter(|call| matches!(str_of(call, "command"), "launch" | "judge")
+                && call["launch"]["role"] != "seat")
             .any(|call| launched_as(&call["launch"], agent) || launched_as(&call["resume_attempt"]["launch"], agent))
 }
 
@@ -118,6 +119,19 @@ pub(super) fn leave_seated_out_of_work(l: &Loaded, id: &str, agent: &str) -> R<(
         ));
     }
     Ok(())
+}
+
+pub(super) fn seat_for_launch<'a>(ctx: &Ctx, l: &'a Loaded, id: &str) -> R<&'a str> {
+    let p = &l.state.progress;
+    let Some((_, agent, _)) = &p.seat else {
+        return Err(Fail::refuse("seat-missing", "this change has no assigned seat", seat_command(id)));
+    };
+    if p.shipped.is_some() || p.brief_stopped.is_some() {
+        return Err(Fail::refuse("seat-out-of-order", "the seat can only act while its change is open", way_on(l, id)));
+    }
+    check_independent(l, id, agent)?;
+    check_reversible(ctx, l, id)?;
+    Ok(agent)
 }
 
 /// Record the decision with its delegation and the person it represents.

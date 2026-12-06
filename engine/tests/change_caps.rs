@@ -502,3 +502,106 @@ fn verify_includes_printed_plan_warnings_in_its_count() {
     assert!(verify.has("the plan has no per-change cap on tokens"), "{}", verify.out);
     assert_eq!(verify.facts["warnings"], verify.facts["blueprint_warnings"].as_array().unwrap().len());
 }
+
+fn with_seat_launcher(line: &str) -> Repo {
+    let r = project(&PLAN.replace("    deep: model-deep", "    deep: model-deep\n    reviewer:\n      deep: independent-deep\n      read_only: sh .gdd/seat <model> <prompt file>"));
+    r.write(".gdd/seat", line);
+    r.commit("Configure a scripted independent seat");
+    brief(&r, "page", "src/ui/page.txt");
+    let seat = r.gdd(&["seat", "page", "--agent", "Seat Reader", "--who", "Person", "--why", "An independent reading"]);
+    assert_eq!(seat.code, 0, "{}", seat.out);
+    r
+}
+
+#[test]
+fn the_layer_launches_the_seat_read_only_and_records_its_brief_yes() {
+    let r = with_seat_launcher(r#"
+test "$1" = independent-deep || exit 9
+test ! -e gdd || exit 8
+grep -q 'Does this brief stand?' "$2" || exit 7
+grep -q 'rounds_per_change' "$2" || exit 6
+printf '%s\n' '{"decision":"yes","why":"The question and the recorded work agree."}'
+"#);
+    let no_question = r.gdd(&["launch", "page", "seat", "--run"]);
+    assert_eq!(no_question.facts["reason"], "seat-no-question", "{}", no_question.out);
+    let ask = r.gdd(&["ask", "page", "--of", "brief", "Does this brief stand?"]);
+    assert_eq!(ask.code, 0, "{}", ask.out);
+    let preview = r.gdd(&["launch", "page", "seat"]);
+    assert_eq!(preview.facts["model"], "independent-deep", "{}", preview.out);
+    assert_eq!(r.log_lines("page").last().unwrap()["event"], "ask");
+    let result = r.gdd(&["launch", "page", "seat", "--run"]);
+    assert_eq!(result.code, 0, "{}", result.out);
+    let entries = r.log_lines("page");
+    let decision = entries.last().unwrap();
+    assert_eq!(decision["action"], "yes");
+    assert_eq!(decision["of"], "brief");
+    assert_eq!(decision["by"], "layer");
+    assert_eq!(decision["agent"], "Seat Reader");
+    assert_eq!(decision["ask"], ask.facts["line"]);
+    let calls = r.read("gdd/log/page.engine.jsonl");
+    let launch: serde_json::Value = serde_json::from_str(calls.lines().last().unwrap()).unwrap();
+    assert_eq!(launch["launch"]["role"], "seat");
+    assert_eq!(launch["launch"]["level"], "deep");
+    assert_eq!(launch["launch"]["ran"], true);
+    assert_eq!(launch["seat_answer"], *decision);
+    let verify = r.gdd(&["verify", "page"]);
+    assert!(!verify.has("seat-not-launched"), "{}", verify.out);
+}
+
+#[test]
+fn a_seat_launch_can_raise_the_named_cap_and_a_manual_answer_warns() {
+    let r = with_seat_launcher("printf '%s\\n' '{\"decision\":\"raise\",\"limit\":\"rounds_per_change\",\"to\":9,\"why\":\"One more measure is warranted.\"}'");
+    let asked = r.gdd(&["ask", "page", "--of", "waiver", "Raise rounds_per_change to verify the change?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let result = r.gdd(&["launch", "page", "seat", "--run"]);
+    assert_eq!(result.code, 0, "{}", result.out);
+    assert_eq!(r.gdd(&["limits", "page"]).facts["caps"]["rounds"]["cap"], 9);
+    assert_eq!(r.log_lines("page").last().unwrap()["action"], "waiver");
+    let checked = r.gdd(&["verify", "page"]);
+    assert!(!checked.has("unjournaled-cap-waiver") && !checked.has("seat-not-launched"), "{}", checked.out);
+
+    assert_eq!(waive(&r, "Seat Reader").code, 0);
+    let checked = r.gdd(&["verify", "page"]);
+    assert_eq!(checked.code, 0, "{}", checked.out);
+    assert!(checked.has("seat-not-launched"), "{}", checked.out);
+}
+
+#[test]
+fn the_seat_approves_the_change_that_gates_and_review_judged() {
+    let r = with_seat_launcher(r#"
+grep -q 'Gate results' "$2" || exit 9
+grep -q '"gate":"tests"' "$2" || exit 8
+grep -q 'Review findings' "$2" || exit 7
+grep -q '"verdict":"pass"' "$2" || exit 6
+printf '%s\n' '{"decision":"yes","why":"The judged change answers the question."}'
+"#);
+    let head = r.commit_on("work/page", Some("main"), &[("src/ui/page.txt", "a finished page\n")], "Build the page");
+    assert_eq!(r.report("page", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "page"]).code, 0);
+    let review = r.report("page", "review", &r.review_pass("page", "green", ""), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    let asked = r.gdd(&["ask", "page", "--of", "change", "Does the judged page stand?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let accepted = r.gdd(&["launch", "page", "seat", "--run"]);
+    assert_eq!(accepted.code, 0, "{}", accepted.out);
+    let events = r.log_lines("page");
+    let last = events.last().unwrap();
+    assert_eq!(last["of"], "change");
+    assert_eq!(last["head"], head);
+    assert_eq!(last["ask"], asked.facts["line"]);
+}
+
+#[test]
+fn a_seat_cannot_grant_a_different_decision_or_answer_after_writing() {
+    let r = with_seat_launcher("printf '%s\\n' '{\"decision\":\"raise\",\"limit\":\"rounds_per_change\",\"to\":9,\"why\":\"Extra tries.\"}'");
+    let asked = r.gdd(&["ask", "page", "--of", "brief", "Does the brief stand?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let refused = r.gdd(&["launch", "page", "seat", "--run"]);
+    assert_eq!(refused.facts["reason"], "seat-answer", "{}", refused.out);
+    assert_eq!(r.log_lines("page").last().unwrap()["event"], "ask");
+
+    r.write(".gdd/seat", &format!("touch '{}'\nprintf '%s\\n' '{{\"decision\":\"yes\",\"why\":\"Ready.\"}}'", r.path("seat-wrote").display()));
+    let refused = r.gdd(&["launch", "page", "seat", "--run"]);
+    assert_eq!(refused.facts["reason"], "seat-wrote-product", "{}", refused.out);
+    assert_eq!(r.log_lines("page").last().unwrap()["event"], "ask");
+}

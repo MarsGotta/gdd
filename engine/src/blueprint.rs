@@ -45,6 +45,7 @@ pub struct Check {
     /// project says that `Ran 0 tests` is no pass. Its `passes` is words for people.
     pub fails_on: Vec<String>,
     pub custom_failure_ids: bool,
+    pub junit: Option<String>,
 }
 
 /// The seconds a check may run when it gives no `timeout` of its own: an hour. Nothing is left
@@ -910,6 +911,7 @@ impl Blueprint {
                         .unwrap_or_else(|| "blocks".into()),
                     timeout: timeout_of(c).unwrap_or(CHECK_TIMEOUT),
                     custom_failure_ids: c["failure_ids"] == "gdd-failure",
+                    junit: c.get("junit").map(|path| path.as_str().unwrap_or_default().into()),
                     fails_on: fails_on_of(c).unwrap_or_default(),
                 })
             })
