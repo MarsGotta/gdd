@@ -19,7 +19,7 @@ Ask one question at a time. State the decision and your proposed answer in words
 
 ## Goal and nature
 
-Reuse a goal already recorded for the outcome. For a new one, record what it is for, how the person will know it helped and where they will look. Use their words for all three.
+A goal is a user story, the smallest thing that gives someone who uses the product value. Its scenarios are its acceptance criteria. Start with the first-version goals the person chose from the orchestrator's proposal, a story in the team's tracker, or the person's request. Reuse a recorded goal for the outcome. For a new one, record what it is for, how the person will know it helped and where they will look. Use their words for all three.
 
 ```sh
 gdd goal <goal-id> "<what for>" --know "<how they will know>" --where "<where they will look>"
@@ -59,14 +59,18 @@ Before writing scenarios, answer these questions from the request, constitution,
 1. **The product's rules.** Go through each rule of the constitution, and what the blueprint says can go wrong in every zone whose data this change changes, not only in the zones its paths fall in. Say whether this change can break each one. Every one it can gets a scenario with an example that breaks it.
 2. **What it leaves behind.** For each thing it creates, uses up or ends, and each value it changes that another zone owns, name in the scenario what someone sees afterwards and from where else in the product. "After a car leaves, the sign at the gate shows 12 free spaces." Propose the timing under question 5.
 3. **What came before.** Which features already built it reads or changes. Open their briefs and what they left for later, and say which of that this change is: a brief that said another item would complete it may mean this one.
-4. **Twice, or from two places.** What happens if it happens twice in a row, or from two places at once: two tabs, two people, a retry after a timeout.
+4. **Twice, or from two places.** What happens if someone repeats the action, tries again when they get no answer, or acts at the same time as someone else?
 5. **What the person would answer.** Even when they delegate the build, rounding, limits and timing belong to them. Which value did you choose? State it, including any limit you ruled out, as an `@assumed` rule. When they leave it to you or no question remains, use the usual rule in their field and show your assumption so they can correct it.
 6. **What waits for later.** If a part waits for another backlog item, does the product still tell the truth about what happened and what is available? If it doesn't, that part goes in this change with its scenario. A line under question 7 isn't enough.
 7. **What it won't do.** Tell the person under "What it won't do yet", three at most, each as a consequence they can weigh. "Until you can save a draft, closing it means starting again." Never as what stays as it was.
 
-Keep the answers in the rules, scenarios and decisions they affect. On yellow and red, when a change affects what someone sees and the plan supplies no reference, ask once for a design or prototype with `gdd ask <id> --of context`. If they give you one, take it through Prepare before briefing. An earlier answer that there is no design still holds. If the change brings a risk no gate covers, open `references/new-risk.md`.
+Keep the answers in the rules, scenarios and decisions they affect. On yellow and red, when a change affects what someone sees and the plan supplies no reference, ask once for a design or prototype with `gdd ask <id> --of context`. If they give you one, take it through Prepare before briefing. An earlier answer that there is no design still holds.
 
 A brief without a path estimate starts provisional. Treat that yellow as a guess. An optional estimate goes in `gdd brief <id> --paths <path>...`. After each build the layer reads the touched paths for the color and the gates. It keeps protection and explicit raises, and warns about overlap with open work. Judge risk Git cannot see, such as an effect on protected data. Mark irreversible effects with `No way back: <why>`. They make the change red and only the person can confirm shipping it. You may raise the color with `gdd brief <id> --color <color> --why "<reason>"`.
+
+## Choose what to check
+
+For each scenario, propose the lowest rung that can see its outcome. Reuse the gates that cover it and leave what they already check off higher rungs. For the first goal, recommend the floor and what its scenarios need, even when existing gates cover part of it. The floor checks form, including boundaries between pieces, and checks that the whole product starts and shows real data. Follow [the gate route](references/new-risk.md) for the first goal, a new gate or an uncovered risk. It records why a check belongs now and what will bring a waiting check back.
 
 ## Record and hand off
 
@@ -80,7 +84,7 @@ For observed behavior, start with `gdd brief <id> --nature debt` without feature
 
 Follow `gdd next <id>`. Give unprotected scenarios an independent, read-only reading against the goal before checks. Use the review level, deep by default. Bring protected scenarios to the person for confirmation. The plan can reserve brief approval for any color. A new gate also needs brief approval. Older plans keep their reading rules.
 
-Give the reader the sealed brief and scenarios, plus the constitution, plan, relevant backlog items, earlier briefs, code and tests at the base. The reader reads only. Accept `pass` when nothing blocks. Resolve every `MISSING:` line in a revised seal before approval or work on checks.
+Give the reader the sealed brief and scenarios, plus the constitution, plan, relevant backlog items, earlier briefs, product and checks at the base. The reader reads only. Accept `pass` when nothing blocks. Resolve every `MISSING:` line in a revised seal before approval or work on checks.
 
 When you need to choose where findings go, launch with `gdd launch <id> reading` without `--run`. Record the destinations with `gdd report <id> reading <file> --went <destinations>`. Put agreed changes and findings that cite the constitution in the brief. Send disputed choices to whoever decides and keep observations in the log. Drop a finding only with a file and line the reader could see that answers it. Seal corrections in the version the person will see.
 

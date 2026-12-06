@@ -2,7 +2,7 @@
 
 When the ladder reaches its third step, the script is a gate like any other: `gdd-checks` writes it by these rules, and `gdd-review` judges it by them.
 
-- **One job,** written from the scenarios it judges, with the failing example as its first test.
+- **One job,** written from the scenarios it judges, with the failing example as its first check.
 - **Deterministic:** the same input gives the same output, with no network, no clock and no randomness.
 - **Never interactive.** Everything comes in through arguments, environment variables or stdin, and `--help` explains what it checks, how to run it and which scenarios it covers.
 - **Exit code 0 when it passes,** and a documented code for each kind of failure. When it fails, it names the file, the line and the rule, so it fails for the right reason.

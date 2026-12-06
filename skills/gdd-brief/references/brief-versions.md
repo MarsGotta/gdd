@@ -6,4 +6,4 @@ A new file the builder needed can be taken up in the ordinary round. If a scenar
 
 When the person agrees to a split at a stop, keep protection based on the risk each part carries.
 
-Give the part that goes ahead scenarios for exactly what it delivers. Put the rest in the backlog with what the stop taught you. Brief it later from the request and what you learned, and leave the builder's code out of it. When the person drops the change, use `gdd brief <id> --stop "<their reason>"`.
+Give the part that goes ahead scenarios for exactly what it delivers. Put the rest in the backlog with what the stop taught you. Brief it later from the request and what you learned, independently of the builder's work. When the person drops the change, use `gdd brief <id> --stop "<their reason>"`.
