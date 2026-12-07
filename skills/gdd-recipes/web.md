@@ -24,7 +24,7 @@ Candidates for the rules of the product in the constitution, for the person to c
 
 ## What to start with
 
-Build the first change with the form gate (lint, types where available and boundaries) and a separate whole start gate. Start the page and check a value it reads through the product's real data path. At `piece`, exercise a component or a rule in isolation. At `together`, render with the real pieces that pass data and state between them. Use a browser journey through the touched parts when the outcome needs the `whole` rung. [Tests for software](software.md), [Playwright web server](https://playwright.dev/docs/test-webserver)
+Build the first change with the form gate (lint with its size and complexity limits, types where available and boundaries) and a separate whole start gate. Start the page and check a value it reads through the product's real data path. The first change also gives the product [its own commands](software.md#the-products-own-commands), so `npm test` and the editor work without the layer. At `piece`, exercise a component or a rule in isolation. At `together`, render with the real pieces that pass data and state between them. Use a browser journey through the touched parts when the outcome needs the `whole` rung. [Tests for software](software.md), [Playwright web server](https://playwright.dev/docs/test-webserver)
 
 ## Accessibility at each rung
 

@@ -16,6 +16,8 @@ Build from `<start>` in your worktree. Read the brief or request and each affect
 
 Respect path limits and build the actual result. Leave the seal, brief, scenarios and every file named by a gate command intact. Keep required checks in place and enabled, with their demands and timeouts intact. Leave retries to the layer. Leave hidden examples, new checks, approvals, coordination and launches to their roles.
 
+Within those limits, make each command in the constitution's table run from a fresh copy. Add the ones the product lacks, such as its type config and its `lint`, `typecheck` and `test` scripts, as product code beside the gates' own config.
+
 Outside protection you can correct where an existing check looks or update it for a recorded retirement. Follow `references/evidence.md` for evidence or an unapplied patch.
 
 Probe with `gdd gates <id> --only` or `gdd gates <id> --only <gate>`. Probes spend no round.
