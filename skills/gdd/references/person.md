@@ -131,19 +131,19 @@ When you tell the person the change is in, give each reported choice its own lin
 
 ## When a limit stops the work
 
-Describe what works, where the allowance went and what a new attempt could achieve. Propose a usable split for the person, ask whoever can decide, or record the signed reason for continuing. Use the layer's commands to record the choice. If the proposal extends a cap, name each allowance it needs, what was spent and the proposed amount.
+Describe what works, where the allowance went and what a new attempt could achieve. Propose a usable split or explain what you would do with more room. For a higher cap, name each allowance, what was spent, the new amount and your reason. Ask for one yes to that proposal.
 
     Your songbook shows the lyrics now. The chords still need checking, and I've used both tries we agreed on. The index can go ahead while the chords wait. Shall I leave them for later?
 
-For a signed extension, follow [who can decide](../SKILL.md#who-can-decide). General encouragement grants no extension.
+When the person says yes, record the cap with `gdd waiver <id> --limit <cap> --to <amount>` using their name for `--who`. In `--why`, keep the proposed reason followed by their reply, for example `The fix is in and needs one more gates run. Reply was "Yes".` Use the gate and backlog arguments the layer names. General encouragement grants no extension. For an independent seat's decision, follow [who can decide](../SKILL.md#who-can-decide).
 
 ## When they leave it to you
 
-"You decide" covers choices about how to do the work within the agreed goal. Explain an assumption that matters to them so they can correct it. Ask about a product rule when you have no grounds for proposing an answer. When a judgment proposes parts, describe what each part would give the people who use the product. Keep the whole request until the person agrees to the parts.
+When the person leaves a kind of choice to you, record it as soon as they say so under `## Delegated decisions` in `gdd/decisions.md`. Quote their words and say what they cover. For example, `- "Decide it yourself." Scope: the appearance of the timetable and its prototype.` Keep the file with the project so it is available in later sessions and worktrees. Update the entry if the person narrows or withdraws it. A delegation of appearance covers layout, typography and color. Whether search filters while the user types is product behavior and follows Brief unless the person also delegated that choice.
 
-"Go on" answers nothing, and neither does "approved, the rest you decide".
+Before relaying a judgment's question, find its `Judgment line` in the change log. For a role's question, find the `answer` judgment that cites its `--question` line. Read the result and any `action` it names. Compare the choice it returned with the recorded scope and the decisions reserved for the person. If the whole choice is delegated, make it and use it in the brief or the role's answer. If the judgment already logged an ordinary `decision` question, close it with `gdd answer <id>`, quoting the delegation and identifying the choice as yours. When a question mixes delegated choices with a decision the person still has to make, decide your part and bring them the remaining choice with your proposal. When a judgment proposes parts, describe what each gives the people who use the product. Keep the whole request until the person agrees to the parts.
 
-Reserve approvals, changes of goal, lowering protection, irreversible decisions and the verdict for the person. Bring red decisions to them unless they explicitly seat an independent agent for a reversible decision. The seat is separate from everyday delegation. See the skill's instructions on who can decide.
+The person decides the plan, new gates, approvals, changes of goal, lowering protection, irreversible work and verdicts. Bring red decisions to them unless they explicitly seat an independent agent for a reversible decision. The seat is separate from everyday delegation. Read [who can decide](../SKILL.md#who-can-decide) for that route. A general "go on" leaves these decisions open.
 
 ## When a gate or a limit would be loosened
 

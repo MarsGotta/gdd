@@ -2,6 +2,8 @@
 
 What every agent needs at every gate and can't work out from the product itself. It goes into every call, so keep it short. A rule that matters in only one zone goes to that zone's context in the blueprint.
 
+When the person leaves a choice to the orchestrator, find their words and the scope in [the project decisions](decisions.md), if present.
+
 ## The product
 
 Five lines, each marked as seen or as assumed. "Not known yet" is an answer, and it stays in sight until someone knows.

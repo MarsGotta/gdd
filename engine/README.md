@@ -212,6 +212,8 @@ Use `gdd judge <id> <kind>` to run one judgment. The work-based ladder uses deep
 
 After the person approves the plan, run `gdd judge blueprint goals [--stories <file>]`. The deep call reads the constitution’s product lines, the text copies in `gdd/context/` and the backlog. You can also give it a text file of the person’s stories or a tracker export, relative to the project root or absolute. The judgment proposes goals in priority order, with the result the person wants, how and where they can tell it helped, the story ids it covers and whether it belongs in the first version. Use the printed `gdd ask blueprint --of goals "Do you approve these goals for the first version? <proposed goals>"` command and record the answer with `gdd answer blueprint "<their words>"`. While the question waits, `gdd goal`, `gdd run` and `gdd brief` direct you to the answer. Record the goals the person agreed to with `gdd goal` and `gdd backlog add`.
 
+Every judgment reads `## Delegated decisions` from `gdd/decisions.md`. Keep the person's words and what they delegated there. The orchestrator checks a judgment's question against that scope before passing it on. The file sits outside plan approval. The person still decides the plan, new gates, irreversible work, verdicts and approvals.
+
 Use `--request` or `--request-file` with `gdd brief <id>` to record the person's words. Once the request is recorded, a brief that supplies different words is refused. If the person wants a different outcome, record a new goal with `gdd goal` and ask them to decide, or start a new change.
 
 ## Evidence in role reports

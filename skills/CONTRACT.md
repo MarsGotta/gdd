@@ -14,6 +14,7 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 |---|---|---|---|
 | `AGENTS.md`, GDD block | The cross-cutting core, under 100 words, and the map. It imports the constitution | `gdd-prepare` | With the person's approval |
 | `gdd/constitution.md` | The five product lines, the project's tools and full local and CI commands, and three to seven rules that hold everywhere | `gdd-prepare` | With the person's approval |
+| `gdd/decisions.md` | The person's words and scope under `## Delegated decisions`, and the one offer or showing under `## Prototype` | `gdd` | From what the person delegates or withdraws, and when the prototype comes up. Outside the plan approval |
 | `gdd/gates.yaml` | The gates and their configuration in plain YAML | `gdd-prepare`, `gdd-adjust` | The person approves |
 | `gdd/protected` | Protected paths and their owners. Use `.github/CODEOWNERS` if this file is absent | `gdd-prepare`, `gdd-adjust` | The person approves |
 | `gdd/trust.feature` | Dated Gherkin rules for paths that earned green | `gdd-prepare`, `gdd-adjust` | The person approves |
@@ -29,9 +30,9 @@ Run `gdd upgrade-blueprint` to rewrite the blueprint in `gdd/2` and print the di
 | `features/<capability>.feature` | Product rules and the Gherkin scenarios that check them, grouped by capability | `gdd-brief`, with the person | Only through a brief |
 | `gdd/log/<id>.jsonl` | Everything that happens to a brief, one event per line | The layer, from what the orchestrator and each role report | Only appended |
 | `gdd/log/<id>.engine.jsonl` | The layer's journal: one line for each time it was called | The layer | Only appended |
-| `gdd/context/` | Dated copies of product references and research, including any approved prototype image used as a design reference | `gdd-prepare`, `gdd` | Refreshed with a new date and source |
+| `gdd/context/` | Dated copies of product references and research, including an image of the prototype design the person approved or delegated | `gdd-prepare`, `gdd` | Refreshed with a new date and source |
 | `gdd/recipes/<area>.md` | Project recipe when the skills have none for the area, with links to its sources | `gdd-prepare` | Updated from research |
-| `.gdd/drafts/` | The optional prototype another agent makes before a brief. Its working files stay out of version control, the seal, the log and the builder's materials | `gdd` | Discarded after feedback. Only the scenarios and any approved design image carry forward |
+| `.gdd/drafts/` | The optional prototype another agent makes before a brief. Its working files stay out of version control, the seal, the log and the builder's materials | `gdd` | Discarded before building. The scenarios and any chosen design image carry forward |
 
 Use the [area recipes](gdd-recipes/README.md) for tool choices, the floor, first times, prototypes, signals and dependency maps. If none fits, Prepare writes `gdd/recipes/<area>.md` as internal project material and cites its research in `gdd/context/`.
 
@@ -94,7 +95,7 @@ Every interface can read `gdd run <id>` as JSON Lines on standard output. Termin
 
 `doing` names the command selected by `next`. The optional `orchestration` fact of `gdd next <id>` shows when that command differs from the manual step, such as a judgment or a repetition warning that asks for a fresh launch. `done.line` is a new line in the change's log. A refusal or a step without a new line ends the run with `stopped` unless a decision has reached the person. The loop can ship by local merge, commit the run receipt with the ship bookkeeping and report what remains at Close. A project with a remote gets the pull request command. Reaching the step limit ends with `stopped`.
 
-`waiting` ends the run. The loop records a brief approval question and its word count before emitting the event. Show `what` to the person and fill the placeholders in `answer` with what they decide. When present, `ask` records the question before the answer. Where two outcomes use different commands, `decline` records the choice to keep the current cap, gate or scope. A protected draft can offer `correct` to record the person’s corrections in their own words. The `pending` entries of `gdd waiting` carry the same events with an added change `id`.
+`waiting` ends the run. The loop records a brief approval question and its word count before emitting the event. For a judgment, check its question against the delegation record before relaying it. Show `what` to the person when they need to decide, and fill the placeholders in `answer` with what they decide. When present, `ask` records the question before the answer. Where two outcomes use different commands, `decline` records the choice to keep the current cap, gate or scope. A protected draft can offer `correct` to record the person’s corrections in their own words. The `pending` entries of `gdd waiting` carry the same events with an added change `id`.
 
 A `warning` event carries `repeats` when an obstacle has come up at least three times. The waiting list includes warnings for open changes in its `repeats` fact. When a cap runs out, `step_minutes` gives the minutes by step in Next and in the Run event. Waiting gives the same figures per id under `cap_times`. Measured times come first. For older steps the layer uses time since the preceding event, excluding waits for the person.
 
@@ -110,7 +111,9 @@ Launched roles can read the project's state and probe the row with `gdd gates <i
 
 `gdd run <id>` can start at a goal recorded under that id. It checks for a split and asks the person which parts to take up. After `gdd answer <id> "<their words>" --part <id>` for the agreed ids, another run carries them in order. The layer seals the model's drafted scenarios with the brief. An independent reader sees the unprotected drafts before checks. The person confirms the protected drafts before building. `gdd next` and `gdd run` call for the clash judgment before work proceeds when it is due. The person decides any clash.
 
-`gdd judge <id> <kind>` launches a fresh call with the evidence needed for that judgment. The work-based ladder uses deep, and an existing color level keeps its meaning. It starts in a temporary directory and requires the environment's `read_only` launch under the plan's `levels`. The person approves any addition to the plan. Relative file arguments in the launch, such as the script in `sh .gdd/judge`, resolve from the project root. Judgment subprocesses can call `gdd next`, `gdd waiting` and `gdd limits`. The layer checks the bytes of Git config, hooks and info files before it runs Git again. It also refuses the result if the working tree, ignored files, index, HEAD or refs changed. Restore what changed before retrying.
+`gdd judge <id> <kind>` launches a fresh call with the evidence needed for that judgment. Every kind receives `delegated_decisions` from `gdd/decisions.md`, or null when the section is absent. The judgment makes choices covered by the record. Appearance covers how the product looks, and product behavior needs its own delegation. The person still decides the plan, new gates, irreversible work, verdicts and approvals. Before relaying a question, the orchestrator checks the choice against the scope and resolves any delegated part.
+
+The work-based ladder uses deep, and an existing color level keeps its meaning. The call starts in a temporary directory and requires the environment's `read_only` launch under the plan's `levels`. The person approves any addition to the plan. Relative file arguments in the launch, such as the script in `sh .gdd/judge`, resolve from the project root. Judgment subprocesses can call `gdd next`, `gdd waiting` and `gdd limits`. The layer checks the bytes of Git config, hooks and info files before it runs Git again. It also refuses the result if the working tree, ignored files, index, HEAD or refs changed. Restore what changed before retrying.
 
 Every judgment returns one JSON object with `decision` and nonempty `text`. A `json` fence is optional. `split` returns `one` or `split` with `parts`, an array of objects with `id` and `goal`. `nature` returns `nature` with a nature from the brief command and may include `paths` or `undoes`. A retirement carries `retires: true` and `retirement` with what stops being true. `scenarios` returns `draft` with one complete tagged Gherkin feature in `text` for the first brief. To revise a brief, it reads the sealed brief and feature files. It gives each affected path and its revised feature in `features` and explains the changes in `text`. The layer keeps the Markdown brief and untouched features as sealed. It refuses a proposal to replace the brief and gives the orchestrator the way to edit and seal it by hand. `answer` returns `answer` with one line of text. A value correction carries `correction` with the scenario id, the exact old value in `from` and the replacement in `to`. `clash` returns `clash` or `clear`. Any call can return `person` with an explanation and an optional `action` of `approve`, `raise-cap`, `lower-color`, `void-line`, `edit-plan` or `change-goal`. A named action always goes to the person.
 
@@ -148,6 +151,8 @@ Plan: `gdd/gates.yaml` gates, `gdd/protected` owners, `gdd/trust.feature` earned
 # Constitution
 
 What every agent needs at every gate and can't work out from the product itself. It goes into every call, so keep it short. A rule that matters in only one zone goes to that zone's context in the blueprint.
+
+When the person leaves a choice to the orchestrator, find their words and the scope in [the project decisions](decisions.md), if present.
 
 ## The product
 
@@ -570,6 +575,7 @@ emergency:
 /gdd/protected @owner
 /gdd/trust.feature @owner
 /gdd/constitution.md @owner
+/gdd/decisions.md @owner
 /gdd/check.sh @owner
 /gdd/limits.sh @owner
 /gdd/debt.md @owner
@@ -919,7 +925,7 @@ The layer checks the signer’s name against the recorded participants of the go
 
 A `seal` event is the seal moving: its `ref`, the commit it was at in `from` (or the base it was cut from), its new tip in `to`, `why` (`sealed` and the files, or `merged` and the main branch) and, when files were sealed, their blob hashes in `files`. A reader sets `<start>` to `to`. A `brief` step may carry `request`, the person's words, for a change with no brief file.
 
-At the third stop on the same file or gate, `next`, `run` and `waiting` surface the repetition. At a spent cap they show the repeated obstacles and their counts, brief versions and rounds. The orchestrator can record proposed parts with `gdd ask <id> --of parts` for the person to decide, ask whoever decides with `gdd ask <id> --of waiver`, or record the signed reason with `gdd waiver <id> --limit <cap> --to <amount>`. A parts decision uses `gdd answer <id> --part <part-id>` for each agreed part. A waiver question records `limits` and a waiver answering it records `ask`. Use `gdd answer` if the person decides to wait.
+At the third stop on the same file or gate, `next`, `run` and `waiting` surface the repetition. At a spent cap they show the repeated obstacles and their counts, brief versions and rounds. The orchestrator can record proposed parts with `gdd ask <id> --of parts`, or propose a higher cap and the reason with `gdd ask <id> --of waiver`. A parts decision uses `gdd answer <id> --part <part-id>` for each agreed part. When the person accepts a cap proposal, `gdd waiver <id> --limit <cap> --to <amount>` takes their name in `--who` and the agreed reason with their yes in `--why`. A waiver question records `limits` and a waiver answering it records `ask`. Use `gdd answer` if the person decides to wait.
 
 A person can seat an independent agent with `gdd seat <id> --agent "<name>" --who "<person>" --why "<their words>"`. The assignment event holds `action: assigned`, `agent`, `who` and `why`. Give the coordinator's name with `gdd brief --orchestrator "<name>"`. The layer journals the environment and model of each launch, with the agent name when the role reports it. It compares identities ignoring case and surrounding punctuation. Any past participation, even on a later-voided step, rules out seating or signing a cap waiver. Seat names use ASCII letters, digits, hyphens, underscores, periods and spaces.
 

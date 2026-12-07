@@ -27,7 +27,7 @@ If the project has no approved plan, use `gdd-prepare`. For a new project, go fr
 
 For a new request on an approved plan, record the goal in the person's words as [Brief](../gdd-brief/SKILL.md#goal-and-nature) describes.
 
-Before the brief of any goal with something the person could see and no design, offer the [prototype](references/prototype.md). Do this before `gdd run <id>`, which may write the brief itself. Start with the goal's id or resume existing work using the change id.
+Follow the [prototype reference](references/prototype.md) before `gdd run <id>`, which may write the brief itself. Start with the goal's id or resume existing work using the change id.
 
 The layer carries the goal through separate judgments about parts, nature, scenarios, answers and clashing goals. Each call starts clean and uses deep on the work-based ladder. The layer records and seals the brief. An independent reader checks unprotected scenarios against the goal before checks. Present protected scenarios to the person in their language. They say yes or correct the proposal and the layer records their words.
 
@@ -54,10 +54,10 @@ Read each line of the run's JSON on standard output. Standard error gives the hu
 |---|---|
 | `doing` | Read `step` and `command` to see what's running. Let the layer execute it. |
 | `done` | Read `line` as evidence that the step recorded a result. Pass on warnings about existing debt. A failed gate can record a result and lead to another round. |
-| `waiting` | Put `what` in the person's words and wait for their choice. Use `ask` when present to record the question before sending it. |
+| `waiting` | Check [delegation](references/person.md#when-they-leave-it-to-you) before relaying a judgment. Use `ask` when present before sending the question. |
 | `stopped` | Explain `why` and what moves the work on, using `instead`. It can mean the next step is ready for you, such as shipping. |
 
-On `waiting`, use the command in `ask`, `answer`, `correct` or `decline` for the choice made. Fill its placeholders as literal arguments with the person's words, the agreed values and the files or evidence they saw. If `ask` calls for a message file, save the wording you will send there. Use any question line it returns in the answer.
+On `waiting`, use the command in `ask`, `answer`, `correct` or `decline` for the choice made. Fill its placeholders as literal arguments with the recorded decision, agreed values and files or evidence the person saw. If `ask` calls for a message file, save the wording you will send there. Use any question line it returns in the answer.
 
 When the plan calls for `brief-approval`, show the sealed brief and scenarios. While approval is pending, nobody builds, whoever asks. If asked to build before approval, send the approval message again for the same version. Record the person's decision from their protected approval path as the layer directs. When a verdict is due, use `gdd-close` to gather evidence before asking. Silence or a general "go on" leaves a decision open. After recording a reply, run `gdd run <id>` again so the layer resumes from the record.
 
@@ -100,11 +100,13 @@ Use these when the request or the person's decision calls for them outside the c
 
 ## Who can decide
 
+Record [delegation](references/person.md#when-they-leave-it-to-you) in `gdd/decisions.md`.
+
 The person approves the plan and the work it reserves for approval. They confirm protected scenarios and observed behavior, decide clashing goals or changes of goal, any lowering of protection and the verdict on the goal in use. Bring red decisions to them by default and show what the choice affects. Wait for the run to return before recording an approval, waiver, lowering or void.
 
 For a reversible decision, including one on red, the person may ask an agent who took no part in the change to sit in their place. Record the explicit delegation with `gdd seat`. Identify participants with `--orchestrator "<name>"` on `gdd brief` and `agent: <name>` in role reports. Keep the seated agent out of the work.
 
-For a delegated yes or cap increase, run `gdd launch <id> seat --run`. The layer launches the seat and records its decision. `gdd verify` warns when a seat decision was recorded by hand. A cap increase needs a signed reason from the person or seat. A delegated yes keeps the change's color and stays distinct from the person's approval.
+For a delegated yes or cap increase, run `gdd launch <id> seat --run`. The layer launches the seat and records its decision. `gdd verify` warns when a seat decision was recorded by hand. See [cap extensions](references/person.md#when-a-limit-stops-the-work) for the person's yes. A delegated yes keeps the change's color and stays distinct from the person's approval.
 
 ## Rules that don't bend
 
