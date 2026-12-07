@@ -1646,13 +1646,8 @@ impl Progress {
                 ),
             ));
         }
-        if matches!(st, "checks" | "build" | "gates" | "review" | "ship") {
-            if bp.is_some_and(|bp| self.limits_readings(bp) && (self.followup_reading_due() || self.expanded_reading_due())) {
-                return Err(("reading-due", "finish the cold reading owed by this brief before starting another round".into()));
-            }
-            if bp.is_some_and(|bp| self.drafted_reading_due(bp)) {
-                return Err(("out-of-order", "the drafted scenarios need a cold reading first".into()));
-            }
+        if matches!(st, "checks" | "build" | "gates" | "review" | "ship") && bp.is_some_and(|bp| self.drafted_reading_due(bp)) {
+            return Err(("out-of-order", "the drafted scenarios need a cold reading first".into()));
         }
         if matches!(st, "gates" | "review" | "ship") && (self.build_merge.is_some() || !self.scenario_checks.is_empty())
         {
@@ -1761,6 +1756,12 @@ impl Progress {
             }
             "ship" => self.may_ship(kind, bp.is_some_and(|b| self.needs_person_review(b)), &color)?,
             _ => {}
+        }
+        // Last, so that `verify`, which only warns of it in older logs, still finds what else is wrong.
+        if matches!(st, "checks" | "build" | "gates" | "review" | "ship")
+            && bp.is_some_and(|bp| self.limits_readings(bp) && (self.followup_reading_due() || self.expanded_reading_due()))
+        {
+            return Err(("reading-due", "finish the cold reading owed by this brief before starting another round".into()));
         }
         Ok(())
     }

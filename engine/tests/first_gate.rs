@@ -332,9 +332,12 @@ fn one_yellow_brief_question_covers_proposed_values_and_new_gate_context() {
         assert_eq!(sealed.code, 0, "{}", sealed.out);
         let recorded = r.gdd(&["brief", ID, &brief, &feature, "--paths", PAGE]);
         assert_eq!(recorded.code, 0, "{}", recorded.out);
-        assert!(recorded.has("gdd launch first-page reading"), "{}", recorded.out);
-        let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-        assert_eq!(reading.code, 0, "{}", reading.out);
+        // One reading per brief: a later version of the same request after a pass is not read again.
+        assert_eq!(recorded.has("gdd launch first-page reading"), number == 1, "{}", recorded.out);
+        if number == 1 {
+            let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+            assert_eq!(reading.code, 0, "{}", reading.out);
+        }
     };
     write_version(1, &proposed);
     let next = r.gdd(&["next", ID]);
