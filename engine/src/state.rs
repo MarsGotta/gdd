@@ -1156,7 +1156,8 @@ impl Progress {
                 self.checks_retry_environment = None;
                 if result(v) == "stopped" || v.get("stop").is_some() {
                     if v["stop"]["retry"] == true {
-                        self.checks_retry_level = v["report"]["level"].as_str().map(str::to_owned);
+                        self.checks_retry_level = v["report"]["level"].as_str()
+                            .filter(|level| ["light", "standard", "deep"].contains(level)).map(str::to_owned);
                         self.checks_retry_environment = v["report"]["environment"].as_str().map(str::to_owned);
                     } else if self.needs_checks_fix() {
                         self.checks_fix = None;
