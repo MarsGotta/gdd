@@ -154,12 +154,13 @@ pub fn argv(
 }
 
 /// The words that resume a session instead of starting one: the launch as it is, its model, sandbox
-/// and every other setting kept, with Codex's `resume <id>` or Claude's `--resume=<id>` just before
-/// the prompt. Another program has no resume the layer knows (decision 208).
+/// and every other setting kept, with Codex's `resume <id>`, Claude's `--resume=<id>` or opencode's
+/// `--session <id>` just before the prompt. Another program has no resume the layer knows (decision 208).
 pub fn resumed(adapter: Adapter, mut words: Vec<String>, prompt: &str, session: &str) -> Option<Vec<String>> {
     let resume = match adapter {
         Adapter::Codex => vec!["resume".to_string(), session.to_string()],
         Adapter::Claude => vec![format!("--resume={session}")],
+        Adapter::Opencode => vec!["--session".to_string(), session.to_string()],
         Adapter::Plain => return None,
     };
     let at = words.iter().rposition(|w| w == prompt)?;
@@ -174,6 +175,8 @@ pub enum Adapter {
     Claude,
     /// `codex exec --json`: `item.completed` agent messages and `turn.completed` usage.
     Codex,
+    /// `opencode run --format json`: `text` parts by message and `step_finish` tokens for each step.
+    Opencode,
     /// Anything else: its whole output is its last message, and it reports no tokens.
     Plain,
 }
@@ -187,6 +190,7 @@ impl Adapter {
         match base.as_str() {
             "claude" => Adapter::Claude,
             "codex" => Adapter::Codex,
+            "opencode" => Adapter::Opencode,
             _ => Adapter::Plain,
         }
     }
@@ -195,6 +199,7 @@ impl Adapter {
         match name {
             "claude" => Some(Adapter::Claude),
             "codex" => Some(Adapter::Codex),
+            "opencode" => Some(Adapter::Opencode),
             "plain" => Some(Adapter::Plain),
             _ => None,
         }
@@ -204,6 +209,7 @@ impl Adapter {
         match self {
             Adapter::Claude => "claude",
             Adapter::Codex => "codex",
+            Adapter::Opencode => "opencode",
             Adapter::Plain => "plain",
         }
     }
@@ -291,6 +297,7 @@ fn diagnostic_lines<'a>(stdout: &'a str, stderr: &'a str) -> impl Iterator<Item 
             Some("turn.failed" | "error") | None if !error.is_null() || ev["message"].is_string() => [
                 ev["message"].as_str(),
                 error["message"].as_str(),
+                error.pointer("/data/message").and_then(Value::as_str),
                 error.as_str(),
                 error["code"].as_str(),
             ]
@@ -480,6 +487,45 @@ pub(crate) fn read_round<'a>(
             }
             said.codex_thread = said.session_id.as_ref().map(|_| thread);
             said.text = text.unwrap_or(raw).to_owned();
+        }
+        Adapter::Opencode => {
+            // Each step reports its own tokens, so they add up. The last message is the text of the
+            // last message that has any.
+            let mut texts: Vec<(String, String)> = vec![];
+            for ev in &events {
+                let part = &ev["part"];
+                said.session_id = session_id(&ev["sessionID"]).or(said.session_id.take());
+                match ev.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        let message = part["messageID"].as_str().unwrap_or_default().to_owned();
+                        let text = part["text"].as_str().unwrap_or_default();
+                        match texts.last_mut() {
+                            Some((id, all)) if *id == message => all.push_str(text),
+                            _ => texts.push((message, text.to_owned())),
+                        }
+                    }
+                    Some("step_finish") => {
+                        let t = &part["tokens"];
+                        let u = said.usage.entry(model.to_owned()).or_default();
+                        u.input += int(t, "input");
+                        u.output += int(t, "output") + int(t, "reasoning");
+                        u.cache_read += t.pointer("/cache/read").and_then(Value::as_i64).unwrap_or(0);
+                        u.cache_write += t.pointer("/cache/write").and_then(Value::as_i64).unwrap_or(0);
+                    }
+                    Some("error") => said.error = Some(ev["error"].to_string()),
+                    _ => {}
+                }
+            }
+            said.tokens_read = said
+                .usage
+                .values()
+                .map(|u| (u.input + u.cache_read + u.cache_write) as u64)
+                .reduce(|a, b| a + b);
+            said.text = texts
+                .into_iter()
+                .rev()
+                .find(|(_, t)| !t.trim().is_empty())
+                .map_or_else(|| raw.to_string(), |(_, t)| t);
         }
         Adapter::Plain => said.text = raw.to_string(),
     }
@@ -698,6 +744,27 @@ mod tests {
         assert!(s.text.starts_with("last"));
         assert_eq!(s.usage["model-b"].input, 200);
         assert_eq!(s.tokens(), Some(250));
+    }
+
+    #[test]
+    fn reads_an_opencode_stream() {
+        let raw = r#"{"type":"step_start","sessionID":"ses_a1","part":{"messageID":"m1"}}
+{"type":"text","sessionID":"ses_a1","part":{"messageID":"m1","text":"I'll look."}}
+{"type":"step_finish","sessionID":"ses_a1","part":{"messageID":"m1","tokens":{"input":22,"output":35,"reasoning":5,"cache":{"read":17800,"write":0}}}}
+{"type":"text","sessionID":"ses_a1","part":{"messageID":"m2","text":"Done: "}}
+{"type":"text","sessionID":"ses_a1","part":{"messageID":"m2","text":"report below."}}
+{"type":"step_finish","sessionID":"ses_a1","part":{"messageID":"m2","tokens":{"input":39,"output":3,"reasoning":0,"cache":{"read":17856,"write":10}}}}"#;
+        let s = read_output(Adapter::Opencode, raw, "minimax/M4");
+        assert_eq!(s.text, "Done: report below.");
+        assert_eq!(s.session_id.as_deref(), Some("ses_a1"));
+        assert_eq!(s.usage["minimax/M4"], Usage { input: 61, output: 43, cache_read: 35656, cache_write: 10 });
+        assert_eq!(s.tokens_read, Some(35727));
+        assert_eq!(Adapter::of_program("/usr/local/bin/opencode"), Adapter::Opencode);
+        let words = |l: &str| split(l).unwrap();
+        assert_eq!(
+            resumed(Adapter::Opencode, words("opencode run --format json -m <model> do"), "do", "ses_a1").unwrap(),
+            words("opencode run --format json -m <model> --session ses_a1 do")
+        );
     }
 
     #[test]

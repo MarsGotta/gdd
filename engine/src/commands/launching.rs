@@ -1695,7 +1695,7 @@ fn merged_tests_only(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
 /// The adapter that reads a launch's output: the one `--adapter` names, else its program's.
 fn adapter_of(named: Option<&str>, program: &str) -> R<Adapter> {
     match named {
-        Some(n) => Adapter::by_name(n).ok_or(Fail::usage("--adapter is claude, codex or plain")),
+        Some(n) => Adapter::by_name(n).ok_or(Fail::usage("--adapter is claude, codex, opencode or plain")),
         None => Ok(Adapter::of_program(program)),
     }
 }
