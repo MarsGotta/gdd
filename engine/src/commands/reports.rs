@@ -1432,19 +1432,86 @@ fn commands_ran(r: &RoleReport) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// The words of the refusal that sends a report back, `unbacked-fix` or `unbacked-pass`, for the
-/// orchestrator and for the reviewer's prompt when it is resumed.
+pub(crate) const RETURNED_REVIEWS: [&str; 3] =
+    ["unbacked-fix", "unbacked-pass", "test-edits-unreviewed"];
+
+/// What the reviewer needs to correct when the layer sends its report back.
 pub(super) fn backed(reason: &str) -> &'static str {
-    if reason == "unbacked-pass" {
-        BACKED_PASS
-    } else {
-        BACKED_FIX
+    match reason {
+        "unbacked-pass" => BACKED_PASS,
+        "test-edits-unreviewed" => "Follow the test-edit instructions for this review.",
+        _ => BACKED_FIX,
     }
 }
 
 const BACKED_FIX: &str = "Each numbered finding of a fix ends with its citation: | @id:<scenario>, | gate <id>, | zone <name>: <rule>, | constitution: <rule> or | request: <the person's words>. On red, after it, | ran: <the command of your json block that shows it fail>.";
 
 const BACKED_PASS: &str = "On red, a pass gives, right above the gdd-report block, the json block of each command it ran, with its exit code and last lines.";
+
+fn review_refusal(id: &str, verdict: &str, reason: &str, lacks: &[String], out: &mut Out) -> Fail {
+    let mut journal = out.journal.take().unwrap_or_else(|| json!({}));
+    journal["unbacked"] = json!(lacks);
+    out.journal = Some(journal);
+    Fail::refuse(
+        reason,
+        format!(
+            "this {verdict} goes back to the reviewer who wrote it:\n- {}\n{}",
+            lacks.join("\n- "),
+            backed(reason)
+        ),
+        format!(
+            "send these lines to that reviewer, in its own session, for its whole report again: gdd launch {id} review --run, which resumes the session the layer ran it in, or by hand, then gdd report {id} review <file>. To start clean: gdd launch {id} review --fresh --why \"<reason>\""
+        ),
+    )
+}
+
+/// Tests inherited from a shipped change and edited on this change's seal.
+pub(super) fn checks_test_edits(l: &Loaded) -> R<Vec<String>> {
+    let p = &l.state.progress;
+    let (Some(gates), Some(main)) = (&p.last_gates, &l.state.git.main_tip) else {
+        return Ok(vec![]);
+    };
+    if p.checked.is_none() || l.bp.gate_key() != "gates" {
+        return Ok(vec![]);
+    }
+    let root = &l.project.root;
+    let Some(base) = git::merge_base(root, main, &gates.start) else {
+        return Ok(vec![]);
+    };
+    let paths = git::diff_names(root, &base, &gates.start)
+        .map_err(|why| Fail::missing(format!("the changes from {base} to {}", gates.start), why))?;
+    let mut edits = super::sealing::test_files(l, &l.bp, paths)?;
+    if edits.is_empty() {
+        return Ok(edits);
+    }
+
+    let mut earlier = BTreeSet::new();
+    for id in l.project.log_ids().into_iter().filter(|id| id != &l.state.id && log_kind(id) == LogKind::Change) {
+        let entries = l.project.read_log(&id);
+        let prior = state::Progress::of(&id, &entries);
+        if prior.shipped.is_some() && edits.iter().any(|path| prior.checks_sealed.contains_key(path))
+            && crate::closing::shipped_in(&entries).is_none_or(|commit| git::is_ancestor(root, &commit, &base))
+        {
+            earlier.extend(prior.checks_sealed.into_keys());
+        }
+    }
+    edits.retain(|path| earlier.contains(path) && git::blob_at(root, &base, path).is_some());
+    Ok(edits)
+}
+
+pub(super) fn test_edit_sources(builder: &[String], checks: &[String]) -> Vec<String> {
+    let mut lines = vec![];
+    if !builder.is_empty() {
+        lines.push(format!("The builder edited these tests: {}.", builder.join(", ")));
+    }
+    if !checks.is_empty() {
+        lines.push(format!("The checks role edited these tests sealed by earlier changes: {}.", checks.join(", ")));
+    }
+    lines
+}
+
+pub(super) const TEST_EDIT_ANSWERS: &str = "For each listed file, does it still demand what the scenario says? Add a `test-edit: <file> | yes` or `test-edit: <file> | no` line to your gdd-report block.";
+pub(super) const NO_TEST_EDIT_ANSWERS: &str = "This review lists no test edits. Put no `test-edit:` lines in your gdd-report block.";
 
 /// Whether the reviewer runs the change: on a red change, not on the setup of checks.
 fn runs_the_change(l: &Loaded, id: &str) -> bool {
@@ -1560,13 +1627,21 @@ fn report_review(
         ));
     }
     let head = review_head(l).map(str::to_owned);
-    let required = if let Some((gates, head)) = p.last_gates.as_ref().zip(head.as_deref()) {
+    let builder = if let Some((gates, head)) = p.last_gates.as_ref().zip(head.as_deref()) {
         let bp = l.project.checked_blueprint_at(&gates.start)?.unwrap_or_else(|| l.bp.clone());
         let edits = super::sealing::builder_test_edits_at(ctx, l, &bp, &gates.start, head)?;
         super::sealing::check_build_test_edits(ctx, l, &edits, head)?;
         edits
     } else {
         Vec::new()
+    };
+    let checks = checks_test_edits(l)?;
+    let required: BTreeSet<_> = builder.iter().chain(&checks).map(String::as_str).collect();
+    let mut refuse = |why: String| {
+        let mut lacks = vec![why];
+        lacks.extend(test_edit_sources(&builder, &checks));
+        lacks.push(if required.is_empty() { NO_TEST_EDIT_ANSWERS } else { TEST_EDIT_ANSWERS }.into());
+        review_refusal(id, &verdict, "test-edits-unreviewed", &lacks, out)
     };
     let mut edits = BTreeMap::new();
     for edit in &r.test_edits {
@@ -1576,17 +1651,19 @@ fn report_review(
             "no" | "loosened" => Some((path, "loosened")),
             _ => None,
         });
-        if let Some((path, answer)) = parsed
-            && required.iter().any(|file| file == path)
-            && edits.insert(path, answer).is_none()
-        {
-            continue;
+        let Some((path, answer)) = parsed.filter(|(path, _)| !path.is_empty()) else {
+            return Err(refuse(format!("invalid test-edit entry {edit:?}")));
+        };
+        if answer == "loosened" && !required.contains(path) {
+            return Err(refuse(format!("{path} is unlisted. A no or loosened answer needs a listed file")));
         }
-        return Err(unreviewed_tests(id, &format!("invalid or repeated test-edit entry {edit:?}")));
+        if edits.insert(path, answer).is_some() {
+            return Err(refuse(format!("more than one test-edit answer for {path}")));
+        }
     }
-    let missing: Vec<_> = required.iter().filter(|file| !edits.contains_key(file.as_str())).cloned().collect();
+    let missing: Vec<_> = required.iter().copied().filter(|file| !edits.contains_key(file)).collect();
     if !missing.is_empty() {
-        return Err(unreviewed_tests(id, &format!("no answer for {}", missing.join(", "))));
+        return Err(refuse(format!("no answer for {}", missing.join(", "))));
     }
     let loosened = edits.values().any(|answer| *answer == "loosened");
     let passed_in_report = verdict == "pass";
@@ -1603,11 +1680,12 @@ fn report_review(
         p.start.clone().unwrap_or_default()
     };
     let raise = r.color.as_ref().map(|c| c.0.as_str());
-    let raise = if required.is_empty() && l.state.git.nature_expands.is_empty() {
+    let raise = if builder.is_empty() && l.state.git.nature_expands.is_empty() {
         raise
     } else {
         Some(crate::higher(raise.unwrap_or("yellow"), "yellow"))
     };
+    let mut touched_paths = vec![];
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
             let touched = touched(ctx, &start, h)?;
@@ -1621,6 +1699,7 @@ fn report_review(
                 Some(&start),
             )
             .map_err(Fail::usage)?;
+            touched_paths = touched;
             json!({"on": "touched", "start": start, "head": h, "zones": c.zones.keys().collect::<Vec<_>>(), "uncovered": c.uncovered, "floor": c.floor, "color": c.color, "why": c.why})
         }
         _ => {
@@ -1649,21 +1728,7 @@ fn report_review(
         None
     };
     if let Some((reason, lacks)) = back.filter(|(_, lacks)| !lacks.is_empty()) {
-        // The journal keeps them, and the resumed reviewer's prompt repeats them.
-        let mut journal = out.journal.take().unwrap_or_else(|| json!({}));
-        journal["unbacked"] = json!(lacks);
-        out.journal = Some(journal);
-        return Err(Fail::refuse(
-            reason,
-            format!(
-                "this {verdict} goes back to the reviewer who wrote it:\n- {}\n{}",
-                lacks.join("\n- "),
-                backed(reason)
-            ),
-            format!(
-                "send these lines to that reviewer, in its own session, for its whole report again: gdd launch {id} review --run, which resumes the session the layer ran it in, or by hand, then gdd report {id} review <file>. To start clean: gdd launch {id} review --fresh --why \"<reason>\""
-            ),
-        ));
+        return Err(review_refusal(id, &verdict, reason, &lacks, out));
     }
     m.insert("color".into(), colorobj);
     m.insert("verdict".into(), json!(verdict));
@@ -1681,7 +1746,11 @@ fn report_review(
         ),
     );
     if log_kind(id) == LogKind::Change && (verdict == "fix" || loosened) {
-        let role = p.fix_role(&m["findings"]);
+        let paths = head.as_deref().filter(|_| !p.checks_sealed.is_empty() && !r.findings.is_empty())
+            .and_then(|head| git::out(&ctx.root, &["ls-tree", "-r", "--name-only", "-z", head]).ok())
+            .unwrap_or_default();
+        let tracked = paths.split_terminator('\0').chain(touched_paths.iter().map(String::as_str)).collect();
+        let role = p.fix_role(&m["findings"], &tracked);
         let role = if loosened && r.findings.is_empty() { "checks" }
             else if loosened && role == "build" { "checks-then-build" }
             else { role };
@@ -1707,14 +1776,6 @@ fn report_review(
         m.insert("notes".into(), json!(r.notes));
     }
     Ok(())
-}
-
-fn unreviewed_tests(id: &str, why: &str) -> Fail {
-    Fail::refuse(
-        "test-edits-unreviewed",
-        format!("the review must say whether each test still demands what the scenario says: {why}"),
-        format!("have the reviewer send the whole report again with a `test-edit: <file> | yes` or `test-edit: <file> | no` line for each listed file: gdd launch {id} review"),
-    )
 }
 
 fn closed_findings(text: &str, previous: &[Value]) -> Option<Vec<Value>> {

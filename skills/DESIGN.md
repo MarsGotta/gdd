@@ -1287,6 +1287,10 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 339. **Try the launches before asking, and propose the reason for a higher cap.** Two of the shop's models failed to launch after the owner approved them. Try the levels and reviewer first and ask once about the setup that worked. For a higher cap, give the amount and the reason in the proposal. Once the person agrees, the existing waiver records that reason and their yes under their name.
 
+330. **Ask the reviewer about edits to tests sealed by an earlier change.** In the shop run, checks removed a demand from the catalogue test while working on the cart. The reviewer answered for that edit and the layer sent the report back five times because only builder edits were on its list. List both kinds of edit and ask for an answer for each file. With an empty list, ask for no test-edit lines and keep any extra yes the reviewer gives. A refusal names the expected files and how they changed, then sends the whole report back to the same reviewer.
+
+331. **Send a finding to whoever can fix it.** The catalogue reviewer used an em dash after the finding number and linked to the sealed test from inside the finding. The link pointed into the reviewer's clone. The layer sent it to the builder. Read the usual separators after the number and recognize sealed test paths in the whole finding, including links into a clone. A finding that names both a sealed test and a product file goes to checks first, then to the builder. Ask reviewers to start with a repository-relative location and write a separate finding for each role.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

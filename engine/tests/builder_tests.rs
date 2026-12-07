@@ -99,6 +99,77 @@ fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
 }
 
 #[test]
+fn a_review_of_an_edited_earlier_seal_resumes_the_reviewer_for_an_answer() {
+    let r = repo(false);
+    let test = "src/ui/catalog.spec.mjs";
+    let plan = r.read("gdd/gates.yaml").replace(
+        "the Agent tool, with its model field",
+        "sh role.sh <model>",
+    );
+    r.write("gdd/gates.yaml", &plan);
+    r.commit("Configure a fixture reviewer");
+    for (id, contents) in [
+        ("catalogue", "// forbidden: carrito|cart|checkout\n"),
+        ("cart", "// forbidden: checkout\n"),
+    ] {
+        assert_ok(r.gdd(&["brief", id, "--nature", "checks", "--paths", test]));
+        r.commit_on(&format!("gdd-seal/{id}"), Some("main"), &[(test, contents)], "Seal catalogue check");
+        assert_ok(r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]));
+        assert_ok(r.gdd(&["gates", id]));
+        if id == "catalogue" {
+            let pass = r.review_pass(id, "green", "");
+            assert_ok(r.report(id, "review", &pass, &[]));
+            assert_ok(r.gdd(&["ship", id, "--merge"]));
+        }
+    }
+
+    let review = assert_ok(r.gdd(&["launch", "cart", "review"]));
+    assert!(review.has("sealed by earlier changes") && review.has(test), "{}", review.out);
+    let pass = review_text("pass", "green", "");
+    let fix = pass.replace("caught: none", &format!("caught: none\ntest-edit: {test} | no"));
+    let response = |message| {
+        serde_json::json!({"type": "result", "result": message, "session_id": "cart-review"}).to_string()
+    };
+    r.write("role.sh", &format!(
+        "case \"$*\" in *'--resume=cart-review '*) cat <<'END'\n{}\nEND\n;; *) cat <<'END'\n{}\nEND\n;; esac\n",
+        response(fix), response(pass),
+    ));
+    let args = ["launch", "cart", "review", "--run", "--adapter", "claude"];
+    let refused = r.gdd(&args);
+    assert_eq!(refused.facts["refused"], "test-edits-unreviewed", "{}", refused.out);
+    let why = refused.facts["why"].as_str().unwrap();
+    assert!(why.contains(test) && why.contains("sealed by earlier changes"), "{}", refused.out);
+    assert_eq!(refused.facts["session_id"], "cart-review", "{}", refused.out);
+
+    let resumed = assert_ok(r.gdd(&args));
+    assert!(resumed.has("resuming the session of the last review: cart-review"), "{}", resumed.out);
+    assert!(resumed.has(&format!("no answer for {test}")), "{}", resumed.out);
+    let logged = r.log_lines("cart").pop().unwrap();
+    assert_eq!(logged["test_edits"][test], "loosened");
+    assert_eq!(logged["verdict"], "fix");
+    assert_eq!(logged["fix_role"], "checks");
+    assert_eq!(resumed.facts["next"], "checks", "{}", resumed.out);
+}
+
+#[test]
+fn an_unlisted_kept_test_is_logged_even_with_no_required_answers() {
+    let r = repo(false);
+    assert_ok(r.gdd(&["brief", "copy", "--nature", "text", "--paths", "src/ui/page.txt"]));
+    r.commit_on("work/copy", Some("main"), &[("src/ui/page.txt", "Updated copy\n")], "Edit only the copy");
+    assert_ok(r.report("copy", "build", &report_block("gdd-build", "done"), &[]));
+    assert_ok(r.gdd(&["gates", "copy"]));
+    let review = assert_ok(r.gdd(&["launch", "copy", "review"]));
+    assert!(review.has("Put no `test-edit:` lines"), "{}", review.out);
+    let pass = review_text("pass", "green", "").replace(
+        "caught: none", "caught: none\ntest-edit: src/ui/widget.test.js | kept",
+    );
+    assert_ok(r.report("copy", "review", &review.with_reviewed(&pass), &[]));
+    let logged = r.log_lines("copy").pop().unwrap();
+    assert_eq!(logged["test_edits"]["src/ui/widget.test.js"], "kept");
+    assert_eq!(logged["verdict"], "pass");
+}
+
+#[test]
 fn a_protected_change_sends_test_edits_back_as_a_proposal() {
     let r = repo(true);
     assert_ok(r.gdd(&["brief", "private-widget", "--nature", "around", "--paths", "src/ui/widget.js"]));

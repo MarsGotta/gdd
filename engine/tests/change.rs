@@ -1538,6 +1538,50 @@ fn correct_test(r: &Repo, id: &str, extra: &[(&str, &str)]) {
 }
 
 #[test]
+fn clone_paths_in_a_finding_send_the_sealed_test_to_checks_first() {
+    for (product, expected) in [
+        ("", "checks"),
+        (" [The handler](/tmp/review-clone/src/core/app.txt:1) also needs a fix.", "checks-then-build"),
+    ] {
+        let r = Repo::new();
+        gated_change(&r, "catalogue", "");
+        let finding = format!(
+            "**f1 — Focus leaves the viewport.** The [sealed check](</tmp/review clone/tests/catalogue.sh:1>) accepts it, breaking the scenario in features/catalogue.feature:3.{product} | @id:catalogue-1"
+        );
+        let fix = r.report("catalogue", "review", &review_text("fix", "yellow", &finding), &[]);
+        assert_eq!(fix.facts["next"], "checks", "{}", fix.out);
+        let logged = r.log_lines("catalogue").pop().unwrap();
+        assert_eq!(logged["fix_role"], expected);
+        assert!(logged["findings"][0]["what"].as_str().unwrap().starts_with("Focus"));
+        let checks = r.gdd(&["launch", "catalogue", "checks"]);
+        assert_eq!(checks.code, 0, "{}", checks.out);
+        assert!(checks.has("The [sealed check]"), "{}", checks.out);
+        if expected == "checks-then-build" {
+            correct_test(&r, "catalogue", &[]);
+            let builder = r.gdd(&["launch", "catalogue", "build", "--fresh", "--why", "fixture"]);
+            assert_eq!(builder.code, 0, "{}", builder.out);
+            assert!(builder.has("The handler"), "{}", builder.out);
+        }
+    }
+}
+
+#[test]
+fn finding_separators_keep_the_location_and_description() {
+    for separator in [":", ".", ")", "-", "–", "—", "|"] {
+        let text = review_text("fix", "yellow", &format!(
+            "**f1{separator}** tests/catalogue.sh:1 — Focus leaves the viewport | @id:catalogue-1"
+        ));
+        let report = gdd::report::parse(&text).unwrap();
+        let finding = &report.findings[0];
+        assert_eq!(finding.place, "tests/catalogue.sh:1", "{separator}");
+        assert_eq!(finding.what, "Focus leaves the viewport | @id:catalogue-1", "{separator}");
+    }
+    let text = review_text("fix", "yellow", "f1 tests/catalogue.sh:1 | gate tests");
+    let report = gdd::report::parse(&text).unwrap();
+    assert!(report.uncited.is_empty());
+}
+
+#[test]
 fn a_review_cannot_launch_after_the_product_moves_past_the_gates() {
     let r = Repo::new();
     gated_change(&r, "moving", "");

@@ -292,9 +292,8 @@ pub(crate) fn tool_outages(path: &Path, role: &str) -> usize {
         .count()
 }
 
-/// Why the layer last sent a reviewer's report back, `unbacked-fix` or `unbacked-pass`, and what
-/// it lacked, while nothing was written since: a resume that didn't start, or another refusal
-/// after it, keeps the report out.
+/// Why the layer last sent a reviewer's report back and what it lacked, while nothing was
+/// written since. A resume that didn't start or another refusal keeps the report out.
 pub(crate) fn sent_back(path: &Path) -> Option<(String, Vec<String>)> {
     let journal = std::fs::read_to_string(path).ok()?;
     let refusal = sent_back_line(&journal)?;
@@ -319,7 +318,7 @@ pub(crate) fn sent_back_session(path: &Path) -> Option<String> {
 fn sent_back_line(journal: &str) -> Option<Value> {
     attempts(journal)
         .take_while(|j| !j["wrote"].is_object())
-        .find(|j| matches!(j["refused"].as_str(), Some("unbacked-fix" | "unbacked-pass")))
+        .find(|j| j["refused"].as_str().is_some_and(|reason| crate::commands::RETURNED_REVIEWS.contains(&reason)))
 }
 
 /// The same refusal twice in a row, at the same refs: the attempt and its reason.

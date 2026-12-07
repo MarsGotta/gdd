@@ -409,22 +409,23 @@ fn finding(line: &str) -> Option<Finding> {
     if digits.is_empty() {
         return None;
     }
+    let separator = |c: char| c.is_whitespace() || "*:.)-|–—−".contains(c);
     let id = format!("f{digits}");
-    let rest = p[1 + digits.len()..]
-        .trim_start_matches(['*', ':', '.', ')', '-', ' ', '\u{2013}'])
-        .trim();
+    let rest = p[1 + digits.len()..].trim_start_matches(separator).trim_end();
     if rest.is_empty() {
         return None;
     }
     let mut place = String::new();
     let mut what = rest.to_string();
-    if let Some(first) = rest.split_whitespace().next() {
-        let w = first.trim_matches(|c| c == '`' || c == ',' || c == ':' || c == '(' || c == ')');
+    let first = rest.strip_prefix('`').and_then(|quoted| quoted.find('`'))
+        .map(|end| &rest[..end + 2]).or_else(|| rest.split_whitespace().next());
+    if let Some(first) = first {
+        let w = first.trim_matches(['`', '*', ',', ':', '(', ')']);
         let looks = w.contains('/') || w.contains(':') || (w.contains('.') && !w.ends_with('.'));
         if looks && w.chars().any(|c| c.is_ascii_alphabetic()) {
             place = w.to_string();
             what = rest[first.len()..]
-                .trim_start_matches([':', ' ', '-', '\u{2013}'])
+                .trim_start_matches(|c: char| c.is_whitespace() || ":-–—−".contains(c))
                 .trim()
                 .to_string();
         }

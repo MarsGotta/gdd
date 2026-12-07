@@ -1004,7 +1004,7 @@ fn prompt_for(
     level: &str,
     sent_back: Option<&(String, Vec<String>)>,
     fresh: bool,
-) -> (String, Option<String>) {
+) -> R<(String, Option<String>)> {
     let p = &l.state.progress;
     let mut s = vec![];
     let setup = log_kind(id) == LogKind::Setup;
@@ -1066,14 +1066,20 @@ fn prompt_for(
             s.push(format!("Base scenarios revised or taken out by the brief: {}.", changed.into_iter().collect::<Vec<_>>().join(", ")));
         }
     }
-    if role == "review" && !p.builder_test_edits.is_empty() {
-        if let Some(corrections) = super::sealing::test_correction_record(l) {
+    if role == "review" {
+        let checks = super::reports::checks_test_edits(l)?;
+        let sources = super::reports::test_edit_sources(&p.builder_test_edits, &checks);
+        if !p.builder_test_edits.is_empty()
+            && let Some(corrections) = super::sealing::test_correction_record(l)
+        {
             s.push(format!("Test corrections and their scenarios: {}. Measurement: {}.", corrections["test_scenarios"], corrections["proof"]));
         }
-        s.push(format!(
-            "The builder edited these tests: {}. For each file, does it still demand what the scenario says? Add a `test-edit: <file> | yes` or `test-edit: <file> | no` line to your gdd-report block.",
-            p.builder_test_edits.join(", ")
-        ));
+        if sources.is_empty() {
+            s.push(super::reports::NO_TEST_EDIT_ANSWERS.into());
+        } else {
+            s.extend(sources);
+            s.push(super::reports::TEST_EDIT_ANSWERS.into());
+        }
     }
     if role == "review"
         && let Some(run) = p.last_gates.as_ref().and_then(|g| l.entries.get(g.line - 1)).and_then(Entry::event)
@@ -1197,7 +1203,7 @@ fn prompt_for(
             // Where the reviewer runs the change, a finding it sends back shows how it fails.
             if !setup
                 && p.color.as_deref() == Some("red")
-                && sent_back.is_none_or(|(why, _)| why == "unbacked-pass")
+                && sent_back.is_none_or(|(why, _)| why != "unbacked-fix")
             {
                 s.push("In a fix, end each numbered finding after its citation with | ran: <the command of that json block that shows it fail>.".into());
             }
@@ -1206,7 +1212,7 @@ fn prompt_for(
     }
     s.push(format!("If you need a decision, continue the work that can proceed. In the gdd-report block give one question: line and a proof: line in this form: {}. Add question-scope: goal if it changes the goal or question-scope: protected if it concerns a protected zone.", super::measuring::PROOF));
     s.push("End your last message with its gdd-report block, filled in.".into());
-    (s.join("\n"), reviewed)
+    Ok((s.join("\n"), reviewed))
 }
 
 #[derive(Debug, Clone)]
@@ -1571,7 +1577,7 @@ fn run_role(
     });
     // A report sent back goes to the reviewer who wrote it, and its session is the way there.
     if let (Err(f), Some(session)) = (&written, &said.session_id)
-        && matches!(f.reason.as_str(), "unbacked-fix" | "unbacked-pass")
+        && super::reports::RETURNED_REVIEWS.contains(&f.reason.as_str())
     {
         out.say(format!("session of that reviewer: {session}"));
         out.fact("session_id", session.as_str());
@@ -1742,7 +1748,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         });
         let part = reading_part(&l, role, a.part.as_deref())?;
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
-            let (mut prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some());
+            let (mut prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some())?;
             if role == "build" && log_kind(id) == LogKind::Change {
                 let mut paths = l.state.progress.paths.clone();
                 if let Some((touched, _)) = super::brief::touched_color(ctx, &l)? {

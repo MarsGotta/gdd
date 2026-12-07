@@ -455,26 +455,49 @@ impl Progress {
             && (!self.needs_first_checks() || self.checks_done)
     }
 
-    pub fn fix_role(&self, findings: &Value) -> &'static str {
+    pub fn fix_role(&self, findings: &Value, tracked: &BTreeSet<&str>) -> &'static str {
         let Some(items) = findings.as_array() else {
             return "build";
         };
-        let named = items
-            .iter()
-            .filter(|f| {
-                let place = str_of(f, "where").trim_start_matches("./");
-                self.checks_sealed.contains_key(place)
-                    || place.rsplit_once(':').is_some_and(|(path, line)| {
-                        line.parse::<usize>().is_ok() && self.checks_sealed.contains_key(path)
-                    })
-            })
-            .count();
-        if named == 0 {
+        let sealed = |path: &str| self.checks_sealed.contains_key(path);
+        let mut checks = false;
+        let mut build = false;
+        for finding in items {
+            let what = str_of(finding, "what");
+            let what = crate::report::ran_of(what).map_or(what, |(description, _)| description);
+            let mut names_check = false;
+            let words = crate::report::blocker_words(what)
+                .chain(what.split(['`', '(', ')', '"', '<', '>']).map(str::trim))
+                .chain(std::iter::once(str_of(finding, "where")));
+            for word in words {
+                let word = word.trim_matches(['*', '«', '»', '“', '”']);
+                let path = crate::report::blocker_file(word).unwrap_or(word).trim_start_matches("./");
+                let known = |path: &str| sealed(path) || tracked.contains(path);
+                // In an absolute clone path, the longest known suffix identifies the file.
+                let named = if path.starts_with('/') {
+                    path.match_indices('/').map(|(i, _)| &path[i + 1..]).find(|p| known(p))
+                } else {
+                    known(path).then_some(path)
+                };
+                if let Some(path) = named {
+                    if sealed(path) {
+                        names_check = true;
+                    } else if !path.starts_with("gdd/") && !path.ends_with(".feature")
+                        && !self.brief_files.contains_key(path)
+                    {
+                        build = true;
+                    }
+                }
+            }
+            checks |= names_check;
+            build |= !names_check;
+        }
+        if !checks {
             "build"
-        } else if named == items.len() {
-            "checks"
-        } else {
+        } else if build {
             "checks-then-build"
+        } else {
+            "checks"
         }
     }
 
