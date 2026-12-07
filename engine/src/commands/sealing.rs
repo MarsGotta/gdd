@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 /// The debt baseline isn't one: lowering it needs no approval, and a seal is its route. Case
 /// doesn't tell them apart: on a disk that doesn't either, `agents.md` is `AGENTS.md`.
 pub(crate) fn judges_every_change(path: &str) -> bool {
-    const FILES: [&str; 11] = [
+    const FILES: [&str; 12] = [
         "gdd/blueprint.md",
+        "gdd/decisions.md",
         "gdd/gates.yaml",
         "gdd/protected",
         "gdd/trust.feature",
@@ -665,7 +666,7 @@ mod tests {
 
     #[test]
     fn what_judges_every_change_is_told_without_case_and_the_debt_is_not_one() {
-        for judge in ["gdd/blueprint.md", "GDD/Blueprint.md", "agents.md", "AGENTS.md", "claude.MD", ".Claude/settings.json", "Gdd/gates/pay.feature"] {
+        for judge in ["gdd/blueprint.md", "GDD/Blueprint.md", "gdd/decisions.md", "agents.md", "AGENTS.md", "claude.MD", ".Claude/settings.json", "Gdd/gates/pay.feature"] {
             assert!(judges_every_change(judge), "{judge}");
         }
         for other in ["gdd/debt.md", "gdd/briefs/g1.md", "features/pay.feature", "docs/agents.md", "src/claude.md"] {
