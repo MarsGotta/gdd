@@ -77,7 +77,7 @@ fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
     assert_eq!(read.code, 0, "{}", read.out);
     let (step, n) = next_step(&r, id);
     assert_eq!(step, "brief", "{}", n.out);
-    assert!(n.has(still_missing) && n.has("gdd ask cart --of decision"), "{}", n.out);
+    assert!(n.has(still_missing) && n.has("gdd ask cart --of before-checks"), "{}", n.out);
     let checks = r.gdd(&["launch", id, "checks"]);
     assert_eq!(checks.facts["refused"], "out-of-order", "{}", checks.out);
     assert!(checks.has(still_missing), "{}", checks.out);

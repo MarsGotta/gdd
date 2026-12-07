@@ -633,7 +633,7 @@ fn before_the_build(
         if limited && p.request_readings == 2 {
             return Some(n(
                 "brief",
-                format!("the second reading still lists {}. Settle them in a new sealed brief before checks. If a product decision is open, include it in the pre-checks question (gdd ask {id} --of decision).",
+                format!("the second reading still lists {}. Settle them in a new sealed brief before checks. If a product decision is open, include it in the question before the checks (gdd ask {id} --of before-checks).",
                     gaps_said(&p.gaps)),
                 format!("gdd brief {id} <files of the new version>"),
             ));
