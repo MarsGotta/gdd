@@ -476,6 +476,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("what", Str, Must),
             ("of", Str, Writes),
             ("ask", Int, Writes),
+            ("yes", Bool, May),
         ],
         ("confirm", _) => vec![("scenario", Str, Must), ("file", Str, Must), ("text", Str, Must), ("who", Str, May)],
         ("role-answer", _) => vec![

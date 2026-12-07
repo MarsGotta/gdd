@@ -178,14 +178,7 @@ fn protected_first_gate(floor: bool) {
     let files = start(&r, true);
     let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
         "--who", "@mars", "--where", "conversation", &files[0], &files[1]]);
-    if floor {
-        assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
-    } else {
-        assert!(approval.has("--of before-checks"), "{}", approval.out);
-        let asked = r.gdd(&["ask", ID, "--of", "before-checks", "What should the new gates read?"]);
-        assert_eq!(asked.code, 0, "{}", asked.out);
-        assert_eq!(r.gdd(&["answer", ID, "Nothing yet."]).code, 0);
-    }
+    assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
     setup(&r);
     let early = r.gdd(&["ship", ID, "--merge"]);
     assert_ne!(early.code, 0, "{}", early.out);
@@ -312,14 +305,58 @@ fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
 }
 
 #[test]
+fn earlier_gate_context_is_reused_before_checks() {
+    for log in ["blueprint", ID] {
+        let r = project("");
+        approve_plan_without_context(&r);
+        let words = "Use the reference already in the plan.";
+        let asked = r.gdd(&["ask", log, "--of", "context", "What should the gate read?"]);
+        assert_eq!(asked.code, 0, "{}", asked.out);
+        let answer = r.gdd(&["answer", log, words]);
+        assert_eq!(answer.code, 0, "{}", answer.out);
+        start(&r, true);
+        let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+        assert_eq!(reading.code, 0, "{}", reading.out);
+        let next = r.gdd(&["next", ID]);
+        assert_eq!(next.facts["state"]["next"]["step"], "checks", "{log}: {}", next.out);
+        let launch = r.gdd(&["launch", ID, "checks"]);
+        assert_eq!(launch.code, 0, "{log}: {}", launch.out);
+        assert!(launch.facts["prompt"].as_str().unwrap().contains(words));
+    }
+}
+
+#[test]
+fn approval_of_the_red_brief_covers_its_assumed_rule() {
+    let r = project("/src/ui/ @mars\n");
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: form, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: start, type: machine, command: 'true', scope: whole, why: floor}}\n"));
+    r.commit("Prepare the floor");
+    approve_plan_without_context(&r);
+    let brief = brief_md(&r, ID);
+    let feature = format!("features/{ID}.feature");
+    r.write(&feature, &ok_feature(ID).replace("  Rule: The app reports its status", "  @assumed\n  Rule: Allow at most the stock"));
+    let sealed = r.gdd(&["seal", ID, &brief, &feature]);
+    assert_eq!(sealed.code, 0, "{}", sealed.out);
+    let recorded = r.gdd(&["brief", ID, &brief, &feature, "--paths", PAGE]);
+    assert_eq!(recorded.code, 0, "{}", recorded.out);
+    assert!(recorded.has("yours: Allow at most the stock"), "{}", recorded.out);
+    let approval = r.gdd(&["approve", ID, "--of", "brief", "--who", "mars", "--where", "conversation", &brief, &feature]);
+    assert_eq!(approval.code, 0, "{}", approval.out);
+    assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    let repeat = r.gdd(&["ask", ID, "--of", "before-checks", "Do you accept the proposed limit?"]);
+    assert_eq!(repeat.facts["refused"], "no-question", "{}", repeat.out);
+}
+
+#[test]
 fn one_yellow_brief_question_covers_proposed_values_and_new_gate_context() {
     let r = project("");
     approve_plan_without_context(&r);
     let brief = brief_md(&r, ID);
     let feature = format!("features/{ID}.feature");
     let proposed = ok_feature(ID)
-        .replace("  Rule: The app reports its status", "  @assumed\n  Rule: Show 20 products per page")
-        .replace("Then it says ok", "Then it shows 20 products")
+        .replace("  Rule: The app reports its status", "  @assumed\n  Rule: Allow at most the stock")
+        .replace("Then it says ok", "Then it refuses a quantity above the limit")
         + "  @assumed\n  Rule: Sort products alphabetically\n";
     let write_version = |number: i32, text: &str| {
         if number > 1 {
@@ -341,21 +378,26 @@ fn one_yellow_brief_question_covers_proposed_values_and_new_gate_context() {
     };
     write_version(1, &proposed);
     let next = r.gdd(&["next", ID]);
-    assert!(next.has("Show 20 products per page") && next.has("Sort products alphabetically"), "{}", next.out);
+    assert!(next.has("Allow at most the stock") && next.has("Sort products alphabetically"), "{}", next.out);
     assert!(next.has("what the new gate should read"), "{}", next.out);
     let project_next = r.gdd(&["next"]);
     assert!(project_next.has("--of before-checks"), "{}", project_next.out);
     assert!(next.has("--of before-checks"), "{}", next.out);
-    let question = "I propose 20 products per page in alphabetical order. Is that fine, and what should the gate read?";
+    let question = "I propose a limit of the stock and alphabetical order. Is that fine, and what should the gate read?";
     let ask = || r.gdd(&["ask", ID, "--of", "before-checks", question]);
     assert_eq!(ask().code, 0);
     assert_eq!(ask().facts["refused"], "needs-person");
-    let answer = "Use 24 and read gdd/context/catalogue.md.";
+    let answer = "No: at most 99. Read gdd/context/catalogue.md.";
     assert_eq!(r.gdd(&["answer", ID, answer]).code, 0);
-    assert_eq!(ask().facts["refused"], "already-answered");
+    let next = r.gdd(&["next", ID]);
+    assert_eq!(next.facts["state"]["next"]["step"], "brief", "{}", next.out);
+    assert_eq!(next.facts["state"]["next"]["blocked"], "before-checks-new-version", "{}", next.out);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.facts["refused"], "before-checks-new-version", "{}", launch.out);
+    assert_eq!(ask().facts["refused"], "before-checks-new-version");
 
     // The correction removes the tag. The gate can still use the context they just supplied.
-    let corrected = proposed.replacen("  @assumed\n", "", 1).replace("20", "24");
+    let corrected = proposed.replacen("  @assumed\n", "", 1).replace("the stock", "99");
     write_version(2, &corrected);
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
@@ -366,6 +408,14 @@ fn one_yellow_brief_question_covers_proposed_values_and_new_gate_context() {
     let next = r.gdd(&["next", ID]);
     assert!(next.has("Sort products by price") && next.has("--of before-checks"), "{}", next.out);
     assert!(!next.has("what the new gate should read"), "{}", next.out);
+    let asked = r.gdd(&["ask", ID, "--of", "before-checks", "Is sorting by price fine?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    assert!(asked.has(&format!("gdd answer {ID} --yes")), "{}", asked.out);
+    let answered = r.gdd(&["answer", ID, "--yes", "De acuerdo."]);
+    assert_eq!(answered.code, 0, "{}", answered.out);
+    assert_eq!(r.log_lines(ID).last().unwrap()["yes"], true);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
 }
 
 #[test]

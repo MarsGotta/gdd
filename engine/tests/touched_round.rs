@@ -58,11 +58,6 @@ fn a_new_brief_without_paths_is_provisional_and_needs_its_checks() {
     step(&r, "page", "reading");
     let reading = r.report("page", "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
-    let question = step(&r, "page", "ask");
-    assert!(question.has("--of before-checks"), "{}", question.out);
-    let asked = r.gdd(&["ask", "page", "--of", "before-checks", "What should the first gates read?"]);
-    assert_eq!(asked.code, 0, "{}", asked.out);
-    assert_eq!(r.gdd(&["answer", "page", "Nothing yet."]).code, 0);
     step(&r, "page", "checks");
     assert_ne!(r.gdd(&["launch", "page", "build"]).code, 0);
 }
