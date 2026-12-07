@@ -63,6 +63,9 @@ pub(super) fn unasked_decision(l: &Loaded, id: &str) -> Option<Value> {
         let Some(reason) = v["person_reason"].as_str() else {
             continue;
         };
+        if v["kind"] == "scenarios" && v["judgment"]["decision"] == "draft" {
+            continue;
+        }
         let (of, what) = decision_question(l, line, &v["judgment"], reason);
         if events
             .iter()
@@ -135,11 +138,78 @@ fn role_waiting(id: &str, line: usize, q: &Value, why: Option<&str>) -> Value {
 }
 
 pub(super) fn judgment<'a>(l: &'a Loaded, kind: &str) -> Option<&'a Value> {
+    judgment_event(l, kind).map(|(_, v)| &v["judgment"])
+}
+
+fn judgment_event<'a>(l: &'a Loaded, kind: &str) -> Option<(usize, &'a Value)> {
     log::events(&l.entries).into_iter().rev().find_map(|(line, v)| {
         (step(v) == "judgment" && v["kind"] == kind && same_brief(l, v)
             && (kind != "scenarios" || l.state.progress.gap_line.is_none_or(|gap| line > gap)))
-            .then_some(&v["judgment"])
+            .then_some((line, v))
     })
+}
+
+fn confirms_scenario_draft(l: &Loaded) -> R<bool> {
+    let p = &l.state.progress;
+    Ok(p.brief_line.is_some()
+        && (p.color_now().is_none_or(|color| color == "red") || p.asks_brief_approval(&l.bp)
+            || p.scenarios_confirmed || waiting::protected_question(l, "")?))
+}
+
+fn draft_question(l: &Loaded, line: usize, draft: &Value) -> R<String> {
+    let evidence = json!({"draft": draft, "base_files": l.state.progress.brief_files});
+    let hash = git::hash_bytes(&l.project.root, evidence.to_string().as_bytes()).map_err(Fail::usage)?;
+    Ok(format!("Judgment line {line}. Approve scenario draft {hash}?"))
+}
+
+fn draft_waiting(id: &str, what: &str, draft: &Value, ask: Option<String>) -> Value {
+    let mut event = decision_waiting(id, "decision", what, ask);
+    event["answer"] = json!(format!("gdd answer {id} yes"));
+    event["draft"] = draft.clone();
+    event
+}
+
+fn draft_ask(entries: &[Entry], after: usize, what: &str) -> Option<usize> {
+    log::events(entries).into_iter().rev().find_map(|(line, v)| {
+        (line > after && log::kind(v) == "ask" && v["of"] == "decision" && v["what"] == what)
+            .then_some(line)
+    })
+}
+
+pub(super) fn pending_draft(l: &Loaded, id: &str) -> R<Option<Value>> {
+    let Some((line, v)) = judgment_event(l, "scenarios").filter(|(_, v)| {
+        v["judgment"]["decision"] == "draft" && v["person_reason"].is_string()
+    }) else {
+        return Ok(None);
+    };
+    let draft = &v["judgment"];
+    let what = draft_question(l, line, draft)?;
+    if let Some(open) = l.state.progress.open_ask() {
+        return Ok((open.of == "decision" && open.what == what).then(|| draft_waiting(id, &what, draft, None)));
+    }
+    Ok(draft_ask(&l.entries, line, &what).is_none().then(|| {
+        draft_waiting(id, &what, draft, Some(run::ask_command(id, "decision", &what)))
+    }))
+}
+
+fn require_draft_confirmation(l: &Loaded, id: &str, line: usize, v: &Value) -> R<()> {
+    if !v["person_reason"].is_string() && !confirms_scenario_draft(l)? {
+        return Ok(());
+    }
+    let what = draft_question(l, line, &v["judgment"])?;
+    let ask = draft_ask(&l.entries, line, &what);
+    if ask.is_some_and(|ask| log::events(&l.entries).into_iter().any(|(n, answer)| {
+        n > ask && log::kind(answer) == "answer" && answer["of"] == "decision"
+            && answer["ask"].as_u64() == Some(ask as u64) && answer["what"] == "yes"
+    })) {
+        return Ok(());
+    }
+    Err(Fail::refuse(
+        "draft-unconfirmed",
+        format!("the person has not said yes to the exact scenario draft on line {line}"),
+        format!("show them the proposal. To record a yes, {} then gdd answer {id} yes. For a revision, run gdd judge {id} scenarios",
+            run::ask_command(id, "decision", &what)),
+    ))
 }
 
 pub(super) fn agreed_parts(l: &Loaded) -> Option<&[String]> {
@@ -177,7 +247,9 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
     if question(l).is_some() {
         return Some(judge("answer", "", "judge whether the goal settles the role's question"));
     }
-    if p.gaps_open() && (p.drafted || l.bp.gate_key() == "gates" && goal_words(l, id, p).is_some()) {
+    if p.gaps_open() && !(p.limits_readings(&l.bp) && p.expanded_reading_due())
+        && (p.drafted || l.bp.gate_key() == "gates" && goal_words(l, id, p).is_some())
+    {
         return Some(match judgment(l, "scenarios") {
             Some(result) if result["decision"] == "draft" => draft_step(id),
             _ => judge("scenarios", "", "draft scenarios that answer what the cold reading found"),
@@ -300,7 +372,11 @@ fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
         v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     });
     let colored = color::color_of(&ctx.root, &l.bp, &paths, None, p.color_now(), "").map_err(Fail::usage)?;
-    let scenarios = judgment(l, "scenarios").filter(|v| v["decision"] == "draft");
+    let proposal = judgment_event(l, "scenarios").filter(|(_, v)| v["judgment"]["decision"] == "draft");
+    if let Some((line, event)) = proposal {
+        require_draft_confirmation(l, id, line, event)?;
+    }
+    let scenarios = proposal.map(|(_, event)| &event["judgment"]);
     let features = scenarios.map(|draft| draft_features(l, id, draft)).transpose()?.unwrap_or_default();
     let mut files: Vec<_> = p.brief_files.keys().cloned().collect();
     let mut to_seal = Vec::new();
@@ -734,11 +810,7 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
         return Ok(Some(text.to_owned()));
     }
     let p = &l.state.progress;
-    if kind == "scenarios"
-        && p.brief_line.is_some() && !p.drafted
-        && (p.color.as_deref().is_none_or(|color| color == "red")
-            || waiting::protected_question(l, "")?)
-    {
+    if kind == "scenarios" && decision == "draft" && confirms_scenario_draft(l)? {
         return Ok(Some(format!(
             "Confirm these drafted scenarios before they go into the brief: {text}"
         )));
@@ -1131,7 +1203,12 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             return Ok(());
         }
         let Some(why) = person else { return Ok(()) };
-        let (of, what) = decision_question(&l, line, &result, &why);
+        let draft = kind == "scenarios" && result["decision"] == "draft";
+        let (of, what) = if draft {
+            ("decision", draft_question(&l, line, &result)?)
+        } else {
+            decision_question(&l, line, &result, &why)
+        };
         if goals {
             let ask = run::ask_command(id, of, &what);
             out.act(format!("show the proposal to the person and record the question with {ask}"));
@@ -1147,7 +1224,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             ));
         }
         record_inner(ctx, id, "ask", &ask)?;
-        show_wait(out, decision_waiting(id, of, &what, None));
+        show_wait(out, if draft { draft_waiting(id, &what, &result, None) } else { decision_waiting(id, of, &what, None) });
         Ok(())
     })
 }

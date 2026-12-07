@@ -295,6 +295,7 @@ pub struct Progress {
     pub(crate) whole_reading: bool,
     pub(crate) request_readings: u8,
     request_corrected: bool,
+    reading_scope_expanded: bool,
     pub(crate) followup_gaps: Vec<String>,
     pub briefs: i64,
     /// Briefed while the project's gates were still being set up: its first gates wait for them
@@ -398,7 +399,7 @@ impl Progress {
         if bp.gate_key() == "checks" {
             color != "red" && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
         } else if self.limits_readings(bp) {
-            self.followup_reading_due() || !self.protected_scenarios() && self.request_readings == 0
+            !self.protected_scenarios() && self.request_readings == 0
         } else {
             !self.protected_scenarios() && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
         }
@@ -563,6 +564,10 @@ impl Progress {
 
     pub(crate) fn followup_reading_due(&self) -> bool {
         self.request_readings == 1 && !self.followup_gaps.is_empty() && self.has_brief()
+    }
+
+    pub(crate) fn expanded_reading_due(&self) -> bool {
+        self.reading_scope_expanded && self.has_scenarios()
     }
 
     pub(crate) fn reading_refusal(&self, bp: &Blueprint) -> Option<&'static str> {
@@ -810,6 +815,7 @@ impl Progress {
         let own_record = project_gates || matches!(k, "goal" | "confirm" | "question")
             || k == "answer" && v["question"].is_u64()
             || k == "close" && v["goal_id"].is_string()
+            || log::is_step(v, "reading") && !matches!(result(v), "pass" | "fix")
             || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research" | "inventory" | "judgment");
         if k != "ask"
             && k != "correction"
@@ -1041,6 +1047,17 @@ impl Progress {
                     .as_str()
                     .filter(|c| crate::color_rank(c).is_some())
                     .or_else(|| Some(result(v)).filter(|c| crate::color_rank(c).is_some()));
+                let paths = strings(&v["color"]["paths"]);
+                let old_color = self.lowered.as_ref().map(|lowered| lowered.to.as_str()).or(self.brief_color.as_deref());
+                let raised = color.and_then(crate::color_rank)
+                    .zip(old_color.and_then(crate::color_rank))
+                    .is_some_and(|(new, old)| new > old);
+                let widened = paths.iter().any(|path| !self.paths.contains(path));
+                if self.brief_line.is_some() && (raised || widened) {
+                    self.reading_scope_expanded = true;
+                    self.request_readings = 0;
+                    self.followup_gaps.clear();
+                }
                 if result(v) == "stopped" {
                     self.brief_stopped = Some(str_of(&v["stop"], "reason").to_string());
                 } else {
@@ -1089,7 +1106,7 @@ impl Progress {
                 if self.base.is_none() {
                     self.base = v["color"]["base"].as_str().map(str::to_string);
                 }
-                self.paths = strings(&v["color"]["paths"]);
+                self.paths = paths;
                 self.zones = strings(&v["color"]["zones"]);
                 self.uncovered = strings(&v["color"]["uncovered"]);
                 self.why = str_of(&v["color"], "why").to_string();
@@ -1179,6 +1196,7 @@ impl Progress {
                     self.gaps.clear();
                     self.gap_line = None;
                     self.followup_gaps.clear();
+                    self.reading_scope_expanded = false;
                     self.checks_stopped = 0;
                     self.unrecorded.clear();
                     if let Some(c) = v["seal"]["commit"].as_str() {
@@ -1243,6 +1261,9 @@ impl Progress {
                 }
                 self.around_judges |= v["around_judges"] == true;
                 let stopped = result(v) == "stopped" || v.get("stop").is_some();
+                if !stopped {
+                    self.reading_scope_expanded = false;
+                }
                 self.build_stop = stopped.then(|| str_of(&v["stop"], "reason").to_string());
                 self.last_build = Some((line, stopped));
                 if v["seal_only"] != true
@@ -1361,7 +1382,15 @@ impl Progress {
                 self.stop_told = false;
             }
             "reading" => {
+                if !matches!(result(v), "pass" | "fix") {
+                    return;
+                }
                 self.readings_n += 1;
+                if self.reading_scope_expanded && v["part"].is_null() {
+                    self.reading_scope_expanded = false;
+                    self.gaps.clear();
+                    self.gap_line = None;
+                }
                 // Before the checks are sealed, what it found missing waits for an answer. The
                 // lines reach the orchestrator and the person, so they are bounded, each once.
                 if !self.checks_done {
@@ -1617,8 +1646,13 @@ impl Progress {
                 ),
             ));
         }
-        if matches!(st, "checks" | "build" | "gates" | "review" | "ship") && bp.is_some_and(|bp| self.drafted_reading_due(bp)) {
-            return Err(("out-of-order", "the drafted scenarios need a cold reading first".into()));
+        if matches!(st, "checks" | "build" | "gates" | "review" | "ship") {
+            if bp.is_some_and(|bp| self.limits_readings(bp) && (self.followup_reading_due() || self.expanded_reading_due())) {
+                return Err(("reading-due", "finish the cold reading owed by this brief before starting another round".into()));
+            }
+            if bp.is_some_and(|bp| self.drafted_reading_due(bp)) {
+                return Err(("out-of-order", "the drafted scenarios need a cold reading first".into()));
+            }
         }
         if matches!(st, "gates" | "review" | "ship") && (self.build_merge.is_some() || !self.scenario_checks.is_empty())
         {

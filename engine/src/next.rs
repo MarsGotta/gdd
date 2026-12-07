@@ -602,6 +602,11 @@ fn before_the_build(
         return Some(n("reading", "have another agent read the drafted scenarios against the recorded goal", format!("gdd launch {id} reading")));
     }
     let limited = p.limits_readings(bp);
+    if limited && p.expanded_reading_due() && !p.built_since_brief() && p.open_ask().is_none() {
+        return Some(n("reading",
+            "launch a full cold reading of the brief at its new risk or scope",
+            format!("gdd launch {id} reading")));
+    }
     if limited && p.followup_reading_due() && !p.built_since_brief() && p.open_ask().is_none() {
         return Some(n("reading",
             format!("launch a second reader to check only {}", gaps_said(&p.followup_gaps)),

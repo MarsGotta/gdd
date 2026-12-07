@@ -59,6 +59,9 @@ pub(super) fn tool_waiting(id: &str, role: &str) -> Value {
 
 /// The same pending decision is read by the loop and the waiting overview.
 pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
+    if let Some(draft) = judging::pending_draft(l, id)? {
+        return Ok(Some(draft));
+    }
     let n = &l.state.next;
     let p = &l.state.progress;
     let person = n.blocked.as_deref() == Some("needs-person")

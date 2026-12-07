@@ -217,11 +217,15 @@ fn order_and_caps(
             prev_step = Some((line, st.to_string(), t));
         }
         if let Err((code, why)) = p.allows(bp, v) {
+            // Older runs could start this round before the pending reading.
+            let level = if code == "reading-due" { "warning" } else { "error" };
             f.push(
                 line,
-                "error",
+                level,
                 if code == "needs-approval" {
                     "needs-approval"
+                } else if code == "reading-due" {
+                    "reading-due"
                 } else {
                     "order"
                 },

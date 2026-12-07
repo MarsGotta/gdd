@@ -1176,7 +1176,8 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     let understood = log::events(&l.entries)
         .into_iter()
         .rev()
-        .filter(|(line, v)| p.brief_line.is_some_and(|b| *line > b) && step(v) == "reading")
+        .filter(|(line, v)| p.brief_line.is_some_and(|b| *line > b) && step(v) == "reading"
+            && matches!(log::result(v), "pass" | "fix"))
         .find_map(|(_, v)| v["understood"].as_str());
     if let Some(understood) = understood {
         guidance.push("Give 'understood' first: it is what a reader who saw only the brief took the change to do.".into());
@@ -1191,7 +1192,8 @@ fn constitution_to_answer(l: &Loaded) -> Vec<String> {
     let Some(brief) = l.state.progress.brief_line else {
         return vec![];
     };
-    let readings = log::events(&l.entries).into_iter().filter(|(line, v)| *line > brief && step(v) == "reading");
+    let readings = log::events(&l.entries).into_iter().filter(|(line, v)| *line > brief && step(v) == "reading"
+        && matches!(log::result(v), "pass" | "fix"));
     let findings = readings.flat_map(|(_, v)| v["findings"].as_array().cloned().unwrap_or_default());
     findings
         .filter(|f| f["went"] == "brief")

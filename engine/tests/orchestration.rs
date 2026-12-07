@@ -456,8 +456,44 @@ esac
     let said = r.gdd(&["answer", "payments", "Say ready when the receipt is available."]);
     assert_eq!(said.code, 0, "{}", said.out);
     let run = r.gdd(&["run", "payments"]);
+    let stream = events(&run);
+    let pending = stream.last().unwrap();
+    assert_eq!(pending["event"], "waiting", "{}", run.err);
+    assert_eq!(pending["answer"], "gdd answer payments yes");
+    assert!(pending["draft"]["text"].as_str().unwrap().contains("it says ready"));
+    let feature = "gdd-seal/payments:features/payments.feature";
+    assert!(r.git(&["show", feature]).contains("it says ok"));
+
+    // A reply to a different question can't approve the draft, even when it says yes.
+    let unrelated = r.gdd(&["ask", "payments", "--of", "decision", "Keep working on payments?"]);
+    assert_eq!(unrelated.code, 0, "{}", unrelated.out);
+    assert_eq!(r.gdd(&["answer", "payments", "yes"]).code, 0);
+    let stopped = r.gdd(&["run", "payments"]);
+    assert!(events(&stopped).iter().all(|event| event["event"] != "done"), "{}", stopped.out);
+    assert!(r.git(&["show", feature]).contains("it says ok"));
+
+    let what = pending["what"].as_str().unwrap();
+    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", what]).code, 0);
+    assert_eq!(r.gdd(&["answer", "payments", "No, use available."]).code, 0);
+    r.gdd(&["run", "payments"]);
+    assert!(r.git(&["show", feature]).contains("it says ok"));
+
+    let revised = ok_feature("payments").replace("it says ok", "it says available");
+    reply(&r, serde_json::json!({"decision":"draft","text":revised}));
+    let judged = r.gdd(&["judge", "payments", "scenarios"]);
+    assert_eq!(judged.code, 0, "{}", judged.out);
+    let revised_question = judged.facts["waiting"]["what"].as_str().unwrap();
+    assert_ne!(revised_question.split_whitespace().last(), what.split_whitespace().last());
+    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", what]).code, 0);
+    assert_eq!(r.gdd(&["answer", "payments", "yes"]).code, 0);
+    r.gdd(&["run", "payments"]);
+    assert!(r.git(&["show", feature]).contains("it says ok"));
+
+    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", revised_question]).code, 0);
+    assert_eq!(r.gdd(&["answer", "payments", "yes"]).code, 0);
+    let run = r.gdd(&["run", "payments"]);
     assert_eq!(events(&run).last().unwrap()["event"], "waiting", "{}", run.err);
-    assert!(r.git(&["show", "gdd-seal/payments:features/payments.feature"]).contains("it says ready"));
+    assert!(r.git(&["show", feature]).contains("it says available"));
     assert!(r.log_lines("payments").iter().all(|v| v["step"] != "build"));
 }
 

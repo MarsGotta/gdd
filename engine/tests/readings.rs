@@ -90,6 +90,71 @@ fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
 }
 
 #[test]
+fn a_stopped_reading_leaves_the_same_reading_due() {
+    let r = Repo::with(&modern_blueprint());
+    let id = "cart";
+    let path = "src/core/cart.txt";
+    let gap = "@id:cart-1 needs the starting stock";
+    yellow_brief(&r, id, path);
+    let stop = review_text("stop", "yellow", "");
+    let stopped = r.report(id, "reading", &stop, &[]);
+    assert_eq!(stopped.code, 0, "{}", stopped.out);
+    assert_eq!(next_step(&r, id).0, "reading");
+    assert_eq!(r.report(id, "reading", &reading_with_a_gap(gap), &[]).code, 0);
+    a_new_version(&r, id, path);
+    let stopped = r.report(id, "reading", &report_block("gdd-review", "stopped"), &[]);
+    assert_eq!(stopped.code, 0, "{}", stopped.out);
+    assert_eq!(next_step(&r, id).0, "reading");
+    let launch = r.gdd(&["launch", id, "reading"]);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Check only") && prompt.contains(gap), "{prompt}");
+    assert_eq!(r.report(id, "reading", &reading(None, ""), &[]).code, 0);
+    assert_ne!(next_step(&r, id).0, "reading");
+}
+
+#[test]
+fn a_due_followup_holds_rounds_even_while_another_question_waits() {
+    let bp = modern_blueprint().replace("  yellow:\n    gates: [brief-approval, review]", "  yellow:\n    gates: [review]");
+    let r = Repo::with(&bp);
+    let id = "cart";
+    let path = "src/core/cart.txt";
+    yellow_brief(&r, id, path);
+    assert_eq!(r.report(id, "reading", &reading_with_a_gap("@id:cart-1 needs the starting stock"), &[]).code, 0);
+    a_new_version(&r, id, path);
+    assert_eq!(r.gdd(&["ask", id, "--of", "decision", "What quantity is available?"]).code, 0);
+    assert_eq!(next_step(&r, id).0, "wait");
+    for args in [vec!["launch", id, "checks"], vec!["launch", id, "build"], vec!["gates", id], vec!["launch", id, "review"], vec!["ship", id, "--merge"]] {
+        let run = r.gdd(&args);
+        assert_eq!(run.facts["refused"], "reading-due", "{args:?}\n{}", run.out);
+    }
+}
+
+#[test]
+fn higher_risk_or_wider_paths_start_a_new_full_reading() {
+    for added in [&["--color", "red", "--why", "A bad result has a higher cost"][..], &["src/pay/pay.txt"][..]] {
+        let r = Repo::with(&modern_blueprint());
+        let id = "cart";
+        let path = "src/core/cart.txt";
+        let gap = "@id:cart-1 needs the starting stock";
+        yellow_brief(&r, id, path);
+        assert_eq!(r.report(id, "reading", &reading_with_a_gap(gap), &[]).code, 0);
+        if added[0] == "--color" {
+            a_new_version(&r, id, path);
+        }
+        let mut args = vec!["brief", id, "gdd/briefs/cart.md", "features/cart.feature", "--paths", path];
+        args.extend(added);
+        let brief = r.gdd(&args);
+        assert_eq!(brief.code, 0, "{}", brief.out);
+        let (step, next) = next_step(&r, id);
+        assert_eq!(step, "reading");
+        assert_ne!(next.facts["orchestration"]["step"], "judgment");
+        let launch = r.gdd(&["launch", id, "reading"]);
+        let prompt = launch.facts["prompt"].as_str().unwrap();
+        assert!(!prompt.contains("Check only") && !prompt.contains(gap), "{prompt}");
+    }
+}
+
+#[test]
 fn wording_keeps_a_brief_moving_and_a_changed_request_starts_a_full_reading() {
     let r = Repo::with(&modern_blueprint());
     let id = "catalogue";
