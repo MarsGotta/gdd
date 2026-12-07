@@ -102,8 +102,8 @@ enum Cmd {
     /// Start waiting for the person: written at the moment the question goes out.
     Ask {
         id: String,
-        /// brief, change, blueprint, gates, debt, waiver, decision, levels, context, goals, parts,
-        /// stop or close. parts: the parts you propose for a change's request, before its first brief.
+        /// brief, change, blueprint, gates, debt, waiver, decision, levels, context, before-checks,
+        /// goals, parts, stop or close. parts: the parts you propose for a change's request, before its first brief.
         #[arg(long)]
         of: String,
         what: String,

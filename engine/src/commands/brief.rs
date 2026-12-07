@@ -987,6 +987,34 @@ pub(super) fn approval_again(l: &Loaded, id: &str) -> Option<Vec<String>> {
 }
 
 /// The lines a yes to the brief covers, whether or not it is due.
+/// Proposed behavior in the files as sealed for this brief. An earlier yes still covers a
+/// proposal whose rule stays the same, even when its scenarios are edited.
+pub(super) fn assumed_rules(l: &Loaded, brief: &Value, answered: Option<&Value>) -> Vec<String> {
+    let root = &l.project.root;
+    let mut rules = Vec::new();
+    for (file, blob) in brief["files"].as_object().into_iter().flatten()
+        .filter(|(file, _)| file.ends_with(".feature"))
+    {
+        let prior = answered.and_then(|brief| brief["files"][file].as_str());
+        if prior.is_some() && prior == blob.as_str() {
+            continue;
+        }
+        let Some(text) = blob.as_str().and_then(|blob| git::blob_text(root, blob)) else { continue };
+        let original = l.state.progress.base.as_deref().and_then(|base| git::show(root, base, file))
+            .unwrap_or_default();
+        let agreed = prior.and_then(|blob| git::blob_text(root, blob)).unwrap_or_default();
+        let old: BTreeSet<_> = [&original, &agreed].into_iter()
+            .flat_map(|text| feature(text, false).rules.into_values())
+            .filter(|rule| rule.label == "yours")
+            .map(|rule| rule.heading)
+            .collect();
+        rules.extend(feature(&text, false).rules.into_values()
+            .filter(|rule| rule.label == "yours" && !old.contains(rule.heading))
+            .map(|rule| rule.heading.trim_start_matches("Rule:").trim().to_owned()));
+    }
+    rules
+}
+
 pub(super) fn approval_lines(l: &Loaded, id: &str) -> Option<Vec<String>> {
     approval(l, id).map(|(_, lines)| lines)
 }

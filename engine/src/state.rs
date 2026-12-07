@@ -245,6 +245,8 @@ pub struct Progress {
     pub regression_gate: Option<String>,
     pub regression_passed: bool,
     pub checks_stopped: i64,
+    pub checks_retry_level: Option<String>,
+    pub checks_retry_environment: Option<String>,
     pub checks_line: Option<usize>,
     pub builds: i64,
     pub last_build: Option<(usize, bool)>,
@@ -1137,6 +1139,8 @@ impl Progress {
                 self.regression_gate = None;
                 self.regression_passed = false;
                 self.checks_stopped = 0;
+                self.checks_retry_level = None;
+                self.checks_retry_environment = None;
                 self.built_since_seal = false;
                 self.build_stop = None;
                 self.last_gates = None;
@@ -1148,8 +1152,13 @@ impl Progress {
             "checks" => {
                 self.checks_runs += 1;
                 self.checks_line = Some(line);
+                self.checks_retry_level = None;
+                self.checks_retry_environment = None;
                 if result(v) == "stopped" || v.get("stop").is_some() {
-                    if self.needs_checks_fix() {
+                    if v["stop"]["retry"] == true {
+                        self.checks_retry_level = v["report"]["level"].as_str().map(str::to_owned);
+                        self.checks_retry_environment = v["report"]["environment"].as_str().map(str::to_owned);
+                    } else if self.needs_checks_fix() {
                         self.checks_fix = None;
                         self.checks_stopped = 0;
                     } else {

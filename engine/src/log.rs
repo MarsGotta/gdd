@@ -371,7 +371,7 @@ pub const STEPS: [&str; 15] = [
     "explore", "release", "research", "inventory", "judgment",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
-pub const ASK_OF: [&str; 13] = [
+pub const ASK_OF: [&str; 14] = [
     "brief",
     "change",
     "blueprint",
@@ -381,6 +381,7 @@ pub const ASK_OF: [&str; 13] = [
     "decision",
     "levels",
     "context",
+    "before-checks",
     "goals",
     "parts",
     "stop",
@@ -467,6 +468,9 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("what", Str, Must),
             ("limits", Arr, May),
             ("levels", Obj, May),
+            ("version", Int, May),
+            ("brief_line", Int, May),
+            ("gate_context", Bool, May),
         ],
         ("answer", _) => vec![
             ("what", Str, Must),
@@ -819,6 +823,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         } else {
             a.check("reason", T::Str, Need::Must, st.get("reason"), "stop.");
             a.check("needs", T::Str, Need::Writes, st.get("needs"), "stop.");
+            a.check("retry", T::Bool, Need::May, st.get("retry"), "stop.");
         }
     }
     if event == "step"

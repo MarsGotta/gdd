@@ -122,6 +122,9 @@ pub(super) fn level_of(
     if let Some(a) = asked {
         return a.to_string();
     }
+    if work == "checks" && let Some(level) = &p.checks_retry_level {
+        return level.clone();
+    }
     let legacy = bp.color_level(p.color.as_deref().unwrap_or("yellow"));
     if bp.gate_key() == "checks" || legacy.is_some() {
         if work == "checks" && p.checks_stopped == 1 && !p.checks_done {
@@ -271,25 +274,6 @@ pub(super) fn write_report(
         _ => p.readings_n,
     };
     let stopped = !proposal && stopped(&r);
-    // A stop of the checks role names what stops it: in one run, five rounds stopped on "the
-    // eleven scenarios" and wrote no test. Many scenarios are no reason to stop.
-    if st == "checks" && stopped {
-        let (reason, needs) = r.cannot.clone().unwrap_or_default();
-        let text = format!("{reason} {needs}");
-        if !names_a_blocker(&ctx.root, &text)
-            && !report::blocker_checks(&text).any(|id| l.bp.check(id).is_some())
-        {
-            return Err(Fail::refuse(
-                "vague-stop",
-                format!(
-                    "a stop of the checks role names what stops it, a scenario by its @id, a file it needs or a gate in the blueprint. This one says \"{reason}\". Many scenarios are no reason to stop"
-                ),
-                format!(
-                    "launch it again, to write and seal them one after another: gdd launch {id} checks"
-                ),
-            ));
-        }
-    }
     let mut result = if proposal {
         "proposed".to_string()
     } else if stopped {
@@ -334,7 +318,9 @@ pub(super) fn write_report(
     if let Some(session) = a.session.as_ref().filter(|s| launch::valid_session(s)) {
         m["report"]["session"] = json!(session);
     }
-    if stopped && let Some((reason, needs)) = &r.cannot {
+    if st == "checks" && stopped {
+        m.insert("stop".into(), super::launching::checks_stop(l, &r, question.is_some()));
+    } else if stopped && let Some((reason, needs)) = &r.cannot {
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
     match st {
@@ -425,26 +411,6 @@ pub(super) fn write_report(
     out.fact("result", json!(result));
     out.fact("round", round);
     Ok((line, r))
-}
-
-/// Whether a stop names something concrete: a scenario by its `@id` in `features/`, bare or as
-/// `@id:<id>`, or a file (a word with a path or an extension, such as `tools/fakepay.mjs`), with
-/// or without its `:<line>` (decision 206). A ref such as `gdd-seal/<id>` or a hash names nothing.
-fn names_a_blocker(root: &Path, text: &str) -> bool {
-    let ids: Vec<String> = std::fs::read_dir(root.join("features"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .flat_map(|t| {
-            t.split_whitespace()
-                .filter_map(|w| w.strip_prefix("@id:").map(str::to_string))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    report::blocker_words(text)
-        .map(|w| w.trim_start_matches("gdd:").trim_start_matches("@id:"))
-        .any(|w| ids.iter().any(|i| i == w) || report::blocker_file(w).is_some())
 }
 
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.
@@ -868,7 +834,7 @@ pub(super) fn gate_launch_note(l: &Loaded, adding_gate: bool, prompt: &mut Strin
     if floor_due(l, &l.state.id) {
         prompt.push_str(&format!("\nThe plan has no complete floor yet: a form gate and a separate whole gate that starts the product and shows real data, both `why: floor`. Look first at what the project already has, such as the commands in gdd/constitution.md, its tools and its CI, and reuse what works. Where nothing can judge yet, install the judges' tools apart from the product and have each gate call its tool with its configuration. If a fresh copy needs setting up, set `install` in {file} on the seal with the gates."));
     }
-    if let Some(answer) = super::events::plan_context_answer(&l.project) {
+    if let Some(answer) = super::events::gate_context(l) {
         prompt.push_str(&format!("\nThe person said the gates should read this context:\n{answer}\n"));
     }
 }
@@ -2045,33 +2011,4 @@ fn contests(l: &Loaded, r: &RoleReport) -> R<Vec<Value>> {
         contested.push(json!({"id": id, "where": line, "why": why}));
     }
     Ok(contested)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A stop names a file by its line too, as a link or bare, and a scenario by `@id:` (decision 206).
-    #[test]
-    fn a_stop_names_a_file_with_its_line_and_a_scenario_by_its_tag() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("features")).unwrap();
-        std::fs::write(dir.path().join("features/social.feature"), "@id:x\nScenario: shares\n").unwrap();
-        for named in [
-            "CANNOT: tests/e2e/social.spec.ts:163 expects the old title",
-            "CANNOT: social.spec.ts:163 expects the old title",
-            "CANNOT: social.spec.ts:163:9 expects the old title",
-            "CANNOT: see [social.spec.ts:163](tests/e2e/social.spec.ts:163)",
-            "CANNOT: @id:x needs a second account",
-        ] {
-            assert!(names_a_blocker(dir.path(), named), "{named}");
-        }
-        for vague in [
-            "CANNOT: I could not prove the checks for all eleven scenarios",
-            "CANNOT: gdd-seal/yx stays at 4575d37, version 0.15.0",
-            "CANNOT: @id:y isn't a scenario here",
-        ] {
-            assert!(!names_a_blocker(dir.path(), vague), "{vague}");
-        }
-    }
 }

@@ -51,6 +51,14 @@ fn blocked(step: &str, code: &str, say: impl Into<String>, command: impl Into<St
     }
 }
 
+fn checks_retry(id: &str, level: &str) -> Next {
+    n(
+        "checks",
+        "the checks stopped without naming a blocker. Resume the same session once at its current level",
+        format!("gdd launch {id} checks --level {level}"),
+    )
+}
+
 /// The checks role's turn in a setup log. A spent cap comes first. One that stopped is launched
 /// once more. One that stopped twice goes to the person, and so does every stop after their
 /// answer: the same launch is never named again and again.
@@ -82,6 +90,9 @@ fn setup_checks(id: &str, p: &Progress, lim: &Limits, say: &str) -> Next {
             "the person answered: launch gdd-checks once more, with their answer, unless they left it for later",
             format!("gdd launch {id} checks"),
         );
+    }
+    if let Some(level) = &p.checks_retry_level {
+        return checks_retry(id, level);
     }
     n("checks", say, format!("gdd launch {id} checks"))
 }
@@ -732,6 +743,9 @@ fn checks_step(id: &str, p: &Progress, lim: &Limits) -> Next {
                 "gdd ask {id} --of decision \"<the check it can't write, and the new version of the brief you propose>\""
             ),
         );
+    }
+    if let Some(level) = &p.checks_retry_level {
+        return round_needs_room(id, lim, checks_retry(id, level));
     }
     let deep = if p.checks_stopped == 1 {
         " --level deep"

@@ -2053,7 +2053,7 @@ fn checks_cannot_fix_a_product_defect_cited_at_a_test() {
     let cannot = report_text(
         "gdd-checks",
         "stopped",
-        "CANNOT: tests/title.sh already checks both title rules.",
+        "CANNOT: tests/title.sh:1 already checks both title rules.",
     );
     let declined = r.report("title", "checks", &cannot, &[]);
     assert_eq!(
@@ -2361,7 +2361,7 @@ fn a_product_edit_at_the_round_limit_needs_a_waiver() {
     let cannot = report_text(
         "gdd-checks",
         "stopped",
-        "CANNOT: tests/delta.sh already covers blank titles.",
+        "CANNOT: tests/delta.sh:1 already covers blank titles.",
     );
     let declined = r.report("delta", "checks", &cannot, &[]);
     assert!(
@@ -2685,74 +2685,52 @@ fn a_build_that_stopped_without_start_goes_again() {
     assert_eq!(r.report("yv", "build", &says, &[]).code, 0);
 }
 
-/// A stop of the checks role names what stops it, a scenario by its @id or a file: in one run,
-/// five rounds stopped on "the eleven scenarios" and wrote no test.
+/// The first stop gave up on the scenarios, and the second still gave no blocker.
 #[test]
-fn a_checks_stop_that_names_nothing_is_refused() {
+fn an_unfinished_checks_role_resumes_once_at_the_level_it_had() {
     let r = Repo::new();
+    let codex = r.path("codex");
+    let reply = serde_json::json!({"type": "item.completed", "item": {
+        "type": "agent_message",
+        "text": report_text("gdd-checks", "stopped",
+            "CANNOT: I deleted the weak first test and have fifteen scenarios ahead.")
+    }});
+    r.write("codex", &format!("#!/bin/sh
+printf '%s\n' \"$*\" >> checks-args
+cat <<'EOF'
+{{\"type\":\"thread.started\",\"thread_id\":\"s-checks\"}}
+{reply}
+{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}}}
+EOF
+"));
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
+    let launch = format!("{} exec -m <model>", codex.display());
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
+    r.commit("Set up the simulated checks role");
     yellow_brief(&r, "yx", "src/core/app.txt");
     approved(&r, "yx");
-    for (attempt, vague) in [
-        "CANNOT: I could not prove the checks for all eleven scenarios",
-        "CANNOT: gdd-seal/yx stays at 4575d37, version 0.15.0",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let v = r.report(
-            "yx",
-            "checks",
-            &report_text("gdd-checks", "stopped", vague),
-            &[],
-        );
-        assert_eq!(v.facts["refused"], "vague-stop", "{vague}: {}", v.out);
-        if attempt == 0 {
-            assert_eq!(
-                r.gdd(&["next", "yx"]).facts["state"]["next"]["step"],
-                "checks"
-            );
-            assert_eq!(r.gdd(&["launch", "yx", "checks"]).code, 0);
-        }
-    }
-    let n = r.gdd(&["next", "yx"]);
-    let next = &n.facts["state"]["next"];
-    assert_eq!(next["blocked"], "needs-person", "{}", n.out);
-    assert!(n.has("@id") && n.has("file"), "{}", n.out);
-    let cmd = next["command"].as_str().unwrap();
-    let question = cmd
-        .strip_prefix("gdd ask yx --of decision \"")
-        .unwrap()
-        .strip_suffix('"')
-        .unwrap();
-    assert!(question.ends_with('?'));
-    let project = r.gdd(&["next"]);
-    assert_eq!(project.facts["under_way"][0]["command"], cmd);
-    assert_eq!(r.gdd(&["ask", "yx", "--of", "decision", question]).code, 0);
-    assert_eq!(
-        r.gdd(&["next", "yx"]).facts["state"]["next"]["step"],
-        "wait"
-    );
-    assert_eq!(
-        r.gdd(&["answer", "yx", "Use the empty basket example"])
-            .code,
-        0
-    );
-    assert_eq!(
-        r.gdd(&["next", "yx"]).facts["state"]["next"]["step"],
-        "checks"
-    );
-    for named in [
-        "CANNOT: `yx-1` contradicts a sealed check",
-        "CANNOT: tools/fakepay.mjs isn't in git",
-    ] {
-        let c = r.report(
-            "yx",
-            "checks",
-            &report_text("gdd-checks", "stopped", named),
-            &[],
-        );
-        assert_eq!(c.code, 0, "{named}: {}", c.out);
-    }
+
+    let first = r.gdd(&["launch", "yx", "checks", "--run"]);
+    assert_eq!(first.code, 0, "{}", first.out);
+    assert_eq!(first.facts["level"], "standard", "{}", first.out);
+    assert!(first.facts["prompt"].as_str().unwrap().contains("Use `CANNOT:` only when no work can go on"));
+    let next = r.gdd(&["next", "yx"]);
+    assert!(next.has("gdd launch yx checks --level standard --run"), "{}", next.out);
+
+    let second = r.gdd(&["launch", "yx", "checks", "--level", "standard", "--run"]);
+    assert_eq!(second.code, 0, "{}", second.out);
+    assert_eq!(second.facts["resumed"], "s-checks");
+    assert_eq!(second.facts["level"], first.facts["level"]);
+    let prompt = second.facts["prompt"].as_str().unwrap();
+    assert_eq!(prompt.lines().count(), 1, "{prompt}");
+    assert!(prompt.contains("still unfinished"), "{prompt}");
+    assert!(r.read("checks-args").contains("resume s-checks"));
+    let next = r.gdd(&["next", "yx"]);
+    assert!(next.has("gdd launch yx checks --level deep"), "{}", next.out);
+
+    let third = r.gdd(&["launch", "yx", "checks", "--level", "deep", "--run"]);
+    assert_eq!(third.code, 0, "{}", third.out);
+    assert!(r.gdd(&["next", "yx"]).has("gdd ask yx --of decision"));
 }
 
 /// A role on another model than its level's isn't the role the blueprint asks for: in one run,

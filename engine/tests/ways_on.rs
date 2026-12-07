@@ -60,7 +60,7 @@ fn cannot(r: &Repo, id: &str, step: &str, skill: &str) -> Run {
         &report_text(
             skill,
             "stopped",
-            "CANNOT: tests/helper.sh, which it needs, isn't there\nThe person decides.",
+            "CANNOT: tests/helper.sh:1 needs a fixture the person has.\nThe person decides.",
         ),
         &[],
     )

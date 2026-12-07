@@ -99,11 +99,10 @@ pub(super) fn load_next(ctx: &Ctx, id: &str) -> R<Loaded> {
         };
     }
     if l.state.next.step == "checks" && l.state.next.blocked.is_none()
-        && super::reports::needs_gate_at_launch(ctx, &l)?
-        && let Err(fail) = super::events::require_gate_context(&l.project, id, "setting up")
+        && let Err(fail) = super::events::require_before_checks(&l, id, super::reports::needs_gate_at_launch(ctx, &l)?)
     {
         l.state.next = state::Next {
-            step: "ask".into(),
+            step: if fail.reason == "before-checks-new-version" { "brief" } else { "ask" }.into(),
             say: fail.why.into(),
             command: fail.instead.map(String::from).unwrap_or_default(),
             blocked: Some(fail.reason),
@@ -185,6 +184,7 @@ pub(super) fn for_run(ctx: &Ctx, l: &Loaded, id: &str) -> state::Next {
     }
     if n.blocked.is_none()
         && n.command.starts_with(&format!("gdd launch {id} {}", n.step))
+        && !(n.step == "checks" && l.state.progress.checks_retry_level.is_some())
         && n.command.ends_with(" --run")
         && let Some((_, last)) = log::events(&l.entries).into_iter().rfind(|(_, v)| {
             matches!(step(v), "brief" | "checks" | "build" | "gates" | "review" | "reading")
@@ -552,11 +552,15 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
                 crate::closing::Held::default(),
                 now,
             );
-            stop_repeating(&mut s, &e, repeated);
+            if s.next.step == "checks" && let Ok(l) = load_next(ctx, &lid) {
+                s.next = l.state.next;
+            } else {
+                stop_repeating(&mut s, &e, repeated);
+                prefer_run(ctx, bp, &mut s);
+            }
             if p.events == 0 && s.next.blocked.as_deref() != Some("needs-person") {
                 continue;
             }
-            prefer_run(ctx, bp, &mut s);
             under_way.push(json!({"id": lid, "next": s.next.step, "command": s.next.command, "blocked": s.next.blocked, "goal": s.progress.goal}));
             out.say(match &s.next.blocked {
                 Some(b) => format!("under way: {lid}, stopped ({b}): {}", s.next.command),

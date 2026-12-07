@@ -60,7 +60,7 @@ For a gate trial on protected work or a legacy setup, use a disposable copy. Pla
 
 ## Report
 
-Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Read `gdd/log/` only up to the line your prompt names. If blocked, start with `CANNOT:`, name `file:line` or `gate <id>`, and say what would unblock you. Use `stopped` in the report.
+Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Read `gdd/log/` only up to the line your prompt names. Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction. If blocked, name `file:line` or `gate <id>`, or give the question you need answered. Say what would unblock you and use `stopped` in the report.
 
 ```gdd-report
 skill: gdd-checks 0.24.0

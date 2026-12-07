@@ -1291,6 +1291,10 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 331. **Send a finding to whoever can fix it.** The catalogue reviewer used an em dash after the finding number and linked to the sealed test from inside the finding. The link pointed into the reviewer's clone. The layer sent it to the builder. Read the usual separators after the number and recognize sealed test paths in the whole finding, including links into a clone. A finding that names both a sealed test and a product file goes to checks first, then to the builder. Ask reviewers to start with a repository-relative location and write a separate finding for each role.
 
+335. **Give unfinished checks one more turn in the same session.** In the shop run the checks role stopped twice at standard without a blocker. One run had no test tools yet. The other deleted a weak first test with fifteen scenarios still ahead. The checks role sets up missing tools, improves weak checks and corrects earlier sealed checks when a new scenario contradicts them. The reviewer judges that correction against the cited scenario. A stop with no file and line, gate or question gets one continuation at the level it ran on. Another stop follows the usual escalation.
+
+336. **Ask about product choices before the checks are written.** The shop's ordering and page size reached the person after the checks were sealed. A yellow cart brief also took stock as the quantity limit, while the person wanted 99. Ask once for the current version when it adds or changes rules the agent chose. Give each proposed value and include what a new gate should read in the same question. Use the person's answer as the gate's context. A correction goes into a new brief before checks. Delegating the design covers how it looks.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

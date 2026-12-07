@@ -200,21 +200,164 @@ pub(super) fn plan_context_answer(project: &Project) -> Option<String> {
     })
 }
 
+fn before_checks_asks<'a>(events: &[(usize, &'a Value)]) -> impl DoubleEndedIterator<Item = (usize, &'a Value)> {
+    events.iter().copied().filter(|(_, v)| log::kind(v) == "ask" && v["of"] == "before-checks")
+}
+
+fn before_checks_answer<'a>(events: &[(usize, &'a Value)], line: usize) -> Option<&'a str> {
+    events.iter().find(|(_, v)| {
+        log::kind(v) == "answer" && v["of"] == "before-checks" && v["ask"].as_u64() == Some(line as u64)
+    }).and_then(|(_, v)| v["what"].as_str())
+}
+
+fn combined_gate_context(l: &Loaded) -> Option<&str> {
+    let events = log::events(&l.entries);
+    before_checks_asks(&events).rev()
+        .filter(|(_, ask)| ask["gate_context"] == true)
+        .find_map(|(line, _)| before_checks_answer(&events, line))
+}
+
+pub(super) fn gate_context(l: &Loaded) -> Option<String> {
+    combined_gate_context(l).map(str::to_owned).or_else(|| plan_context_answer(&l.project))
+}
+
+struct BeforeChecks {
+    version: i64,
+    brief_line: usize,
+    rules: Vec<String>,
+    gate: bool,
+}
+
+impl BeforeChecks {
+    fn reason(&self) -> String {
+        let mut choices = Vec::new();
+        if !self.rules.is_empty() {
+            choices.push(format!("confirm the proposed behavior ({})", self.rules.join("; ")));
+        }
+        if self.gate {
+            choices.push("ask what the new gate should read".into());
+        }
+        format!("before checks for brief version {}, {}", self.version, choices.join(" and "))
+    }
+
+    fn previous<'a>(&self, events: &[(usize, &'a Value)]) -> Option<(usize, &'a Value)> {
+        before_checks_asks(events).rev().find(|(_, ask)| ask["version"].as_i64() == Some(self.version))
+    }
+
+    fn waiting(&self, id: &str) -> Fail {
+        Fail::refuse(
+            "needs-person",
+            format!("the question before checks for brief version {} already waits for the person", self.version),
+            format!("gdd answer {id} \"<their words>\""),
+        )
+    }
+
+    fn new_version(&self, id: &str) -> Fail {
+        Fail::refuse(
+            "before-checks-new-version",
+            format!("brief version {} already has a question before checks and still needs a decision", self.version),
+            format!("gdd brief {id} <files of the new sealed version>"),
+        )
+    }
+}
+
+fn before_checks(l: &Loaded, id: &str, adding_gate: bool) -> Option<BeforeChecks> {
+    let p = &l.state.progress;
+    let brief_line = p.brief_line?;
+    if l.bp.gate_key() != "gates" || log_kind(id) != LogKind::Change || p.brief_stopped.is_some() {
+        return None;
+    }
+    let events = log::events(&l.entries);
+    let answered = before_checks_asks(&events).rev().find_map(|(line, ask)| {
+        before_checks_answer(&events, line)?;
+        let brief = ask["brief_line"].as_u64()? as usize;
+        events.iter().find(|(line, _)| *line == brief).map(|(_, v)| *v)
+    });
+    let brief = l.entries.get(brief_line - 1)?.event()?;
+    let rules = if p.checks_line.is_some_and(|line| line > brief_line) {
+        vec![]
+    } else {
+        super::brief::assumed_rules(l, brief, answered)
+    };
+    let setting_up_floor = !p.checks_done && super::reports::floor_due(l, id);
+    let gate = (adding_gate || setting_up_floor) && combined_gate_context(l).is_none();
+    Some(BeforeChecks { version: p.version.unwrap_or(1), brief_line, rules, gate })
+}
+
+pub(super) fn require_before_checks(l: &Loaded, id: &str, adding_gate: bool) -> R<()> {
+    let Some(scope) = before_checks(l, id, adding_gate) else { return Ok(()) };
+    let events = log::events(&l.entries);
+    if let Some((line, ask)) = scope.previous(&events) {
+        if l.state.progress.open_ask().is_some_and(|a| a.line == line) {
+            return Err(scope.waiting(id));
+        }
+        let same_brief = ask["brief_line"].as_u64() == Some(scope.brief_line as u64);
+        if before_checks_answer(&events, line).is_some() && (same_brief || scope.rules.is_empty()) && !scope.gate {
+            return Ok(());
+        }
+        return Err(scope.new_version(id));
+    }
+    if scope.rules.is_empty() && !scope.gate {
+        return Ok(());
+    }
+    Err(Fail::refuse(
+        "before-checks-unasked", scope.reason(),
+        format!("gdd ask {id} --of before-checks \"<all proposed values and any new gate context, in one question>\""),
+    ))
+}
+
+fn new_before_checks(ctx: &Ctx, l: &Loaded, id: &str) -> R<BeforeChecks> {
+    let p = &l.state.progress;
+    let adding_gate = super::reports::needs_gate_at_launch(ctx, l)?;
+    let scope = before_checks(l, id, adding_gate)
+        .filter(|_| p.shipped.is_none() && l.state.next.step != "reading" && !p.gaps_open())
+        .ok_or_else(|| Fail::refuse(
+            "out-of-order",
+            "the question before checks needs a current brief ready for checks",
+            way_on(l, id),
+        ))?;
+    let events = log::events(&l.entries);
+    if let Some((line, _)) = scope.previous(&events) {
+        if before_checks_answer(&events, line).is_some() {
+            return Err(Fail::refuse(
+                "already-answered",
+                format!("the person already answered for brief version {}", scope.version),
+                format!("gdd next {id}"),
+            ));
+        }
+        if p.open_ask().is_some_and(|a| a.line == line) {
+            return Err(scope.waiting(id));
+        }
+        return Err(scope.new_version(id));
+    }
+    if scope.rules.is_empty() && !scope.gate {
+        return Err(Fail::refuse(
+            "no-question",
+            "the brief has no new proposed behavior or gate context to ask about",
+            way_on(l, id),
+        ));
+    }
+    Ok(scope)
+}
+
 fn gate_context_answered(l: &Loaded, id: &str) -> R<()> {
-    if l.state.progress.gate_plan().is_some() && !l.state.progress.gate_plan_approved() {
-        require_gate_context(&l.project, id, "approving")?;
+    if l.state.progress.gate_plan().is_some() && !l.state.progress.gate_plan_approved()
+        && combined_gate_context(l).is_none()
+    {
+        require_gate_context(&l.project, id)?;
     }
     Ok(())
 }
 
-pub(super) fn require_gate_context(project: &Project, id: &str, before: &str) -> R<()> {
+/// Keep approvals of previously written checks compatible with the earlier context question.
+fn require_gate_context(project: &Project, id: &str) -> R<()> {
     if plan_context_answer(project).is_some() {
         return Ok(());
     }
     let open = super::waiting::open_questions(project).into_iter().find(|(_, a)| a.of == "context");
     Err(Fail::refuse(
         if open.is_some() { "needs-person" } else { "context-unasked" },
-        format!("before {before} the new gate, ask what it should read, such as a design, prototype or documents"),
+        "before approving the new gate, ask what it should read, such as a design, prototype or documents",
         if let Some((asked_in, _)) = open {
             format!("record their answer, even if they have nothing: gdd answer {asked_in} \"<their words>\"")
         } else {
@@ -519,6 +662,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
         }
         let l = load(ctx, id)?;
         check_question(&l, id, of)?;
+        let before_checks = (of == "before-checks").then(|| new_before_checks(ctx, &l, id)).transpose()?;
         // The first approval of the blueprint, which nothing approved before: its message is
         // counted, and what the blueprint is warned about waits for a later look.
         let never_approved = !log::events(&l.entries)
@@ -533,6 +677,11 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             &time::now_string(),
             obj(vec![("of", json!(of)), ("what", json!(what.trim()))]),
         );
+        if let Some(scope) = before_checks {
+            ev["version"] = json!(scope.version);
+            ev["brief_line"] = json!(scope.brief_line);
+            ev["gate_context"] = json!(scope.gate);
+        }
         if of == "levels"
             && let Some(levels) = l.bp.front.get("levels")
         {

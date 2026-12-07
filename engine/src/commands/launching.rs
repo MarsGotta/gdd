@@ -77,7 +77,8 @@ pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
     let p = &state.progress;
     let role = next.step.as_str();
     let level = level_of(bp, p, role, protected, false, false, None);
-    let Ok((_, _, Some(template))) = model_for(bp, &ctx.env, role, &level) else { return };
+    let env = checks_environment(p, role, ctx.env.as_deref());
+    let Ok((_, _, Some(template))) = model_for(bp, &env.map(str::to_owned), role, &level) else { return };
     if launch::is_command(&template) {
         next.command.push_str(" --run");
     }
@@ -996,6 +997,30 @@ fn relay(entries: &[Entry], role: &str, setup: bool) -> String {
     lines.join("\n")
 }
 
+fn checks_environment<'a>(p: &'a state::Progress, role: &str, env: Option<&'a str>) -> Option<&'a str> {
+    if role == "checks" {
+        return p.checks_retry_environment.as_deref().or(env);
+    }
+    env
+}
+
+const CHECKS_CANNOT: &str = "Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction.";
+
+pub(super) fn checks_stop(l: &Loaded, report: &report::RoleReport, asked: bool) -> Value {
+    let (reason, needs) = report.cannot.as_ref().map(|(r, n)| (r.as_str(), n.as_str()))
+        .unwrap_or_default();
+    let mut stop = json!({"reason": reason, "needs": needs});
+    let p = &l.state.progress;
+    let text = format!("{reason} {needs}");
+    let names_blocker = asked || reason.ends_with('?') || needs.ends_with('?')
+        || report::blocker_words(&text).any(|w| !w.starts_with('@') && w.contains(':') && report::blocker_file(w).is_some())
+        || report::blocker_checks(&text).any(|gate| l.bp.check(gate).is_some());
+    if !names_blocker && p.checks_stopped == 0 && p.checks_retry_level.is_none() {
+        stop["retry"] = json!(true);
+    }
+    stop
+}
+
 fn prompt_for(
     l: &Loaded,
     id: &str,
@@ -1045,6 +1070,9 @@ fn prompt_for(
             }
             review_examples(&mut s, l, id);
         }
+    }
+    if role == "checks" {
+        s.push(CHECKS_CANNOT.into());
     }
     if matches!(role, "review" | "reading") {
         judges_context(&mut s, l, setup);
@@ -1716,8 +1744,8 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let l = load_attempt(ctx, id, role, out)?;
         may_launch(ctx, &l, id, role)?;
         let adding_gate = role == "checks" && super::reports::needs_gate_at_launch(ctx, &l)?;
-        if adding_gate {
-            super::events::require_gate_context(&l.project, id, "setting up")?;
+        if role == "checks" {
+            super::events::require_before_checks(&l, id, adding_gate)?;
         }
         if fresh.is_none() && role == "build" && l.state.progress.build_merge.is_none() && merged_tests_only(ctx, &l, id, out)? {
             return Ok(());
@@ -1739,7 +1767,12 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let fresh_after_repeat = fresh.is_some() && l.state.limits.repetition_notice.is_some();
         let floor = role == "checks" && super::reports::floor_due(&l, id);
         let level = level_of(&l.bp, &l.state.progress, role, protected, fresh_after_repeat, floor, a.level.as_deref());
-        let (env, model, launch_text) = model_for(&l.bp, &ctx.env, role, &level)?;
+        let env = if fresh.is_some() {
+            ctx.env.as_deref()
+        } else {
+            checks_environment(&l.state.progress, role, ctx.env.as_deref())
+        };
+        let (env, model, launch_text) = model_for(&l.bp, &env.map(str::to_owned), role, &level)?;
         for participant in [&env, &model] {
             super::thresholds::leave_seated_out_of_work(&l, id, participant)?;
         }
@@ -1748,7 +1781,13 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         });
         let part = reading_part(&l, role, a.part.as_deref())?;
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
-            let (mut prompt, reviewed) = prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some())?;
+            let checks_retry = role == "checks" && l.state.progress.checks_retry_level.is_some()
+                && (resuming || !a.run && fresh.is_none());
+            let (mut prompt, reviewed) = if checks_retry {
+                (format!("The checks are still unfinished. Continue writing and sealing them now. {CHECKS_CANNOT}"), None)
+            } else {
+                prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some())?
+            };
             if role == "build" && log_kind(id) == LogKind::Change {
                 let mut paths = l.state.progress.paths.clone();
                 if let Some((touched, _)) = super::brief::touched_color(ctx, &l)? {
@@ -1767,7 +1806,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
                     }
                 }
             }
-            if role == "checks" && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
+            if role == "checks" && !checks_retry && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
                 super::reports::gate_launch_note(&l, adding_gate, &mut prompt);
             }
             let who = Launched {
@@ -1787,7 +1826,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         if let Some(why) = fresh {
             return start(template, Some(why), false, out);
         }
-        if !(a.run && a.command.is_none() && returned) {
+        if !(a.run && returned && (a.command.is_none() || role == "checks" && l.state.progress.checks_retry_level.is_some())) {
             return start(template, None, false, out);
         }
         let resume = template

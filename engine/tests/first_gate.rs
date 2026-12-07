@@ -178,7 +178,14 @@ fn protected_first_gate(floor: bool) {
     let files = start(&r, true);
     let approval = r.gdd(&["approve", ID, "--of", "brief", "--version", "1",
         "--who", "@mars", "--where", "conversation", &files[0], &files[1]]);
-    assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
+    if floor {
+        assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
+    } else {
+        assert!(approval.has("--of before-checks"), "{}", approval.out);
+        let asked = r.gdd(&["ask", ID, "--of", "before-checks", "What should the new gates read?"]);
+        assert_eq!(asked.code, 0, "{}", asked.out);
+        assert_eq!(r.gdd(&["answer", ID, "Nothing yet."]).code, 0);
+    }
     setup(&r);
     let early = r.gdd(&["ship", ID, "--merge"]);
     assert_ne!(early.code, 0, "{}", early.out);
@@ -281,9 +288,9 @@ fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
     let early = r.gdd(&["launch", ID, "checks"]);
-    assert_eq!(early.facts["refused"], "context-unasked", "{}", early.out);
-    assert!(early.has(&format!("gdd ask {ID} --of context")), "{}", early.out);
-    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "What should the gate read?"]).code, 0);
+    assert_eq!(early.facts["refused"], "before-checks-unasked", "{}", early.out);
+    assert!(early.has(&format!("gdd ask {ID} --of before-checks")), "{}", early.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "before-checks", "What should the gate read?"]).code, 0);
     let waiting = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(waiting.facts["refused"], "needs-person", "{}", waiting.out);
     assert!(waiting.has(&format!("gdd answer {ID}")), "{}", waiting.out);
@@ -302,6 +309,60 @@ fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
     assert!(refused.has("missing"), "{}", refused.out);
     assert!(launch.facts["prompt"].as_str().unwrap().contains(answer), "{}", launch.out);
     assert!(launch.has("add a touch gate"), "{}", launch.out);
+}
+
+#[test]
+fn one_yellow_brief_question_covers_proposed_values_and_new_gate_context() {
+    let r = project("");
+    approve_plan_without_context(&r);
+    let brief = brief_md(&r, ID);
+    let feature = format!("features/{ID}.feature");
+    let proposed = ok_feature(ID)
+        .replace("  Rule: The app reports its status", "  @assumed\n  Rule: Show 20 products per page")
+        .replace("Then it says ok", "Then it shows 20 products")
+        + "  @assumed\n  Rule: Sort products alphabetically\n";
+    let write_version = |number: i32, text: &str| {
+        if number > 1 {
+            r.write(&brief, &r.read(&brief).replace(
+                &format!("version: {}", number - 1), &format!("version: {number}"),
+            ));
+        }
+        r.write(&feature, text);
+        let sealed = r.gdd(&["seal", ID, &brief, &feature]);
+        assert_eq!(sealed.code, 0, "{}", sealed.out);
+        let recorded = r.gdd(&["brief", ID, &brief, &feature, "--paths", PAGE]);
+        assert_eq!(recorded.code, 0, "{}", recorded.out);
+        assert!(recorded.has("gdd launch first-page reading"), "{}", recorded.out);
+        let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+        assert_eq!(reading.code, 0, "{}", reading.out);
+    };
+    write_version(1, &proposed);
+    let next = r.gdd(&["next", ID]);
+    assert!(next.has("Show 20 products per page") && next.has("Sort products alphabetically"), "{}", next.out);
+    assert!(next.has("what the new gate should read"), "{}", next.out);
+    let project_next = r.gdd(&["next"]);
+    assert!(project_next.has("--of before-checks"), "{}", project_next.out);
+    assert!(next.has("--of before-checks"), "{}", next.out);
+    let question = "I propose 20 products per page in alphabetical order. Is that fine, and what should the gate read?";
+    let ask = || r.gdd(&["ask", ID, "--of", "before-checks", question]);
+    assert_eq!(ask().code, 0);
+    assert_eq!(ask().facts["refused"], "needs-person");
+    let answer = "Use 24 and read gdd/context/catalogue.md.";
+    assert_eq!(r.gdd(&["answer", ID, answer]).code, 0);
+    assert_eq!(ask().facts["refused"], "already-answered");
+
+    // The correction removes the tag. The gate can still use the context they just supplied.
+    let corrected = proposed.replacen("  @assumed\n", "", 1).replace("20", "24");
+    write_version(2, &corrected);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    assert!(launch.facts["prompt"].as_str().unwrap().contains(answer));
+
+    // An amended proposal needs another answer, even with gate context on record.
+    write_version(3, &corrected.replace("alphabetically", "by price"));
+    let next = r.gdd(&["next", ID]);
+    assert!(next.has("Sort products by price") && next.has("--of before-checks"), "{}", next.out);
+    assert!(!next.has("what the new gate should read"), "{}", next.out);
 }
 
 #[test]
@@ -385,11 +446,11 @@ fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
     let seal = format!("gdd-seal/{ID}");
     build(&r, "new page\n", Some(&seal));
     let next = r.gdd(&["next", ID]);
-    assert_eq!(next.facts["state"]["next"]["blocked"], "context-unasked", "{}", next.out);
-    assert!(next.has(&format!("gdd ask {ID} --of context")), "{}", next.out);
+    assert_eq!(next.facts["state"]["next"]["blocked"], "before-checks-unasked", "{}", next.out);
+    assert!(next.has(&format!("gdd ask {ID} --of before-checks")), "{}", next.out);
     let launch = r.gdd(&["launch", ID, "checks"]);
-    assert_eq!(launch.facts["refused"], "context-unasked", "{}", launch.out);
-    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "What should the new gate read?"]).code, 0);
+    assert_eq!(launch.facts["refused"], "before-checks-unasked", "{}", launch.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "before-checks", "What should the new gate read?"]).code, 0);
     assert_eq!(r.gdd(&["answer", ID, "Read the page's pricing rules."]).code, 0);
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
@@ -523,8 +584,11 @@ fn the_build_handoff_names_the_plans_guarantee() {
 fn launch_checks(r: &Repo) -> Run {
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
-    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "What should the gates read?"]).code, 0);
-    assert_eq!(r.gdd(&["answer", ID, "Nothing yet."]).code, 0);
+    let next = r.gdd(&["next", ID]);
+    if next.facts["state"]["next"]["blocked"] == "before-checks-unasked" {
+        assert_eq!(r.gdd(&["ask", ID, "--of", "before-checks", "What should the gates read?"]).code, 0);
+        assert_eq!(r.gdd(&["answer", ID, "Nothing yet."]).code, 0);
+    }
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
     launch
@@ -548,6 +612,7 @@ fn a_new_change_without_the_floor_launches_its_checks_higher_and_asks_to_reuse_f
     approve_plan_without_context(&r);
     start(&r, true);
     let launch = launch_checks(&r);
+    assert!(!r.log_lines(ID).iter().any(|entry| entry["of"] == "before-checks"));
     assert_eq!(launch.facts["level"], "standard", "{}", launch.out);
     assert!(!launch.facts["prompt"].as_str().unwrap().contains("no complete floor"), "{}", launch.out);
 }

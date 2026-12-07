@@ -43,6 +43,12 @@ Before you send it, read it as someone who never saw the method, and ask yoursel
 
 This table is for someone who doesn't use these words. With a person who uses them first, a developer who says "branch" or "commit", use theirs. A file, a command or a word of the method goes in only when they have to open it, run it or decide about it, and then with what it is for, in a sentence. The layer's bookkeeping, its log files, its journals and what git says about them, and the warnings of your environment are never news for the person: leave them out.
 
+## Before the checks
+
+When you choose how the product behaves, put each concrete value in an `@assumed` rule. Delegating the design gives you room to decide how it looks. Ask about choices such as ordering, page size and quantity limits even on yellow. When `gdd next <id>` calls for `--of before-checks`, use one question in the person's own language for that version. Give every proposed value and include what a new gate should read when Next asks for it. You can ask, "I propose 20 per page, alphabetical order and at most the stock. Is that fine, and is there a catalogue design the checks should use?" If there are no new choices and no gate context to ask for, go on.
+
+Record the reply with `gdd answer <id> "<their words>"`. If they correct a value, put their decision in the rule and its scenarios, seal and log a new brief version, and follow Next through its full reading before checks. Keep `@assumed` on choices they simply confirm. If only the brief's approval is left, follow the approval step the plan asks for.
+
 ## While you work
 
 When the person asks for progress, tell them where their product stands and what comes next in their language. A note you write while working can reach them too. When it helps, say which change is underway and how many are done.
