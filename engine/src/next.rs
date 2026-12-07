@@ -590,8 +590,15 @@ fn before_the_build(
     if legacy && p.drafted_reading_due(bp) {
         return Some(n("reading", "have another agent read the drafted scenarios against the recorded goal", format!("gdd launch {id} reading")));
     }
+    let limited = p.limits_readings(bp);
+    if limited && p.followup_reading_due() && !p.built_since_brief() && p.open_ask().is_none() {
+        return Some(n("reading",
+            format!("launch a second reader to check only {}", gaps_said(&p.followup_gaps)),
+            format!("gdd launch {id} reading")));
+    }
+    let read = if limited { p.request_readings > 0 } else { p.brief_read(split) || !legacy && p.whole_reading };
     if reads && !(legacy && p.drafted)
-        && !(p.brief_read(split) || !legacy && p.whole_reading)
+        && !read
         && (!legacy || !p.approved())
         && !p.built_since_brief()
         && p.open_ask().is_none()
@@ -607,6 +614,14 @@ fn before_the_build(
         return Some(n("reading", say, format!("gdd launch {id} reading")));
     }
     if p.gaps_open() {
+        if limited && p.request_readings == 2 {
+            return Some(n(
+                "brief",
+                format!("the second reading still lists {}. Settle them in a new sealed brief before checks. If a product decision is open, include it in the pre-checks question (gdd ask {id} --of decision).",
+                    gaps_said(&p.gaps)),
+                format!("gdd brief {id} <files of the new version>"),
+            ));
+        }
         return Some(n(
             "brief",
             format!(

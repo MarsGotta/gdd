@@ -169,6 +169,64 @@ fn reply(r: &Repo, result: Value) {
     );
 }
 
+#[test]
+fn a_scenario_redraft_keeps_the_sealed_brief_and_other_features() {
+    let r = judgment_repo();
+    let id = "catalogue";
+    let brief = "gdd/briefs/catalogue.md";
+    let feature = "features/catalogue.feature";
+    let other = "features/catalogue-stock.feature";
+    let original = ok_feature(id);
+    let revised = original.replace("it says ok", "it says ready");
+    let other_text = original.replace("catalogue-1", "catalogue-2");
+    let body = "---\nversion: 2\n---\n\n# Catalogue\n\n## Request\n\nShow the catalogue.\n\n## What waits for later\n\n- Item variants\n\n## Decisions\n\n- The catalogue sorts by name.\n\n## Gates\n\n- Browse the catalogue at the base.\n\n## Undoing it\n\nUndo: Revert the catalogue change.\n\n## Closing it\n\nExpected: Show the catalogue.\nSignal: People see the items\nWhere: Catalogue\n";
+    let ok = |run: Run| assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    r.write(".gdd/judge", &format!(r#"
+case "$(head -1 "$2")" in
+    *"(split)"*) printf '%s\n' '{{"decision":"one","text":"One behavior."}}' ;;
+    *"(nature)"*) printf '%s\n' '{{"decision":"nature","nature":"new","paths":["src/ui/page.txt"],"text":"Show the catalogue."}}' ;;
+    *"(scenarios)"*) cat <<'DRAFT'
+{}
+DRAFT
+        ;;
+esac
+"#, serde_json::json!({"decision":"draft","text":original})));
+    ok(r.gdd(&["goal", id, "Show the catalogue.", "--know", "People see the items", "--where", "Catalogue"]));
+    r.gdd(&["run", id, "--max-steps", "4"]);
+    assert!(r.log_lines(id).iter().any(|event| event["drafted"] == true));
+
+    r.write(brief, body);
+    r.write(other, &other_text);
+    ok(r.gdd(&["seal", id, brief, other]));
+    ok(r.gdd(&["brief", id, brief, feature, other, "--paths", "src/ui/page.txt"]));
+    ok(r.report(id, "reading", &review_text(
+        "fix", "green", "MISSING:\n- @id:catalogue-1 needs the visible status"
+    ), &[]));
+
+    reply(&r, serde_json::json!({"decision":"draft","text":revised,"brief":"# Catalogue\n"}));
+    let refused = r.gdd(&["judge", id, "scenarios"]);
+    assert_eq!(refused.facts["refused"], "brief-sections", "{}", refused.out);
+    assert!(refused.facts["why"].is_string() && refused.facts["instead"].is_string());
+
+    reply(&r, serde_json::json!({"decision":"draft","text":"Make the visible status explicit.","features":{feature:revised}}));
+    ok(r.gdd(&["judge", id, "scenarios"]));
+    let prompt = std::fs::read_to_string(r.dir.path().join("prompt.txt")).unwrap();
+    assert!(prompt.contains("The catalogue sorts by name.") && prompt.contains(other));
+    let run = r.gdd(&["run", id, "--max-steps", "1"]);
+    assert_eq!(events(&run)[0]["command"], "gdd brief catalogue", "{}", run.err);
+    assert_eq!(r.read(brief), body);
+    assert_eq!(r.git(&["show", "gdd-seal/catalogue:gdd/briefs/catalogue.md"]), body.trim_end());
+    assert_eq!(r.read(feature), revised);
+    assert_eq!(r.read(other), other_text);
+    let logged = r.log_lines(id);
+    let seal = logged.iter().rfind(|event| event["event"] == "seal").unwrap();
+    assert_eq!(seal["files"].as_object().unwrap().len(), 1);
+    assert!(seal["files"][feature].is_string());
+    let latest = logged.iter().rfind(|event| event["step"] == "brief").unwrap();
+    assert_eq!(latest["files"].as_object().unwrap().len(), 3);
+    assert_eq!(latest["version"], 3);
+}
+
 fn question(r: &Repo, id: &str) -> usize {
     let head = r.git(&["rev-parse", "main"]);
     let output = serde_json::json!(r.measurement_output());

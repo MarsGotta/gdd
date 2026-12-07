@@ -135,8 +135,9 @@ fn role_waiting(id: &str, line: usize, q: &Value, why: Option<&str>) -> Value {
 }
 
 pub(super) fn judgment<'a>(l: &'a Loaded, kind: &str) -> Option<&'a Value> {
-    log::events(&l.entries).into_iter().rev().find_map(|(_, v)| {
-        (step(v) == "judgment" && v["kind"] == kind && same_brief(l, v))
+    log::events(&l.entries).into_iter().rev().find_map(|(line, v)| {
+        (step(v) == "judgment" && v["kind"] == kind && same_brief(l, v)
+            && (kind != "scenarios" || l.state.progress.gap_line.is_none_or(|gap| line > gap)))
             .then_some(&v["judgment"])
     })
 }
@@ -176,7 +177,7 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
     if question(l).is_some() {
         return Some(judge("answer", "", "judge whether the goal settles the role's question"));
     }
-    if p.drafted && p.gaps_open() {
+    if p.gaps_open() && (p.drafted || l.bp.gate_key() == "gates" && goal_words(l, id, p).is_some()) {
         return Some(match judgment(l, "scenarios") {
             Some(result) if result["decision"] == "draft" => draft_step(id),
             _ => judge("scenarios", "", "draft scenarios that answer what the cold reading found"),
@@ -237,8 +238,9 @@ fn draft_step(id: &str) -> state::Next {
 
 struct Draft {
     files: Vec<String>,
+    to_seal: Vec<String>,
     paths: Vec<String>,
-    request: String,
+    request: Option<String>,
     parent: Option<String>,
     goal: Option<String>,
 }
@@ -246,12 +248,12 @@ struct Draft {
 pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
     let out = Out::new("brief");
     let result = draft_files(ctx, l, id);
-    let Draft { files, paths, request, parent, goal } = match result {
+    let Draft { files, to_seal, paths, request, parent, goal } = match result {
         Ok(draft) => draft,
         Err(fail) => return out.with_fail(fail),
     };
-    if !files.is_empty() {
-        let seal = seal_cmd(ctx, id, &files, false);
+    if !to_seal.is_empty() {
+        let seal = seal_cmd(ctx, id, &to_seal, false);
         if let Err(fail) = record_inner(ctx, id, "seal", &seal) {
             return seal.with_fail(fail);
         }
@@ -273,7 +275,7 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
         files: &files,
         level: None,
         skill_version: None,
-        request: Some(&request),
+        request: request.as_deref(),
         request_file: None,
         stop: None,
         fixes: None,
@@ -299,8 +301,26 @@ fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
     });
     let colored = color::color_of(&ctx.root, &l.bp, &paths, None, p.color_now(), "").map_err(Fail::usage)?;
     let scenarios = judgment(l, "scenarios").filter(|v| v["decision"] == "draft");
-    let mut files = vec![];
-    if scenarios.is_some() || colored.color == "red" {
+    let features = scenarios.map(|draft| draft_features(l, id, draft)).transpose()?.unwrap_or_default();
+    let mut files: Vec<_> = p.brief_files.keys().cloned().collect();
+    let mut to_seal = Vec::new();
+    for (file, blob) in &p.brief_files {
+        let sealed = l.state.git.seal_tip.as_deref().and_then(|tip| git::blob_at(&ctx.root, tip, file));
+        let working = git::hash_object(&ctx.root, file).ok();
+        let regular = std::fs::symlink_metadata(ctx.root.join(file)).is_ok_and(|m| m.is_file());
+        let revised = features.iter().find(|(path, _)| path == file)
+            .is_some_and(|(_, text)| regular && std::fs::read_to_string(ctx.root.join(file)).is_ok_and(|body| body == *text));
+        if !regular || working.as_ref() != Some(blob) && !revised
+            || sealed.as_ref() != Some(blob) && !(revised && sealed == working)
+        {
+            return Err(Fail::refuse(
+                "draft-base-moved",
+                format!("{file} differs from the brief's recorded files in the working copy or on the seal"),
+                format!("restore its recorded content and rerun gdd run {id}, or seal and log the intended revision by hand"),
+            ));
+        }
+    }
+    if !p.has_brief() && (scenarios.is_some() || colored.color == "red") {
         let name = format!("gdd/briefs/{id}.md");
         let closing = goal.filter(|g| g["know"].is_string() && g["where"].is_string())
             .map(|g| format!("Expected: {}\nSignal: {}\nWhere: {}",
@@ -311,20 +331,68 @@ fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
             .unwrap_or_else(|| scenarios.and_then(|s| s["undoing"].as_str())
                 .unwrap_or("Undo: Revert the change.").to_owned());
         let body = format!("# {id}\n\n## Request\n\n{request}\n\n## Closing it\n\n{closing}\n\n## Undoing it\n\n{undoing}\n");
-        if !p.has_brief() || p.drafted {
-            draft_file(l, &name, &body)?;
-        }
-        files.push(name);
+        draft_file(l, &name, &body)?;
+        files.push(name.clone());
+        to_seal.push(name);
     }
-    if let Some(scenarios) = scenarios {
-        let name = format!("features/{id}.feature");
-        let feature = str_of(scenarios, "text");
-        brief::validate_draft(id, feature)?;
-        draft_file(l, &name, &format!("{}\n", feature.trim_end()))?;
-        files.push(name);
+    for (file, text) in features {
+        draft_file(l, &file, &text)?;
+        if !files.contains(&file) {
+            files.push(file.clone());
+        }
+        to_seal.push(file);
     }
     let link = goal.and_then(|g| g["id"].as_str()).filter(|_| p.goal.is_none());
-    Ok(Draft { files, paths, request, parent, goal: link.map(str::to_owned) })
+    Ok(Draft { files, to_seal, paths, request: p.brief_line.is_none().then_some(request), parent, goal: link.map(str::to_owned) })
+}
+
+fn check_brief_draft(draft: &Value, id: &str) -> R<()> {
+    if !draft["brief"].is_null() {
+        return Err(Fail::refuse(
+            "brief-sections",
+            "a scenarios draft replaces the brief's prose and can drop its sections",
+            format!("gdd judge {id} scenarios with feature changes only, or edit, seal and log the current brief by hand"),
+        ));
+    }
+    Ok(())
+}
+
+fn draft_features(l: &Loaded, id: &str, draft: &Value) -> R<Vec<(String, String)>> {
+    check_brief_draft(draft, id)?;
+    let default = format!("features/{id}.feature");
+    let current: Vec<_> = l.state.progress.brief_files.keys().filter(|file| file.ends_with(".feature"))
+        .map(String::as_str).collect();
+    let targets = match draft["features"].as_object() {
+        Some(files) => files.iter().map(|(file, text)| (file.clone(), text.as_str().unwrap_or_default())).collect(),
+        None => {
+            let file = if let [file] = current.as_slice() { (*file).to_owned() } else { default.clone() };
+            vec![(file, str_of(draft, "text"))]
+        }
+    };
+    let mut edits = Vec::new();
+    for (file, text) in targets {
+        if !(current.contains(&file.as_str()) || current.is_empty() && file == default) {
+            return Err(Fail::refuse(
+                "draft-feature",
+                format!("{file} is outside the current brief's feature files"),
+                format!("gdd judge {id} scenarios with the recorded feature paths, or seal and log a new feature by hand"),
+            ));
+        }
+        brief::validate_draft(id, text)?;
+        edits.push((file, format!("{}\n", text.trim_end())));
+    }
+    if l.state.progress.gaps_open() && edits.iter().all(|(file, text)| {
+        l.state.progress.brief_files.get(file)
+            .and_then(|blob| git::blob_text(&l.project.root, blob))
+            .is_some_and(|old| old.trim_end() == text.trim_end())
+    }) {
+        return Err(Fail::refuse(
+            "draft-unchanged",
+            "the draft repeats the current features while the reading's gaps are open",
+            format!("gdd judge {id} scenarios with a revision, or settle the gaps and seal the intended changes by hand"),
+        ));
+    }
+    Ok(edits)
 }
 
 fn one_line(text: &str) -> String {
@@ -343,7 +411,7 @@ fn draft_file(l: &Loaded, file: &str, text: &str) -> R<()> {
                 return Ok(());
             }
             let previous = l.state.progress.brief_files.get(file);
-            if l.state.progress.drafted && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
                 && previous.is_some() && git::hash_object(root, file).ok().as_ref() == previous
             {
                 return update_draft(root, &path, text);
@@ -487,10 +555,16 @@ fn prompt(
             "Use decision nature and one nature: new, fix, tidy (including performance), text, around, checks, undo, or debt. Use new for a change that sets a different product outcome, including a new absence. If new or undo removes a promise, give retires: true and put what stops being true in retirement, on one line. Estimate the repository-relative paths it touches in paths, an array of strings. For undo give the shipped change id in undoes.",
             json!({"goal": goal.ok_or_else(no_goal)?, "person_answer": last_decision_answer(l, "nature", None)}),
         ),
-        "scenarios" => (
-            "Use decision draft. Put one complete Gherkin Feature in text, with named Rules and concrete scenarios with one When each. Tag each with @brief:<change id> and a unique @id:<id>. Use person if the goal leaves a decision open. State how to undo it in undoing (one line starting Undo: or No way back:).",
-            json!({"goal": goal.ok_or_else(no_goal)?, "id": id, "nature": judgment(l, "nature").map(|v| &v["nature"]), "person_answer": last_decision_answer(l, "scenarios", None).or_else(|| correction_words(l).map(|(_, words)| words)), "previous_scenarios": scenario_words(l, id, p), "reading_gaps": p.gaps}),
-        ),
+        "scenarios" => {
+            let files: Map<String, Value> = p.brief_files.iter()
+                .filter(|(file, _)| file.ends_with(".feature") || file.starts_with("gdd/briefs/"))
+                .map(|(file, blob)| (file.clone(), json!(git::blob_text(&l.project.root, blob))))
+                .collect();
+            (
+                "Use decision draft. For a first draft put one complete Gherkin Feature in text. For an existing brief, use features, an object mapping only the affected feature paths to their complete revised contents, and explain the edits in text. Change only what the reading gaps or the person's correction require. Keep the existing brief, its decisions, and unrelated rules, scenarios and tags. Leave the brief's prose to the orchestrator if it needs an edit. Use named Rules and concrete scenarios with one When each, each tagged with @brief:<change id> and a unique @id:<id>. Use person if the goal leaves a decision open. For a first brief, state how to undo it in undoing (one line starting Undo: or No way back:).",
+                json!({"goal": goal.ok_or_else(no_goal)?, "id": id, "nature": judgment(l, "nature").map(|v| &v["nature"]), "person_answer": last_decision_answer(l, "scenarios", None).or_else(|| correction_words(l).map(|(_, words)| words)), "previous_scenarios": scenario_words(l, id, p), "reading_gaps": p.gaps, "current_files": files}),
+            )
+        }
         "answer" => {
             let q = q.expect("an answer has a question");
             (
@@ -546,7 +620,9 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
         (_, "person")
         | ("split", "one")
         | ("clash", "clear" | "clash") => true,
-        ("scenarios", "draft") => result.get("undoing").is_none_or(|v| {
+        ("scenarios", "draft") => result.get("features").is_none_or(|v| {
+            v.as_object().is_some_and(|files| !files.is_empty() && files.values().all(Value::is_string))
+        }) && result.get("undoing").is_none_or(|v| {
             v.as_str().is_some_and(|line| line.lines().count() == 1
                 && (line.starts_with("Undo: ") || line.starts_with("No way back: ")))
         }),
@@ -620,7 +696,7 @@ fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
     map.retain(|key, _| {
         matches!(key.as_str(), "decision" | "text" | "action")
             || map_nature && matches!(key.as_str(), "nature" | "retires" | "retirement" | "paths" | "undoes")
-            || kind == "scenarios" && key == "undoing"
+            || kind == "scenarios" && matches!(key.as_str(), "undoing" | "features" | "brief")
             || correction && key == "correction"
             || kind == "split" && key == "parts" && map_parts
             || map_goals && key == "goals"
@@ -986,10 +1062,14 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             }
         }
         let person = person_reason(&l, kind, &result, q.map(|(_, q)| q))?;
-        if kind == "scenarios" && result["decision"] == "draft"
-            && (l.state.progress.drafted || l.state.progress.brief_line.is_none())
-        {
-            brief::validate_draft(id, str_of(&result, "text"))?;
+        if kind == "scenarios" && result["decision"] == "draft" {
+            check_brief_draft(&result, id)?;
+            if l.state.progress.drafted || l.state.progress.brief_line.is_none()
+                || l.state.progress.gaps_open() && l.bp.gate_key() == "gates"
+                || result["features"].is_object()
+            {
+                draft_features(&l, id, &result)?;
+            }
         }
         if person.is_none() && let Some(correction) = result.get("correction") {
             waiting::scenario_edit(&l, id, correction)?;

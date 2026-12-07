@@ -358,6 +358,10 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     s.push(at.to_string());
     if role == "reading" {
         s.push("You are to read a brief before anyone builds it: follow references/brief.md of the skill.".into());
+        if p.limits_readings(&l.bp) && p.followup_reading_due() {
+            s.push("This is the second reading. Check only the first reader's reported gaps against this revision. Use MISSING: for any of those gaps that still block a check and LATER: for notes. Use pass when every listed gap is settled.".into());
+            s.extend(p.followup_gaps.iter().map(|gap| format!("- {}", json!(gap))));
+        }
         if let Some(part) = part {
             s.push(format!(
                 "This reading is split in three parts, each with a reader of its own. Yours is `{part}`: do that part alone, as the reference says under \"When the reading is split\". Copy this line into your gdd-report block: part: {part}"
@@ -1272,6 +1276,8 @@ fn may_launch(ctx: &Ctx, l: &Loaded, id: &str, role: &str) -> R<()> {
             "a brief is read before anyone builds it",
             way_on(l, id),
         ));
+    } else if let Some(why) = p.reading_refusal(&l.bp) {
+        return Err(Fail::refuse("reading-complete", why, way_on(l, id)));
     }
     if (role == "checks" || role == "build") && !l.state.limits.stop.is_empty() {
         return Err(Fail::refuse(

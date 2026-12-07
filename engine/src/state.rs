@@ -291,6 +291,9 @@ pub struct Progress {
     pub checks_runs: i64,
     pub readings_n: i64,
     pub(crate) whole_reading: bool,
+    pub(crate) request_readings: u8,
+    request_corrected: bool,
+    pub(crate) followup_gaps: Vec<String>,
     pub briefs: i64,
     /// Briefed while the project's gates were still being set up: its first gates wait for them
     /// and take them in (decision 140).
@@ -319,6 +322,7 @@ pub struct Progress {
     /// What the readings of the brief as it now stands left under `MISSING:`, until a version
     /// with other files or the seal of its checks.
     pub gaps: Vec<String>,
+    pub(crate) gap_line: Option<usize>,
     /// The seal's moves the log records with a `seal` event.
     /// Whether the log knows a seal: a `seal` event, a brief step with its seal, or checks sealed.
     pub sealed_any: bool,
@@ -391,6 +395,8 @@ impl Progress {
         let color = self.color_now().unwrap_or_default();
         if bp.gate_key() == "checks" {
             color != "red" && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
+        } else if self.limits_readings(bp) {
+            self.followup_reading_due() || !self.protected_scenarios() && self.request_readings == 0
         } else {
             !self.protected_scenarios() && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
         }
@@ -524,6 +530,25 @@ impl Progress {
     /// has no version to write and no tests of its own, so nothing holds it.
     pub fn gaps_open(&self) -> bool {
         !self.gaps.is_empty() && self.has_brief()
+    }
+
+    pub(crate) fn limits_readings(&self, bp: &Blueprint) -> bool {
+        bp.gate_key() == "gates" && !bp.splits_reading(self.color_now().unwrap_or_default())
+    }
+
+    pub(crate) fn followup_reading_due(&self) -> bool {
+        self.request_readings == 1 && !self.followup_gaps.is_empty() && self.has_brief()
+    }
+
+    pub(crate) fn reading_refusal(&self, bp: &Blueprint) -> Option<&'static str> {
+        if !self.limits_readings(bp) || self.request_readings == 0 || self.followup_reading_due() {
+            return None;
+        }
+        Some(if self.request_readings == 1 && self.gaps_open() {
+            "seal and log a revision that addresses the first reading's gaps before reading again"
+        } else {
+            "the request has had all its cold readings"
+        })
     }
 
     pub fn has_brief(&self) -> bool {
@@ -795,6 +820,7 @@ impl Progress {
             };
         }
         match k {
+            "answer" if v["of"] == "brief" => self.request_corrected = true,
             "correction" if self.shipped.is_none()
                 && !self.has_brief()
                 && self.undoing.is_none()
@@ -1026,7 +1052,12 @@ impl Progress {
                         .filter(|f| crate::color_rank(f).is_some())
                         .map(str::to_string);
                 }
-                if let Some(r) = v["request"].as_str().filter(|r| !r.trim().is_empty()) {
+                let request = v["request"].as_str().filter(|r| !r.trim().is_empty());
+                let goal = v.get("goal").filter(|g| g.is_object());
+                let changed_request = v["request_changed"] == true
+                    || request.zip(self.request.as_deref()).is_some_and(|(new, old)| new != old)
+                    || goal.zip(self.goal.as_ref()).is_some_and(|(new, old)| new["id"] != old["id"]);
+                if let Some(r) = request {
                     self.request = Some(r.to_string());
                 }
                 self.version = v["version"].as_i64().or(self.version);
@@ -1037,15 +1068,25 @@ impl Progress {
                 self.zones = strings(&v["color"]["zones"]);
                 self.uncovered = strings(&v["color"]["uncovered"]);
                 self.why = str_of(&v["color"], "why").to_string();
-                // A step that logs the same files again is no new version: it answers nothing.
+                // The same files for the same request answer nothing.
                 let files = hashes(&v["files"]);
-                if files != self.brief_files {
-                    self.gaps.clear();
+                if changed_request || files != self.brief_files {
+                    if changed_request || self.request_corrected {
+                        self.request_readings = 0;
+                        self.followup_gaps.clear();
+                        self.request_corrected = false;
+                        self.gaps.clear();
+                    } else if self.request_readings == 1 && !self.gaps.is_empty() {
+                        self.followup_gaps = std::mem::take(&mut self.gaps);
+                    } else {
+                        self.gaps.clear();
+                    }
+                    self.gap_line = None;
                     self.whole_reading = false;
                 }
                 self.scenarios_confirmed = v["scenarios_confirmed"] == true;
                 self.brief_files = files;
-                if let Some(goal) = v.get("goal").filter(|g| g.is_object()) {
+                if let Some(goal) = goal {
                     self.goal = Some(goal.clone());
                 }
                 self.closing = v.get("closing").filter(|c| c.is_object()).cloned();
@@ -1103,6 +1144,8 @@ impl Progress {
                     self.regression_passed = false;
                     // The checks role got past what a reading found missing.
                     self.gaps.clear();
+                    self.gap_line = None;
+                    self.followup_gaps.clear();
                     self.checks_stopped = 0;
                     self.unrecorded.clear();
                     if let Some(c) = v["seal"]["commit"].as_str() {
@@ -1290,15 +1333,20 @@ impl Progress {
                 // lines reach the orchestrator and the person, so they are bounded, each once.
                 if !self.checks_done {
                     let missing = strings(&v["missing"]);
-                    for gap in crate::report::bounded_lines(missing.iter().map(String::as_str)) {
+                    for gap in crate::report::missing_lines(result(v), missing.iter().map(String::as_str)) {
                         if self.gaps.len() < 12 && !self.gaps.contains(&gap) {
                             self.gaps.push(gap);
+                            self.gap_line = Some(line);
                         }
                     }
                 }
                 match v["part"].as_str() {
                     Some(part) => self.parts_read.push(part.into()),
                     None => {
+                        if self.has_scenarios() {
+                            self.request_readings = (self.request_readings + 1).min(2);
+                        }
+                        self.followup_gaps.clear();
                         self.whole_reading = true;
                         if self.red_since.is_some_and(|l| l < line) {
                             self.read_since_red = true;

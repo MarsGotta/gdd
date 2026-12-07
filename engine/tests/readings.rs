@@ -29,14 +29,17 @@ fn next_step(r: &Repo, id: &str) -> (String, Run) {
     (step, n)
 }
 
-#[test]
-fn a_cold_reading_uses_the_deep_model_on_the_work_based_ladder() {
-    let bp = BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
+fn modern_blueprint() -> String {
+    BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
         .replace("checks:", "gates:")
         .replace("    cases: each change\n", "")
         .replace("    level: light\n", "")
-        .replace("    level: standard\n", "");
-    let r = Repo::with(&bp);
+        .replace("    level: standard\n", "")
+}
+
+#[test]
+fn a_cold_reading_uses_the_deep_model_on_the_work_based_ladder() {
+    let r = Repo::with(&modern_blueprint());
     yellow_brief(&r, "cold", "src/ui/page.txt");
     let launch = r.gdd(&["launch", "cold", "reading"]);
     assert_eq!(launch.facts["level"], "deep", "{}", launch.out);
@@ -44,6 +47,71 @@ fn a_cold_reading_uses_the_deep_model_on_the_work_based_ladder() {
     let read = r.report("cold", "reading", &reading(None, ""), &[]);
     assert_eq!(read.code, 0, "{}", read.out);
     assert_eq!(r.log_lines("cold").last().unwrap()["report"]["level"], "deep");
+}
+
+#[test]
+fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
+    let r = Repo::with(&modern_blueprint());
+    let id = "cart";
+    let path = "src/core/cart.txt";
+    yellow_brief(&r, id, path);
+    let gap = "@id:cart-1 needs the starting stock";
+    let read = r.report(id, "reading", &review_text(
+        "fix", "yellow", &format!("MISSING:\n- {gap}\n\nLATER:\n- Simplify the wording.")
+    ), &[]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_eq!(next_step(&r, id).0, "brief");
+    assert_ne!(r.gdd(&["launch", id, "reading"]).code, 0);
+
+    a_new_version(&r, id, path);
+    assert_eq!(next_step(&r, id).0, "reading");
+    let launch = r.gdd(&["launch", id, "reading"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Check only") && prompt.contains(gap), "{prompt}");
+    assert!(!prompt.contains("Simplify the wording."), "{prompt}");
+    let still_missing = "@id:cart-1 still needs a quantity";
+    let read = r.report(id, "reading", &review_text(
+        "fix", "yellow", &format!("MISSING:\n- {still_missing}")
+    ), &[]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    let (step, n) = next_step(&r, id);
+    assert_eq!(step, "brief", "{}", n.out);
+    assert!(n.has(still_missing) && n.has("gdd ask cart --of decision"), "{}", n.out);
+    let checks = r.gdd(&["launch", id, "checks"]);
+    assert_eq!(checks.facts["refused"], "out-of-order", "{}", checks.out);
+    assert!(checks.has(still_missing), "{}", checks.out);
+
+    a_new_version(&r, id, path);
+    assert_ne!(next_step(&r, id).0, "reading");
+    assert_ne!(r.gdd(&["launch", id, "reading"]).code, 0);
+    assert_ne!(r.report(id, "reading", &reading(None, ""), &[]).code, 0);
+    assert_eq!(r.log_lines(id).iter().filter(|v| v["step"] == "reading").count(), 2);
+}
+
+#[test]
+fn wording_keeps_a_brief_moving_and_a_changed_request_starts_a_full_reading() {
+    let r = Repo::with(&modern_blueprint());
+    let id = "catalogue";
+    let path = "src/core/catalogue.txt";
+    yellow_brief(&r, id, path);
+    let read = r.report(id, "reading", &reading(None, "LATER:\n- One behavior per rule."), &[]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_ne!(next_step(&r, id).0, "brief");
+    a_new_version(&r, id, path);
+    assert_ne!(next_step(&r, id).0, "reading");
+
+    let brief = "gdd/briefs/catalogue.md";
+    let feature = "features/catalogue.feature";
+    r.write(brief, &r.read(brief).replace("Make it ok.", "Show items alphabetically."));
+    let s = r.gdd(&["seal", id, brief]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    let b = r.gdd(&["brief", id, brief, feature, "--paths", path]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(next_step(&r, id).0, "reading");
+    let launch = r.gdd(&["launch", id, "reading"]);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    assert!(!prompt.contains("Check only"), "{prompt}");
 }
 
 #[test]
@@ -230,7 +298,9 @@ fn reading_with_a_gap(gap: &str) -> String {
 /// The same brief in a new version, its scenario with one more step.
 fn a_new_version(r: &Repo, id: &str, path: &str) {
     let (brief, feature) = (format!("gdd/briefs/{id}.md"), format!("features/{id}.feature"));
-    r.write(&brief, &r.read(&brief).replace("version: 1", "version: 2"));
+    let current = r.log_lines(id).into_iter().rfind(|event| event["step"] == "brief").unwrap();
+    let version = current["version"].as_u64().unwrap();
+    r.write(&brief, &r.read(&brief).replace(&format!("version: {version}"), &format!("version: {}", version + 1)));
     r.write(
         &feature,
         &r.read(&feature).replace("      Given the app\n", "      Given the app is running\n"),
@@ -345,11 +415,12 @@ fn a_brief_logged_again_as_it_was_answers_nothing() {
 
 #[test]
 fn a_reading_that_found_nothing_missing_holds_nothing() {
-    for none in ["MISSING: none\n", "MISSING:\n- none\n", "MISSING:\n- None.\n"] {
+    for none in ["MISSING: none\n", "MISSING:\n- none\n", "MISSING:\n- None.\n", "MISSING: ninguno.\n"] {
         let r = Repo::new();
         yellow_brief(&r, "m5", "src/pay/pay.txt");
         let read = r.report("m5", "reading", &reading(None, none), &[]);
         assert_eq!(read.code, 0, "{}", read.out);
+        assert!(r.log_lines("m5").last().unwrap()["missing"].is_null());
         let (step, n) = next_step(&r, "m5");
         assert_ne!(step, "brief", "{none}: {}", n.out);
         assert_eq!(r.gdd(&["ask", "m5", "--of", "brief", "Shall I go ahead?"]).code, 0);
@@ -361,6 +432,18 @@ fn a_reading_that_found_nothing_missing_holds_nothing() {
     assert_eq!(r.report("g5", "reading", &read, &[]).code, 0);
     let (step, n) = next_step(&r, "g5");
     assert_eq!(step, "build", "{}", n.out);
+}
+
+#[test]
+fn a_fix_keeps_the_gap_and_drops_a_bare_placeholder() {
+    let r = Repo::new();
+    yellow_brief(&r, "stock", "src/pay/pay.txt");
+    let read = r.report("stock", "reading", &reading_with_a_gap(
+        "ninguno.\n- @id:stock-1 needs the starting stock"
+    ), &[]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_eq!(r.log_lines("stock").last().unwrap()["missing"],
+        serde_json::json!(["@id:stock-1 needs the starting stock"]));
 }
 
 #[test]

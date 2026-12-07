@@ -1782,7 +1782,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             .project
             .brief(id)
             .and_then(|(f, _)| f["version"].as_i64())
-            .filter(|_| !files.is_empty())
+            .filter(|_| !files.is_empty() && (!drafted || l.state.progress.brief_line.is_none()))
             .unwrap_or(version);
         let level = a.level.map(str::to_string).unwrap_or_else(|| {
             if c.color == "red" {
@@ -1891,6 +1891,19 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         }
         if let Some(r) = request.filter(|r| !r.is_empty()) {
             ev["request"] = json!(r);
+        }
+        let markdown = format!("gdd/briefs/{id}.md");
+        let request_at = |blob: &str| {
+            git::blob_text(&ctx.root, blob)
+                .and_then(|text| crate::project::section(&text, "Request"))
+                .map(|words| words.trim().trim_matches('"').to_owned())
+        };
+        let previous = l.state.progress.brief_files.get(&markdown).map(String::as_str);
+        let revised = ev["files"][&markdown].as_str();
+        if previous.zip(revised).is_some_and(|(old, new)| old != new
+            && request_at(old).zip(request_at(new)).is_some_and(|(old, new)| old != new))
+        {
+            ev["request_changed"] = json!(true);
         }
         ev["nature"] = json!(nature);
         if scenarios_confirmed {

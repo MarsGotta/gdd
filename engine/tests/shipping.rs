@@ -1098,7 +1098,7 @@ fn a_reading_records_the_gaps_in_existing_scenarios() {
     let r = Repo::new();
     yellow_brief(&r, "rd");
     let body = "MISSING:\n- @id:rd-1 needs the starting stock\n- the order has no quantity";
-    let result = r.report("rd", "reading", &review_text("pass", "yellow", body), &[]);
+    let result = r.report("rd", "reading", &review_text("fix", "yellow", body), &[]);
     assert_eq!(result.code, 0, "{}", result.out);
     let reading = r.log_lines("rd").pop().unwrap();
     assert_eq!(

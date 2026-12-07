@@ -1757,6 +1757,13 @@ fn report_reading(
     m: &mut Map<String, Value>,
 ) -> R<()> {
     let p = &l.state.progress;
+    if let Some(why) = p.reading_refusal(&l.bp) {
+        return Err(Fail::refuse("reading-complete", why, way_on(l, &l.state.id)));
+    }
+    if p.limits_readings(&l.bp) && r.part.is_some() {
+        return Err(Fail::refuse("no-part", "this reading covers the whole brief or the first reading's gaps",
+            "remove the part: line and submit the report again"));
+    }
     // While a part is still unread, each report says which one it is, and none is read twice.
     let waits = p.next_part().is_some()
         && !p.read_since_red

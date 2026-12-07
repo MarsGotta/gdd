@@ -647,6 +647,7 @@ fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
     }
     if l.bp.gate_key() == "gates" && matches!(step, "checks" | "build")
         && (l.state.next.step == "reading"
+            || l.state.progress.limits_readings(&l.bp) && l.state.progress.gaps_open()
             || l.state.next.step == "brief" && l.state.progress.nature() == "new"
                 && l.state.progress.has_brief() && !l.state.progress.has_scenarios())
     {

@@ -525,6 +525,16 @@ pub(crate) fn bounded_lines<'a>(values: impl Iterator<Item = &'a str>) -> Vec<St
         .collect()
 }
 
+pub(crate) fn missing_lines<'a>(result: &str, values: impl Iterator<Item = &'a str>) -> Vec<String> {
+    if result != "fix" {
+        return vec![];
+    }
+    bounded_lines(values.filter(|line| {
+        let item = line.trim_matches(|c: char| !c.is_alphanumeric());
+        !item.chars().all(char::is_alphabetic)
+    }))
+}
+
 /// Read what a role said. Without its `gdd-report` block the step didn't happen.
 pub fn parse(text: &str) -> Result<RoleReport, String> {
     parse_with_blueprint(text, None)
@@ -657,11 +667,12 @@ pub(crate) fn parse_with_blueprint(
         &["LATER:", "MISSING:", "EVIDENCE:"],
     )
     .join("\n");
-    r.missing = section(
+    let missing = section(
         text,
         "MISSING:",
         &["LATER:", "NOTES FOR THE BUILDER:", "EVIDENCE:"],
     );
+    r.missing = missing_lines(r.verdict.as_deref().unwrap_or(&r.result), missing.iter().map(String::as_str));
     r.understood = bounded_lines(
         section(text, "UNDERSTOOD:", &["LATER:", "MISSING:", "COLOR:"])
             .iter()
@@ -754,7 +765,7 @@ mod tests {
         assert_eq!(r.evidence.len(), 2);
         assert!(r.evidence[1].ends_with("the cart now"));
         assert_eq!(r.later, vec!["a duplicated helper"]);
-        let why = parse(&t.replace(
+        let why = parse(&t.replace("pass", "fix").replace(
             "EVIDENCE:\n- /p/.gdd/evidence/x/before.png the cart at <start>\n- /p/.gdd/evidence/x/after.png the cart now\n",
             "MISSING:\n- a gap\nEVIDENCE: none, no browser here\n",
         ))

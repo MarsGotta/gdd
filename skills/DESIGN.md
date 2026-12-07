@@ -1275,6 +1275,12 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 - Decisions 57 and 320. CI can ask the layer to prepare a supplied checkout with `gdd gates <id> --at <dir> --install`. It uses the plan's install command before the checks.
 - Decision 296. The help for `gdd ask` lists the first-version goals question.
 
+332. **A passing reading leaves no gaps.** In the shop run, a reader reported `pass` and wrote `MISSING: ninguno.`. The layer treated that line as a gap, asked for a new brief, and sent it through more readings. A passing report now contributes no `MISSING:` items, including when replaying the log. On a fix, a bare word with optional surrounding punctuation carries no actionable detail. Keep short citations and descriptions of missing behavior without guessing what language the reader used.
+
+333. **A scenarios judgment revises the sealed scenarios.** The shop's catalogue judgment rewrote its brief from the template and dropped 72 lines, including deferred work, decisions and gates. Give the judgment the sealed brief and feature files. Apply only the feature files it proposes to change, keeping the other sealed files. A proposal that replaces brief prose, or a working copy or seal that no longer holds that prose, stops with the way to record a deliberate edit.
+
+334. **Read the request once and return only to its gaps.** The shop used fourteen cold readings where the earlier run used one. Many followed a brief revision rather than a new request. In a `gdd/2` plan with one reader, the first reading covers the brief. If it finds substantive gaps, the next sealed revision gets one reading of that list. Put wording and other form notes under `LATER:`. The layer names any gaps left by the second reading so the orchestrator can settle them or put them to the person. A changed request starts a full reading. Older `gdd/1` plans and plans that explicitly split the reading in three keep their reading rules.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
