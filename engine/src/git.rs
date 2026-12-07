@@ -454,6 +454,8 @@ pub fn match_paths(root: &Path, paths: &[String], specs: &[String]) -> Result<Ve
     if paths.is_empty() || specs.is_empty() {
         return Ok(vec![]);
     }
+    // The index holds a path once, however often a caller lists it.
+    let paths: std::collections::BTreeSet<&String> = paths.iter().collect();
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let index = dir.path().join("index");
     let index = index.to_string_lossy().to_string();
@@ -462,7 +464,7 @@ pub fn match_paths(root: &Path, paths: &[String], specs: &[String]) -> Result<Ve
         .filter(|h| h.len() >= 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
         .unwrap_or_else(|| "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391".into());
     let mut input = String::new();
-    for p in paths {
+    for p in &paths {
         input.push_str(&format!("100644 {empty}\t{p}\0"));
     }
     let mut c = base(root)?;
@@ -743,6 +745,23 @@ pub fn change_branch(root: &Path, id: &str) -> Option<String> {
         .iter()
         .map(|p| format!("{p}/{id}"))
         .find(|b| commit_of(root, &format!("refs/heads/{b}")).is_some())
+}
+
+#[cfg(test)]
+mod matching {
+    use super::*;
+
+    #[test]
+    fn a_path_listed_twice_is_matched_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(run(root, &["init", "-q"]).unwrap().status.success());
+        let paths: Vec<String> = ["gdd/checks/README.md", "gdd/checks/a.test.ts", "gdd/checks/README.md", "src/x.ts"]
+            .map(String::from)
+            .to_vec();
+        let matched = match_paths(root, &paths, &["gdd/checks".to_string()]).unwrap();
+        assert_eq!(matched, ["gdd/checks/README.md", "gdd/checks/a.test.ts"]);
+    }
 }
 
 #[cfg(test)]
