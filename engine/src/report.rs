@@ -526,14 +526,18 @@ pub(crate) fn bounded_lines<'a>(values: impl Iterator<Item = &'a str>) -> Vec<St
         .collect()
 }
 
-pub(crate) fn missing_lines<'a>(result: &str, values: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn missing_lines<'a>(
+    result: &str, values: impl Iterator<Item = &'a str> + Clone,
+) -> Vec<String> {
     if result != "fix" {
         return vec![];
     }
-    bounded_lines(values.filter(|line| {
+    let gaps = bounded_lines(values.clone().filter(|line| {
         let item = line.trim_matches(|c: char| !c.is_alphanumeric());
-        !item.chars().all(char::is_alphabetic)
-    }))
+        !item.is_empty() && !crate::project::says_nothing(item)
+            && !item.eq_ignore_ascii_case("ninguno")
+    }));
+    if gaps.is_empty() { bounded_lines(values) } else { gaps }
 }
 
 /// Read what a role said. Without its `gdd-report` block the step didn't happen.

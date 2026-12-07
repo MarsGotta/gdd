@@ -1542,6 +1542,7 @@ fn clone_paths_in_a_finding_send_the_sealed_test_to_checks_first() {
     for (product, expected) in [
         ("", "checks"),
         (" [The handler](/tmp/review-clone/src/core/app.txt:1) also needs a fix.", "checks-then-build"),
+        (" The handler also needs the missing module src/core/pagination.rs.", "checks-then-build"),
     ] {
         let r = Repo::new();
         gated_change(&r, "catalogue", "");
@@ -1563,6 +1564,26 @@ fn clone_paths_in_a_finding_send_the_sealed_test_to_checks_first() {
             assert!(builder.has("The handler"), "{}", builder.out);
         }
     }
+}
+
+#[test]
+fn a_clone_link_immediately_after_the_finding_id_names_the_sealed_test() {
+    let r = Repo::new();
+    let id = "linked-test";
+    let test = "gdd/checks/x.sh";
+    yellow_brief(&r, id, "src/core/app.txt");
+    approved(&r, id);
+    let seal = r.commit_on("gdd-seal/linked-test", None, &[(test, "\n\n\n\n\n\n\ntrue\n")], "Seal");
+    let proof = fixture_proofs(&["tests"], Some(("linked-test-1", "gdd/checks/x.sh:8")));
+    let checks = r.report(id, "checks", &proof, &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    r.commit_on("work/linked-test", Some(&seal), &[("src/core/app.txt", "ok")], "Build");
+    assert_eq!(r.report(id, "build", &build_report(""), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", id]).facts["next"], "review");
+
+    let finding = "f1 [gdd/checks/x.sh:8](/abs/clone/gdd/checks/x.sh:8) accepts a blank title | @id:linked-test-1";
+    let fix = r.report(id, "review", &review_text("fix", "yellow", finding), &[]);
+    assert_eq!(fix.facts["next"], "checks", "{}", fix.out);
 }
 
 #[test]

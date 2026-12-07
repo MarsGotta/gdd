@@ -513,6 +513,26 @@ fn a_fix_keeps_the_gap_and_drops_a_bare_placeholder() {
 }
 
 #[test]
+fn a_fix_keeps_terse_gaps_in_the_report_and_after_replaying_it() {
+    let asks = "  yellow:\n    checks: [brief-approval, seal,";
+    for (missing, expected) in [
+        ("Pagination", vec!["Pagination"]),
+        ("一覧にはページ分割が必要です。", vec!["一覧にはページ分割が必要です。"]),
+        ("ninguno.\n- Pagination\n- @id:stock-1 needs the starting stock",
+            vec!["Pagination", "@id:stock-1 needs the starting stock"]),
+        ("ninguno.", vec!["ninguno."]),
+    ] {
+        let r = Repo::with(&BLUEPRINT.replace(asks, "  yellow:\n    checks: [seal,"));
+        yellow_brief(&r, "stock", "src/core/app.txt");
+        let read = r.report("stock", "reading", &reading_with_a_gap(missing), &[]);
+        assert_eq!(read.code, 0, "{}", read.out);
+        assert_eq!(r.log_lines("stock").last().unwrap()["missing"], serde_json::json!(expected));
+        let (step, n) = next_step(&r, "stock");
+        assert_eq!(step, "brief", "{}", n.out);
+    }
+}
+
+#[test]
 fn where_no_yes_is_asked_a_gap_comes_before_the_checks() {
     let asks = "  yellow:\n    checks: [brief-approval, seal,";
     assert!(BLUEPRINT.contains(asks));

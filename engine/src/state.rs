@@ -458,38 +458,46 @@ impl Progress {
             && (!self.needs_first_checks() || self.checks_done)
     }
 
-    pub fn fix_role(&self, findings: &Value, tracked: &BTreeSet<&str>) -> &'static str {
+    pub fn fix_role(&self, findings: &Value) -> &'static str {
         let Some(items) = findings.as_array() else {
             return "build";
         };
         let sealed = |path: &str| self.checks_sealed.contains_key(path);
+        let named = |word: &str| {
+            let word = word.trim_matches(['*', '«', '»', '“', '”']);
+            let file = crate::report::blocker_file(word);
+            let path = file.unwrap_or(word).trim_start_matches("./");
+            let path = if path.starts_with('/') {
+                path.match_indices('/').map(|(i, _)| &path[i + 1..])
+                    .find(|p| sealed(p) || self.brief_files.contains_key(*p))
+                    .unwrap_or(path)
+            } else {
+                path
+            };
+            let check = sealed(path);
+            let product = !check && file.is_some() && !path.ends_with(".feature")
+                && !path.starts_with("gdd/") && !self.brief_files.contains_key(path)
+                && !(path.starts_with('/') && path.contains("/gdd/"));
+            (check, product)
+        };
         let mut checks = false;
         let mut build = false;
         for finding in items {
             let what = str_of(finding, "what");
             let what = crate::report::ran_of(what).map_or(what, |(description, _)| description);
             let mut names_check = false;
-            let words = crate::report::blocker_words(what)
-                .chain(what.split(['`', '(', ')', '"', '<', '>']).map(str::trim))
-                .chain(std::iter::once(str_of(finding, "where")));
-            for word in words {
-                let word = word.trim_matches(['*', '«', '»', '“', '”']);
-                let path = crate::report::blocker_file(word).unwrap_or(word).trim_start_matches("./");
-                let known = |path: &str| sealed(path) || tracked.contains(path);
-                // In an absolute clone path, the longest known suffix identifies the file.
-                let named = if path.starts_with('/') {
-                    path.match_indices('/').map(|(i, _)| &path[i + 1..]).find(|p| known(p))
-                } else {
-                    known(path).then_some(path)
-                };
-                if let Some(path) = named {
-                    if sealed(path) {
-                        names_check = true;
-                    } else if !path.starts_with("gdd/") && !path.ends_with(".feature")
-                        && !self.brief_files.contains_key(path)
-                    {
-                        build = true;
-                    }
+            let parts = [what, str_of(finding, "where")].into_iter()
+                .flat_map(|text| text.split(['`', '(', ')', '"', '<', '>']));
+            for part in parts {
+                // A delimited path can hold spaces, including in the clone's directory.
+                if named(part.trim()).0 {
+                    names_check = true;
+                    continue;
+                }
+                for word in crate::report::blocker_words(part) {
+                    let (check, product) = named(word);
+                    names_check |= check;
+                    build |= product;
                 }
             }
             checks |= names_check;

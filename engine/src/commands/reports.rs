@@ -1431,7 +1431,7 @@ fn review_refusal(id: &str, verdict: &str, reason: &str, lacks: &[String], out: 
     )
 }
 
-/// Tests inherited from a shipped change and edited on this change's seal.
+/// Tests that existed at the base and were edited on this change's seal.
 pub(super) fn checks_test_edits(l: &Loaded) -> R<Vec<String>> {
     let p = &l.state.progress;
     let (Some(gates), Some(main)) = (&p.last_gates, &l.state.git.main_tip) else {
@@ -1447,21 +1447,7 @@ pub(super) fn checks_test_edits(l: &Loaded) -> R<Vec<String>> {
     let paths = git::diff_names(root, &base, &gates.start)
         .map_err(|why| Fail::missing(format!("the changes from {base} to {}", gates.start), why))?;
     let mut edits = super::sealing::test_files(l, &l.bp, paths)?;
-    if edits.is_empty() {
-        return Ok(edits);
-    }
-
-    let mut earlier = BTreeSet::new();
-    for id in l.project.log_ids().into_iter().filter(|id| id != &l.state.id && log_kind(id) == LogKind::Change) {
-        let entries = l.project.read_log(&id);
-        let prior = state::Progress::of(&id, &entries);
-        if prior.shipped.is_some() && edits.iter().any(|path| prior.checks_sealed.contains_key(path))
-            && crate::closing::shipped_in(&entries).is_none_or(|commit| git::is_ancestor(root, &commit, &base))
-        {
-            earlier.extend(prior.checks_sealed.into_keys());
-        }
-    }
-    edits.retain(|path| earlier.contains(path) && git::blob_at(root, &base, path).is_some());
+    edits.retain(|path| git::blob_at(root, &base, path).is_some());
     Ok(edits)
 }
 
@@ -1471,7 +1457,7 @@ pub(super) fn test_edit_sources(builder: &[String], checks: &[String]) -> Vec<St
         lines.push(format!("The builder edited these tests: {}.", builder.join(", ")));
     }
     if !checks.is_empty() {
-        lines.push(format!("The checks role edited these tests sealed by earlier changes: {}.", checks.join(", ")));
+        lines.push(format!("The checks role edited these existing tests: {}.", checks.join(", ")));
     }
     lines
 }
@@ -1651,7 +1637,6 @@ fn report_review(
     } else {
         Some(crate::higher(raise.unwrap_or("yellow"), "yellow"))
     };
-    let mut touched_paths = vec![];
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
             let touched = touched(ctx, &start, h)?;
@@ -1665,7 +1650,6 @@ fn report_review(
                 Some(&start),
             )
             .map_err(Fail::usage)?;
-            touched_paths = touched;
             json!({"on": "touched", "start": start, "head": h, "zones": c.zones.keys().collect::<Vec<_>>(), "uncovered": c.uncovered, "floor": c.floor, "color": c.color, "why": c.why})
         }
         _ => {
@@ -1712,11 +1696,7 @@ fn report_review(
         ),
     );
     if log_kind(id) == LogKind::Change && (verdict == "fix" || loosened) {
-        let paths = head.as_deref().filter(|_| !p.checks_sealed.is_empty() && !r.findings.is_empty())
-            .and_then(|head| git::out(&ctx.root, &["ls-tree", "-r", "--name-only", "-z", head]).ok())
-            .unwrap_or_default();
-        let tracked = paths.split_terminator('\0').chain(touched_paths.iter().map(String::as_str)).collect();
-        let role = p.fix_role(&m["findings"], &tracked);
+        let role = p.fix_role(&m["findings"]);
         let role = if loosened && r.findings.is_empty() { "checks" }
             else if loosened && role == "build" { "checks-then-build" }
             else { role };

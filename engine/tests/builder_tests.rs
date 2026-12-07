@@ -124,7 +124,7 @@ fn a_review_of_an_edited_earlier_seal_resumes_the_reviewer_for_an_answer() {
     }
 
     let review = assert_ok(r.gdd(&["launch", "cart", "review"]));
-    assert!(review.has("sealed by earlier changes") && review.has(test), "{}", review.out);
+    assert!(review.has(&format!("The checks role edited these existing tests: {test}.")), "{}", review.out);
     let pass = review_text("pass", "green", "");
     let fix = pass.replace("caught: none", &format!("caught: none\ntest-edit: {test} | no"));
     let response = |message| {
@@ -138,7 +138,7 @@ fn a_review_of_an_edited_earlier_seal_resumes_the_reviewer_for_an_answer() {
     let refused = r.gdd(&args);
     assert_eq!(refused.facts["refused"], "test-edits-unreviewed", "{}", refused.out);
     let why = refused.facts["why"].as_str().unwrap();
-    assert!(why.contains(test) && why.contains("sealed by earlier changes"), "{}", refused.out);
+    assert!(why.contains(&format!("The checks role edited these existing tests: {test}.")), "{}", refused.out);
     assert_eq!(refused.facts["session_id"], "cart-review", "{}", refused.out);
 
     let resumed = assert_ok(r.gdd(&args));
@@ -149,6 +149,31 @@ fn a_review_of_an_edited_earlier_seal_resumes_the_reviewer_for_an_answer() {
     assert_eq!(logged["verdict"], "fix");
     assert_eq!(logged["fix_role"], "checks");
     assert_eq!(resumed.facts["next"], "checks", "{}", resumed.out);
+}
+
+#[test]
+fn a_checks_edit_to_a_test_already_at_base_requires_a_review_answer() {
+    let r = repo(false);
+    let test = "src/ui/widget.test.js";
+    let new_test = "src/ui/fresh.test.js";
+    let id = "existing-test";
+    assert_ok(r.gdd(&["brief", id, "--nature", "checks", "--paths", test]));
+    r.commit_on("gdd-seal/existing-test", Some("main"), &[
+        (test, "// replace the old check\n"),
+        (new_test, "// add a check\n"),
+    ], "Seal an edit and a new test");
+    assert_ok(r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]));
+    assert_ok(r.gdd(&["gates", id]));
+
+    let review = assert_ok(r.gdd(&["launch", id, "review"]));
+    let pass = review.with_reviewed(&review_text("pass", "green", ""));
+    let refused = r.report(id, "review", &pass, &[]);
+    assert_eq!(refused.facts["refused"], "test-edits-unreviewed", "{}", refused.out);
+    assert!(refused.has(&format!("no answer for {test}")), "{}", refused.out);
+    assert!(review.has(&format!("The checks role edited these existing tests: {test}.")), "{}", review.out);
+    let pass = pass.replace("caught: none", &format!("caught: none\ntest-edit: {test} | yes"));
+    assert_ok(r.report(id, "review", &pass, &[]));
+    assert_eq!(r.log_lines(id).last().unwrap()["test_edits"], serde_json::json!({test: "kept"}));
 }
 
 #[test]
