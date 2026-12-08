@@ -1305,6 +1305,16 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 343. **A step that takes minutes says so as it starts.** On the shop, an orchestrator started `gdd run` and looked at it every second while a role worked: 313 looks in the catalog request, 117 of 119 on one step with nothing new, each a full turn that read its whole context again, some 180,000 tokens. That was more than half of why two requests cost 9.40 USD where they had cost 4.67. The gdd skill already said to wait once at the tool's maximum, and an orchestrator in an earlier run had waited a minute at a time, so the line was there and went unread (decision 98). Now the `doing` event of a role, a judgment, the gates or the draft of a brief carries `wait`, and standard error says the same as the step starts: it takes minutes, wait for it at the tool's longest wait, and each look costs a full turn. A seal or a ship takes seconds and says nothing.
 
+344. **A judgment is checked against the product, not against what git ignores.** While preparing Vivarium, the session's hooks, GDD's own `.gdd/usage-hooks/` and the CodeGraph daemon wrote ignored files while a judgment ran. The layer refused it as `judgment-wrote-product` without saying what changed, the person judged from a clean clone and was left with two journals to merge by hand. In the benchmark a dev server deleted a `.vite` file while the layer read it, and the check failed. Decision 275 had put ignored files in the snapshot, but no commit or gate copy sees them. The check now leaves out ignored files and `.gdd/`, except the layer's own binary `.gdd/gdd`, which an agent once patched and swapped; it takes a vanished file as gone, and names the first path or ref that changed.
+
+345. **What Prepare reads has a folder of its own.** Research copies went into `gdd/context/`, which the goals judgment loads whole: on Vivarium its prompt reached 952 KB. Moving them out left 212 warnings in `gdd verify` that nothing could clear. They now go in `gdd/sources/`, which no judgment loads. A norm can cite one, and `verify` finds a copy that moved there unchanged.
+
+346. **The context and the research come before the plan.** `gdd next` asked for the research first, but the layer refused it until `gdd/gates.yaml` existed. The blueprint log now records the context question and the research before the plan is written. The proposal and the plan's approval still wait for the plan.
+
+347. **A source that isn't YAML says where.** An unquoted "(raw: https://…)" in `source:` was reported as a missing source and date. The layer now gives the line and column and says to quote the value.
+
+348. **A scenario draft is a file the person can read.** The person was asked to approve a hash that matched nothing they could open, and dug the draft out of the judgment's `output.txt`. The draft is now written to `.gdd/drafts/<id>-scenarios-<line>.md`, which the question names, with the command that applies it.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
