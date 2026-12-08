@@ -772,3 +772,51 @@ fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added
     let after = r.gdd(&["brief", "another-change", "--nature", "tidy"]);
     assert_eq!(after.code, 0, "{}", after.out);
 }
+
+/// A plan with its floor and no gate marked `checks: each change`: the gates that run the
+/// scenario tests are the touch gates that look at them.
+fn floor_project(protection: &str) -> Repo {
+    let r = project(protection);
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: form, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: start, type: machine, command: 'true', scope: whole, why: floor}}\n"));
+    r.commit("Prepare the floor");
+    approve_plan_without_context(&r);
+    r
+}
+
+#[test]
+fn the_checks_launch_says_what_its_color_takes_as_a_rejecting_run() {
+    // Red: in one project the role proved its tests on the base without the product, and the
+    // layer refused its report after 41 minutes. The prompt says it before the role starts.
+    let r = floor_project("/src/ui/ @mars\n");
+    let files = sealed_brief(&r, ID);
+    let recorded = r.gdd(&["brief", ID, &files[0], &files[1], "--paths", PAGE]);
+    assert_eq!(recorded.facts["color"], "red", "{}", recorded.out);
+    let approval = r.gdd(&["approve", ID, "--of", "brief", "--who", "mars", "--where", "conversation", &files[0], &files[1]]);
+    assert_eq!(approval.facts["next"], "checks", "{}", approval.out);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("On red the layer takes as a rejecting entry only its run on your correct throwaway version made wrong as its `wrong` says"), "{prompt}");
+    assert!(prompt.contains("A run on <base>, without the product, rejects nothing"), "{prompt}");
+    // And it is what the report is held to.
+    r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "exit 1\n")], "Seal the check");
+    let mut on_base = reject_proof();
+    on_base["gate"] = json!("form");
+    on_base.as_object_mut().unwrap().remove("on");
+    r.write("proofs.json", &json!([on_base]).to_string());
+    let refused = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
+    assert!(refused.has("a correct throwaway version made wrong"), "{}", refused.out);
+
+    // Below red a run on the base takes.
+    let r = floor_project("");
+    start(&r, true);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    let launch = r.gdd(&["launch", ID, "checks"]);
+    assert_eq!(launch.code, 0, "{}", launch.out);
+    let prompt = launch.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("On yellow the layer takes as a rejecting entry the test's failing run, wherever it ran"), "{prompt}");
+    assert!(!prompt.contains("On red"), "{prompt}");
+}

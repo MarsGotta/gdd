@@ -1007,7 +1007,7 @@ fn a_later_checks_round_is_pointed_at_the_proofs_it_may_keep() {
     let rose = r.gdd(&["launch", "kp", "checks"]);
     let prompt = rose.facts["prompt"].as_str().unwrap();
     assert!(!prompt.contains("accepted last"), "{prompt}");
-    assert!(prompt.contains("a passing entry for each"), "{prompt}");
+    assert!(prompt.contains("Each test with a rejecting entry needs a passing entry too"), "{prompt}");
 }
 
 fn sealed_nothing(r: &Repo, id: &str) -> Run {

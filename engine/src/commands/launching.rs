@@ -456,7 +456,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
             s.push("Look for the old checks the retirement leaves wrong and correct them before building. Report the sweep even if no test had to change.".into());
         }
         match p.nature() {
-            "fix" => s.push("Write and seal a regression check without adding scenarios. Run it on the pre-fix product and give a rejects proof naming its machine gate and test, the base commit in on, and the failed assertion in failed and in the output tail. The gates run it on the fix.".into()),
+            "fix" => s.push("Write and seal a regression check without adding scenarios. The gates run it on the fix.".into()),
             "checks" => s.push("Make the change to the checks and seal it. The product stays as it is.".into()),
             "debt" => s.push("Write scenarios for what the product already does in the checkout that holds the change log. Tag them @observed with an @id. Have the person run gdd confirm for each scenario before you seal the confirmed text and its checks. The product stays as it is.".into()),
             _ => {}
@@ -492,7 +492,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     match role {
         "checks" => {
             if p.nature() == "new" && p.has_brief() {
-                s.push("Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen. In each rejecting json proof, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal example in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named check on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`).".into());
+                s.push("Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen.".into());
             }
             s.push(format!(
                 "{} Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
@@ -1195,21 +1195,7 @@ fn prompt_for(
             "Before the gdd-report block, give a json block with one claim per gate you ran this round. Count every failed run in failures, including a final failure. Use 0 when it never failed. Give the last run's evidence: [{\"gate\":\"<gate id>\",\"failures\":0,\"command\":\"<command>\",\"exit\":0,\"tail\":\"<its last lines>\"}]."
                 .into(),
         ),
-        "checks" => {
-            if let Ok(required) = super::reports::required_proofs(l, id)
-                && !required.is_empty()
-            {
-                let list = required.into_iter().collect::<Vec<_>>().join(", ");
-                s.push("In the proofs JSON, use `gate` for the gate id and `check` for `rejects` or `passes`.".into());
-                s.push(if setup {
-                    format!("Give both a rejecting and a passing proof for each gate: {list}.")
-                } else if p.color.as_deref() == Some("red") {
-                    format!("Give each scenario test its rejecting entry under the gate it runs in, and a passing entry for each, or one without `test` for its whole gate. On red a rejecting entry is its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary: a test that never started rejects nothing. Each of these gates needs at least one, and only entries under them count: {list}.")
-                } else {
-                    format!("Give each scenario test its rejecting entry under the gate it runs in. Each of these gates needs at least one, and only entries under them count: {list}.")
-                });
-            }
-        }
+        "checks" => s.extend(super::reports::proof_rules(l, id)),
         "review" => {
             if let Some((why, lacks)) = sent_back {
                 s.push(if fresh {

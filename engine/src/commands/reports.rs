@@ -904,6 +904,58 @@ pub(super) fn required_proofs(l: &Loaded, id: &str) -> R<BTreeSet<String>> {
     Ok(required)
 }
 
+/// A rejecting entry where red asks for one: what `proof_runs` counts as `seen`.
+const ON_WRONG: &str = "its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary";
+
+/// The passing entry red asks for beside each test's rejecting one.
+const PASSING: &str = "a passing entry too, exit 0 and the same `test`, its run on that correct version, or one without `test` that passes its whole gate";
+
+/// Every rule of the proofs that `check_proofs` and the fix's regression hold a checks report to,
+/// for the color the change is held to, said in the checks launch before the role starts: kept
+/// here, beside them, so the two change together. In one project the prompt asked for a run on a
+/// version made wrong only for @preserve, the red role proved its tests on the base without the
+/// product, and the layer refused its report after 41 minutes.
+pub(super) fn proof_rules(l: &Loaded, id: &str) -> Vec<String> {
+    let p = &l.state.progress;
+    let mut rules = vec![];
+    if let Ok(required) = required_proofs(l, id)
+        && !required.is_empty()
+    {
+        let list = required.into_iter().collect::<Vec<_>>().join(", ");
+        rules.push("In the proofs JSON, use `gate` for the gate id and `check` for `rejects` or `passes`.".into());
+        rules.push(if log_kind(id) == LogKind::Setup {
+            format!("Give both a rejecting and a passing proof for each gate: {list}.")
+        } else {
+            format!("Give each scenario test its rejecting entry under the gate it runs in. Each of these gates needs at least one, and only entries under them count: {list}.")
+        });
+    }
+    if log_kind(id) == LogKind::Setup {
+        return rules;
+    }
+    // Below red only a change a person lowered, or one that already owes them, touches protected
+    // paths: red says it for every test.
+    let protected = (!p.gate_proofs_due.is_empty() || p.lowered.is_some()).then(|| {
+        format!("A gate you add on protected paths takes as each test's rejecting entry {ON_WRONG}, and needs {PASSING}.")
+    });
+    if p.nature() == "fix" {
+        rules.push("Prove the regression check, on any color, with a rejecting run on the pre-fix product: its machine gate in `gate`, the full <base> commit in `on`, the sealed test's repository-relative path in `test`, and in `failed` the expectation that failed, which `tail` holds.".into());
+        rules.extend(protected);
+        return rules;
+    }
+    if p.nature() == "new" && p.has_brief() {
+        rules.push("In each rejecting entry, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal example in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named check on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`).".into());
+    }
+    match p.color_now() {
+        Some("red") => rules.push(format!("On red the layer takes as a rejecting entry only {ON_WRONG}. A run on <base>, without the product, rejects nothing, nor does a test that never started. Each test with a rejecting entry needs {PASSING}. Discard the throwaway version before sealing.")),
+        Some(color) => {
+            rules.push(format!("On {color} the layer takes as a rejecting entry the test's failing run, wherever it ran: on <base>, without the product, too. It asks for no `on`, `failed` or passing entry, except for @preserve."));
+            rules.extend(protected);
+        }
+        None => {}
+    }
+    rules
+}
+
 fn missing_proof(id: &str, why: impl Into<String>) -> Fail {
     Fail::refuse(
         "missing-proofs",
