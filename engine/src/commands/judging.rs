@@ -156,22 +156,50 @@ fn confirms_scenario_draft(l: &Loaded) -> R<bool> {
             || p.scenarios_confirmed || waiting::protected_question(l, "")?))
 }
 
-fn draft_question(l: &Loaded, line: usize, draft: &Value) -> R<String> {
-    let evidence = json!({"draft": draft, "base_files": l.state.progress.brief_files});
-    let hash = git::hash_bytes(&l.project.root, evidence.to_string().as_bytes()).map_err(Fail::usage)?;
-    Ok(format!("Judgment line {line}. Approve scenario draft {hash}?"))
+/// Where the person reads the scenario draft of a judgment line; git leaves it out.
+fn draft_shown(id: &str, line: usize) -> String {
+    format!(".gdd/drafts/{id}-scenarios-{line}.md")
 }
 
-fn draft_waiting(id: &str, what: &str, draft: &Value, ask: Option<String>) -> Value {
+/// The question of a scenario draft: the hash of the proposal and its base files, and the file it
+/// writes for the person, with the features as `gdd brief` will write them once they say yes.
+fn draft_question(l: &Loaded, id: &str, line: usize, draft: &Value) -> R<String> {
+    let evidence = json!({"draft": draft, "base_files": l.state.progress.brief_files});
+    let hash = git::hash_bytes(&l.project.root, evidence.to_string().as_bytes()).map_err(Fail::usage)?;
+    let shown = draft_shown(id, line);
+    let mut text = format!("# The scenario draft of judgment line {line} for {id}\n\n\
+        Once the person says yes: gdd answer {id} yes, then gdd brief {id}, which writes it and seals it.\n");
+    if draft["features"].is_object() {
+        text.push_str(&format!("\n{}\n", str_of(draft, "text")));
+    }
+    for (file, gherkin) in draft_targets(l, id, draft) {
+        text.push_str(&format!("\n## {file}\n\n```gherkin\n{}\n```\n", gherkin.trim_end()));
+    }
+    let path = l.project.root.join(&shown);
+    crate::project::write_path(&l.project.root, &path, true)
+        .and_then(|path| std::fs::write(path, text))
+        .map_err(|e| crate::out::io(&path, e))?;
+    Ok(format!("Judgment line {line}. Approve scenario draft {hash}, in {shown}?"))
+}
+
+/// Whether a question asked is this draft's, as this layer asks it or as one before it did,
+/// naming no file.
+fn asks_draft(asked: &str, what: &str) -> bool {
+    asked == what || what.split_once(", in ").is_some_and(|(stem, _)| asked == format!("{stem}?"))
+}
+
+fn draft_waiting(id: &str, line: usize, what: &str, draft: &Value, ask: Option<String>) -> Value {
     let mut event = decision_waiting(id, "decision", what, ask);
     event["answer"] = json!(format!("gdd answer {id} yes"));
     event["draft"] = draft.clone();
+    event["file"] = json!(draft_shown(id, line));
+    event["apply"] = json!(format!("gdd brief {id}"));
     event
 }
 
 fn draft_ask(entries: &[Entry], after: usize, what: &str) -> Option<usize> {
     log::events(entries).into_iter().rev().find_map(|(line, v)| {
-        (line > after && log::kind(v) == "ask" && v["of"] == "decision" && v["what"] == what)
+        (line > after && log::kind(v) == "ask" && v["of"] == "decision" && asks_draft(str_of(v, "what"), what))
             .then_some(line)
     })
 }
@@ -183,12 +211,12 @@ pub(super) fn pending_draft(l: &Loaded, id: &str) -> R<Option<Value>> {
         return Ok(None);
     };
     let draft = &v["judgment"];
-    let what = draft_question(l, line, draft)?;
+    let what = draft_question(l, id, line, draft)?;
     if let Some(open) = l.state.progress.open_ask() {
-        return Ok((open.of == "decision" && open.what == what).then(|| draft_waiting(id, &what, draft, None)));
+        return Ok((open.of == "decision" && asks_draft(&open.what, &what)).then(|| draft_waiting(id, line, &what, draft, None)));
     }
     Ok(draft_ask(&l.entries, line, &what).is_none().then(|| {
-        draft_waiting(id, &what, draft, Some(run::ask_command(id, "decision", &what)))
+        draft_waiting(id, line, &what, draft, Some(run::ask_command(id, "decision", &what)))
     }))
 }
 
@@ -196,7 +224,7 @@ fn require_draft_confirmation(l: &Loaded, id: &str, line: usize, v: &Value) -> R
     if !v["person_reason"].is_string() && !confirms_scenario_draft(l)? {
         return Ok(());
     }
-    let what = draft_question(l, line, &v["judgment"])?;
+    let what = draft_question(l, id, line, &v["judgment"])?;
     let ask = draft_ask(&l.entries, line, &what);
     if ask.is_some_and(|ask| log::events(&l.entries).into_iter().any(|(n, answer)| {
         n > ask && log::kind(answer) == "answer" && answer["of"] == "decision"
@@ -207,8 +235,8 @@ fn require_draft_confirmation(l: &Loaded, id: &str, line: usize, v: &Value) -> R
     Err(Fail::refuse(
         "draft-unconfirmed",
         format!("the person has not said yes to the exact scenario draft on line {line}"),
-        format!("show them the proposal. To record a yes, {} then gdd answer {id} yes. For a revision, run gdd judge {id} scenarios",
-            run::ask_command(id, "decision", &what)),
+        format!("show them the proposal in {}. To record a yes, {} then gdd answer {id} yes. For a revision, run gdd judge {id} scenarios",
+            draft_shown(id, line), run::ask_command(id, "decision", &what)),
     ))
 }
 
@@ -433,20 +461,30 @@ fn check_brief_draft(draft: &Value, id: &str) -> R<()> {
     Ok(())
 }
 
+fn current_features(l: &Loaded) -> Vec<&str> {
+    l.state.progress.brief_files.keys().filter(|file| file.ends_with(".feature")).map(String::as_str).collect()
+}
+
+/// The feature files a scenarios draft writes, each with its text as the draft gives it.
+fn draft_targets<'a>(l: &Loaded, id: &str, draft: &'a Value) -> Vec<(String, &'a str)> {
+    match draft["features"].as_object() {
+        Some(files) => files.iter().map(|(file, text)| (file.clone(), text.as_str().unwrap_or_default())).collect(),
+        None => {
+            let file = match current_features(l).as_slice() {
+                [file] => (*file).to_owned(),
+                _ => format!("features/{id}.feature"),
+            };
+            vec![(file, str_of(draft, "text"))]
+        }
+    }
+}
+
 fn draft_features(l: &Loaded, id: &str, draft: &Value) -> R<Vec<(String, String)>> {
     check_brief_draft(draft, id)?;
     let default = format!("features/{id}.feature");
-    let current: Vec<_> = l.state.progress.brief_files.keys().filter(|file| file.ends_with(".feature"))
-        .map(String::as_str).collect();
-    let targets = match draft["features"].as_object() {
-        Some(files) => files.iter().map(|(file, text)| (file.clone(), text.as_str().unwrap_or_default())).collect(),
-        None => {
-            let file = if let [file] = current.as_slice() { (*file).to_owned() } else { default.clone() };
-            vec![(file, str_of(draft, "text"))]
-        }
-    };
+    let current = current_features(l);
     let mut edits = Vec::new();
-    for (file, text) in targets {
+    for (file, text) in draft_targets(l, id, draft) {
         if !(current.contains(&file.as_str()) || current.is_empty() && file == default) {
             return Err(Fail::refuse(
                 "draft-feature",
@@ -1286,7 +1324,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
         let Some(why) = person else { return Ok(()) };
         let draft = kind == "scenarios" && result["decision"] == "draft";
         let (of, what) = if draft {
-            ("decision", draft_question(&l, line, &result)?)
+            ("decision", draft_question(&l, id, line, &result)?)
         } else {
             decision_question(&l, line, &result, &why)
         };
@@ -1305,7 +1343,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             ));
         }
         record_inner(ctx, id, "ask", &ask)?;
-        show_wait(out, if draft { draft_waiting(id, &what, &result, None) } else { decision_waiting(id, of, &what, None) });
+        show_wait(out, if draft { draft_waiting(id, line, &what, &result, None) } else { decision_waiting(id, of, &what, None) });
         Ok(())
     })
 }

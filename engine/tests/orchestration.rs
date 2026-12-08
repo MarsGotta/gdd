@@ -472,6 +472,13 @@ esac
     assert_eq!(pending["event"], "waiting", "{}", run.err);
     assert_eq!(pending["answer"], "gdd answer payments yes");
     assert!(pending["draft"]["text"].as_str().unwrap().contains("it says ready"));
+    // The person reads the draft in a file the question names, with how it is applied.
+    let shown = pending["file"].as_str().unwrap();
+    assert!(shown.starts_with(".gdd/drafts/") && pending["what"].as_str().unwrap().contains(shown), "{pending}");
+    let text = r.read(shown);
+    assert!(text.contains("## features/payments.feature") && text.contains("it says ready"), "{text}");
+    assert!(text.contains("gdd answer payments yes") && text.contains("gdd brief payments"), "{text}");
+    assert_eq!(pending["apply"], "gdd brief payments", "{pending}");
     let feature = "gdd-seal/payments:features/payments.feature";
     assert!(r.git(&["show", feature]).contains("it says ok"));
 
@@ -500,7 +507,9 @@ esac
     r.gdd(&["run", "payments"]);
     assert!(r.git(&["show", feature]).contains("it says ok"));
 
-    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", revised_question]).code, 0);
+    // The question as an older layer asked it, naming no file, is still this one.
+    let (asked_before, _) = revised_question.split_once(", in ").unwrap();
+    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", &format!("{asked_before}?")]).code, 0);
     assert_eq!(r.gdd(&["answer", "payments", "yes"]).code, 0);
     let run = r.gdd(&["run", "payments"]);
     assert_eq!(events(&run).last().unwrap()["event"], "waiting", "{}", run.err);
