@@ -619,23 +619,37 @@ printf '%s
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
-/// Several changes advance from one checkout: while a judgment runs, another change's log and
-/// journal grow by lines, its role commits on its branch and its seal is cut, and a session's
-/// hooks write what git ignores. None of it is this change or the plan, and the judgment stands.
+/// Holds the run lock of a change, as a `gdd run` of it does, while the value lives.
+fn hold_run(r: &Repo, id: &str) -> std::fs::File {
+    let uid = std::process::Command::new("id").arg("-u").output().unwrap();
+    let git = r.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let dir = std::path::Path::new(&git).join(format!("gdd-runs-{}", String::from_utf8_lossy(&uid.stdout).trim()))
+        .join("automation").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("automation.lock")).unwrap();
+    lock.try_lock().unwrap();
+    std::fs::write(dir.join("automation.pid"), format!("{}\n", std::process::id())).unwrap();
+    lock
+}
+
+/// Several changes advance from one checkout: while a judgment runs, another change whose run
+/// holds its lock appends to its log and journal and its role commits on its branch, and a
+/// session's hooks write what git ignores. The judgment stands.
 #[test]
-fn a_judgment_is_kept_while_other_work_goes_on_in_the_checkout() {
+fn a_judgment_is_kept_while_another_changes_run_goes_on() {
     let r = judgment_repo();
     r.write(".gitignore", "gdd/log/\n.remember/\n");
     r.commit("Ignore the session's notes");
     r.git(&["branch", "work/other"]);
     r.write("gdd/log/other.jsonl", "{\"line\":1}\n");
+    r.write("gdd/log/other.engine.jsonl", "{\"command\":\"run\"}\n");
     brief(&r, "search");
+    let _running = hold_run(&r, "other");
     r.write(".gdd/judge", &format!(r#"
 mkdir -p '{0}/.remember' && printf 'now\n' > '{0}/.remember/now.md'
 printf '{{"line":2}}\n' >> '{0}/gdd/log/other.jsonl'
 printf '{{"command":"next"}}\n' >> '{0}/gdd/log/other.engine.jsonl'
 git -C '{0}' branch -f work/other "$(git -C '{0}' commit-tree 'work/other^{{tree}}' -p work/other -m 'Another change goes on')"
-git -C '{0}' branch gdd-seal/other work/other
 printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
 "#, r.root.display()));
     let run = r.gdd(&["judge", "search", "split"]);
@@ -644,30 +658,40 @@ printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
 }
 
 /// What a judgment still may not touch, named in its refusal: the plan and the change's own files,
-/// another change's log rewritten, the index, a branch that isn't another change's moving forward,
-/// and a file git would take that wasn't there.
+/// a file a commit could take, a tracked file deleted, the index, a branch that isn't another
+/// running change's moving forward, a new branch or log, and another change's log or branch when
+/// no run of it holds its lock.
 #[test]
 fn a_judgment_that_touches_the_product_or_its_record_is_refused_naming_it() {
+    let forward = "git branch -f work/other \"$(git commit-tree 'work/other^{tree}' -p work/other -m more)\"";
     let cases = [
-        ("printf 'more\\n' >> gdd/constitution.md", "gdd/constitution.md"),
-        ("printf '\\n' >> gdd/blueprint.md", "gdd/blueprint.md"),
-        ("mkdir -p gdd/briefs && printf 'x\\n' > gdd/briefs/other.md", "gdd/briefs/other.md"),
-        ("printf 'x\\n' > src/core/extra.txt", "src/core/extra.txt"),
-        ("printf '{}\\n' > gdd/log/other.jsonl", "gdd/log/other.jsonl"),
-        ("printf '{}\\n' >> gdd/log/search.jsonl", "gdd/log/search.jsonl"),
-        ("git add src/core/app.txt", "src/core/app.txt in the index"),
-        ("git branch added-by-judgment", "refs/heads/added-by-judgment"),
-        ("git branch -f work/other main~1", "refs/heads/work/other"),
-        ("git update-ref refs/heads/gdd-seal/search main~1", "refs/heads/gdd-seal/search"),
+        ("printf 'more\\n' >> gdd/constitution.md", "gdd/constitution.md", false),
+        ("printf '\\n' >> gdd/blueprint.md", "gdd/blueprint.md", false),
+        ("mkdir -p gdd/briefs && printf 'x\\n' > gdd/briefs/other.md", "gdd/briefs/other.md", false),
+        ("printf 'x\\n' > src/core/extra.txt", "src/core/extra.txt", false),
+        ("rm src/pay/pay.txt", "src/pay/pay.txt", false),
+        ("printf 'x\\n' >> .gdd/tracked.txt", ".gdd/tracked.txt", false),
+        ("printf '{}\\n' > gdd/log/other.jsonl", "gdd/log/other.jsonl", true),
+        ("printf '{}\\n' >> gdd/log/other.jsonl", "gdd/log/other.jsonl", false),
+        ("printf '{}\\n' > gdd/log/other.engine.jsonl", "gdd/log/other.engine.jsonl", true),
+        ("printf '{}\\n' >> gdd/log/search.jsonl", "gdd/log/search.jsonl", false),
+        ("git add src/core/app.txt", "src/core/app.txt in the index", false),
+        ("git branch added-by-judgment", "refs/heads/added-by-judgment", false),
+        ("git branch -f work/other main~1", "refs/heads/work/other", true),
+        (forward, "refs/heads/work/other", false),
+        ("git branch gdd-seal/other work/other", "refs/heads/gdd-seal/other", true),
+        ("git update-ref refs/heads/gdd-seal/search main~1", "refs/heads/gdd-seal/search", false),
     ];
-    for (write, named) in cases {
+    for (write, named, held) in cases {
         let r = judgment_repo();
         r.write("gdd/constitution.md", "# Constitution\n");
-        r.commit("The constitution");
+        r.write(".gdd/tracked.txt", "tracked\n");
+        r.commit("The constitution and a tracked file in the layer's folder");
         r.git(&["branch", "work/other"]);
         r.write("gdd/log/other.jsonl", "{\"line\":1}\n");
         r.write("src/core/app.txt", "a pending edit\n");
         brief(&r, "search");
+        let _running = held.then(|| hold_run(&r, "other"));
         r.write(".gdd/judge", &format!("cd '{}' && {write}\nprintf '%s\\n' '{{\"decision\":\"one\",\"text\":\"One behavior.\"}}'\n", r.root.display()));
         let run = r.gdd(&["judge", "search", "split"]);
         assert_eq!(run.facts["refused"], "judgment-wrote-product", "{write}: {}", run.out);
