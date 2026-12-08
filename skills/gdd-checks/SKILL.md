@@ -39,7 +39,7 @@ Template: `[{"gate":"<gate id>","scenario":"<id>","example":"<sealed file:line>"
 
 Filled in: `[{"gate":"form","scenario":"required-value","example":"checks/required.rules:9","test":"rejects a missing value","wrong":"accepts an incomplete record","check":"rejects","command":"./checks/required checks/required.rules","exit":1,"tail":"accepted record 4 with no value"}]`
 
-For `@property`, add `variation` with the distinct file and line that exercise other inputs. Record `passes` where you saw it pass. For `@preserve`, give the full base commit in `on` for the pass and use the same check and command for the rejecting run. For a planted fault, record `"on":"wrong"`, quote the failed assertion in `failed`, and make `tail` the output from that line to the end: the last lines alone are often only the summary. For a `fix`, seal a regression check and give its repository-relative file path in `test`. The layer checks it against the seal. Record its rejecting run on the full base commit in `on`, with the assertion in `failed` and `tail`.
+For `@property`, add `variation` with the distinct file and line that exercise other inputs. Record `passes` where you saw it pass. For a planted fault, record `"on":"wrong"`, quote the failed assertion in `failed`, and make `tail` the output from that line to the end: the last lines alone are often only the summary. For a `fix`, seal a regression check and give its repository-relative file path in `test`. The layer checks it against the seal. Record its rejecting run on the full base commit in `on`, with the assertion in `failed` and `tail`.
 
 ## The project's gates
 
@@ -60,7 +60,7 @@ For a gate trial on protected work or a legacy setup, use a disposable copy. Pla
 
 ## Report
 
-Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. If the layer refused your report, fix the report, never the round. Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction. If blocked, name `file:line` or `gate <id>`, or give the question you need answered. Say what would unblock you and use `stopped` in the report.
+Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Put there what the builder must know too: its launch quotes it. If the layer refused your report, fix the report, never the round. Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction. If blocked, name `file:line` or `gate <id>`, or give the question you need answered. Say what would unblock you and use `stopped` in the report.
 
 ```gdd-report
 skill: gdd-checks 0.24.0

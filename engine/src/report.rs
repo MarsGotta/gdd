@@ -677,7 +677,13 @@ pub(crate) fn parse_with_blueprint(
         "MISSING:",
         &["LATER:", "NOTES FOR THE BUILDER:", "EVIDENCE:"],
     );
-    r.missing = missing_lines(r.verdict.as_deref().unwrap_or(&r.result), missing.iter().map(String::as_str));
+    // A checks role's MISSING holds what it couldn't settle, for the brief and for the builder,
+    // whatever its result; a reading's, only the gaps of a fix.
+    r.missing = if r.skill == "gdd-checks" {
+        bounded_lines(missing.iter().map(String::as_str))
+    } else {
+        missing_lines(r.verdict.as_deref().unwrap_or(&r.result), missing.iter().map(String::as_str))
+    };
     r.understood = bounded_lines(
         section(text, "UNDERSTOOD:", &["LATER:", "MISSING:", "COLOR:"])
             .iter()

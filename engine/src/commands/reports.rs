@@ -362,6 +362,10 @@ pub(super) fn write_report(
     if matches!(st, "review" | "reading") && !r.later.is_empty() {
         m.insert("later".into(), json!(r.later));
     }
+    // What the checks role left under MISSING reaches the builder's launch.
+    if st == "checks" && !stopped && !r.missing.is_empty() {
+        m.insert("missing".into(), json!(r.missing));
+    }
     // Evidence is for the person who approves a change that passed.
     let evidence = st == "review" && result == "pass" && !r.evidence.is_empty();
     if evidence {
@@ -402,7 +406,8 @@ pub(super) fn write_report(
         ));
     }
     if !r.missing.is_empty() {
-        out.say(format!("MISSING, for the brief: {}", r.missing.join("; ")));
+        let whose = if st == "checks" { "the brief, and the builder's launch quotes it" } else { "the brief" };
+        out.say(format!("MISSING, for {whose}: {}", r.missing.join("; ")));
     }
     if st == "reading" && !r.understood.is_empty() {
         out.say(format!(

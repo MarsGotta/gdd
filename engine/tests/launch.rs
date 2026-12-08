@@ -1570,3 +1570,25 @@ fn no_role_works_while_a_question_waits_so_its_minutes_count() {
     let launched = r.gdd(&["launch", "c1", "checks"]);
     assert_eq!(launched.code, 0, "{}", launched.out);
 }
+
+/// In one project the checks role left under MISSING what the builder had to know, such as a
+/// plugin that doesn't link with the framework's version, and the builder's launch didn't carry
+/// it: the orchestrator added it by hand. The builder gets those lines, quoted as data.
+#[test]
+fn the_builder_gets_what_the_checks_role_left_under_missing() {
+    let r = Repo::new();
+    approved(&r, "c1");
+    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
+    let note = "For the builder: Tauri 2.13 doesn't link with the WebDriver plugin";
+    let report = format!("MISSING:\n- {note}\n- the window must take focus\n\n{}", sealed_case("c1"));
+    let checks = r.report("c1", "checks", &report, &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let missing = r.log_lines("c1").pop().unwrap()["missing"].clone();
+    assert_eq!(missing, serde_json::json!([note, "the window must take focus"]));
+    let build = r.gdd(&["launch", "c1", "build"]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let prompt = build.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("left these under MISSING"), "{prompt}");
+    assert!(prompt.contains(&format!("- {}", serde_json::json!(note))), "{prompt}");
+    assert!(prompt.contains("- \"the window must take focus\""), "{prompt}");
+}
