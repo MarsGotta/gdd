@@ -972,7 +972,11 @@ const PASSING: &str = "a passing entry too, exit 0, its run on that correct vers
 /// product, and the layer refused its report after 41 minutes.
 pub(super) fn proof_rules(l: &Loaded, id: &str) -> Vec<String> {
     let p = &l.state.progress;
-    let mut rules = vec![];
+    // How the entries are made and handed in: by the layer from its runs, never copied by hand.
+    let mut rules = vec![
+        format!("Once your checks are on the seal, record each run you prove with gdd prove {id} <gate> rejects|passes --to <your list of proofs> [--scenario <id> --example <file:line> --variation <file:line> --test <name> --wrong <what> --on <commit> --failed <a piece of the line that failed> --deviation <a patch that makes the product wrong>] -- <command>, from the project folder: the layer runs it in its own copy of the seal and writes the entry from what it printed. With --deviation a rejecting entry says \"on\":\"wrong\", and --failed keeps in `tail` the output from that line to the end. Run nothing twice: another entry from the same run takes --again <the output gdd prove printed> in place of the command."),
+        format!("End your gdd-report block with proofs: <your list of proofs>, by its absolute path, and before you finish run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report at once and writes nothing."),
+    ];
     if let Ok(required) = required_proofs(l, id)
         && !required.is_empty()
     {

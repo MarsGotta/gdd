@@ -33,7 +33,7 @@ If a scenario needs a decision, [ask with proof](../gdd-build/references/evidenc
 
 Commit the checks on `gdd-seal/<id>` on top of the brief and scenarios. Free the branch with `git switch --detach`. When checks come back after review, correct the named checks on the same ref and leave the product untouched. Judge any protected check patch the builder proposes against the scenario before applying and proving it yourself. When the check correctly rejects the product, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its check from the seal in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
 
-For `new` and `fix`, give each scenario its own rejecting entry, even for a shared run or a brief without a path estimate. Name the gate that runs it. Seal the checks, then record each run with `gdd prove` from the project, never by hand: it runs the command in a copy of the seal and writes the proof to the list your prompt names. Run nothing twice: `--again <its output>` proves more tests from one run.
+For `new` and `fix`, give each scenario its own rejecting entry, even for a shared run or a brief without a path estimate. Name the gate that runs it. Seal the checks, then record each run with `gdd prove` from the project, never by hand: it runs the command in a copy of the seal and writes the proof to the list your prompt names.
 
 Example: `gdd prove <id> form rejects --to <list> --scenario required-value --example checks/required.rules:9 --test "rejects a missing value" --wrong "accepts an incomplete record" --failed "accepted record 4" -- ./checks/required checks/required.rules`
 

@@ -261,7 +261,7 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     let r = red_stock();
     let launch = r.gdd(&["launch", "stock", "checks"]);
     let prompt = launch.facts["prompt"].as_str().unwrap_or_default().to_string();
-    for words in ["prove stock", "proofs.json", "proofs: ", "--again", "--deviation", "--check"] {
+    for words in ["prove stock", "Your list of proofs is", "proofs.json", "proofs: ", "--again", "--deviation", "--check", "prints the test's name"] {
         assert!(prompt.contains(words), "{words}: {prompt}");
     }
     let wrong = made_wrong(&r);

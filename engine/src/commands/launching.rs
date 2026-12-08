@@ -1943,17 +1943,12 @@ fn launch_once(
     // reaches the log as the role wrote it and not as someone typed it again. With --run
     // the layer reads its output itself.
     let last_message = runs.join(LAST_MESSAGE);
-    // Proofs copied by hand were refused for what was copied wrong, round after round: the layer
-    // writes each from its run, and the role checks its report before it ends. A role resumed
-    // has it from its first prompt. What names the files of this launch goes in the last line.
+    // Where the role's list of proofs goes, which `proof_rules` tells it how to fill: a role
+    // resumed has it from its first prompt. What names the files of this launch goes in the
+    // last line.
     let mut last = vec![];
     if role == "checks" && !resuming && !resume_by_hand {
-        let proofs = runs.join("proofs.json");
-        last.push(format!(
-            "Seal your checks, then record each run you prove with gdd prove {id} <gate> rejects|passes --to {} [--scenario <id> --example <file:line> --test <name> --wrong <what> --on <commit> --failed <the line that failed> --deviation <a patch that makes the product wrong>] -- <command>, from the project folder: the layer runs it in its own copy of the seal and writes its proof from what it printed. Run nothing twice: another proof from the same run takes --again <the output gdd prove printed> instead of the command. End your gdd-report block with proofs: {}. Before you finish, run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report and writes nothing.",
-            proofs.display(),
-            proofs.display()
-        ));
+        last.push(format!("Your list of proofs is {}.", runs.join("proofs.json").display()));
     }
     if !(a.run && template.is_some()) {
         last.push(format!(
