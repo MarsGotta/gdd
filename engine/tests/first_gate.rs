@@ -544,7 +544,7 @@ fn the_checks_role_can_close_a_red_gate_gap_found_after_build() {
 }
 
 #[test]
-fn the_checks_role_is_told_to_append_a_new_gate() {
+fn a_new_gate_may_go_before_the_reviewer_but_the_approved_ones_stay_as_they_were() {
     let r = project("");
     let review = "  - id: review\n    type: reviewer\n";
     r.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
@@ -552,13 +552,23 @@ fn the_checks_role_is_told_to_append_a_new_gate() {
     start(&r, false);
     let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
     assert_eq!(reading.code, 0, "{}", reading.out);
-    let new = format!("  - id: page\n    type: machine\n    command: sh {TEST}\n");
+    // Before the reviewer is where a machine gate reads naturally: in 0.54 a role told only to
+    // append moved it to the end and dropped the install it had set with it.
+    let new = format!("  - id: page\n    type: machine\n    scope: piece\n    why: scenario:{ID}-1\n    command: sh {TEST}\n");
     r.commit_on(&format!("gdd-seal/{ID}"), None,
-        &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")],
+        &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}install: npm ci\n")), (TEST, "true\n")],
         "Insert the first machine gate before the reviewer");
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_ne!(checks.facts["refused"], "invalid-gate-addition", "{}", checks.out);
+    // A gate already approved is never changed by a checks round.
+    let changed = review.replace("reviewer\n", "reviewer\n    level: light\n");
+    r.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{CONFIG}gates:\n{new}{changed}install: npm ci\n"))],
+        "Change the approved reviewer gate");
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(checks.facts["refused"], "invalid-gate-addition", "{}", checks.out);
-    assert!(checks.has("append the machine gate to the end"), "{}", checks.out);
+    assert!(checks.has("set its `install`"), "{}", checks.out);
+    assert!(checks.has("leaving the gates already there as they are"), "{}", checks.out);
 }
 
 #[test]

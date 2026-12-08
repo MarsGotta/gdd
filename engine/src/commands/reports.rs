@@ -733,7 +733,7 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     {
         return Ok(BTreeSet::new());
     }
-    let remedy = format!("append the machine gate to the end of the gates list in {file} on gdd-seal/{id}, or restore {file} and report the checks: gdd report {id} checks <file>");
+    let remedy = format!("add the machine gates to the gates list in {file} on gdd-seal/{id}, leaving the gates already there as they are and in their order, or restore {file} and report the checks: gdd report {id} checks <file>");
     let refuse = |why: String| Fail::refuse("invalid-gate-addition", why, &remedy);
     let candidate = l.project.checked_blueprint_at(tip)?
         .filter(|bp| bp.config_path() == file)
@@ -748,15 +748,19 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
         config.shift_remove("gates");
         config.shift_remove("install");
     }
-    if same_config != existing || !rows.starts_with(old)
+    // The approved gates stay as they were and in their order; a new one may go among them,
+    // before the reviewer's as well as after.
+    let mut approved = old.iter().peekable();
+    let new_rows: Vec<&Value> = rows.iter().filter(|row| approved.next_if_eq(row).is_none()).collect();
+    if same_config != existing || approved.peek().is_some()
         || candidate.split_zones != l.bp.split_zones || candidate.body != l.bp.body
     {
-        return Err(refuse(format!("this checks step can only add gates to {file}")));
+        return Err(refuse(format!("this checks step can only add machine gates to {file} and set its `install`")));
     }
     let mut ids: BTreeSet<_> = l.bp.checks().into_iter().map(|gate| gate.id).collect();
     ids.insert("seal".into());
     let mut added = BTreeSet::new();
-    for row in &rows[old.len()..] {
+    for row in new_rows {
         let name = str_of(row, "id");
         if !crate::valid_id(name) || !ids.insert(name.into()) || row["type"] != "machine"
             || !candidate.check(name).is_some_and(|gate| gate.triggered_by("touch"))

@@ -1190,7 +1190,7 @@ The website tells a change in six steps, the ones of its delicate case. They are
 - Decisions 242 and 283. Protecting a path takes a reason. Earning trust also takes a measurement.
 - Decision 251. Each negative goal verdict names the missing gate or records that there was none. A repeated not-yet verdict leaves one follow-up item.
 - Decisions 249, 279 and 282. Inventory reports the debt it can identify per piece, including the path of a unittest failure.
-- Decision 258. The refusal for an inserted gate tells the checks role to append it.
+- Decision 258. The refusal for an inserted gate tells the checks role to append it (decision 341 accepts it among the approved gates instead).
 - Decision 252. The sitting counts approvals in the person review row.
 - Decisions 235 and 261. Next warns when changes touch the same path, and the person's message names the gates chosen from actual paths.
 - Decision 289. The build prompt says what the change retires.
@@ -1298,6 +1298,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 340. **The product keeps its own commands, and the lint check limits each function.** The shop's constitution named `npm run check:form`, `npm run test:unit` and `npm run test:start`, and none of them existed. Its manifest had only `build` and `preview`, the type config lived only in `gdd/checks`, and the bench judge got "Missing script: test". The cart logic sat in one function of 125 lines that the form gate let through, because it ran no linter.
     - **Two configs, one direction.** The gates call their tools with the config their commands name, sealed. In a new project the checks role installs the judges and their config under `gdd/checks/`, so the root stays the product's. The builder makes each command in the constitution's table run from a fresh copy and adds the missing ones as product code: a type config at the root and `lint`, `typecheck` and `test` scripts, with `test` running every test, the sealed ones included. The product's config can extend the gate's. The gate's never extends the product's, and a tool that looks for the nearest `tsconfig.json` on its own gets the gate's named in its config, so a product edit can't change the judge. The gates still call their tools directly.
     - **Size and complexity at the first rung.** The floor's lint check sets a cyclomatic complexity limit and a function length limit in its own config. The recipe proposes 10, the limit NIST SP 500-235 recommends, and about 50 lines of code, and the checks role takes those values unless the team moves them. Python has no lines-per-function rule in Ruff, so length there counts statements. An existing project gives each breach a `gdd-failure:` ID from its rule, file and function, and `debt: compare` keeps the inherited ones as debt.
+
+341. **A new gate goes where it reads best, and the approved ones stay as they were.** On the shop's first change the checks role put its floor gates before the reviewer's, where a machine gate reads naturally, and set the `install` its tools needed in a fresh copy. The layer wanted them appended at the end (decision 258) and refused with "this checks step can only add gates". The role moved them to the end and dropped the `install` with them, the gates found no tools in a fresh copy, and the change never got out of the loop that followed. A checks round now adds machine gates anywhere in the list, as long as the gates already approved keep their place, their order and every field; its refusal says it may set `install` as well.
 
 ## Still open
 
