@@ -186,11 +186,45 @@ pub(crate) fn automation_elsewhere(root: &Path, id: &str) -> io::Result<bool> {
     }
 }
 
-/// The process that holds the automated run of `id`, by the pid its lock records, when one does.
-pub(crate) fn automation_holder(root: &Path, id: &str) -> Option<String> {
+/// The folder of the automated run of `id`: its lock and the pid of the process that holds it.
+pub(crate) fn automation_dir(root: &Path, id: &str) -> PathBuf {
+    automation_project(root).join(id)
+}
+
+/// The process that holds the automated run of `id`, by the pid its lock records, and how many
+/// seconds it has run: only a live process of the layer counts, and when that can't be told, none
+/// does.
+pub(crate) fn automation_holder(root: &Path, id: &str) -> Option<(String, u64)> {
+    use std::io::Read;
     automation_active(root, Some(id)).ok()??;
-    let pid = std::fs::read_to_string(automation_project(root).join(id).join("automation.pid")).ok()?;
-    Some(pid.trim().to_owned())
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut pid = String::new();
+    options.open(automation_dir(root, id).join("automation.pid")).ok()?.read_to_string(&mut pid).ok()?;
+    let pid = pid.trim();
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ps = std::process::Command::new("ps").args(["-o", "etime=", "-o", "comm=", "-p", pid]).output().ok()?;
+    let shown = String::from_utf8_lossy(&ps.stdout);
+    let (age, program) = shown.trim().split_once(char::is_whitespace)?;
+    let layer = ps.status.success() && Path::new(program.trim()).file_name().is_some_and(|name| name == "gdd");
+    layer.then(|| Some((pid.to_owned(), seconds(age)?))).flatten()
+}
+
+/// How long a process has run, as `ps` writes it, `[[dd-]hh:]mm:ss`, in seconds.
+fn seconds(etime: &str) -> Option<u64> {
+    let (days, clock) = match etime.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, etime),
+    };
+    let clock = clock.split(':').try_fold(0u64, |total, part| Some(total * 60 + part.parse::<u64>().ok()?))?;
+    Some(days * 86_400 + clock)
 }
 
 /// Create a file that must not exist yet, readable by this user only.

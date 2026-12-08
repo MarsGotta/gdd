@@ -619,12 +619,17 @@ printf '%s
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
-/// Holds the run lock of a change, as a `gdd run` of it does, while the value lives.
-fn hold_run(r: &Repo, id: &str) -> std::fs::File {
+/// The folder of a change's automated run: its lock and the pid of the process that holds it.
+fn run_dir(r: &Repo, id: &str) -> std::path::PathBuf {
     let uid = std::process::Command::new("id").arg("-u").output().unwrap();
     let git = r.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    let dir = std::path::Path::new(&git).join(format!("gdd-runs-{}", String::from_utf8_lossy(&uid.stdout).trim()))
-        .join("automation").join(id);
+    std::path::Path::new(&git).join(format!("gdd-runs-{}", String::from_utf8_lossy(&uid.stdout).trim()))
+        .join("automation").join(id)
+}
+
+/// Holds the run lock of a change in this test's own process, which isn't the layer.
+fn hold_run(r: &Repo, id: &str) -> std::fs::File {
+    let dir = run_dir(r, id);
     std::fs::create_dir_all(&dir).unwrap();
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("automation.lock")).unwrap();
     lock.try_lock().unwrap();
@@ -632,27 +637,47 @@ fn hold_run(r: &Repo, id: &str) -> std::fs::File {
     lock
 }
 
-/// Several changes advance from one checkout: while a judgment runs, another change whose run
-/// holds its lock appends to its log and journal and its role commits on its branch, and a
-/// session's hooks write what git ignores. The judgment stands.
+/// The judge of the repository's judgments: one for `other` waits, as a long one does, and one
+/// for `search` does what `then` says and answers.
+fn judges_both(r: &Repo, then: &str) {
+    r.write(".gdd/judge", &format!(r#"
+if grep -q 'Hide the other field' "$2"; then sleep 20; exit 0; fi
+{then}
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#));
+}
+
+/// Several changes advance from one checkout: while a judgment runs, another change's judgment,
+/// started before it in its own run of the layer, appends to its log and journal and moves its
+/// branch on, and a session's hooks write what git ignores. The judgment stands.
 #[test]
 fn a_judgment_is_kept_while_another_changes_run_goes_on() {
     let r = judgment_repo();
     r.write(".gitignore", "gdd/log/\n.remember/\n");
     r.commit("Ignore the session's notes");
     r.git(&["branch", "work/other"]);
-    r.write("gdd/log/other.jsonl", "{\"line\":1}\n");
-    r.write("gdd/log/other.engine.jsonl", "{\"command\":\"run\"}\n");
     brief(&r, "search");
-    let _running = hold_run(&r, "other");
-    r.write(".gdd/judge", &format!(r#"
+    let other = r.gdd(&["brief", "other", "--paths", "src/ui/page.txt", "--request", "Hide the other field."]);
+    assert_eq!(other.code, 0, "{}", other.out);
+    judges_both(&r, &format!(r#"
 mkdir -p '{0}/.remember' && printf 'now\n' > '{0}/.remember/now.md'
-printf '{{"line":2}}\n' >> '{0}/gdd/log/other.jsonl'
-printf '{{"command":"next"}}\n' >> '{0}/gdd/log/other.engine.jsonl'
+printf '\n' >> '{0}/gdd/log/other.jsonl'
+printf '\n' >> '{0}/gdd/log/other.engine.jsonl'
 git -C '{0}' branch -f work/other "$(git -C '{0}' commit-tree 'work/other^{{tree}}' -p work/other -m 'Another change goes on')"
-printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
 "#, r.root.display()));
+    let mut running = own_config(&mut std::process::Command::new(BIN)).current_dir(&r.root)
+        .env("GDD_RUNS_DIR", r.runs.path()).args(["judge", "other", "split"])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let pid = run_dir(&r, "other").join("automation.pid");
+    let started = std::time::Instant::now();
+    while std::fs::read_to_string(&pid).map_or(true, |p| p.trim() != running.id().to_string()) {
+        assert!(started.elapsed().as_secs() < 10, "the other change's run never took its lock");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1500));
     let run = r.gdd(&["judge", "search", "split"]);
+    let _ = running.kill();
+    let _ = running.wait();
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
@@ -709,6 +734,8 @@ fn a_judgment_that_touches_the_product_or_its_record_is_refused_naming_it() {
         (forward, "refs/heads/work/other", false),
         ("git branch gdd-seal/other work/other", "refs/heads/gdd-seal/other", true),
         ("git update-ref refs/heads/gdd-seal/search main~1", "refs/heads/gdd-seal/search", false),
+        (forward, "refs/heads/work/other", true),
+        ("printf '1\\n' > \"$(git rev-parse --path-format=absolute --git-common-dir)/gdd-runs-$(id -u)/automation/search/automation.pid\"", "automation/search/automation.pid", false),
     ];
     for (write, named, held) in cases {
         let r = judgment_repo();

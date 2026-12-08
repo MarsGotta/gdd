@@ -1036,9 +1036,10 @@ struct Checkout {
     statuses: std::collections::BTreeMap<String, String>,
     /// Each file read: a log with its bytes, any other regular file with the hash of its bytes.
     files: Settings,
-    /// The other changes whose run holds their lock, by the process that holds it: their own logs
-    /// and branches go on.
-    running: std::collections::BTreeMap<String, String>,
+    /// The other changes whose run holds their lock, by the process of the layer that holds it and
+    /// how long it has run: their own logs and branches go on.
+    running: std::collections::BTreeMap<String, (String, u64)>,
+    taken: std::time::Instant,
 }
 
 /// What is read by name, tracked, untracked or ignored: the plan and the rules every change
@@ -1102,6 +1103,8 @@ impl Checkout {
         for path in READ_BY_NAME.iter().map(|p| p.to_string()).chain(own.iter().cloned()) {
             Self::read_local(&root.join(path), false, &mut files)?;
         }
+        // This change's own run: its lock and the pid in it stay as they are.
+        Self::read_local(&crate::runs::automation_dir(root, id), true, &mut files)?;
         for path in statuses.keys().cloned().chain(untracked) {
             Self::read_local(&root.join(path), true, &mut files)?;
         }
@@ -1123,6 +1126,7 @@ impl Checkout {
             statuses,
             files,
             running,
+            taken: std::time::Instant::now(),
         })
     }
 
@@ -1176,11 +1180,12 @@ impl Checkout {
     /// What differs in `after` that another change's run doesn't explain, named as the person would
     /// look for it: that run's log and journal may only grow and its branches only move forward.
     fn changed(&self, after: &Self, root: &Path) -> Option<String> {
-        // Only a run that held its lock before this call started and holds it still, the same
-        // process, and not this one: the call can't have started it, nor any process of its own.
-        let ours = std::process::id().to_string();
+        // Only a run that held its lock before this call started and holds it still: the same live
+        // process of the layer, not this one, started before the call, which can't have started it.
+        let (ours, since) = (std::process::id().to_string(), self.taken.elapsed().as_secs());
         let running = |change: Option<&str>| change.is_some_and(|c| {
-            self.running.get(c).is_some_and(|pid| *pid != ours && after.running.get(c) == Some(pid))
+            self.running.get(c).zip(after.running.get(c))
+                .is_some_and(|((pid, _), (now, age))| pid == now && *pid != ours && *age > since)
         });
         let relative = |path: &PathBuf| path.strip_prefix(root).unwrap_or(path).display().to_string();
         let paths: std::collections::BTreeSet<String> = self.files.keys().chain(after.files.keys()).map(relative)
