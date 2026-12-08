@@ -714,3 +714,55 @@ fn the_checks_role_sets_install_with_its_gates_and_the_approval_shows_it() {
     assert!(!again.has("install:") && !question.has("install:"), "{}\n{}", again.out, question.out);
     approve(&r, &files, "Mars");
 }
+
+#[test]
+fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added_it() {
+    let r = project("");
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: boundaries, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: startup, type: machine, command: 'true', scope: whole, why: floor}}\n"));
+    r.commit("Prepare the floor");
+    approve_plan_without_context(&r);
+    let files = start(&r, true);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    setup(&r);
+    r.write("proofs.json", &json!([reject_proof()]).to_string());
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
+        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "Is there a design for the gate to read?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", ID, "There is no design yet."]).code, 0);
+    approve(&r, &files, "Mars");
+    // The person approves a plan edit on the main branch through Adjust, and the seal takes it in.
+    let adjust = |plan: &str| {
+        r.write(PLAN, plan);
+        r.git(&["add", PLAN]);
+        r.git(&["commit", "-q", "-m", "Adjust the plan"]);
+        let approved = r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars",
+            "--where", "conversation", PLAN, "gdd/protected"]);
+        assert_eq!(approved.code, 0, "{}", approved.out);
+        let merged = r.gdd(&["seal", ID, "--merge-main"]);
+        assert_eq!(merged.code, 0, "{}", merged.out);
+    };
+    adjust(&r.read(PLAN).replacen("levels:", "install: 'true'\nlevels:", 1));
+    build(&r, "new page\n", Some(&format!("gdd-seal/{ID}")));
+    // Its plan is now neither the one approved with the brief nor the main branch's, and the
+    // refusal names the way that gets out.
+    let refused = r.gdd(&["gates", ID]);
+    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
+    assert!(refused.has(&format!("gdd seal {ID} --merge-main")), "{}", refused.out);
+    // The person approves on the main branch the plan with the change's gate, as the seal holds it.
+    adjust(&format!("{}\n", r.git(&["show", &format!("gdd-seal/{ID}:{PLAN}")])));
+    r.merge_into(&format!("work/{ID}"), &[&format!("gdd-seal/{ID}")]);
+    let report = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let gates = r.gdd(&["gates", ID]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert!(gates.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page" && g["result"] == "pass"));
+    // It ships, and the next change starts under the plan the person approved on the main branch.
+    let review = r.report(ID, "review", &r.review_pass(ID, "yellow", ""), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    let shipped = r.gdd(&["ship", ID, "--merge"]);
+    assert_eq!(shipped.code, 0, "{}", shipped.out);
+    let after = r.gdd(&["brief", "another-change", "--nature", "tidy"]);
+    assert_eq!(after.code, 0, "{}", after.out);
+}

@@ -359,14 +359,20 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
         let l = judged_from_start(l, &start, out)?;
-        if let Some((file, hash)) = l.state.progress.gate_plan()
-            && git::blob_at(&ctx.root, &start, file).as_deref() != Some(hash)
-        {
-            return Err(Fail::refuse(
-                "needs-approval",
-                format!("the seal's {file} differs from the gate configuration approved with the brief"),
-                format!("restore the approved version on the seal or have the checks role seal the new gate on the updated plan, then gdd next {id}"),
-            ));
+        // The seal runs the gates approved with the brief, or the main branch's plan once it took
+        // that plan in: the person approved it there, as this step's plan guard checked, and a
+        // plan edit reaches a seal only from there.
+        if let Some((file, hash)) = l.state.progress.gate_plan() {
+            let sealed = git::blob_at(&ctx.root, &start, file);
+            let on_main = l.state.git.main_tip.as_deref().and_then(|tip| git::blob_at(&ctx.root, tip, file));
+            if sealed.as_deref() != Some(hash) && (sealed.is_none() || sealed != on_main) {
+                let main = &l.state.git.main;
+                return Err(Fail::refuse(
+                    "needs-approval",
+                    format!("the seal's {file} is neither the version approved with the brief nor {main}'s"),
+                    format!("a plan edit reaches the seal only from {main}: show the person the plan the seal holds, git show gdd-seal/{id}:{file}, and once they approve it on {main} through Adjust, gdd seal {id} --merge-main"),
+                ));
+            }
         }
         let edits = super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, &head)?;
         super::sealing::check_build_test_edits(ctx, &l, &edits, &head)?;
