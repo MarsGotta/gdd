@@ -186,9 +186,10 @@ fn a_scenario_redraft_keeps_the_sealed_brief_and_other_features() {
     let feature = "features/catalogue.feature";
     let other = "features/catalogue-stock.feature";
     let original = ok_feature(id);
-    let revised = original.replace("it says ok", "it says ready");
+    let revised = original.replace("it says ok", "it says ready")
+        + "    @brief:catalogue @id:catalogue-3\n    Scenario: It says when\n      Given the app\n      When I read its status\n      Then it says when\n";
     let other_text = original.replace("catalogue-1", "catalogue-2");
-    let body = "---\nversion: 2\n---\n\n# Catalogue\n\n## Request\n\nShow the catalogue.\n\n## What waits for later\n\n- Item variants\n\n## Decisions\n\n- The catalogue sorts by name.\n\n## Gates\n\n- Browse the catalogue at the base.\n\n## Undoing it\n\nUndo: Revert the catalogue change.\n\n## Closing it\n\nExpected: Show the catalogue.\nSignal: People see the items\nWhere: Catalogue\n";
+    let body = "---\nversion: 2\nscenarios:\n  - catalogue-1\n---\n\n# Catalogue\n\n## Request\n\nShow the catalogue.\n\n## What waits for later\n\n- Item variants\n\n## Decisions\n\n- The catalogue sorts by name.\n\n## Gates\n\n- Browse the catalogue at the base.\n\n## Undoing it\n\nUndo: Revert the catalogue change.\n\n## Closing it\n\nExpected: Show the catalogue.\nSignal: People see the items\nWhere: Catalogue\n";
     let ok = |run: Run| assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
     r.write(".gdd/judge", &format!(r#"
 case "$(head -1 "$2")" in
@@ -223,14 +224,17 @@ esac
     assert!(prompt.contains("The catalogue sorts by name.") && prompt.contains(other));
     let run = r.gdd(&["run", id, "--max-steps", "1"]);
     assert_eq!(events(&run)[0]["command"], "gdd brief catalogue", "{}", run.err);
-    assert_eq!(r.read(brief), body);
-    assert_eq!(r.git(&["show", "gdd-seal/catalogue:gdd/briefs/catalogue.md"]), body.trim_end());
+    // The brief's header says the version the step records and lists the scenario the draft adds,
+    // and only that: the other feature's scenario wasn't listed and isn't now.
+    let updated = body.replace("version: 2\nscenarios:\n  - catalogue-1\n", "version: 3\nscenarios: [catalogue-1, catalogue-3]\n");
+    assert_eq!(r.read(brief), updated);
+    assert_eq!(r.git(&["show", "gdd-seal/catalogue:gdd/briefs/catalogue.md"]), updated.trim_end());
     assert_eq!(r.read(feature), revised);
     assert_eq!(r.read(other), other_text);
     let logged = r.log_lines(id);
     let seal = logged.iter().rfind(|event| event["event"] == "seal").unwrap();
-    assert_eq!(seal["files"].as_object().unwrap().len(), 1);
-    assert!(seal["files"][feature].is_string());
+    assert_eq!(seal["files"].as_object().unwrap().len(), 2);
+    assert!(seal["files"][feature].is_string() && seal["files"][brief].is_string());
     let latest = logged.iter().rfind(|event| event["step"] == "brief").unwrap();
     assert_eq!(latest["files"].as_object().unwrap().len(), 3);
     assert_eq!(latest["version"], 3);

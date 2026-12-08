@@ -405,7 +405,22 @@ fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
         require_draft_confirmation(l, id, line, event)?;
     }
     let scenarios = proposal.map(|(_, event)| &event["judgment"]);
-    let features = scenarios.map(|draft| draft_features(l, id, draft)).transpose()?.unwrap_or_default();
+    let mut features = scenarios.map(|draft| draft_features(l, id, draft)).transpose()?.unwrap_or_default();
+    // The brief's header follows its scenarios: the version this step records and the list it owes.
+    let brief_file = format!("gdd/briefs/{id}.md");
+    if !features.is_empty()
+        && let Some(text) = p.brief_files.get(&brief_file).and_then(|blob| git::blob_text(&ctx.root, blob))
+    {
+        let drafted: Vec<String> = features.iter().map(|(_, text)| text.clone()).collect();
+        let kept: Vec<String> = p.brief_files.iter()
+            .filter(|(file, _)| file.ends_with(".feature") && !features.iter().any(|(drafted, _)| drafted == *file))
+            .filter_map(|(_, blob)| git::blob_text(&ctx.root, blob)).collect();
+        let version = p.version.unwrap_or(1) + 1;
+        let updated = brief::redrafted_brief(&text, id, version, &kept, &drafted);
+        if updated != text {
+            features.push((brief_file, updated));
+        }
+    }
     let mut files: Vec<_> = p.brief_files.keys().cloned().collect();
     let mut to_seal = Vec::new();
     for (file, blob) in &p.brief_files {

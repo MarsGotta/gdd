@@ -869,6 +869,46 @@ pub(super) fn confirmed_texts(text: &str, id: &str, case: &str) -> Vec<(String, 
     }).collect()
 }
 
+/// The brief as a draft of its scenarios leaves it: its front matter's `version` the one the brief
+/// step records, and its `scenarios` list, when it has one, the ids it listed that some feature of
+/// the change still holds, then those the drafted features tag for it. A sealed header that went
+/// on saying version 1 and 13 scenarios of 31 left 18 owed to nobody.
+pub(super) fn redrafted_brief(text: &str, id: &str, version: i64, kept: &[String], drafted: &[String]) -> String {
+    let Some((front, body)) = crate::blueprint::split_front_matter(text) else { return text.to_owned() };
+    let listed = crate::blueprint::read_yaml(front).ok()
+        .and_then(|yaml| yaml["scenarios"].as_array().cloned())
+        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>());
+    let held = |text: &String| feature(text, true).scenarios.into_iter()
+        .filter_map(|s| s.tags().find_map(|t| t.strip_prefix("@id:")).map(str::to_owned)).collect::<Vec<_>>();
+    let present: BTreeSet<String> = kept.iter().chain(drafted).flat_map(held).collect();
+    let mut ids: Vec<String> = listed.iter().flatten().filter(|case| present.contains(*case)).cloned().collect();
+    for text in drafted {
+        for s in feature(text, true).scenarios.iter().filter(|s| s.for_brief(id) == Some(true)) {
+            if let Some(case) = s.tags().find_map(|t| t.strip_prefix("@id:")) && !ids.iter().any(|i| i == case) {
+                ids.push(case.to_owned());
+            }
+        }
+    }
+    let mut lines = vec![];
+    let mut list_items = false;
+    for line in front.lines() {
+        // A list written as a block goes with its key.
+        if list_items && (line.starts_with(' ') || line.starts_with('-')) {
+            continue;
+        }
+        list_items = false;
+        if line.starts_with("version:") {
+            lines.push(format!("version: {version}"));
+        } else if line.starts_with("scenarios:") && listed.is_some() {
+            lines.push(format!("scenarios: [{}]", ids.join(", ")));
+            list_items = true;
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    format!("---\n{}\n---\n{body}", lines.join("\n"))
+}
+
 /// The ids of the scenarios tagged `@brief:<id>` in the copy's feature files, in the order of their
 /// files: what a draft of its brief lists, for the orchestrator to check (decision 217).
 pub(super) fn tagged_ids(root: &Path, id: &str) -> Vec<String> {
