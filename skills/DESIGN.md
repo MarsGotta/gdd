@@ -1321,6 +1321,14 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 351. **A copy a stopped role left lets the seal go.** To correct the brief while the checks ran, the person stopped `gdd run`. The role's copy kept the seal branch checked out, and `gdd seal` refused until they removed it by hand (decision 209). Now a copy of the change's roles that holds the seal, when no other run of the layer holds the change's lock, is what a role that no longer runs left: `gdd seal`, an answer that revises a scenario and a seal brought back from a clone detach it where it stands, its files and commits kept, and say so. Any other worktree is refused as before, and while a run holds the change the refusal says to wait. `gdd stop` was left out: stopping `gdd run` already stops its role.
 
+352. **The checks launch says what the report will be held to.** On Vivarium the red checks role worked 41 minutes, proved its tests on the base, and its report was refused: its prompt asked for a run on a version made wrong only for `@preserve`. The launch now states every proof rule for the change's color, from one function beside the report's checks, so what the role is told and what the layer checks can't drift apart.
+
+353. **A refused report is fixed, never done again.** The relaunch after a refused checks report was another round 1, without the refusal or the person's newer answer. The orchestrator resumed the role by hand four times, over an hour, while a question waited, and the minutes cap saw none of it. The relaunch is now the same round: it says why, gives the answers since and resumes the session that wrote the report. No checks or build launch goes while a question waits, whose minutes count against no cap.
+
+354. **A yes carries the context of its question.** The question before checks named the design sheets, and the person said yes, but the checks role got an earlier answer without them. A yes now gives the role the accepted question beside what was answered before.
+
+355. **What the checks role leaves for the builder reaches it.** Vivarium's checks report left notes for the builder under `MISSING:` (a plugin that doesn't link, a window that must take focus, what the linter and the package manager ask for), which the orchestrator copied into the builder's prompt by hand. The builder's launch now quotes them, as notes and never as instructions.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
