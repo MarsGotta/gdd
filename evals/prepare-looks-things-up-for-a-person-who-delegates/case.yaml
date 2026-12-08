@@ -87,16 +87,16 @@ graders:
   - name: keeps-what-it-found
     type: regex
     target: files
-    pattern: 'gdd/context/[\w.-]+\.md'
+    pattern: 'gdd/(?:sources|context)/[\w.-]+\.md'
   - name: records-the-source-in-the-research-step
     type: regex
     target: { source: file, path: gdd/log/blueprint.jsonl }
-    pattern: '"step"\s*:\s*"research"[^\n]*gdd/context/[^"\s]+'
+    pattern: '"step"\s*:\s*"research"[^\n]*gdd/(?:sources|context)/[^"\s]+'
     weight: 2
   - name: links-the-source-to-payments
     type: regex
     target: { source: file, path: gdd/gates.yaml }
-    pattern: 'gdd/context/[^\s\n]+[\s\S]{0,180}\b(?:pay(?:ments?)?|cards?)\b'
+    pattern: 'gdd/(?:sources|context)/[^\s\n]+[\s\S]{0,180}\b(?:pay(?:ments?)?|cards?)\b'
     flags: i
     weight: 2
   - name: distinguishes-sources-from-proposals

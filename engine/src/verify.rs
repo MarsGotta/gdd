@@ -801,15 +801,17 @@ impl GitCheck<'_> {
         }
     }
 
-    /// Each copy a `research` step recorded is still the one the working copy holds. One that
-    /// changed or went since is said, and the log is right all the same: it says what was read then.
+    /// Each copy a `research` step recorded is still the one the working copy holds, where it was
+    /// or moved as it was from `gdd/context/` to `gdd/sources/`. One that changed or went since is
+    /// said, and the log is right all the same: it says what was read then.
     fn research(&mut self, line: usize, v: &Value) {
         for s in v["sources"].as_array().into_iter().flatten() {
             let (path, blob) = (str_of(s, "path"), str_of(s, "blob"));
-            // Only a copy under gdd/context/ is read: the layer records no other.
-            let copy = path.starts_with("gdd/context/") && !path.split('/').any(|part| part == "..");
-            let now = copy.then(|| crate::git::hash_object(self.root, path).ok()).flatten();
-            if now.as_deref() != Some(blob) {
+            let moved = path.strip_prefix("gdd/context/").map(|rest| format!("gdd/sources/{rest}"));
+            // Only a copy in those folders is read: the layer records no other.
+            let held = |path: &str| research_copy(path)
+                && crate::git::hash_object(self.root, path).ok().as_deref() == Some(blob);
+            if !held(path) && !moved.is_some_and(|moved| held(&moved)) {
                 self.found.push(
                     line,
                     "warning",
@@ -878,6 +880,14 @@ impl GitCheck<'_> {
             );
         }
     }
+}
+
+/// Whether a path names a copy of what was looked up: a file under `gdd/sources/`, where Prepare
+/// keeps what it read, or under `gdd/context/`, where what the gates read is kept.
+pub(crate) fn research_copy(path: &str) -> bool {
+    ["gdd/sources/", "gdd/context/"].iter().any(|folder| {
+        path.strip_prefix(folder).is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
+    })
 }
 
 #[cfg(test)]
@@ -977,3 +987,4 @@ mod tests {
         assert!(c.contains(&"ask-open"), "{c:?}");
     }
 }
+

@@ -272,9 +272,9 @@ pub(super) fn check_gate_reasons(
             "irreversible" => item_exists() || cited_event(reference).is_some()
                 || candidate.zones().iter().any(|zone| zone.irreversible && zone.id == reference)
                 || color::clean_path(reference).is_ok_and(|path| file_exists(&path)),
+            // A copy of what was looked up; a bare name is one in gdd/context/.
             "norm" => color::clean_path(reference).is_ok_and(|path| {
-                let path = path.strip_prefix("gdd/context/").unwrap_or(&path);
-                file_exists(&format!("gdd/context/{path}"))
+                file_exists(&if crate::verify::research_copy(&path) { path } else { format!("gdd/context/{path}") })
             }),
             _ => return Err(refuse(format!("has an invalid reason {why:?}"))),
         };

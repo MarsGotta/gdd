@@ -38,7 +38,7 @@ fn proposing_and_approving_wait_for_what_was_looked_up() {
         let refused = r.gdd(args);
         assert_eq!(refused.code, 1, "{args:?}: {}", refused.out);
         assert_eq!(refused.facts["refused"], "research-unrecorded", "{args:?}: {}", refused.out);
-        assert!(refused.has("gdd step blueprint research --source gdd/context/"), "{}", refused.out);
+        assert!(refused.has("gdd step blueprint research --source gdd/sources/"), "{}", refused.out);
         assert!(refused.has("gdd step blueprint research --none \""), "{}", refused.out);
     }
     let path = copy(&r, "payments.md", "source: https://example.org/rules\ndate: 2026-11-28\n");
@@ -112,8 +112,9 @@ fn a_source_is_a_dated_copy_in_gdd_context() {
     r.write("notes.md", "---\nsource: https://example.org\ndate: 2026-11-28\n---\n");
     r.write("gdd/context/bare.md", "What the page said, with no front matter.\n");
     let cases = [
-        ("notes.md".to_string(), "is not a copy under gdd/context/"),
-        ("gdd/context/../notes.md".to_string(), "is not a copy under gdd/context/"),
+        ("notes.md".to_string(), "is not a copy under gdd/sources/ or gdd/context/"),
+        ("gdd/context/../notes.md".to_string(), "is not a copy under gdd/sources/ or gdd/context/"),
+        ("gdd/sources/../notes.md".to_string(), "is not a copy under gdd/sources/ or gdd/context/"),
         ("gdd/context/missing.md".to_string(), "is not a file in the working copy"),
         ("gdd/context/bare.md".to_string(), "has no front matter"),
         (copy(&r, "no-source.md", "date: 2026-11-28\n"), "has no source:"),
@@ -196,6 +197,35 @@ fn verify_warns_of_a_copy_changed_after_it_was_recorded() {
     let v = r.gdd(&["verify", "blueprint"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
     assert!(v.has("research-source"), "{}", v.out);
+}
+
+/// What Prepare read for the plan has a folder of its own, which no judgment loads: the sector's
+/// rules and the tools' pages would fill the prompt of the goals judgment.
+#[test]
+fn a_source_can_be_kept_in_gdd_sources() {
+    let r = asked();
+    let path = "gdd/sources/law/rules.md";
+    r.write(path, "---\nsource: https://example.org/rules\ndate: 2026-11-28\n---\n\nWhat the regulation says.\n");
+    let step = research(&r, &["--source", path]);
+    assert_eq!(step.code, 0, "{}", step.out);
+    assert_eq!(r.log_lines("blueprint").pop().unwrap()["sources"][0]["path"], path);
+    let v = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(!v.has("research-source"), "{}", v.out);
+}
+
+/// Copies recorded in gdd/context/ and moved since to gdd/sources/ as they were are still the
+/// copies the step recorded.
+#[test]
+fn copies_moved_to_gdd_sources_are_still_the_recorded_ones() {
+    let r = asked();
+    let path = copy(&r, "law/rules.md", "source: https://example.org/rules\ndate: 2026-11-28\n");
+    assert_eq!(research(&r, &["--source", &path]).code, 0);
+    std::fs::create_dir_all(r.path("gdd/sources/law")).unwrap();
+    std::fs::rename(r.path(&path), r.path("gdd/sources/law/rules.md")).unwrap();
+    let v = r.gdd(&["verify", "blueprint"]);
+    assert_eq!(v.facts["errors"], 0, "{}", v.out);
+    assert!(!v.has("research-source"), "{}", v.out);
 }
 
 #[test]

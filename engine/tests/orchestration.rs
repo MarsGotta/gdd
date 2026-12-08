@@ -355,6 +355,7 @@ fn first_version_goals_use_product_evidence_and_wait_for_the_person() {
     let r = judgment_repo();
     r.write("gdd/constitution.md", "# Constitution\n\n## The product\n\nMVP: Find a product by name.\n\n## Stack\n\nUnrelated build notes.\n");
     r.write("gdd/context/research/search.md", "People type part of the name.\n");
+    r.write("gdd/sources/law.md", "---\nsource: https://example.org/law\ndate: 2026-11-28\n---\n\nA regulation Prepare read.\n");
     r.write("gdd/backlog.md", &format!("{BACKLOG}\n| filters | Filter by brand | yellow | | | todo |\n"));
     r.commit("Record the product and backlog");
     r.approve_fixture_plan();
@@ -390,6 +391,7 @@ fn first_version_goals_use_product_evidence_and_wait_for_the_person() {
     assert!(prompt.contains("Find a product by name"));
     assert!(!prompt.contains("Unrelated build notes"));
     assert!(prompt.contains("People type part of the name"));
+    assert!(!prompt.contains("A regulation Prepare read"));
     assert!(prompt.contains("Filter by brand"));
     assert!(prompt.contains("ST-2: As a buyer I can find a product."));
     assert!(prompt.contains("- \"Decide it yourself.\" Scope: appearance."));

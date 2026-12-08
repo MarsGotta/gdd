@@ -346,7 +346,7 @@ fn gate_context_answered(l: &Loaded, id: &str) -> R<()> {
 }
 
 /// Both forms of the research step: what was looked up, or why nothing was.
-pub(super) const RESEARCH: &str = "gdd step blueprint research --source gdd/context/<file>..., each a copy of what was read with its source: and date:; or, when nothing needed looking up or no page would open, gdd step blueprint research --none \"<why nothing was looked up>\"";
+pub(super) const RESEARCH: &str = "gdd step blueprint research --source gdd/sources/<file>..., each a copy of what was read with its source: and date:; or, when nothing needed looking up or no page would open, gdd step blueprint research --none \"<why nothing was looked up>\"";
 
 /// Whether the blueprint's log still owes the research step: no approval of the blueprint in it,
 /// a voided one not counting, and no `research` step.

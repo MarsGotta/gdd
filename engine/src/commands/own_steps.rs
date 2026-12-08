@@ -73,8 +73,8 @@ pub struct StepArgs {
     /// explore: how many findings it brought back.
     #[arg(long)]
     pub found: Option<i64>,
-    /// research: a copy under gdd/context/ of what was read, with its source: and date: filled;
-    /// one --source takes several.
+    /// research: a copy under gdd/sources/ (or gdd/context/) of what was read, with its source:
+    /// and date: filled; one --source takes several.
     #[arg(long = "source", num_args = 1..)]
     pub sources: Vec<String>,
     /// research: why nothing was looked up, in three words or more: nothing needed it, or no page
@@ -84,7 +84,7 @@ pub struct StepArgs {
 }
 
 /// How a copy of what was looked up starts, as gdd-prepare's `assets/context.md` has it.
-const CONTEXT_FORM: &str = "keep each source as a copy under gdd/context/ that starts as gdd-prepare's assets/context.md does, its front matter filled between two lines of ---: source: <the URL, or where it came from> and date: <the day it was read, YYYY-MM-DD>. Then record the step again";
+const CONTEXT_FORM: &str = "keep each source as a copy under gdd/sources/ that starts as gdd-prepare's assets/context.md does, its front matter filled between two lines of ---: source: <the URL, or where it came from> and date: <the day it was read, YYYY-MM-DD>. Then record the step again";
 
 /// What Prepare looked up before proposing the blueprint, each copy by its blob as the working
 /// copy holds it, or why nothing was: one of the two.
@@ -105,16 +105,13 @@ fn research_fields(ctx: &Ctx, a: &StepArgs, ev: &mut Value) -> R<()> {
     Ok(())
 }
 
-/// One source: a file under `gdd/context/` whose front matter says where it came from and the day
-/// it was read, neither left as the template has it.
+/// One source: a file under `gdd/sources/`, or `gdd/context/` where a gate reads it, whose front
+/// matter says where it came from and the day it was read, neither left as the template has it.
 fn context_copy(ctx: &Ctx, given: &str) -> R<Value> {
     let unfit = |lacks: &str| Fail::refuse("bad-source", format!("{given} {lacks}"), CONTEXT_FORM);
     let path = given.trim_start_matches("./");
-    let under = path
-        .strip_prefix("gdd/context/")
-        .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")));
-    if !under {
-        return Err(unfit("is not a copy under gdd/context/, where what was looked up is kept"));
+    if !crate::verify::research_copy(path) {
+        return Err(unfit("is not a copy under gdd/sources/ or gdd/context/, where what was looked up is kept"));
     }
     let text = std::fs::read_to_string(ctx.root.join(path))
         .map_err(|_| unfit("is not a file in the working copy"))?;

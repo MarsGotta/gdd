@@ -31,4 +31,4 @@ Call the tool in `command` and `run_whole`. Pass each configuration path as its 
 
 ## Write a recipe for a project
 
-If no recipe fits, research the area during Prepare's tools step and write `gdd/recipes/<area>.md`. Look up the area's tools, maintained versions, licenses, command options, common failures and applicable norms in the maintainers' or authorities' own publications. Keep dated copies with source links in `gdd/context/` and cite them where the recipe uses them. Give the project recipe the sections above. Keep the file as internal working material and take the actual proposal to the person.
+If no recipe fits, research the area during Prepare's tools step and write `gdd/recipes/<area>.md`. Look up the area's tools, maintained versions, licenses, command options, common failures and applicable norms in the maintainers' or authorities' own publications. Keep dated copies with source links in `gdd/sources/` and cite them where the recipe uses them. Give the project recipe the sections above. Keep the file as internal working material and take the actual proposal to the person.
