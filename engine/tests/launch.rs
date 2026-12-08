@@ -263,8 +263,31 @@ fn a_reviewers_own_commit_takes_precedence_over_the_launch() {
     assert!(result.has(&format!("reviewed: {other}")));
 }
 
+/// A launch that writes only at its end, as `claude -p --output-format json` does, ran a goals
+/// judgment of three and a half minutes and was stopped after one with nothing that said why. A
+/// role still running is never stopped for being quiet, and the layer says it was quiet.
 #[test]
-fn a_role_that_never_writes_is_reported_as_not_started() {
+fn a_quiet_role_that_is_still_running_is_not_stopped() {
+    let r = ready_for_review();
+    let s = script(&r, "quiet.sh", &format!("sleep 2\n{PASS}"));
+    let l = r.gdd(&[
+        "launch",
+        "l1",
+        "review",
+        "--run",
+        "--command",
+        &format!("sh {s} <model>"),
+        "--start-wait",
+        "1",
+    ]);
+    assert_eq!(l.code, 0, "{}", l.out);
+    assert!(r.log_lines("l1").iter().any(|e| e["step"] == "review"));
+    assert!(l.has("it wrote nothing in its first 1 s"), "{}", l.out);
+    assert!(l.has("--output-format stream-json --verbose"), "{}", l.out);
+}
+
+#[test]
+fn a_role_that_never_writes_runs_to_its_timeout_and_says_so() {
     let r = ready_for_review();
     let s = script(&r, "silent.sh", "sleep 30");
     let t = Instant::now();
@@ -277,15 +300,34 @@ fn a_role_that_never_writes_is_reported_as_not_started() {
         &format!("sh {s} <model>"),
         "--start-wait",
         "1",
+        "--timeout",
+        "3",
     ]);
-    assert!(t.elapsed().as_secs() < 10, "it was stopped, not waited for");
+    assert!(t.elapsed().as_secs() < 10, "it was stopped at its timeout");
     assert_eq!(l.code, 1);
-    assert_eq!(l.facts["refused"], "not-started", "{}", l.out);
+    assert_eq!(l.facts["refused"], "timeout", "{}", l.out);
+    assert!(l.facts["why"].as_str().unwrap().contains("wrote nothing"), "{}", l.out);
     assert!(
         !r.log_lines("l1").iter().any(|e| e["step"] == "review"),
-        "no step is written for a role that didn't start"
+        "no step is written for a role that said nothing"
     );
     assert_eq!(journal(&r).last().unwrap()["launch"]["started"], false);
+}
+
+/// Its standard input closed and in a session of its own, a role has no terminal to wait on: one
+/// that asks for a keyboard fails at once instead of sitting there until its timeout (decision 52).
+#[test]
+fn a_role_has_no_terminal_to_wait_on() {
+    let r = ready_for_review();
+    let seen = r.dir.path().join("tty.txt");
+    let s = script(
+        &r,
+        "tty.sh",
+        &format!("if (: < /dev/tty) 2>/dev/null; then echo tty > '{}'; fi\n{PASS}", seen.display()),
+    );
+    let l = r.gdd(&["launch", "l1", "review", "--run", "--command", &format!("sh {s} <model>")]);
+    assert_eq!(l.code, 0, "{}", l.out);
+    assert!(!seen.exists(), "the role could open the terminal");
 }
 
 #[test]

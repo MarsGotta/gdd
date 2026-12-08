@@ -535,11 +535,32 @@ pub(crate) fn read_round<'a>(
 /// What the layer saw of a launched process.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Seen {
+    /// Whether it wrote anything, to either stream.
     pub started: bool,
     pub first_output: Option<f64>,
     pub seconds: f64,
     pub timed_out: bool,
     pub exit: Option<i32>,
+}
+
+impl Seen {
+    /// How a launch that gave no answer ended, in words: its timeout or its exit, whether it wrote
+    /// anything, and the last line of its errors, where "exit None, timed out false" said nothing.
+    pub fn ending(&self, errors: &str) -> String {
+        let mut why = match (self.timed_out, self.exit) {
+            (true, _) => format!("it ran past its timeout and was stopped after {} s", self.seconds),
+            (false, Some(code)) => format!("it exited with code {code}"),
+            (false, None) => "it was ended by a signal".to_string(),
+        };
+        if !self.started {
+            why.push_str(" and wrote nothing");
+        }
+        if let Some(last) = errors.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+            let last: String = last.chars().take(300).collect();
+            why.push_str(&format!("; the last line of its errors: {last}"));
+        }
+        why
+    }
 }
 
 /// Stop a process started in a group of its own, and everything it started: first asked to
@@ -565,18 +586,17 @@ pub(crate) fn kill_group(pid: u32) {
 
 /// Run a role's command in `cwd`, standard input closed, its standard output to `out` and its
 /// standard error to `err`: what a role answers is what it writes to its output, and an environment
-/// that frames no events puts its progress in the other. After `start_wait` it must be alive or
-/// done, and have written something to either, or it didn't start and is stopped. It is stopped too
-/// when it runs past `timeout`.
+/// that frames no events puts its progress in the other. It runs in a session of its own, with no
+/// terminal, so it can't sit waiting for a keyboard, and it is stopped only past `timeout`: one
+/// that writes only at its end is as alive as one that writes as it goes.
 pub fn run(
     argv: &[String],
     cwd: &Path,
     out: &Path,
     err: &Path,
-    start_wait: Duration,
     timeout: Duration,
 ) -> Result<Seen, String> {
-    run_in(argv, cwd, out, err, start_wait, timeout, Some("role"))
+    run_in(argv, cwd, out, err, timeout, Some("role"))
 }
 
 /// Use the same launch transport with each subprocess's process guard.
@@ -585,7 +605,6 @@ pub(crate) fn run_in(
     cwd: &Path,
     out: &Path,
     err: &Path,
-    start_wait: Duration,
     timeout: Duration,
     automation: Option<&str>,
 ) -> Result<Seen, String> {
@@ -605,10 +624,18 @@ pub(crate) fn run_in(
         c.env(crate::commands::AUTOMATION, mode)
             .env(crate::journal::ROLE_ORIGIN, mode);
     }
+    // A session of its own is a group of its own too, which `kill_group` stops whole, and it has no
+    // terminal: a program that asks for a keyboard fails at once instead of waiting (decision 52).
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        c.process_group(0);
+        // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+        unsafe {
+            c.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
     }
     let started_at = std::time::Instant::now();
     let mut child = c
@@ -651,11 +678,6 @@ pub(crate) fn run_in(
                 crate::gates::stop::release();
                 return Err(e.to_string());
             }
-        }
-        if !seen.started && elapsed >= start_wait {
-            kill_group(pid);
-            let _ = child.wait();
-            break;
         }
         if elapsed >= timeout {
             seen.timed_out = true;

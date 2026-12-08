@@ -1416,6 +1416,18 @@ fn unavailable(out: &mut Out, code: &str, why: String) -> Fail {
     Fail::refuse(code, why, "tell the person what the tool reported, and launch again when it is available")
 }
 
+/// A launch quiet past its start wait is waited for all the same, to its timeout: one that writes
+/// only at its end is as alive as one that writes as it goes, which shows its progress meanwhile.
+fn say_if_quiet(out: &mut Out, seen: &launch::Seen, wait: Duration, output: &Path) {
+    if seen.first_output.is_none_or(|first| first > wait.as_secs_f64()) {
+        out.say(format!(
+            "it wrote nothing in its first {} s, and was waited for all the same: a launch that writes as it goes, as Claude Code's does with --output-format stream-json --verbose, shows its progress in {} while it works",
+            wait.as_secs(),
+            output.display()
+        ));
+    }
+}
+
 /// Run the role's command, journal what was seen of it and write its step from its last message.
 fn run_role(
     ctx: &Ctx,
@@ -1449,7 +1461,7 @@ fn run_role(
         .unwrap_or(Duration::from_secs(left.unwrap_or(15 * 60) as u64));
     let output = runs.join("output.txt");
     let errors = runs.join("errors.txt");
-    out.say(format!("running, standard input closed, output to {} and errors to {}; it must write to one within {} s; timeout {} s", output.display(), errors.display(), a.start_wait.as_secs(), timeout.as_secs()));
+    out.say(format!("running, standard input closed, output to {} and errors to {}; timeout {} s", output.display(), errors.display(), timeout.as_secs()));
     let not_started = |out: &mut Out, why| {
         if resuming {
             Fail::refuse("not-started", why, "retry with a clean session")
@@ -1461,7 +1473,7 @@ fn run_role(
     let before = reading.then(|| super::judging::ReadOnly::read(&ctx.root, id, role)).transpose()?;
     let settings = (!reading).then(|| super::judging::GitSettings::read(&ctx.root, id, role)).transpose()?;
     let guard = if reading { "judge" } else { "role" };
-    let launched = launch::run_in(argv, &ctx.root, &output, &errors, a.start_wait, timeout, Some(guard));
+    let launched = launch::run_in(argv, &ctx.root, &output, &errors, timeout, Some(guard));
     let unchanged = match (before, settings) {
         (Some(before), _) => before.check(&ctx.root, id, role),
         (_, Some(settings)) => settings.check(&ctx.root, id, role),
@@ -1498,6 +1510,7 @@ fn run_role(
         "exit": seen.exit, "tokens": tokens, "usage": if said.usage.is_empty() { Value::Null } else { said.usage_json() },
     });
     unchanged?;
+    say_if_quiet(out, &seen, a.start_wait, &output);
     out.fact("started", seen.started);
     out.fact("seconds", seen.seconds);
     out.fact("timed_out", seen.timed_out);
@@ -1516,12 +1529,8 @@ fn run_role(
         }
         return Err(unavailable(out, "tool-unavailable", why));
     }
-    if !seen.started {
-        let detail = match seen.exit {
-            Some(exit) => format!("it exited with code {exit} before writing any output"),
-            None => format!("it wrote nothing within {} s", a.start_wait.as_secs()),
-        };
-        let why = format!("the tool is unavailable for {role}. {detail}");
+    if !seen.started && !seen.timed_out {
+        let why = format!("the tool is unavailable for {role}. {}", seen.ending(&stderr));
         return Err(not_started(out, why));
     }
     if resuming && (seen.exit != Some(0) || said.error.is_some())
@@ -1538,8 +1547,9 @@ fn run_role(
         return Err(Fail::refuse(
             "timeout",
             format!(
-                "the {role} ran past {} s and was stopped",
-                timeout.as_secs()
+                "the {role} ran past {} s and was stopped{}",
+                timeout.as_secs(),
+                if seen.started { "" } else { "; it wrote nothing in that time" }
             ),
             "the environment failed, not the change: retry once, or tell the person",
         ));
@@ -2024,12 +2034,14 @@ fn launch_read_only(
         (Duration::from_secs(60), Duration::from_secs_f64(remaining))
     };
     out.say(format!("{role} for {id}: {env}, {level}, model {model}. Output in {}", output.display()));
-    let seen = launch::run_in(&argv, scratch.path(), &output, &errors, start_wait, timeout, Some("judge"))
-        .map_err(|e| Fail::refuse("not-started", e, &retry))?;
+    let seen = launch::run_in(&argv, scratch.path(), &output, &errors, timeout, Some("judge")).map_err(|e| {
+        Fail::refuse("not-started", e, format!("fix what kept the plan's read_only launch under levels.{env} from starting, then run {next}"))
+    })?;
     let read = |file| std::fs::read(file).map(|data| String::from_utf8_lossy(&data).into_owned());
     let stdout = read(&output).map_err(|e| crate::out::io(&output, e))?;
     let stderr = read(&errors).map_err(|e| crate::out::io(&errors, e))?;
     let raw = if stdout.trim().is_empty() { &stderr } else { &stdout };
+    say_if_quiet(out, &seen, start_wait, &output);
     let said = launch::read_output(adapter, raw, &model);
     let agent = if let Some((_, agent)) = seat {
         Some(agent.to_owned())
@@ -2050,7 +2062,7 @@ fn launch_read_only(
     if seen.timed_out || !seen.started || seen.exit != Some(0) || said.error.is_some() {
         let diagnostics = if adapter == Adapter::Plain { "" } else { &stdout };
         let why = launch::limit_line(diagnostics, &stderr).or_else(|| said.error.clone())
-            .unwrap_or_else(|| format!("{role} launch did not finish successfully (exit {:?}, timed out {})", seen.exit, seen.timed_out));
+            .unwrap_or_else(|| format!("the {role} gave no answer: {}", seen.ending(&stderr)));
         return Err(Fail::refuse("tool-unavailable", why, format!("check the launch output in {}, then run {next}", runs.display())));
     }
     Ok(Some((model, said, seen.seconds)))

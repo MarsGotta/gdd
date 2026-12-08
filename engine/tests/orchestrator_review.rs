@@ -195,6 +195,20 @@ fn a_judgment_requires_a_read_only_launch() {
 }
 
 
+/// A judgment that fails says how it ended: its exit code, and the last line it wrote to its
+/// errors, where "exit Some(126)" said nothing of why.
+#[test]
+fn a_failed_judgment_says_how_it_ended() {
+    let r = judgment_repo(true);
+    brief(&r, "search");
+    r.write(".gdd/judge", "echo 'some noise' >&2\necho 'env: node: Argument list too long' >&2\nexit 126\n");
+    let result = r.gdd(&["judge", "search", "nature"]);
+    refused(&result, "tool-unavailable");
+    let why = result.facts["why"].as_str().unwrap();
+    assert!(why.contains("exited with code 126"), "{why}");
+    assert!(why.contains("env: node: Argument list too long") && !why.contains("noise"), "{why}");
+}
+
 #[test]
 fn automation_cannot_record_a_briefs_request() {
     let r = Repo::new();

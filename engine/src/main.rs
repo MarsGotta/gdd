@@ -364,7 +364,7 @@ enum Cmd {
         why: Option<String>,
         #[arg(long)]
         level: Option<String>,
-        /// Seconds within which the role must have written something.
+        /// Seconds after which a launch that has written nothing is said to be quiet; it runs on to its timeout.
         #[arg(long, default_value_t = 60)]
         start_wait: u64,
         /// Seconds it may run; by default, the minutes the change has left.
