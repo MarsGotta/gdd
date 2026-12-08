@@ -186,6 +186,13 @@ pub(crate) fn automation_elsewhere(root: &Path, id: &str) -> io::Result<bool> {
     }
 }
 
+/// The process that holds the automated run of `id`, by the pid its lock records, when one does.
+pub(crate) fn automation_holder(root: &Path, id: &str) -> Option<String> {
+    automation_active(root, Some(id)).ok()??;
+    let pid = std::fs::read_to_string(automation_project(root).join(id).join("automation.pid")).ok()?;
+    Some(pid.trim().to_owned())
+}
+
 /// Create a file that must not exist yet, readable by this user only.
 pub fn create_new(path: &Path) -> io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();

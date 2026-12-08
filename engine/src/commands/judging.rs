@@ -1036,8 +1036,9 @@ struct Checkout {
     statuses: std::collections::BTreeMap<String, String>,
     /// Each file read: a log with its bytes, any other regular file with the hash of its bytes.
     files: Settings,
-    /// The other changes whose run holds their lock, whose own logs and branches go on.
-    running: std::collections::BTreeSet<String>,
+    /// The other changes whose run holds their lock, by the process that holds it: their own logs
+    /// and branches go on.
+    running: std::collections::BTreeMap<String, String>,
 }
 
 /// What is read by name, tracked, untracked or ignored: the plan and the rules every change
@@ -1113,8 +1114,8 @@ impl Checkout {
         let running = branches.keys().filter_map(|branch| branch_of(branch))
             .chain(files.keys().filter_map(|path| log_of(path.strip_prefix(root).ok()?.to_str()?)))
             .filter(|change| *change != id)
-            .filter(|change| crate::runs::automation_active(root, Some(change)).is_ok_and(|held| held.is_some()))
-            .map(str::to_owned).collect();
+            .filter_map(|change| Some((change.to_owned(), crate::runs::automation_holder(root, change)?)))
+            .collect();
         Ok(Self {
             head: snapshot_text(root, &["rev-parse", "HEAD"])?,
             index: snapshot_text(root, &["ls-files", "--stage", "-z"])?,
@@ -1175,7 +1176,12 @@ impl Checkout {
     /// What differs in `after` that another change's run doesn't explain, named as the person would
     /// look for it: that run's log and journal may only grow and its branches only move forward.
     fn changed(&self, after: &Self, root: &Path) -> Option<String> {
-        let running = |change: Option<&str>| change.is_some_and(|c| self.running.contains(c) || after.running.contains(c));
+        // Only a run that held its lock before this call started and holds it still, the same
+        // process, and not this one: the call can't have started it, nor any process of its own.
+        let ours = std::process::id().to_string();
+        let running = |change: Option<&str>| change.is_some_and(|c| {
+            self.running.get(c).is_some_and(|pid| *pid != ours && after.running.get(c) == Some(pid))
+        });
         let relative = |path: &PathBuf| path.strip_prefix(root).unwrap_or(path).display().to_string();
         let paths: std::collections::BTreeSet<String> = self.files.keys().chain(after.files.keys()).map(relative)
             .chain(self.statuses.keys().chain(after.statuses.keys()).cloned()).collect();

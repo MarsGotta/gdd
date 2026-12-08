@@ -657,6 +657,34 @@ printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
     assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
+/// A judgment can't make another change's movement look like its run: it takes that change's
+/// lock itself, in a process of its own that outlives it, and moves its branch. Only a run that
+/// held the lock before the judgment started, and still holds it, counts.
+#[test]
+fn a_judgment_that_takes_another_changes_lock_and_moves_its_branch_is_refused() {
+    let r = judgment_repo();
+    r.git(&["branch", "work/other"]);
+    brief(&r, "search");
+    let git = r.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    r.write(".gdd/judge", &format!(r#"
+dir="{git}/gdd-runs-$(id -u)/automation/other"
+mkdir -p "$dir"
+perl -MPOSIX -MFcntl=:flock -e 'fork and exit; POSIX::setsid(); open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX|LOCK_NB) or die; open(my $p, ">", $ARGV[1]) or die; print $p "$$\n"; close $p; sleep 15' "$dir/automation.lock" "$dir/automation.pid" </dev/null >/dev/null 2>&1
+while [ ! -s "$dir/automation.pid" ]; do sleep 0.1; done
+cd '{root}' && git branch -f work/other "$(git commit-tree 'work/other^{{tree}}' -p work/other -m 'Not a run')"
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#, root = r.root.display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    let holder = std::fs::read_to_string(std::path::Path::new(&git).join(format!(
+        "gdd-runs-{}/automation/other/automation.pid",
+        String::from_utf8_lossy(&std::process::Command::new("id").arg("-u").output().unwrap().stdout).trim())));
+    if let Ok(pid) = holder {
+        let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+    }
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.facts["why"].as_str().unwrap().ends_with("refs/heads/work/other"), "{}", run.out);
+}
+
 /// What a judgment still may not touch, named in its refusal: the plan and the change's own files,
 /// a file a commit could take, a tracked file deleted, the index, a branch that isn't another
 /// running change's moving forward, a new branch or log, and another change's log or branch when
