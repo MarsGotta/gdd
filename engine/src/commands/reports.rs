@@ -578,7 +578,7 @@ fn report_checks(
             id,
             f,
             &format!("gdd-seal/{id} changes {f}"),
-            &format!("the checks role takes it off the seal and seals its checks without it: gdd launch {id} checks"),
+            &format!("the checks role takes it off the seal and seals its checks without it, with what they need outside gdd/gates/, .agents/, .claude/ and the plan's files, where the area's recipe puts them: gdd launch {id} checks"),
         ));
     }
     for file in changed.iter().filter(|file| file.ends_with(".feature")) {

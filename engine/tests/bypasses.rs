@@ -1349,6 +1349,9 @@ fn a_seal_never_carries_a_change_to_what_judges_every_change() {
     let c = r.report("y1", "checks", &sealed_case("y1"), &[]);
     assert_eq!(c.facts["refused"], "needs-approval", "{}", c.out);
     assert!(c.has("gdd-seal/y1 changes gdd/blueprint.md"), "{}", c.out);
+    // It says where what the checks need goes instead: a role told only to take a file off came
+    // back with the same tools in the same protected folder.
+    assert!(c.has("outside gdd/gates/"), "{}", c.out);
     assert!(r.log_lines("y1").iter().all(|e| e["step"] != "checks"), "no checks step was written");
     // Taken off the seal, its checks are sealed as before.
     r.commit_on("gdd-seal/y1", None, &[("gdd/blueprint.md", BLUEPRINT)], "Leave the blueprint as it was");
