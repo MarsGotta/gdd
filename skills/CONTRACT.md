@@ -86,14 +86,14 @@ The Claude Code, Codex and Antigravity plugins use a background Stop hook to pas
 Every interface can read `gdd run <id>` as JSON Lines on standard output. Terminal messages use standard error. Each line is one of these events.
 
 ```jsonl
-{"event":"doing","id":"empty-cart","step":"gates","command":"gdd gates empty-cart"}
+{"event":"doing","id":"empty-cart","step":"gates","command":"gdd gates empty-cart","wait":"this step takes minutes: wait for it once at your tool's longest wait, and again only if that wait ends first; each look costs a full turn"}
 {"event":"done","id":"empty-cart","step":"gates","line":8}
 {"event":"warning","repeats":"third stop naming src/cart.ts"}
 {"event":"waiting","for":"person","what":"May this brief go ahead?","answer":"gdd approve empty-cart --of brief --version 1 --who <person> --where <conversation> <files>"}
 {"event":"stopped","why":"reached the run limit of 20 steps","instead":"gdd launch empty-cart review --run"}
 ```
 
-`doing` names the command selected by `next`. The optional `orchestration` fact of `gdd next <id>` shows when that command differs from the manual step, such as a judgment or a repetition warning that asks for a fresh launch. `done.line` is a new line in the change's log. A refusal or a step without a new line ends the run with `stopped` unless a decision has reached the person. The loop can ship by local merge, commit the run receipt with the ship bookkeeping and report what remains at Close. A project with a remote gets the pull request command. Reaching the step limit ends with `stopped`.
+`doing` names the command selected by `next`. When that command launches a role, runs a judgment or the gates, or drafts a brief, it takes minutes, and `wait` says to wait for it once at the tool's longest wait rather than look every few seconds; standard error says the same (decision 343). The optional `orchestration` fact of `gdd next <id>` shows when that command differs from the manual step, such as a judgment or a repetition warning that asks for a fresh launch. `done.line` is a new line in the change's log. A refusal or a step without a new line ends the run with `stopped` unless a decision has reached the person. The loop can ship by local merge, commit the run receipt with the ship bookkeeping and report what remains at Close. A project with a remote gets the pull request command. Reaching the step limit ends with `stopped`.
 
 `waiting` ends the run. The loop records a brief approval question and its word count before emitting the event. For a judgment, check its question against the delegation record before relaying it. Show `what` to the person when they need to decide, and fill the placeholders in `answer` with what they decide. When present, `ask` records the question before the answer. Where two outcomes use different commands, `decline` records the choice to keep the current cap, gate or scope. A protected draft can offer `correct` to record the person’s corrections in their own words. The `pending` entries of `gdd waiting` carry the same events with an added change `id`.
 

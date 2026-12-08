@@ -144,6 +144,15 @@ pub fn stopped_from(out: &Out, why: &str, instead: &str) -> Value {
     )
 }
 
+/// What a step that takes minutes says as it starts, on both streams (decision 343): the skill's own line
+/// about waiting long went unread, and an orchestrator looked at such a step every second.
+const TAKES_MINUTES: &str = "this step takes minutes: wait for it once at your tool's longest wait, and again only if that wait ends first; each look costs a full turn";
+
+/// A role, a judgment, the gates and the draft of a brief take minutes; a seal or a ship takes seconds.
+fn takes_minutes(words: &[String]) -> bool {
+    matches!(words.get(1).map(String::as_str), Some("launch" | "judge" | "gates" | "brief"))
+}
+
 /// Parse only commands that can be run from next. No shell is involved, and no placeholder
 /// or second change id can become an argument of a step.
 fn runnable<'a>(
@@ -392,10 +401,12 @@ fn run_one(
             emit(&mut stream, event)?;
             showed_cap = true;
         }
-        emit(
-            &mut stream,
-            json!({"event": "doing", "id": id, "step": n.step, "command": n.command}),
-        )?;
+        let mut doing = json!({"event": "doing", "id": id, "step": n.step, "command": n.command});
+        if takes_minutes(&words) {
+            eprintln!("{TAKES_MINUTES}");
+            doing["wait"] = json!(TAKES_MINUTES);
+        }
+        emit(&mut stream, doing)?;
         *remaining -= 1;
         let started = std::time::Instant::now();
         let mut out = action();

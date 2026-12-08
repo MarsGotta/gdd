@@ -139,6 +139,15 @@ esac
     for step in ["brief", "reading", "checks", "build", "gates", "review", "ship"] {
         assert!(log.iter().any(|entry| entry["step"] == step), "{step}: {stream:?}\n{}", run.err);
     }
+    // Decision 343: a step that takes minutes says so as it starts, to be waited for and not looked at every second.
+    let doing: Vec<_> = stream.iter().filter(|e| e["event"] == "doing").collect();
+    for e in &doing {
+        let command = e["command"].as_str().unwrap();
+        let long = ["launch", "judge", "gates", "brief"].iter().any(|c| command.starts_with(&format!("gdd {c} ")));
+        assert_eq!(e["wait"].as_str().is_some_and(|w| w.contains("takes minutes")), long, "{e}");
+    }
+    assert!(doing.iter().any(|e| e["wait"].is_null()) && doing.iter().any(|e| e["wait"].is_string()), "{doing:?}");
+    assert!(run.err.contains("wait for it once at your tool's longest wait"), "{}", run.err);
     assert_eq!(git(&r.root, &["show", "main:src/ui/page.txt"]).trim(), "built");
     assert_eq!(r.git(&["status", "--short", "--", "gdd/log"]), "");
     let receipts = r.git(&["show", "main:gdd/log/green.engine.jsonl"]);
