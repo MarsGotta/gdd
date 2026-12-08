@@ -210,16 +210,34 @@ fn before_checks_answer<'a>(events: &[(usize, &'a Value)], line: usize) -> Optio
     }).map(|(_, v)| *v)
 }
 
-fn combined_gate_context(l: &Loaded) -> Option<&str> {
-    let events = log::events(&l.entries);
-    before_checks_asks(&events).rev()
-        .filter(|(_, ask)| ask["gate_context"] == true)
-        .find_map(|(line, _)| before_checks_answer(&events, line)?.get("what")?.as_str())
-}
-
+/// What the gates read, as the person last said it: their words to a question before checks that
+/// asked for it, or else to a question of context. A yes to a question before checks accepts what
+/// it proposed, the context it names included, and its own words hold none of it: in one project
+/// the question named the design, the person said yes, and the checks role got an earlier answer
+/// without it. So a yes gives the question, beside what was said before, which it doesn't undo.
 pub(super) fn gate_context(l: &Loaded) -> Option<String> {
-    combined_gate_context(l).or_else(|| context_answer(&l.entries)).map(str::to_owned)
-        .or_else(|| plan_context_answer(&l.project))
+    let events = log::events(&l.entries);
+    let answered: Vec<_> = before_checks_asks(&events).rev()
+        .filter_map(|(line, ask)| Some((ask, before_checks_answer(&events, line)?)))
+        .collect();
+    let accepted = |ask: &Value, answer: &Value| {
+        format!("They said \"{}\" to the question before checks: \"{}\"", str_of(answer, "what"), str_of(ask, "what"))
+    };
+    let said = answered.iter().find(|(ask, _)| ask["gate_context"] == true)
+        .map(|(ask, answer)| match answer["yes"] == true {
+            true => accepted(ask, answer),
+            false => str_of(answer, "what").to_owned(),
+        })
+        .or_else(|| context_answer(&l.entries).map(str::to_owned))
+        .or_else(|| plan_context_answer(&l.project))?;
+    // A later question that didn't ask for the context may still name it. Where nothing was said
+    // of it before, a yes to that question is no answer about it.
+    match answered.first() {
+        Some((ask, answer)) if answer["yes"] == true && ask["gate_context"] != true => {
+            Some(format!("{said}\n{}", accepted(ask, answer)))
+        }
+        _ => Some(said),
+    }
 }
 
 fn before_checks_reply(id: &str) -> String {

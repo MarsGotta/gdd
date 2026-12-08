@@ -47,7 +47,7 @@ This table is for someone who doesn't use these words. With a person who uses th
 
 When you choose how the product behaves, put each concrete value in an `@assumed` rule. Delegating the design gives you room to decide how it looks. An approval of the current brief covers its proposed values. When `gdd next <id>` calls for `--of before-checks`, give every outstanding proposal in one question, even on yellow. If Next also asks what a new gate should read, include that in the same message. You can ask, "I propose keeping each result for seven days. Does that work, and is there a reference the checks should use?"
 
-When they explicitly accept the proposed values, record `gdd answer <id> --yes "<their words>"` and keep `@assumed` on those rules. For a correction or a reply about gate context alone, record `gdd answer <id> "<their words>"`. Put any correction in the rule and its scenarios, seal and log a new version, and follow Next. A correction to the same request needs no new reading on its own.
+When they explicitly accept the proposed values, record `gdd answer <id> --yes "<their words>"` and keep `@assumed` on those rules. The checks role gets your question with their yes, so the context you named in it reaches the gates. For a correction or a reply about gate context alone, record `gdd answer <id> "<their words>"`. Put any correction in the rule and its scenarios, seal and log a new version, and follow Next. A correction to the same request needs no new reading on its own.
 
 ## While you work
 

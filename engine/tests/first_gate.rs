@@ -820,3 +820,36 @@ fn the_checks_launch_says_what_its_color_takes_as_a_rejecting_run() {
     assert!(prompt.contains("On yellow the layer takes as a rejecting entry the test's failing run, wherever it ran"), "{prompt}");
     assert!(!prompt.contains("On red"), "{prompt}");
 }
+
+#[test]
+fn a_yes_before_checks_gives_the_checks_role_the_context_of_the_question_it_accepted() {
+    // With a context answered at Prepare, the question asks nothing of it, and it named the design
+    // anyway; without one, it asks for the new gate's. Either way the person only said yes.
+    for earlier in [Some("Nothing to read yet: there is no design."), None] {
+        let r = project("");
+        approve_plan_without_context(&r);
+        if let Some(words) = earlier {
+            assert_eq!(r.gdd(&["ask", "blueprint", "--of", "context", "What should the gates read?"]).code, 0);
+            assert_eq!(r.gdd(&["answer", "blueprint", words]).code, 0);
+        }
+        let brief = brief_md(&r, ID);
+        let feature = format!("features/{ID}.feature");
+        r.write(&feature, &ok_feature(ID).replace("  Rule: The app reports its status", "  @assumed\n  Rule: Allow at most the stock"));
+        assert_eq!(r.gdd(&["seal", ID, &brief, &feature]).code, 0);
+        let recorded = r.gdd(&["brief", ID, &brief, &feature, "--paths", PAGE]);
+        assert_eq!(recorded.code, 0, "{}", recorded.out);
+        let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+        assert_eq!(reading.code, 0, "{}", reading.out);
+        let question = "I propose at most the stock, and the gate reads the design sheets in docs/design/. Is that fine?";
+        let asked = r.gdd(&["ask", ID, "--of", "before-checks", question]);
+        assert_eq!(asked.code, 0, "{}", asked.out);
+        assert_eq!(r.gdd(&["answer", ID, "--yes", "Sí, adelante."]).code, 0);
+        let launch = r.gdd(&["launch", ID, "checks"]);
+        assert_eq!(launch.code, 0, "{}", launch.out);
+        let prompt = launch.facts["prompt"].as_str().unwrap();
+        assert!(prompt.contains(question), "{earlier:?}: {prompt}");
+        if let Some(words) = earlier {
+            assert!(prompt.contains(words), "{prompt}");
+        }
+    }
+}
