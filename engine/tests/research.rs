@@ -135,6 +135,19 @@ fn a_source_is_a_dated_copy_in_gdd_context() {
     assert!(r.log_lines("blueprint").iter().all(|l| l["step"] != "research"));
 }
 
+/// A front matter that YAML can't read says so, with its line, instead of saying that the copy has
+/// no source: a value with `: ` in it needs quotes.
+#[test]
+fn a_source_whose_front_matter_is_not_yaml_names_the_line() {
+    let r = asked();
+    let path = copy(&r, "raw.md", "source: https://example.org/page (raw: https://raw.example.org/page)\ndate: 2026-11-28\n");
+    let refused = research(&r, &["--source", &path]);
+    assert_eq!(refused.facts["refused"], "bad-source", "{}", refused.out);
+    assert!(refused.has("front matter that is not valid YAML") && refused.has("line 2"), "{}", refused.out);
+    assert!(!refused.has("has no source:"), "{}", refused.out);
+    assert!(refused.has("in quotes"), "{}", refused.out);
+}
+
 /// A blueprint the person approved asks for nothing more: an Adjust or a later Prepare goes as
 /// before. An approval a correction voided was never given.
 #[test]

@@ -115,10 +115,16 @@ fn context_copy(ctx: &Ctx, given: &str) -> R<Value> {
     }
     let text = std::fs::read_to_string(ctx.root.join(path))
         .map_err(|_| unfit("is not a file in the working copy"))?;
-    let front = crate::blueprint::split_front_matter(&text)
-        .and_then(|(front, _)| crate::blueprint::read_yaml(front).ok())
-        .filter(Value::is_object)
-        .ok_or_else(|| unfit("has no front matter with its source: and its date:"))?;
+    let no_front = || unfit("has no front matter with its source: and its date:");
+    let (front, _) = crate::blueprint::split_front_matter(&text).ok_or_else(no_front)?;
+    // Read after a blank line, so that the reader counts the lines as the file does.
+    let front = crate::blueprint::read_yaml(&format!("\n{front}")).map_err(|why| {
+        let why = why.lines().next().unwrap_or_default().trim_start_matches("error: ");
+        unfit(&format!("has a front matter that is not valid YAML: {why}. A value with a colon and a space in it, such as a second URL, goes in quotes"))
+    })?;
+    if !front.is_object() {
+        return Err(no_front());
+    }
     let filled = |key: &str| -> R<String> {
         let said = match &front[key] {
             Value::Null => String::new(),
