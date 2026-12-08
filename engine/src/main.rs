@@ -293,7 +293,7 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
-    /// Run a check in a copy of the change's seal and add its proof to a JSON list, from what it printed.
+    /// Run a check in a fresh copy of the change's seal and add its proof to a JSON list, from what it printed.
     Prove {
         id: String,
         /// The machine gate the check runs under.
@@ -319,16 +319,16 @@ enum Cmd {
         /// The wrong solution the test rejects.
         #[arg(long)]
         wrong: Option<String>,
-        /// What it ran on: wrong, a copy made wrong on purpose, or a commit, kept in full.
+        /// The commit the run stands for, such as the base, whose product the seal holds; kept in full.
         #[arg(long)]
         on: Option<String>,
         /// A piece of the line that failed, as the run prints it: the proof keeps the output from there on.
         #[arg(long)]
         failed: Option<String>,
-        /// The copy it runs in: a checkout at the tip of gdd-seal/<id>, as it is or, with
-        /// --on wrong, made wrong outside what the seal brought.
-        #[arg(long = "in", value_name = "COPY")]
-        copy: PathBuf,
+        /// A patch of the product, as git diff writes it, that the layer applies to its copy of
+        /// the seal: a rejection there is a run on a copy made wrong. It may change nothing the seal brought.
+        #[arg(long)]
+        deviation: Option<PathBuf>,
         /// The output an earlier run of gdd prove printed, for another proof from that run: it
         /// isn't run again.
         #[arg(long, conflicts_with = "command")]
@@ -965,7 +965,7 @@ fn main() {
             };
             ("report", Some(id.clone()), out)
         }
-        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, copy, again, command } => (
+        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, deviation, again, command } => (
             "prove",
             Some(id.clone()),
             c::prove(&ctx, id, &c::Proving {
@@ -981,7 +981,7 @@ fn main() {
                 ],
                 on: on.as_deref(),
                 failed: failed.as_deref(),
-                copy,
+                deviation: deviation.as_deref(),
                 command,
                 again: again.as_deref(),
             }),

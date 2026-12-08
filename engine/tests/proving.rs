@@ -27,27 +27,19 @@ fn report_with(r: &Repo, proofs: Value, extra: &[&str]) -> Run {
     r.report("stock", "checks", &text, extra)
 }
 
-/// `gdd prove` from the project, running its check in a copy.
-fn prove(r: &Repo, copy: &Path, args: &[&str]) -> Run {
+/// `gdd prove` from the project: the layer runs the check in its own copy of the seal.
+fn prove(r: &Repo, args: &[&str]) -> Run {
     let runs = r.runs.path().to_string_lossy().to_string();
-    let copy = copy.to_string_lossy().to_string();
-    let mut all = vec!["prove", "stock", "--in", &copy];
+    let mut all = vec!["prove", "stock"];
     all.extend_from_slice(args);
     run_gdd(&r.root, &all, &[("GDD_RUNS_DIR", &runs)])
 }
 
-/// A worktree of the change's seal outside the project, as the checks role works in.
-fn seal_copy(r: &Repo, name: &str) -> std::path::PathBuf {
-    let copy = r.dir.path().join(name);
-    r.git(&["worktree", "add", "-q", "--detach", &copy.to_string_lossy(), "gdd-seal/stock"]);
-    copy
-}
-
-/// The same copy with its product made wrong, outside what the seal brought.
-fn made_wrong(r: &Repo, name: &str) -> std::path::PathBuf {
-    let copy = seal_copy(r, name);
-    std::fs::write(copy.join("src/pay/pay.txt"), "no stock taken\n").unwrap();
-    copy
+/// A patch that makes the product wrong, as git diff writes it.
+fn made_wrong(r: &Repo) -> String {
+    let patch = r.dir.path().join("made-wrong.patch");
+    std::fs::write(&patch, "--- a/src/pay/pay.txt\n+++ b/src/pay/pay.txt\n@@ -1 +1 @@\n-pay\n+no stock taken\n").unwrap();
+    patch.to_string_lossy().to_string()
 }
 
 fn proofs_in(file: &Path) -> Vec<Value> {
@@ -98,7 +90,7 @@ fn a_passing_run_whose_output_names_each_test_covers_them_all() {
 #[test]
 fn prove_records_a_rejecting_run_from_what_it_printed() {
     let r = red_stock();
-    let copy = made_wrong(&r, "made-wrong");
+    let wrong = made_wrong(&r);
     // The runner prints the expectation that failed well above its summary, as Playwright does.
     let summary: Vec<String> = (1..=30).map(|n| format!("echo '  at step {n}'")).collect();
     let script = r.dir.path().join("check.sh");
@@ -111,9 +103,9 @@ fn prove_records_a_rejecting_run_from_what_it_printed() {
     let file = r.dir.path().join("proofs.json");
     let to = file.to_string_lossy().to_string();
     let args = ["stock", "rejects", "--to", &to, "--scenario", "last-unit", "--example", "tests/stock.sh:2",
-        "--test", "last unit", "--wrong", "stock stays unchanged", "--on", "wrong", "--failed", "Expected: none left",
+        "--test", "last unit", "--wrong", "stock stays unchanged", "--deviation", &wrong, "--failed", "Expected: none left",
         "--", "sh", &script];
-    let proved = prove(&r, &copy, &args);
+    let proved = prove(&r, &args);
     assert_eq!(proved.code, 0, "{}", proved.out);
     assert!(proved.has(&format!("proofs: {}", file.canonicalize().unwrap().display())), "{}", proved.out);
     let proofs = proofs_in(&file);
@@ -128,13 +120,15 @@ fn prove_records_a_rejecting_run_from_what_it_printed() {
     let tail = proof["tail"].as_str().unwrap();
     assert!(tail.starts_with("  Expected: none left") && tail.ends_with("1 failed"), "{tail}");
     assert!(!tail.contains("running 2 tests"), "{tail}");
-    // Run again, it takes the place of its earlier run; a passing run goes beside it.
-    assert_eq!(prove(&r, &copy, &args).code, 0);
-    let passed = prove(&r, &copy, &["stock", "passes", "--to", &to, "--", "echo 'ok last unit'; echo '1 passed'"]);
+    // Run again, it takes the place of its earlier run; a passing run goes beside it, and on a
+    // version with a deviation it is no run on a copy made wrong.
+    assert_eq!(prove(&r, &args).code, 0);
+    let passed = prove(&r, &["stock", "passes", "--to", &to, "--deviation", &wrong, "--", "echo 'ok last unit'; echo '1 passed'"]);
     assert_eq!(passed.code, 0, "{}", passed.out);
     let proofs = proofs_in(&file);
     assert_eq!(proofs.len(), 2, "{proofs:?}");
     assert_eq!(proofs[1]["exit"], 0);
+    assert!(proofs[1].get("on").is_none(), "{}", proofs[1]);
     assert_eq!(proofs[1]["command"], "echo 'ok last unit'; echo '1 passed'");
     assert!(proofs[1]["tail"].as_str().unwrap().contains("ok last unit"));
 }
@@ -142,7 +136,6 @@ fn prove_records_a_rejecting_run_from_what_it_printed() {
 #[test]
 fn prove_records_nothing_when_the_run_says_otherwise() {
     let r = red_stock();
-    let copy = seal_copy(&r, "copy");
     let file = r.dir.path().join("proofs.json");
     let to = file.to_string_lossy().to_string();
     for (args, why) in [
@@ -150,72 +143,84 @@ fn prove_records_nothing_when_the_run_says_otherwise() {
         (vec!["stock", "passes", "--to", &to, "--", "sh", "-c", "echo broken; exit 3"], "broken"),
         (vec!["stock", "rejects", "--to", &to, "--failed", "Expected: 2", "--", "sh", "-c", "echo Expected: 3; exit 1"], "Expected: 3"),
     ] {
-        let refused = prove(&r, &copy, &args);
+        let refused = prove(&r, &args);
         assert_eq!(refused.facts["refused"], "not-proved", "{}", refused.out);
         assert!(refused.has(why), "{why}: {}", refused.out);
         assert!(!file.exists(), "{}", refused.out);
     }
-    // The list never goes under gdd/, which only the layer writes.
-    let under = r.path("gdd/log/proofs.json").to_string_lossy().to_string();
-    assert_ne!(prove(&r, &copy, &["stock", "rejects", "--to", &under, "--", "exit 1"]).code, 0);
-    assert!(!r.path("gdd/log/proofs.json").exists());
     // A commit in `on` is the full one git knows, and one git doesn't know is no proof.
     let base = r.git(&["rev-parse", "main"]);
-    let on_base = prove(&r, &copy, &["stock", "rejects", "--to", &to, "--on", &base[..8], "--", "sh", "-c", "exit 1"]);
+    let on_base = prove(&r, &["stock", "rejects", "--to", &to, "--on", &base[..8], "--", "exit 1"]);
     assert_eq!(on_base.code, 0, "{}", on_base.out);
     assert_eq!(proofs_in(&file)[0]["on"], base.as_str());
-    let unknown = prove(&r, &copy, &["stock", "rejects", "--to", &to, "--on", "no-such-commit", "--", "sh", "-c", "exit 1"]);
+    let unknown = prove(&r, &["stock", "rejects", "--to", &to, "--on", "no-such-commit", "--", "exit 1"]);
     assert_ne!(unknown.code, 0, "{}", unknown.out);
     assert_eq!(proofs_in(&file).len(), 1);
 }
 
 #[test]
-fn a_proof_runs_on_the_seal_and_the_journal_keeps_what_it_ran() {
+fn a_proof_runs_in_the_layers_own_copy_of_the_seal_and_the_journal_keeps_it() {
     let r = red_stock();
     let file = r.dir.path().join("proofs.json");
     let to = file.to_string_lossy().to_string();
-    let fails = ["stock", "rejects", "--to", &to, "--", "echo 'expected none left'; exit 1"];
-    // The project's own checkout is the main branch, not the seal.
-    let on_main = prove(&r, &r.root, &fails);
-    assert_eq!(on_main.facts["refused"], "not-on-seal", "{}", on_main.out);
-    // A copy made wrong changes the product, never what the seal brought.
-    let copy = made_wrong(&r, "checks-changed");
-    std::fs::write(copy.join("tests/stock.sh"), "true\n").unwrap();
-    let mut wrong = fails.to_vec();
-    wrong.splice(4..4, ["--on", "wrong"]);
-    let changed = prove(&r, &copy, &wrong);
-    assert_eq!(changed.facts["refused"], "not-on-seal", "{}", changed.out);
-    assert!(changed.has("tests/stock.sh"), "{}", changed.out);
-    // A run on the seal as it is isn't one on a copy made wrong, nor the other way round.
-    let clean = seal_copy(&r, "clean");
-    assert_eq!(prove(&r, &clean, &wrong).facts["refused"], "not-proved");
-    assert_eq!(prove(&r, &made_wrong(&r, "wrong"), &fails).facts["refused"], "not-proved");
-    assert!(!file.exists());
-    // What ran, where and how it ended is in the project's journal, and the copy stays as it was.
+    // The project's checkout holds main and a file of its own, untracked: the copy holds the seal.
+    std::fs::write(r.path("src/pay/extra.txt"), "only here\n").unwrap();
+    let run = "cat tests/stock.sh; test ! -e src/pay/extra.txt && exit 1";
     let journal = r.read("gdd/log/stock.engine.jsonl");
-    let proved = prove(&r, &clean, &fails);
+    let proved = prove(&r, &["stock", "rejects", "--to", &to, "--failed", "gdd:last-unit", "--", run]);
     assert_eq!(proved.code, 0, "{}", proved.out);
+    assert_eq!(r.git(&["worktree", "list"]).lines().count(), 1, "the copy is gone");
     let calls = r.read("gdd/log/stock.engine.jsonl");
     let call: Value = serde_json::from_str(calls[journal.len()..].lines().last().unwrap()).unwrap();
     assert_eq!(call["command"], "prove", "{call}");
-    assert_eq!(call["prove"]["command"], "echo 'expected none left'; exit 1", "{call}");
+    assert_eq!(call["prove"]["command"], run, "{call}");
     assert_eq!(call["prove"]["exit"], 1, "{call}");
     assert_eq!(call["prove"]["head"], r.git(&["rev-parse", "gdd-seal/stock"]).as_str(), "{call}");
-    assert_eq!(r.git(&["-C", &clean.to_string_lossy(), "status", "--porcelain"]), "");
+    // A deviation changes the product, never what the seal brought; `wrong` comes as a patch.
+    let checks = r.dir.path().join("checks.patch");
+    std::fs::write(&checks, "--- a/tests/stock.sh\n+++ b/tests/stock.sh\n@@ -1,4 +1 @@\n-# gdd:last-unit\n-true\n-# gdd:cancelled\n true\n").unwrap();
+    let changed = prove(&r, &["stock", "rejects", "--to", &to, "--deviation", &checks.to_string_lossy(), "--", "exit 1"]);
+    assert_eq!(changed.facts["refused"], "not-on-seal", "{}", changed.out);
+    assert!(changed.has("tests/stock.sh"), "{}", changed.out);
+    assert_ne!(prove(&r, &["stock", "rejects", "--to", &to, "--on", "wrong", "--", "exit 1"]).code, 0);
+    assert_eq!(proofs_in(&file).len(), 1);
     // Another proof from that run reads it again; an output it didn't journal, or one changed
     // since, is no run of it.
     let output = proved.facts["output"].as_str().unwrap().to_string();
-    let again = prove(&r, &clean, &["stock", "rejects", "--to", &to, "--test", "cancelled sale", "--again", &output]);
+    let again = prove(&r, &["stock", "rejects", "--to", &to, "--test", "cancelled sale", "--again", &output]);
     assert_eq!(again.code, 0, "{}", again.out);
-    assert_eq!(proofs_in(&file)[1]["command"], "echo 'expected none left'; exit 1");
+    assert_eq!(proofs_in(&file)[1]["command"], run);
     let stranger = r.dir.path().join("made-up.txt");
     std::fs::write(&stranger, "expected none left\n").unwrap();
-    let made_up = prove(&r, &clean, &["stock", "rejects", "--to", &to, "--again", &stranger.to_string_lossy()]);
+    let made_up = prove(&r, &["stock", "rejects", "--to", &to, "--again", &stranger.to_string_lossy()]);
     assert_eq!(made_up.facts["refused"], "not-proved", "{}", made_up.out);
     std::fs::write(&output, "expected one left\n").unwrap();
-    let altered = prove(&r, &clean, &["stock", "rejects", "--to", &to, "--test", "other", "--again", &output]);
+    let altered = prove(&r, &["stock", "rejects", "--to", &to, "--test", "other", "--again", &output]);
     assert_eq!(altered.facts["refused"], "not-proved", "{}", altered.out);
     assert_eq!(proofs_in(&file).len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_list_of_proofs_never_reaches_the_layers_files() {
+    let r = red_stock();
+    let log = r.path("gdd/log/stock.jsonl");
+    let before = std::fs::read_to_string(&log).unwrap();
+    let outside = r.dir.path();
+    let link = outside.join("link.json");
+    std::os::unix::fs::symlink(&log, &link).unwrap();
+    let folder = outside.join("logs");
+    std::os::unix::fs::symlink(r.path("gdd/log"), &folder).unwrap();
+    let hard = outside.join("hard.json");
+    std::fs::write(outside.join("list.json"), "[]").unwrap();
+    std::fs::hard_link(outside.join("list.json"), &hard).unwrap();
+    for to in [r.path("gdd/log/proofs.json"), link, folder.join("proofs.json"), hard] {
+        let refused = prove(&r, &["stock", "rejects", "--to", &to.to_string_lossy(), "--", "exit 1"]);
+        assert_eq!(refused.code, 2, "{}: {}", to.display(), refused.out);
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), before);
+    assert!(!r.path("gdd/log/proofs.json").exists());
+    assert_eq!(std::fs::read_to_string(outside.join("list.json")).unwrap(), "[]");
 }
 
 #[test]
@@ -223,11 +228,10 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     let r = red_stock();
     let launch = r.gdd(&["launch", "stock", "checks"]);
     let prompt = launch.facts["prompt"].as_str().unwrap_or_default().to_string();
-    for words in ["prove stock", "proofs.json", "proofs: ", "--again", "--check"] {
+    for words in ["prove stock", "proofs.json", "proofs: ", "--again", "--deviation", "--check"] {
         assert!(prompt.contains(words), "{words}: {prompt}");
     }
-    // The role proves in its worktree of the seal, made wrong as red asks.
-    let wt = made_wrong(&r, "wt-checks");
+    let wrong = made_wrong(&r);
     let file = r.dir.path().join("role-proofs.json");
     let to = file.to_string_lossy().to_string();
     // One run of the suite fails both scenario tests, and proves both: it runs once.
@@ -237,17 +241,17 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     for (test, scenario, line, failed) in [("last unit", "last-unit", "2", "expected none left"), ("cancelled sale", "cancelled", "4", "expected one left")] {
         let example = format!("tests/stock.sh:{line}");
         let mut args = vec!["stock", "rejects", "--to", &to, "--scenario", scenario, "--example", &example,
-            "--test", test, "--wrong", "stock stays unchanged", "--on", "wrong", "--failed", failed];
+            "--test", test, "--wrong", "stock stays unchanged", "--failed", failed];
         match &output {
             Some(made) => args.extend(["--again", made]),
-            None => args.extend(["--", &suite]),
+            None => args.extend(["--deviation", &wrong, "--", &suite]),
         }
-        let proved = prove(&r, &wt, &args);
+        let proved = prove(&r, &args);
         assert_eq!(proved.code, 0, "{}", proved.out);
         output.get_or_insert_with(|| proved.facts["output"].as_str().unwrap().to_string());
     }
     assert_eq!(std::fs::read_to_string(&runs_made).unwrap(), "run\n", "the suite ran once");
-    assert!(proofs_in(&file).iter().all(|proof| proof["command"] == suite.as_str()));
+    assert!(proofs_in(&file).iter().all(|proof| proof["command"] == suite.as_str() && proof["on"] == "wrong"));
     let text = |proofs: &Path| {
         report_text("gdd-checks", "sealed", "").replace("caught: none", &format!("caught: none\nproofs: {}", proofs.display()))
     };
@@ -269,7 +273,7 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     assert_eq!(as_role(&["--check"]).facts["refused"], "missing-proofs");
     assert_eq!(as_role(&[]).facts["refused"], "automation-guard");
     assert_eq!(r.read("gdd/log/stock.engine.jsonl"), journal, "a check journals nothing");
-    let passed = prove(&r, &wt, &["stock", "passes", "--to", &to, "--", "sh", "-c", "echo 'ok last unit'; echo 'ok cancelled sale'"]);
+    let passed = prove(&r, &["stock", "passes", "--to", &to, "--deviation", &wrong, "--", "echo 'ok last unit'; echo 'ok cancelled sale'"]);
     assert_eq!(passed.code, 0, "{}", passed.out);
     let journal = r.read("gdd/log/stock.engine.jsonl");
     let ready = r.report("stock", "checks", &text(&file), &["--check"]);
