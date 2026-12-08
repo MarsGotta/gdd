@@ -1301,6 +1301,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 341. **A new gate goes where it reads best, and the approved ones stay as they were.** On the shop's first change the checks role put its floor gates before the reviewer's, where a machine gate reads naturally, and set the `install` its tools needed in a fresh copy. The layer wanted them appended at the end (decision 258) and refused with "this checks step can only add gates". The role moved them to the end and dropped the `install` with them, the gates found no tools in a fresh copy, and the change never got out of the loop that followed. A checks round now adds machine gates anywhere in the list, as long as the gates already approved keep their place, their order and every field; its refusal says it may set `install` as well.
 
+342. **A seal that took in the approved plan runs its gates.** When the shop's first change found its gates short of an install, the orchestrator did what the layer said: it had the person approve the plan on the main branch through Adjust and took it into the seal with `--merge-main`. From then on the gates step wanted the seal to hold exactly the configuration approved with the brief, and neither of the routes its refusal named could get there: approving the brief again records the same version, and a checks round on a merged seal records no plan file. The gates now run on the main branch's plan as well, which the person approved and which the plan guard checks first, and the refusal for any other version says how to reach one.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
