@@ -85,11 +85,35 @@ pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
 }
 
 /// A role whose next round goes back to the session that did the work: a build or checks after
-/// the first, and a reviewer whose report the layer sent back.
+/// the first, and a reviewer or checks role whose report the layer sent back.
 fn returned_role(p: &state::Progress, role: &str, sent_back: bool) -> bool {
     (role == "build" && p.builds > 0)
-        || (role == "checks" && p.checks_runs > 0)
+        || (role == "checks" && (p.checks_runs > 0 || sent_back))
         || (role == "review" && sent_back)
+}
+
+/// What a checks role hears when the layer refused the last report of its round: why, and what
+/// the person answered since that round's first refusal. No step was written, so the round is
+/// the same one and spends nothing; without this its next launch began it again from nothing.
+fn refused_round(l: &Loaded, refused: &[Value], prompt: &mut String) {
+    let (Some(last), Some(first)) = (refused.first(), refused.last()) else { return };
+    prompt.push_str(&format!(
+        "\nThe layer refused the last report of this round, which stays open: {}\nFix the report, never the round: what is sealed and the runs already made stand. Run only what the refusal says is missing, and give the whole report again, with the proofs it already had.\n",
+        str_of(last, "refusal")
+    ));
+    let since = first["attempt"]["after_line"].as_u64().unwrap_or(0) as usize;
+    let events = log::events(&l.entries);
+    let answers: Vec<String> = events.iter()
+        .filter(|(line, v)| *line > since && log::kind(v) == "answer")
+        .filter_map(|(_, answer)| {
+            let ask = answer["ask"].as_u64()? as usize;
+            let (_, asked) = events.iter().find(|(line, _)| *line == ask)?;
+            Some(format!("- To \"{}\": \"{}\"", str_of(asked, "what"), str_of(answer, "what")))
+        })
+        .collect();
+    if !answers.is_empty() {
+        prompt.push_str(&format!("Since then the person answered, word for word:\n{}\n", answers.join("\n")));
+    }
 }
 
 /// What the layer said the last report of the change's reviewer lacked, when it sent it back and
@@ -1309,6 +1333,21 @@ fn may_launch(ctx: &Ctx, l: &Loaded, id: &str, role: &str) -> R<()> {
             cap_way_on(l),
         ));
     }
+    // A person's wait counts no minutes: a role at work meanwhile spends minutes no cap sees. In one
+    // project an hour of a checks role resumed by hand while a question waited went uncounted. The
+    // question before checks says itself how it is answered.
+    if (role == "checks" || role == "build")
+        && let Some(a) = p.open_ask().filter(|a| a.of != "before-checks")
+    {
+        return Err(Fail::refuse(
+            "needs-person",
+            format!(
+                "a question waits for the person ({}): {}. Its wait counts no minutes, so a role at work now would spend minutes no cap counts",
+                a.of, a.what
+            ),
+            format!("record their answer when it comes, as gdd ask printed it or with gdd answer {id} \"<their words>\", then launch again"),
+        ));
+    }
     if role == "build" && l.state.next.step != "build" {
         return Err(Fail::refuse(
             "out-of-order",
@@ -1696,24 +1735,28 @@ fn adapter_of(named: Option<&str>, program: &str) -> R<Adapter> {
     }
 }
 
-/// Resume only the last session of this role. For a reviewer sent back before writing a step,
-/// the journal is what holds its session.
+/// Resume only the last session of this role. For a reviewer or checks role sent back before
+/// writing a step, the journal is what holds its session.
 fn resume_launch(
     l: &Loaded,
     id: &str,
     role: &str,
     adapter: Option<&str>,
     template: &str,
+    refused: &[Value],
 ) -> Result<(String, String), String> {
-    let session = match role {
-        "review" => crate::journal::sent_back_session(&l.project.journal_path(id)),
-        _ => l.entries
+    let logged = || {
+        l.entries
             .iter()
             .rev()
             .filter_map(Entry::event)
             .find(|v| step(v) == role && v["by"] != "layer")
             .and_then(|v| v["report"]["session"].as_str().or(v["report"]["codex_thread"]["id"].as_str()))
-            .map(str::to_owned),
+            .map(str::to_owned)
+    };
+    let session = match role {
+        "review" => crate::journal::sent_back_session(&l.project.journal_path(id)),
+        _ => refused.iter().find_map(|j| j["launch"]["session"].as_str().map(str::to_owned)).or_else(logged),
     };
     let session = session.filter(|s| launch::valid_session(s))
         .ok_or_else(|| format!("the log names no usable session for the last {role}"))?;
@@ -1758,7 +1801,11 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let sent_back = (role == "review")
             .then(|| review_sent_back(&ctx.root, id))
             .flatten();
-        let returned = returned_role(&l.state.progress, role, sent_back.is_some());
+        let refused = match role {
+            "checks" => crate::journal::refused_checks(&l.project.journal_path(id)),
+            _ => vec![],
+        };
+        let returned = returned_role(&l.state.progress, role, sent_back.is_some() || !refused.is_empty());
         let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
         let fresh_after_repeat = fresh.is_some() && l.state.limits.repetition_notice.is_some();
         let floor = role == "checks" && super::reports::floor_due(&l, id);
@@ -1805,6 +1852,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             if role == "checks" && !checks_retry && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
                 super::reports::gate_launch_note(&l, adding_gate, &mut prompt);
             }
+            refused_round(&l, &refused, &mut prompt);
             let who = Launched {
                 id,
                 role,
@@ -1827,7 +1875,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         }
         let resume = template
             .ok_or_else(|| format!("the blueprint gives the layer no command to resume {role}"))
-            .and_then(|t| resume_launch(&l, id, role, a.adapter.as_deref(), t));
+            .and_then(|t| resume_launch(&l, id, role, a.adapter.as_deref(), t, &refused));
         let why = match resume {
             Ok((session, resuming)) => {
                 out.say(format!("resuming the session of the last {role}: {session}"));

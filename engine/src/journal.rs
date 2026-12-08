@@ -321,6 +321,16 @@ fn sent_back_line(journal: &str) -> Option<Value> {
         .find(|j| j["refused"].as_str().is_some_and(|reason| crate::commands::RETURNED_REVIEWS.contains(&reason)))
 }
 
+/// The checks reports the layer refused since a step was last written, newest first, each with
+/// why in `refusal` and, where the layer ran the role, its session: no step holds them.
+pub(crate) fn refused_checks(path: &Path) -> Vec<Value> {
+    let Ok(journal) = std::fs::read_to_string(path) else { return vec![] };
+    attempts(&journal)
+        .take_while(|j| j["wrote"]["event"] != "step")
+        .filter(|j| j["refusal"].is_string())
+        .collect()
+}
+
 /// The same refusal twice in a row, at the same refs: the attempt and its reason.
 pub(crate) fn repeated_refusal(path: &Path) -> Option<(Value, String)> {
     let journal = std::fs::read_to_string(path).ok()?;

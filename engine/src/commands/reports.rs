@@ -328,7 +328,11 @@ pub(super) fn write_report(
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
     match st {
-        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m)?,
+        // A refused checks report writes no step: the journal keeps why, for the next launch of
+        // the same round.
+        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m).inspect_err(|f| {
+            out.journal.get_or_insert_with(|| json!({}))["refusal"] = json!(f.why);
+        })?,
         "build" => {
             report_build(ctx, l, id, a, &r, proposal, &mut m)?;
             if l.state.git.around_judges {
