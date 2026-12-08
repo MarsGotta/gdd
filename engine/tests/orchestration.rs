@@ -619,24 +619,61 @@ printf '%s
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
-/// Several changes advance from one checkout: what other work writes there while a judgment runs,
-/// a session's hooks, another change's draft, the layer's bookkeeping and a role's branch, isn't
-/// the product, and the judgment stands.
+/// Several changes advance from one checkout: while a judgment runs, another change's log and
+/// journal grow by lines, its role commits on its branch and its seal is cut, and a session's
+/// hooks write what git ignores. None of it is this change or the plan, and the judgment stands.
 #[test]
 fn a_judgment_is_kept_while_other_work_goes_on_in_the_checkout() {
     let r = judgment_repo();
+    r.write(".gitignore", "gdd/log/\n.remember/\n");
+    r.commit("Ignore the session's notes");
+    r.git(&["branch", "work/other"]);
+    r.write("gdd/log/other.jsonl", "{\"line\":1}\n");
     brief(&r, "search");
     r.write(".gdd/judge", &format!(r#"
 mkdir -p '{0}/.remember' && printf 'now\n' > '{0}/.remember/now.md'
-mkdir -p '{0}/gdd/briefs' && printf '# Other\n' > '{0}/gdd/briefs/other.md'
-printf 'Feature: Other\n' > '{0}/features/other.feature'
-printf '| other | Another goal | yellow | | | todo |\n' >> '{0}/gdd/backlog.md'
-git -C '{0}' branch work/other
+printf '{{"line":2}}\n' >> '{0}/gdd/log/other.jsonl'
+printf '{{"command":"next"}}\n' >> '{0}/gdd/log/other.engine.jsonl'
+git -C '{0}' branch -f work/other "$(git -C '{0}' commit-tree 'work/other^{{tree}}' -p work/other -m 'Another change goes on')"
+git -C '{0}' branch gdd-seal/other work/other
 printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
 "#, r.root.display()));
     let run = r.gdd(&["judge", "search", "split"]);
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+/// What a judgment still may not touch, named in its refusal: the plan and the change's own files,
+/// another change's log rewritten, the index, a branch that isn't another change's moving forward,
+/// and a file git would take that wasn't there.
+#[test]
+fn a_judgment_that_touches_the_product_or_its_record_is_refused_naming_it() {
+    let cases = [
+        ("printf 'more\\n' >> gdd/constitution.md", "gdd/constitution.md"),
+        ("printf '\\n' >> gdd/blueprint.md", "gdd/blueprint.md"),
+        ("mkdir -p gdd/briefs && printf 'x\\n' > gdd/briefs/other.md", "gdd/briefs/other.md"),
+        ("printf 'x\\n' > src/core/extra.txt", "src/core/extra.txt"),
+        ("printf '{}\\n' > gdd/log/other.jsonl", "gdd/log/other.jsonl"),
+        ("printf '{}\\n' >> gdd/log/search.jsonl", "gdd/log/search.jsonl"),
+        ("git add src/core/app.txt", "src/core/app.txt in the index"),
+        ("git branch added-by-judgment", "refs/heads/added-by-judgment"),
+        ("git branch -f work/other main~1", "refs/heads/work/other"),
+        ("git update-ref refs/heads/gdd-seal/search main~1", "refs/heads/gdd-seal/search"),
+    ];
+    for (write, named) in cases {
+        let r = judgment_repo();
+        r.write("gdd/constitution.md", "# Constitution\n");
+        r.commit("The constitution");
+        r.git(&["branch", "work/other"]);
+        r.write("gdd/log/other.jsonl", "{\"line\":1}\n");
+        r.write("src/core/app.txt", "a pending edit\n");
+        brief(&r, "search");
+        r.write(".gdd/judge", &format!("cd '{}' && {write}\nprintf '%s\\n' '{{\"decision\":\"one\",\"text\":\"One behavior.\"}}'\n", r.root.display()));
+        let run = r.gdd(&["judge", "search", "split"]);
+        assert_eq!(run.facts["refused"], "judgment-wrote-product", "{write}: {}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().ends_with(named), "{write}: {}", run.out);
+        assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"), "{write}");
+    }
 }
 
 #[test]
@@ -691,21 +728,6 @@ printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
         .map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(called.len(), 1);
     assert_eq!(called[0]["command"], "judge");
-}
-
-#[test]
-fn a_judgment_that_moves_a_ref_is_refused() {
-    let r = judgment_repo();
-    brief(&r, "search");
-    r.write(".gdd/judge", &format!(r#"
-git -C '{}' update-ref refs/heads/gdd-seal/search HEAD
-printf '%s
-' '{{"decision":"one","text":"One behavior."}}'
-"#, r.root.display()));
-    let run = r.gdd(&["judge", "search", "split"]);
-    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
-    assert!(run.out.contains("refs/heads/gdd-seal/search"), "{}", run.out);
-    assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
 #[test]

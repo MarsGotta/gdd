@@ -927,7 +927,8 @@ pub(super) struct GitSettings {
 }
 
 /// Each settings file with its permissions, its kind and, when it holds text Git reads, its bytes.
-type Settings = std::collections::BTreeMap<PathBuf, (std::fs::Permissions, LocalFile, Option<Vec<u8>>)>;
+type Settings = std::collections::BTreeMap<PathBuf, SettingsEntry>;
+type SettingsEntry = (std::fs::Permissions, LocalFile, Option<Vec<u8>>);
 
 /// The first path whose entry differs between two readings.
 fn first_change(before: &Settings, after: &Settings) -> Option<PathBuf> {
@@ -1021,19 +1022,42 @@ impl GitSettings {
     }
 }
 
-/// What a read-only call could change of the product and other work in the same checkout leaves
-/// alone, so that several changes advance from one checkout at once: HEAD, the main branch and the
-/// change's seal, the tracked files outside `gdd/` and `features/`, where the orchestrator and the
-/// layer write for every change, the change's own brief files and the layer's binary. Untracked
-/// files are left out: a session's hooks, an indexer or a dev server write them at any time, and
-/// no commit takes them unseen.
-#[derive(PartialEq)]
+/// What a read-only call must leave as it found it (decision 275) while other work goes on in the
+/// same checkout: HEAD, the index, the branches, the files a commit could take, the logs, the plan
+/// and the change's own files, and the layer's binary. Git's settings are read apart. What git
+/// ignores and the rest of `.gdd/` are left out: a session's hooks, an indexer or a dev server
+/// write them at any time, and no commit takes them.
 struct Checkout {
     head: String,
-    refs: String,
-    changes: String,
-    /// Each file read by name, a regular one with the hash of its bytes.
+    index: String,
+    /// Each branch with its commit.
+    branches: std::collections::BTreeMap<String, String>,
+    /// Each file read: a log with its bytes, any other regular file with the hash of its bytes.
     files: Settings,
+}
+
+/// What is read by name, tracked, untracked or ignored: the plan and the rules every change
+/// obeys, and the layer's binary, which an agent once patched and swapped.
+const READ_BY_NAME: [&str; 6] = [".gdd/gdd", "gdd/constitution.md", "gdd/blueprint.md", "gdd/gates.yaml", "gdd/protected", "gdd/trust.feature"];
+
+/// Another change's log or journal that only grew: what another change records while this call
+/// runs is appended to its own files.
+fn grew(path: &str, id: &str, before: Option<&SettingsEntry>, after: Option<&SettingsEntry>) -> bool {
+    let log = path.strip_prefix("gdd/log/")
+        .and_then(|name| name.strip_suffix(".engine.jsonl").or_else(|| name.strip_suffix(".jsonl")));
+    log.is_some_and(|log| log != id && crate::valid_id(log)) && match (before, after) {
+        (None, Some(_)) => true,
+        (Some((p, k, Some(b))), Some((q, l, Some(a)))) => p == q && k == l && a.starts_with(b),
+        _ => false,
+    }
+}
+
+/// A branch of another change, which its own roles move forward while this call runs.
+fn another_changes(branch: &str, id: &str) -> bool {
+    let name = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    ["gdd-seal/", "work/", "gdd-build/", "build/"].iter()
+        .filter_map(|prefix| name.strip_prefix(prefix))
+        .any(|change| change != id && crate::valid_id(change))
 }
 
 /// The first record only one of two readings has, the records split by `sep`.
@@ -1057,20 +1081,58 @@ fn hash_files(root: &Path, paths: &[&PathBuf]) -> Result<Vec<(PathBuf, Vec<u8>)>
 }
 
 impl Checkout {
-    fn read(root: &Path, id: &str, own: &[String]) -> Result<Self, String> {
+    fn read(root: &Path, own: &[String]) -> Result<Self, String> {
+        let listed = |args: &[&str]| -> Result<Vec<String>, String> {
+            let names = String::from_utf8(snapshot_git(root, args)?).map_err(|e| e.to_string())?;
+            Ok(names.split_terminator('\0').filter(|p| *p != ".gdd" && !p.starts_with(".gdd/")).map(str::to_owned).collect())
+        };
+        // What a commit could take: the tracked files changed since HEAD and the untracked ones.
+        let mut taken = listed(&["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"])?;
+        taken.extend(listed(&["ls-files", "--others", "--exclude-standard", "-z"])?);
         let mut files = LocalFiles::new();
-        // The layer's binary too, ignored as it is: an agent once patched and swapped it.
-        for path in own.iter().map(String::as_str).chain([".gdd/gdd"]) {
+        for path in READ_BY_NAME.iter().map(|p| p.to_string()).chain(own.iter().cloned()) {
             Self::read_local(&root.join(path), false, &mut files)?;
         }
-        let (main, seal) = (git::branch_ref(&git::main_branch(root)), format!("refs/heads/gdd-seal/{id}"));
+        for path in taken {
+            Self::read_local(&root.join(path), true, &mut files)?;
+        }
+        let mut files = Self::hashed(root, files)?;
+        files.extend(Self::logs(root)?);
+        let branches = snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"])?;
         Ok(Self {
             head: snapshot_text(root, &["rev-parse", "HEAD"])?,
-            refs: snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)", &main, &seal])?,
-            changes: snapshot_text(root, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--",
-                ".", ":(exclude)gdd", ":(exclude)features"])?,
-            files: Self::hashed(root, files)?,
+            index: snapshot_text(root, &["ls-files", "--stage", "-z"])?,
+            branches: branches.lines().filter_map(|line| line.split_once(' '))
+                .map(|(name, commit)| (name.to_owned(), commit.to_owned())).collect(),
+            files,
         })
+    }
+
+    /// The logs and journals in `gdd/log/`, with their bytes, whatever git makes of them.
+    fn logs(root: &Path) -> Result<Settings, String> {
+        let dir = root.join("gdd/log");
+        let entries = match std::fs::read_dir(&dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::new()),
+            entries => entries.map_err(|error| format!("{}: {error}", dir.display()))?,
+        };
+        let mut logs = Settings::new();
+        for entry in entries {
+            let path = entry.map_err(|error| format!("{}: {error}", dir.display()))?.path();
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            if !crate::judged::is_bookkeeping(&format!("gdd/log/{name}")) {
+                continue;
+            }
+            let read = std::fs::symlink_metadata(&path).and_then(|meta| Ok((meta, std::fs::read(&path)?)));
+            match read {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+                Ok((meta, _)) if !meta.is_file() => return Err(format!("{} is not a regular file", path.display())),
+                Ok((meta, bytes)) => {
+                    logs.insert(path, (meta.permissions(), LocalFile::Regular, Some(bytes)));
+                }
+            }
+        }
+        Ok(logs)
     }
 
     /// Each file with the hash of its bytes when it is a regular one. A file that vanished since
@@ -1093,21 +1155,30 @@ impl Checkout {
         }).collect())
     }
 
-    /// What differs in `after`, named as the person would look for it.
-    fn changed(&self, after: &Self) -> String {
-        if let Some(path) = first_change(&self.files, &after.files) {
-            return path.display().to_string();
+    /// What differs in `after` that other work going on in the checkout doesn't explain, named
+    /// as the person would look for it.
+    fn changed(&self, after: &Self, root: &Path, id: &str) -> Option<String> {
+        let paths: std::collections::BTreeSet<&PathBuf> = self.files.keys().chain(after.files.keys()).collect();
+        for path in paths {
+            let name = path.strip_prefix(root).unwrap_or(path).display().to_string();
+            let (before, now) = (self.files.get(path), after.files.get(path));
+            if before != now && !grew(&name, id, before, now) {
+                return Some(name);
+            }
         }
         if self.head != after.head {
-            return "HEAD".into();
+            return Some("HEAD".into());
         }
-        if let Some(line) = first_difference(&self.refs, &after.refs, "\n") {
-            return line.split(' ').next().unwrap_or(line).to_owned();
+        let branches: std::collections::BTreeSet<&String> = self.branches.keys().chain(after.branches.keys()).collect();
+        for branch in branches {
+            let (before, now) = (self.branches.get(branch), after.branches.get(branch));
+            let forward = now.is_some_and(|now| before.is_none_or(|before| git::is_ancestor(root, before, now)));
+            if before != now && !(another_changes(branch, id) && forward) {
+                return Some(branch.clone());
+            }
         }
-        let diff = first_difference(&self.changes, &after.changes, "\ndiff --git ").unwrap_or("the working tree");
-        let header = diff.lines().next().unwrap_or(diff).trim_start_matches("diff --git ");
-        let path = header.split_once(" b/").map_or(header, |(a, _)| a);
-        path.strip_prefix("a/").unwrap_or(path).to_owned()
+        first_difference(&self.index, &after.index, "\0")
+            .map(|entry| format!("{} in the index", entry.split_once('\t').map_or(entry, |(_, path)| path)))
     }
 
     fn read_local(path: &Path, recurse: bool, files: &mut LocalFiles) -> Result<(), String> {
@@ -1159,7 +1230,7 @@ impl ReadOnly {
         );
         let settings = GitSettings::read(root, id, role)?;
         let own: Vec<String> = l.state.progress.brief_files.keys().cloned().collect();
-        let before = Checkout::read(root, id, &own).map_err(before_error)?;
+        let before = Checkout::read(root, &own).map_err(before_error)?;
         Ok(Self { settings, own, before })
     }
 
@@ -1167,11 +1238,13 @@ impl ReadOnly {
         // Read Git's settings from the filesystem before asking Git anything.
         let after = self.settings.changed(root).and_then(|changed| match changed {
             Some(path) => Err(format!("Git config, hooks or info files changed during the {role}: {}", path.display())),
-            None => Checkout::read(root, id, &self.own),
+            None => Checkout::read(root, &self.own),
         });
         let why = match after {
-            Ok(after) if after == self.before => return Ok(()),
-            Ok(after) => format!("the project changed during the {role}: {}", self.before.changed(&after)),
+            Ok(after) => match self.before.changed(&after, root, id) {
+                None => return Ok(()),
+                Some(what) => format!("the project changed during the {role}: {what}"),
+            },
             Err(error) => format!("cannot verify the project after the {role}: {error}"),
         };
         Err(Fail::refuse(&format!("{role}-wrote-product"), why,
