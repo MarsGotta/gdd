@@ -422,8 +422,11 @@ pub(super) fn restore_from_seal(root: &Path, id: &str, tip: &str, file: &str) ->
 
 /// The seal moves its ref without a checkout, so a worktree that has the branch checked out would
 /// fall behind it without a word, and a commit made there would undo what the seal added. Only the
-/// worktree running the command may hold it, and the engine never removes one (decision 209).
-fn seal_not_checked_out(ctx: &Ctx, id: &str) -> R<()> {
+/// worktree running the command may hold it, and the engine never removes one (decision 209). A
+/// copy of the change's roles that holds it while no other run works on the change is what a
+/// stopped role left: the layer detaches it, its files and commits kept, and goes on. `again` is
+/// the command to run once the worktree lets it go.
+pub(super) fn seal_not_checked_out(ctx: &Ctx, id: &str, again: &str, out: &mut Out) -> R<()> {
     // Where git can't tell, the seal doesn't move blind.
     let dir = match git::checked_out_in(&ctx.root, &format!("gdd-seal/{id}")) {
         Ok(None) => return Ok(()),
@@ -432,7 +435,7 @@ fn seal_not_checked_out(ctx: &Ctx, id: &str) -> R<()> {
             return Err(Fail::refuse(
                 "seal-checked-out",
                 format!("git can't say whether a worktree has gdd-seal/{id} checked out ({e}), and the seal doesn't move blind"),
-                "git worktree list --porcelain; once it answers, run this command again",
+                format!("git worktree list --porcelain; once it answers, {again}"),
             ));
         }
     };
@@ -443,11 +446,35 @@ fn seal_not_checked_out(ctx: &Ctx, id: &str) -> R<()> {
         return Ok(());
     }
     let wt = gates::quote(&dir.to_string_lossy());
-    Err(Fail::refuse(
-        "seal-checked-out",
-        format!("gdd-seal/{id} is checked out in the worktree {}: moving it would leave that copy behind the seal, and a commit there would undo what this one seals", dir.display()),
-        format!("git worktree remove {wt}, or to keep its files: git -C {wt} switch --detach; then run this command again"),
-    ))
+    let held = format!("gdd-seal/{id} is checked out in the worktree {}: moving it would leave that copy behind the seal, and a commit there would undo what this one seals", dir.display());
+    let by_hand = format!("git worktree remove {wt}, or to keep its files: git -C {wt} switch --detach; then {again}");
+    // The launch prompts put the copies in the project as this command sees it.
+    let ours = here.as_ref().and_then(|project| super::shipping::role_copies(&ctx.root, project, id));
+    let copy = std::fs::canonicalize(&dir).ok().filter(|dir| ours.is_some_and(|ours| ours(dir)));
+    let running = copy.is_some().then(|| crate::runs::automation_elsewhere(&ctx.root, id));
+    match (copy, running) {
+        (Some(copy), Some(Ok(false))) => {
+            detach(&copy).map_err(|e| Fail::refuse("seal-checked-out", format!("{held}, and detaching it failed: {e}"), by_hand))?;
+            out.say(format!(
+                "detached the copy {}, which a role that no longer runs left with gdd-seal/{id} checked out: its files stay as they were",
+                copy.display()
+            ));
+            Ok(())
+        }
+        (_, Some(Ok(true))) => Err(Fail::refuse(
+            "seal-checked-out",
+            format!("{held}, and a run of the layer works on {id}, whose role may still write there"),
+            format!("wait for that run to end, then {again}"),
+        )),
+        _ => Err(Fail::refuse("seal-checked-out", held, by_hand)),
+    }
+}
+
+/// Detach a worktree's HEAD where it stands: no file, index or commit of it changes.
+fn detach(dir: &Path) -> Result<(), String> {
+    let head = git::commit_of(dir, "HEAD").ok_or("its HEAD names no commit")?;
+    let why = "gdd: free the seal from a stopped role's copy";
+    git::out(dir, &git::guarded(&["update-ref", "--no-deref", "-m", why, "HEAD", &head])).map(|_| ())
 }
 
 pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out {
@@ -492,7 +519,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         need_repo(ctx, "sealing needs git")?;
         git_writes(ctx)?;
         git_commits(ctx)?;
-        seal_not_checked_out(ctx, id)?;
+        seal_not_checked_out(ctx, id, "run this command again", out)?;
         let main = git::main_branch(&ctx.root);
         if merge_main {
             let old = l.state.git.seal_tip.clone();

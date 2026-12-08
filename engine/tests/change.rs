@@ -847,6 +847,60 @@ fn a_seal_checked_out_in_another_worktree_is_not_moved() {
     assert_eq!(s.code, 0, "{}", s.out);
 }
 
+/// A run stopped while its checks role worked left the role's copy with the seal checked out, and
+/// the corrected brief couldn't be sealed until the person removed the copy by hand. A copy of the
+/// change's roles that holds the seal while no other run works on the change is what a stopped
+/// role left: the layer detaches it, its files kept, and the seal moves.
+#[test]
+fn a_copy_a_stopped_role_left_lets_the_seal_move() {
+    let r = Repo::new();
+    sealed_brief(&r, "sw");
+    let dir = r.root.join(".gdd/copies/sw-checks-1");
+    r.git(&["worktree", "add", "-q", dir.to_str().unwrap(), "gdd-seal/sw"]);
+    std::fs::write(dir.join("half-written.sh"), "unfinished\n").unwrap();
+    r.write("features/sw.feature", &ok_feature("sw").replace("it says ok", "it says ok, plainly"));
+    let s = r.gdd(&["seal", "sw", "features/sw.feature"]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("detached the copy") && s.has("sw-checks-1"), "{}", s.out);
+    assert_eq!(git(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD", "the copy is detached");
+    assert_eq!(std::fs::read_to_string(dir.join("half-written.sh")).unwrap(), "unfinished\n");
+    assert!(r.read("features/sw.feature").contains("plainly"));
+}
+
+/// While another run of the layer works on the change, the copy may be its role's, which still
+/// writes there: the seal stays where it is.
+#[test]
+fn a_copy_of_a_role_still_running_keeps_the_seal() {
+    let r = Repo::with(&BLUEPRINT.replace("    light: model-a", "    read_only: sh .gdd/judge <model>\n    light: model-a"));
+    let (started, resume) = (r.dir.path().join("started"), r.dir.path().join("resume"));
+    r.write(".gdd/judge", &format!(
+        "touch '{}'\ni=0\nwhile [ ! -f '{}' ] && [ \"$i\" -lt 600 ]; do sleep 0.05; i=$((i + 1)); done\nprintf '%s\\n' '{{\"decision\":\"nature\",\"nature\":\"text\",\"text\":\"Words only.\"}}'\n",
+        started.display(), resume.display()
+    ));
+    let files = sealed_brief(&r, "sw");
+    let b = r.gdd(&["brief", "sw", &files[0], &files[1], "--paths", "src/core/app.txt", "--request", "Make it ok."]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let dir = r.root.join(".gdd/copies/sw-checks-1");
+    r.git(&["worktree", "add", "-q", dir.to_str().unwrap(), "gdd-seal/sw"]);
+    let tip = r.git(&["rev-parse", "gdd-seal/sw"]);
+    r.write("features/sw.feature", &ok_feature("sw").replace("it says ok", "it says ok, plainly"));
+    let sealed = std::thread::scope(|scope| {
+        let judgment = scope.spawn(|| r.gdd(&["judge", "sw", "nature"]));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !started.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let sealed = started.exists().then(|| r.gdd(&["seal", "sw", "features/sw.feature"]));
+        std::fs::write(&resume, "").unwrap();
+        judgment.join().unwrap();
+        sealed.expect("the judgment started")
+    });
+    assert_eq!(sealed.facts["refused"], "seal-checked-out", "{}", sealed.out);
+    assert!(sealed.has("a run of the layer works on sw"), "{}", sealed.out);
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/sw"]), tip);
+    assert_eq!(git(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]), "gdd-seal/sw");
+}
+
 fn approved(r: &Repo, id: &str) {
     let f = format!("features/{id}.feature");
     let a = r.gdd(&[
@@ -4002,6 +4056,29 @@ fn the_layer_brings_the_seal_back_from_the_clone_a_report_names() {
     let c = r.report("yc", "checks", &sealed_case("yc"), &["--from", clone.to_str().unwrap()]);
     assert_eq!(c.code, 0, "{}", c.out);
     assert_eq!(r.git(&["rev-parse", "gdd-seal/yc"]), tip);
+}
+
+/// The copy a stopped checks role left, with the seal still checked out, doesn't keep the next
+/// round's seal from coming back from its clone: git refuses to fetch into a branch a worktree holds.
+#[test]
+fn a_seal_comes_back_from_a_clone_past_a_stopped_roles_copy() {
+    let r = Repo::new();
+    yellow_brief(&r, "yc", "src/core/app.txt");
+    approved(&r, "yc");
+    let copy = r.root.join(".gdd/copies/yc-checks-1");
+    r.git(&["worktree", "add", "-q", copy.to_str().unwrap(), "gdd-seal/yc"]);
+    let clone = r.dir.path().join("clone-yc");
+    git(r.dir.path(), &["clone", "-q", r.root.to_str().unwrap(), clone.to_str().unwrap()]);
+    git(&clone, &["checkout", "-q", "-b", "gdd-seal/yc", "origin/gdd-seal/yc"]);
+    std::fs::create_dir_all(clone.join("tests")).unwrap();
+    std::fs::write(clone.join("tests/yc.sh"), "true\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-qm", "Seal the test"]);
+    let tip = git(&clone, &["rev-parse", "HEAD"]);
+    let c = r.report("yc", "checks", &sealed_case("yc"), &["--from", clone.to_str().unwrap()]);
+    assert_eq!(c.code, 0, "{}", c.out);
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/yc"]), tip);
+    assert_eq!(git(&copy, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD", "the copy is detached");
 }
 
 /// A role that stops before it commits in its clone has its stop read: a clone without its branch,

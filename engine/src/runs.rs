@@ -172,6 +172,20 @@ pub(crate) fn automation_active(root: &Path, id: Option<&str>) -> io::Result<Opt
     Ok(None)
 }
 
+/// Whether a process other than this one holds the automated run of `id`: a `gdd run`, a role
+/// launched with `--run` or a judgment, still working on the change.
+pub(crate) fn automation_elsewhere(root: &Path, id: &str) -> io::Result<bool> {
+    if automation_active(root, Some(id))?.is_none() {
+        return Ok(false);
+    }
+    match std::fs::read_to_string(automation_project(root).join(id).join("automation.pid")) {
+        Ok(pid) => Ok(pid.trim() != std::process::id().to_string()),
+        // The holder went between the two looks, and its lock with it.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Create a file that must not exist yet, readable by this user only.
 pub fn create_new(path: &Path) -> io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
@@ -275,12 +289,14 @@ mod tests {
         let pid = lock.pid.clone();
         assert_eq!(std::fs::read_to_string(&pid).unwrap().trim(), std::process::id().to_string());
         assert_eq!(automation_active(root, Some("search")).unwrap().as_deref(), Some("search"));
+        assert!(!automation_elsewhere(root, "search").unwrap(), "this process holds it");
         assert!(lock_automation(root, "search").is_err());
         drop(lock);
         assert!(!pid.exists());
         // A killed process leaves its PID file behind and the OS releases its lock.
         write_new(&pid, b"12345\n").unwrap();
         assert!(automation_active(root, Some("search")).unwrap().is_none());
+        assert!(!automation_elsewhere(root, "search").unwrap(), "nobody holds it");
         let next = lock_automation(root, "search").unwrap();
         assert_eq!(std::fs::read_to_string(&pid).unwrap().trim(), std::process::id().to_string());
         drop(next);

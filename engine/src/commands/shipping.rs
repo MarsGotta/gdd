@@ -1132,31 +1132,16 @@ fn remove_copies(ctx: &Ctx, id: &str, out: &mut Out) {
         })
         .collect();
     let Some(project) = all.first().and_then(|w| w.2.clone()) else { return };
-    // Only the project's own `.gdd/copies`, not one a symlink takes elsewhere.
-    let copies = project.join(".gdd/copies");
-    if real(&copies.to_string_lossy()).as_ref() != Some(&copies) {
-        return;
-    }
-    let common = git::out(root, &["rev-parse", "--git-common-dir"]).ok().and_then(|c| real(&root.join(c).to_string_lossy()));
+    let Some(ours) = role_copies(root, &project, id) else { return };
     let here = git::out(root, &["rev-parse", "--show-toplevel"]).ok().and_then(|p| real(&p));
     let cwd = std::env::current_dir().ok().and_then(|d| real(&d.to_string_lossy()));
-    // `<id>-<role>-<round>`, read from its end: the id itself may have hyphens.
-    let ours = |name: &str| {
-        name.strip_prefix(id).and_then(|r| r.strip_prefix('-')).and_then(|r| r.split_once('-'))
-            .is_some_and(|(role, round)| ["checks", "build"].contains(&role) && !round.is_empty() && round.bytes().all(|b| b.is_ascii_digit()))
-    };
-    // Git registered it under that very name: a worktree moved there keeps the name it had.
-    let registered = |name: &str, dir: &Path| {
-        let gitdir = common.as_ref().and_then(|c| std::fs::read_to_string(c.join("worktrees").join(name).join("gitdir")).ok());
-        gitdir.and_then(|g| Path::new(g.trim()).parent().and_then(|p| real(&p.to_string_lossy()))).as_deref() == Some(dir)
-    };
     let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
     let (mut removed, mut kept) = (0, vec![]);
     for (path, head, dir) in &all[1..] {
         let Some(dir) = dir else { continue };
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let busy = here.as_ref() == Some(dir) || cwd.as_ref().is_some_and(|c| c.starts_with(dir));
-        if dir.parent() != Some(copies.as_path()) || !ours(name) || !registered(name, dir) || busy {
+        if !ours(dir) || busy {
             continue;
         }
         if all.iter().any(|(_, _, other)| other.as_ref().is_some_and(|o| o != dir && o.starts_with(dir))) {
@@ -1182,6 +1167,30 @@ fn remove_copies(ctx: &Ctx, id: &str, out: &mut Out) {
     for k in kept {
         out.say(format!("kept the copy {k}"));
     }
+}
+
+/// What tells a copy of `id`'s roles, by its resolved folder: the worktree the launch prompts put at
+/// `.gdd/copies/<id>-<role>-<round>` in `project`, the project's own checkout, in a `.gdd/copies`
+/// that resolves to itself, and registered with git under that very name (decision 222). None
+/// where there is no such folder.
+pub(super) fn role_copies<'a>(root: &Path, project: &Path, id: &'a str) -> Option<impl Fn(&Path) -> bool + 'a> {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    // Only the project's own `.gdd/copies`, not one a symlink takes elsewhere.
+    let copies = project.join(".gdd/copies");
+    if real(&copies).as_ref() != Some(&copies) {
+        return None;
+    }
+    let common = git::out(root, &["rev-parse", "--git-common-dir"]).ok().and_then(|c| real(&root.join(c)));
+    Some(move |dir: &Path| {
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        // `<id>-<role>-<round>`, read from its end: the id itself may have hyphens.
+        let ours = name.strip_prefix(id).and_then(|r| r.strip_prefix('-')).and_then(|r| r.split_once('-'))
+            .is_some_and(|(role, round)| ["checks", "build"].contains(&role) && !round.is_empty() && round.bytes().all(|b| b.is_ascii_digit()));
+        // Git registered it under that very name: a worktree moved there keeps the name it had.
+        let gitdir = common.as_ref().and_then(|c| std::fs::read_to_string(c.join("worktrees").join(name).join("gitdir")).ok());
+        let registered = gitdir.and_then(|g| Path::new(g.trim()).parent().and_then(real)).as_deref() == Some(dir);
+        dir.parent() == Some(copies.as_path()) && ours && registered
+    })
 }
 
 /// What a command leaves for after its call is journaled: for `ship --merge`, committing the

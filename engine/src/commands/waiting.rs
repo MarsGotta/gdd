@@ -289,7 +289,7 @@ pub(super) fn answer_with_correction(
                 ("by", json!(by)),
             ]),
         );
-        let revised = correction.map(|change| revise_scenario(ctx, &l, id, change)).transpose()?;
+        let revised = correction.map(|change| revise_scenario(ctx, &l, id, change, out)).transpose()?;
         if let Some((revision, _)) = &revised {
             event["scenario"] = revision.clone();
         }
@@ -362,16 +362,13 @@ pub(super) fn scenario_edit<'a>(l: &'a Loaded, id: &str, change: &Value) -> R<(&
     Ok((file, before, parent, text))
 }
 
-fn revise_scenario(ctx: &Ctx, l: &Loaded, id: &str, change: &Value) -> R<(Value, String)> {
+fn revise_scenario(ctx: &Ctx, l: &Loaded, id: &str, change: &Value, out: &mut Out) -> R<(Value, String)> {
     let (file, before, parent, text) = scenario_edit(l, id, change)?;
     let scenario = str_of(change, "scenario");
     let p = &l.state.progress;
     git_writes(ctx)?;
     git_commits(ctx)?;
-    if let Some(dir) = git::checked_out_in(&ctx.root, &format!("gdd-seal/{id}")).map_err(Fail::usage)? {
-        return Err(Fail::refuse("seal-checked-out", format!("the seal is checked out in {}", dir.display()),
-            format!("detach the seal's worktree, then gdd judge {id} answer")));
-    }
+    super::sealing::seal_not_checked_out(ctx, id, &format!("gdd judge {id} answer"), out)?;
     let (commit, blob) = seal::replace_file(&ctx.root, id, parent, file, &text)
         .map_err(|why| Fail::refuse("scenario-correction", why, format!("check the seal, then gdd judge {id} answer")))?;
     let version = 2 + log::events(&l.entries).iter().filter(|(_, v)| {
