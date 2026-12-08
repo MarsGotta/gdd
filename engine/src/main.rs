@@ -293,7 +293,7 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
-    /// Run a check here and add its proof to a JSON list, from what the run printed.
+    /// Run a check in a copy of the change's seal and add its proof to a JSON list, from what it printed.
     Prove {
         id: String,
         /// The machine gate the check runs under.
@@ -325,16 +325,16 @@ enum Cmd {
         /// A piece of the line that failed, as the run prints it: the proof keeps the output from there on.
         #[arg(long)]
         failed: Option<String>,
-        /// A run already made, which isn't run again: the file with what it printed, such as
-        /// the output an earlier proof saved. With --exit.
-        #[arg(long, requires = "exit")]
-        output: Option<PathBuf>,
-        /// The exit of that run.
-        #[arg(long, requires = "output", allow_negative_numbers = true)]
-        exit: Option<i32>,
-        /// The command, after --: one quoted word for sh -c, or its words. With --output, the
-        /// command that made it.
-        #[arg(last = true, required = true)]
+        /// The copy it runs in: a checkout at the tip of gdd-seal/<id>, as it is or, with
+        /// --on wrong, made wrong outside what the seal brought.
+        #[arg(long = "in", value_name = "COPY")]
+        copy: PathBuf,
+        /// The output an earlier run of gdd prove printed, for another proof from that run: it
+        /// isn't run again.
+        #[arg(long, conflicts_with = "command")]
+        again: Option<PathBuf>,
+        /// The command, after --: one quoted word for sh -c, or its words.
+        #[arg(last = true, required_unless_present = "again")]
         command: Vec<String>,
     },
     /// What the plan's limits still allow a change.
@@ -965,7 +965,7 @@ fn main() {
             };
             ("report", Some(id.clone()), out)
         }
-        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, output, exit, command } => (
+        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, copy, again, command } => (
             "prove",
             Some(id.clone()),
             c::prove(&ctx, id, &c::Proving {
@@ -981,8 +981,9 @@ fn main() {
                 ],
                 on: on.as_deref(),
                 failed: failed.as_deref(),
+                copy,
                 command,
-                ran: output.as_deref().zip(*exit),
+                again: again.as_deref(),
             }),
         ),
         Cmd::Limits { id } => ("limits", Some(id.clone()), c::limits_cmd(&ctx, id)),
@@ -1167,8 +1168,8 @@ fn main() {
             "--from",
         ],
     );
-    // A proof and a check of a report write nothing: a role runs them in its own worktree.
-    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. } | Cmd::Prove { .. } | Cmd::Report { check: true, .. })
+    // A check of a report writes nothing, a role's own look before it hands the report in.
+    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. } | Cmd::Report { check: true, .. })
         && let Err(fail) = gdd::journal::record(
             &ctx.root,
             if out.facts.get("goal_id").is_some_and(serde_json::Value::is_string) && name == "close" { None } else { id.as_deref() },

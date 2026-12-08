@@ -1948,7 +1948,7 @@ fn launch_once(
     let prompt = if role == "checks" {
         let proofs = runs.join("proofs.json");
         format!(
-            "{prompt}\nRecord each run you prove with gdd prove {id} <gate> rejects|passes --to {} [--scenario <id> --example <file:line> --test <name> --wrong <what> --on wrong|<commit> --failed <the line that failed>] -- <command>, from the folder it runs in: the layer runs it and writes its proof from what it printed. Run nothing twice: for a run already made, add --output <the file with what it printed> --exit <its exit>, as gdd prove prints for each of its runs. End your gdd-report block with proofs: {}. Before you finish, run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report and writes nothing.",
+            "{prompt}\nCommit your checks on the seal, then record each run you prove with gdd prove {id} <gate> rejects|passes --in <your worktree at the seal> --to {} [--scenario <id> --example <file:line> --test <name> --wrong <what> --on wrong|<commit> --failed <the line that failed>] -- <command>, from the project folder: the layer runs it in your worktree and writes its proof from what it printed. Run nothing twice: another proof from the same run takes --again <the output gdd prove printed> instead of the command. End your gdd-report block with proofs: {}. Before you finish, run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report and writes nothing.",
             proofs.display(),
             proofs.display()
         )

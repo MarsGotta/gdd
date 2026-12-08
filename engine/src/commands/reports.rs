@@ -41,7 +41,18 @@ pub(super) fn json_file(path: &str) -> R<Vec<Value>> {
 
 pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out {
     run_change(ctx, id, "report", |out| {
-        bring_back(ctx, id, st, text, a.from.as_deref(), &format!("gdd report {id} {st} <its last message>"), out)?;
+        // A check reads only what the project holds: what a clone has comes back with the
+        // report, journaled, never with a look that writes nothing.
+        let clone = a.from.clone().or_else(|| report::parse(text).ok()?.clone_path);
+        match clone {
+            Some(clone) if a.check && matches!(st, "checks" | "build") => return Err(Fail::refuse(
+                "check-clone",
+                format!("the report names a clone, {clone}, and a check reads only what this project holds: the clone's branch comes back with the report itself"),
+                format!("check a report whose branch is in this project, or hand it in: gdd report {id} {st} <its last message>"),
+            )),
+            _ if a.check => {}
+            _ => bring_back(ctx, id, st, text, a.from.as_deref(), &format!("gdd report {id} {st} <its last message>"), out)?,
+        }
         let l = load_attempt(ctx, id, st, out)?;
         // A checks report is how a seal moves; any other one says when it moved without one.
         if st != "checks"
