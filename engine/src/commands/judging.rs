@@ -975,52 +975,116 @@ struct Checkout {
     status: String,
     changes: String,
     index: String,
-    local_files: LocalFiles,
-    local_hashes: Vec<String>,
+    /// The untracked files a commit could take, each regular one with the hash of its bytes.
+    local_files: Settings,
+}
+
+/// The first record only one of two readings has, the records split by `sep`.
+fn first_difference<'a>(before: &'a str, after: &'a str, sep: &str) -> Option<&'a str> {
+    let before: std::collections::BTreeSet<_> = before.split(sep).collect();
+    let after: std::collections::BTreeSet<_> = after.split(sep).collect();
+    before.symmetric_difference(&after).next().copied()
+}
+
+/// Each file with the hash git gives its bytes.
+fn hash_files(root: &Path, paths: &[&PathBuf]) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+    if paths.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut args = vec!["hash-object", "--no-filters", "--"];
+    for path in paths {
+        args.push(path.to_str().ok_or_else(|| format!("{path:?} is not UTF-8"))?);
+    }
+    let hashes = snapshot_text(root, &args)?;
+    Ok(paths.iter().map(|path| path.to_path_buf()).zip(hashes.lines().map(|hash| hash.as_bytes().to_vec())).collect())
 }
 
 impl Checkout {
     fn read(root: &Path) -> Result<Self, String> {
-        let mut local_files = LocalFiles::new();
-        // Without excludes, this lists all untracked files, including ignored ones.
-        let others = snapshot_git(root, &["ls-files", "--others", "-z"])?;
+        let mut files = LocalFiles::new();
+        // Files git ignores and the layer's own `.gdd/` reach no commit and no gate copy, and hooks,
+        // indexers and dev servers write them at any time: they aren't the product.
+        let others = snapshot_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
         let others = String::from_utf8(others).map_err(|e| e.to_string())?;
-        for path in others.split_terminator('\0') {
-            Self::read_local(&root.join(path), true, &mut local_files)?;
+        for path in others.split_terminator('\0').filter(|p| *p != ".gdd" && !p.starts_with(".gdd/")) {
+            Self::read_local(&root.join(path), true, &mut files)?;
         }
-        let paths = local_files.iter()
-            .filter(|(_, (_, kind))| *kind == LocalFile::Regular)
-            .map(|(path, _)| path.to_str().ok_or_else(|| format!("{path:?} is not UTF-8")))
-            .collect::<Result<Vec<_>, _>>()?;
-        // An ignored dependency tree can have thousands of files.
-        let local_hashes = paths.chunks(64).map(|paths| {
-            let mut args = vec!["hash-object", "--no-filters", "--"];
-            args.extend_from_slice(paths);
-            snapshot_text(root, &args)
-        }).collect::<Result<_, _>>()?;
         Ok(Self {
             head: snapshot_text(root, &["rev-parse", "HEAD"])?,
             refs: snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"])?,
             index: snapshot_text(root, &["ls-files", "--stage", "-z"])?,
             changes: snapshot_text(root, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"])?,
             status: snapshot_text(root, &["--no-optional-locks", "status", "--porcelain=v1", "--branch", "--no-renames", "--untracked-files=no"])?,
-            local_files,
-            local_hashes,
+            local_files: Self::hashed(root, files)?,
         })
+    }
+
+    /// Each file with the hash of its bytes when it is a regular one. A file that vanished since
+    /// it was listed is left out, as it would be had it gone a moment earlier.
+    fn hashed(root: &Path, files: LocalFiles) -> Result<Settings, String> {
+        let regular: Vec<&PathBuf> = files.iter()
+            .filter(|(_, (_, kind))| *kind == LocalFile::Regular).map(|(path, _)| path).collect();
+        let mut hashes = std::collections::BTreeMap::new();
+        // An untracked folder can have thousands of files.
+        for chunk in regular.chunks(64) {
+            let hashed = hash_files(root, chunk).or_else(|_| {
+                let left: Vec<&PathBuf> = chunk.iter().copied().filter(|path| path.exists()).collect();
+                hash_files(root, &left)
+            })?;
+            hashes.extend(hashed);
+        }
+        Ok(files.into_iter().filter_map(|(path, (permissions, kind))| match kind {
+            LocalFile::Regular => hashes.remove(&path).map(|hash| (path, (permissions, kind, Some(hash)))),
+            _ => Some((path, (permissions, kind, None))),
+        }).collect())
+    }
+
+    /// What differs in `after`, named as the person would look for it.
+    fn changed(&self, after: &Self) -> String {
+        if let Some(path) = first_change(&self.local_files, &after.local_files) {
+            return path.display().to_string();
+        }
+        if self.head != after.head {
+            return "HEAD".into();
+        }
+        if let Some(line) = first_difference(&self.refs, &after.refs, "\n") {
+            return line.split(' ').next().unwrap_or(line).to_owned();
+        }
+        if let Some(entry) = first_difference(&self.index, &after.index, "\0") {
+            return format!("{} in the index", entry.split_once('\t').map_or(entry, |(_, path)| path));
+        }
+        if let Some(diff) = first_difference(&self.changes, &after.changes, "\ndiff --git ") {
+            let header = diff.lines().next().unwrap_or(diff).trim_start_matches("diff --git ");
+            let path = header.split_once(" b/").map_or(header, |(a, _)| a);
+            return path.strip_prefix("a/").unwrap_or(path).to_owned();
+        }
+        first_difference(&self.status, &after.status, "\n").unwrap_or("the working tree").to_owned()
     }
 
     fn read_local(path: &Path, recurse: bool, files: &mut LocalFiles) -> Result<(), String> {
         let io = |error| format!("{}: {error}", path.display());
-        let meta = std::fs::symlink_metadata(path).map_err(io)?;
+        let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+        // A file that vanishes while it is read is left out, as if it had gone a moment earlier.
+        let meta = match std::fs::symlink_metadata(path) {
+            Err(error) if gone(&error) => return Ok(()),
+            meta => meta.map_err(io)?,
+        };
         let kind = if meta.is_dir() {
             if recurse {
-                for entry in std::fs::read_dir(path).map_err(io)? {
+                let entries = match std::fs::read_dir(path) {
+                    Err(error) if gone(&error) => return Ok(()),
+                    entries => entries.map_err(io)?,
+                };
+                for entry in entries {
                     Self::read_local(&entry.map_err(io)?.path(), true, files)?;
                 }
             }
             LocalFile::Directory
         } else if meta.is_symlink() {
-            LocalFile::Link(std::fs::read_link(path).map_err(io)?)
+            match std::fs::read_link(path) {
+                Err(error) if gone(&error) => return Ok(()),
+                target => LocalFile::Link(target.map_err(io)?),
+            }
         } else if meta.is_file() {
             LocalFile::Regular
         } else {
@@ -1053,11 +1117,9 @@ impl ReadOnly {
             Some(path) => Err(format!("Git config, hooks or info files changed during the {role}: {}", path.display())),
             None => Checkout::read(root),
         });
-        if after.as_ref() == Ok(&self.before) {
-            return Ok(());
-        }
         let why = match after {
-            Ok(_) => format!("the project files, index, HEAD or refs changed during the {role}"),
+            Ok(after) if after == self.before => return Ok(()),
+            Ok(after) => format!("the project changed during the {role}: {}", self.before.changed(&after)),
             Err(error) => format!("cannot verify the project after the {role}: {error}"),
         };
         Err(Fail::refuse(&format!("{role}-wrote-product"), why,

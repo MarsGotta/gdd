@@ -599,8 +599,55 @@ printf '%s
 "#, file.display()));
     let run = r.gdd(&["judge", "search", "split"]);
     assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.out.contains("src/core/app.txt"), "{}", run.out);
     assert!(run.facts["instead"].as_str().unwrap().contains("restore"));
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+#[test]
+fn a_judgment_that_leaves_a_new_file_in_the_project_is_refused_naming_it() {
+    let r = judgment_repo();
+    brief(&r, "search");
+    r.write(".gdd/judge", &format!(r#"
+printf 'new\n' > '{}'
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#, r.path("src/core/extra.txt").display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.out.contains("src/core/extra.txt"), "{}", run.out);
+}
+
+#[test]
+fn a_judgment_is_kept_while_hooks_write_the_layer_folder_and_ignored_files() {
+    let r = judgment_repo();
+    r.write(".gitignore", "gdd/log/\n.codegraph/\n.vite/\n");
+    r.commit("Ignore the code index and the dev server cache");
+    r.write(".codegraph/index.db", "before\n");
+    brief(&r, "search");
+    r.write(".gdd/judge", &format!(r#"
+printf 'changed\n' >> '{0}/.codegraph/index.db'
+mkdir -p '{0}/.vite/deps_temp_1' && printf '{{}}\n' > '{0}/.vite/deps_temp_1/package.json'
+mkdir -p '{0}/.gdd/usage-hooks' && printf '1\n' > '{0}/.gdd/usage-hooks/cursor'
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#, r.root.display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+#[test]
+fn a_file_that_vanishes_while_the_layer_reads_the_project_is_no_error() {
+    let r = judgment_repo();
+    brief(&r, "search");
+    r.write("scratch/gone.txt", "a file a dev server removes\n");
+    let git = r.dir.path().join("git");
+    std::fs::write(&git, format!(
+        "#!/bin/sh\ngit \"$@\"; code=$?\ncase \"$*\" in *'ls-files --others'*) rm -f '{}' ;; esac\nexit $code\n",
+        r.path("scratch/gone.txt").display())).unwrap();
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&git).status().unwrap().success());
+    reply(&r, serde_json::json!({"decision":"one","text":"One behavior."}));
+    let run = r.gdd_env(&["judge", "search", "split"], &[("GDD_GIT", git.to_str().unwrap())]);
+    assert_eq!(run.code, 0, "{}", run.out);
 }
 
 #[test]
@@ -632,16 +679,15 @@ printf '%s
 "#, r.root.display()));
     let run = r.gdd(&["judge", "search", "split"]);
     assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.out.contains("added-by-judgment"), "{}", run.out);
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
 #[test]
-fn a_judgment_that_changes_git_settings_or_ignored_files_is_refused() {
-    for file in [".git/config", ".git/hooks/pre-commit", ".git/info/exclude", "ignored.txt"] {
+fn a_judgment_that_changes_git_settings_is_refused() {
+    for file in [".git/config", ".git/hooks/pre-commit", ".git/info/exclude"] {
         let r = judgment_repo();
-        r.write(".gitignore", "gdd/log/\nignored.txt\n");
-        r.commit("Ignore a local file");
-        if matches!(file, ".git/hooks/pre-commit" | "ignored.txt") {
+        if file == ".git/hooks/pre-commit" {
             r.write(file, "# before\n");
         }
         brief(&r, "search");
