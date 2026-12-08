@@ -8,7 +8,7 @@ Run `sh <plugin>/engine/install.sh <project>` from the copy of the plugin that s
 
 The installer reads the version from `skills/gdd/SKILL.md`, downloads that release's binary and checks its SHA-256. It puts the binary in `.gdd/gdd`, adds `.gdd/` to the project's `.gitignore`, checks the version and prints the path. Pass a version after the project path to select another release. On a machine where the release can't be used, the installer tries `engine/build.sh` if Rust is available. That build needs Rust 1.89 or later and access to its dependencies.
 
-Run `.gdd/gdd next` and look for the line that starts with `gdd {`. When you use `gdd` from PATH, check its version and that same output first.
+Run `.gdd/gdd next` and look for the line that starts with `gdd {`. When you use `gdd` from PATH, check its version and that same output first. The layer's version line is `gdd <version>`; Homebrew's coreutils installs GNU `dd` as `gdd`, which answers `dd (coreutils) <version>`, and then only `.gdd/gdd` is the layer.
 
 ## It is never yours to change
 
