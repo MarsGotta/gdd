@@ -723,6 +723,17 @@ fn upgrade_node<'a>(
 }
 
 impl Blueprint {
+    /// The plan of a project that has none yet, with no gate, zone or launch: Prepare asks about
+    /// the product and looks things up before it writes one.
+    pub(crate) fn unwritten() -> Self {
+        Blueprint {
+            front: serde_json::json!({"contract": crate::CONTRACT}),
+            body: String::new(),
+            split_zones: Some(vec![]),
+            default_protection: false,
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Blueprint, String> {
         let (front, body) = split_front_matter(text)
             .ok_or("it has no front matter between two lines of `---` at its start")?;

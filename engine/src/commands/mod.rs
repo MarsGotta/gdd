@@ -463,6 +463,8 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     // doesn't read it.
     let bp = match judging_blueprint(ctx, &project, id, &entries, &gv)? {
         Some(obeyed) => obeyed,
+        // The blueprint's own log records the context and the research before the plan is written.
+        None if log_kind(id) == LogKind::Blueprint && !project.has_blueprint() => Blueprint::unwritten(),
         None => copy?,
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());

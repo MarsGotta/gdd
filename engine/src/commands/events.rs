@@ -382,6 +382,18 @@ fn proposal_recorded(l: &Loaded) -> R<()> {
     ))
 }
 
+/// The plan's proposal and approval need the plan: before it, only the context question and the
+/// research step are recorded.
+pub(super) fn plan_written(l: &Loaded) -> R<()> {
+    if l.project.has_blueprint() {
+        return Ok(());
+    }
+    Err(Fail::missing(
+        crate::blueprint::PLAN_FILES[0],
+        "there is no plan yet in gdd/gates.yaml: write it as gdd-prepare says, then run this command again",
+    ))
+}
+
 /// Before the blueprint is first proposed or approved, Prepare recorded what it looked up about
 /// what the product's sector asks, or why nothing was: what is proposed from memory is said. Once
 /// the person approved a blueprint, an Adjust or a later Prepare goes on without it.
@@ -923,6 +935,7 @@ pub(super) fn approval_action<'a>(
         }
         if a.of == "blueprint" {
             research_recorded(l)?;
+            plan_written(l)?;
             super::gating::check_plan_gate_reasons(l)?;
         }
         let plan = if a.of == "blueprint" { l.project.approve_plan(&l.bp, a.files)? } else { None };

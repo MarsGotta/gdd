@@ -291,6 +291,7 @@ pub fn step_cmd(ctx: &Ctx, id: &str, st: &str, a: &StepArgs) -> Out {
             "research" => research_fields(ctx, a, &mut ev)?,
             "prepare" => {
                 super::events::research_recorded(&l)?;
+                super::events::plan_written(&l)?;
                 prepare_fields(ctx, a, &mut ev)?
             }
             "adjust" => adjust_fields(a, &mut ev)?,

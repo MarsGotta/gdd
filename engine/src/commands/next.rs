@@ -371,7 +371,9 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     if !project.has_blueprint() {
         out.say("there is no plan in gdd/gates.yaml or gdd/blueprint.md. Start with gdd-prepare.");
         out.fact("blueprint", "missing");
-        say_research(out);
+        if events::research_owed(&project.read_log("blueprint")) {
+            say_research(out);
+        }
         return Ok(());
     }
     // A copy that doesn't parse stops no overview where the main branch holds one that does.

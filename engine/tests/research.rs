@@ -228,6 +228,30 @@ fn copies_moved_to_gdd_sources_are_still_the_recorded_ones() {
     assert!(!v.has("research-source"), "{}", v.out);
 }
 
+/// A new project's context question and research come before its plan, as gdd-prepare orders
+/// them: both are recorded before gdd/gates.yaml exists, and what needs the plan still waits for it.
+#[test]
+fn the_context_and_the_research_are_recorded_before_the_plan_exists() {
+    let r = Repo::new();
+    std::fs::remove_file(r.path("gdd/blueprint.md")).unwrap();
+    r.commit("Start with the idea alone");
+    assert_eq!(r.gdd(&["next"]).facts["research"], "unrecorded");
+    let ask = r.gdd(&["ask", "blueprint", "--of", "context", "Is there a design to follow?"]);
+    assert_eq!(ask.code, 0, "{}", ask.out);
+    let answer = r.gdd(&["answer", "blueprint", "No, nothing"]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    let path = "gdd/sources/tools.md";
+    r.write(path, "---\nsource: https://example.org/tools\ndate: 2026-11-28\n---\n\nThe area's tools.\n");
+    let step = research(&r, &["--source", path]);
+    assert_eq!(step.code, 0, "{}", step.out);
+    let n = r.gdd(&["next"]);
+    assert!(n.facts.get("research").is_none() && !n.has("step blueprint research"), "{}", n.out);
+    let prepare = r.gdd(&["step", "blueprint", "prepare", "--result", "proposed", "--file", "AGENTS.md"]);
+    assert_eq!(prepare.code, 2, "{}", prepare.out);
+    assert!(prepare.has("gdd/gates.yaml"), "{}", prepare.out);
+    assert!(r.log_lines("blueprint").iter().all(|l| l["step"] != "prepare"));
+}
+
 #[test]
 fn the_help_of_step_names_research() {
     let o = std::process::Command::new(BIN).args(["step", "--help"]).output().unwrap();
