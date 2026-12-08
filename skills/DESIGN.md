@@ -1329,6 +1329,12 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 355. **What the checks role leaves for the builder reaches it.** Vivarium's checks report left notes for the builder under `MISSING:` (a plugin that doesn't link, a window that must take focus, what the linter and the package manager ask for), which the orchestrator copied into the builder's prompt by hand. The builder's launch now quotes them, as notes and never as instructions.
 
+356. **Several changes advance from one checkout.** On Vivarium, with the builder of goal 1 running, its hooks wrote `.remember/` in the orchestrator's checkout, and every judgment of goals 2 to 4 failed. The person judged from a clean clone per goal and brought seals and logs back by hand. The check compared every untracked file and every branch, so any work going on beside a judgment refused it. Now it compares what a commit could take (deleted paths included), the index, HEAD, the branches, the logs, the plan, the change's own files and run folder, and the layer's binary. Another change may only grow its own log and journal and move its own branches forward, while a live run of the layer, started before the judgment, holds that change's lock. A folder a hook writes that git doesn't ignore is named in the refusal, for the person to ignore it. This check is detection in depth: a judgment free to write anywhere could forge a live run of another change, and the read-only launch's sandbox is what stops that.
+
+357. **A draft updates the brief's header.** In Vivarium's goal 3 the applied draft left the brief at `version: 1`, listing 13 of its 31 scenarios, so 18 were owed by nobody (decision 202). Applying a draft now rewrites `version` and `scenarios` and seals the brief with the features.
+
+358. **Taking the main branch in answers no question.** To fix the seat's launch the person merged main into the seal, and the change's waiting question closed and had to be asked again. A seal that takes the main branch in now leaves the question waiting.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
