@@ -1335,6 +1335,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 358. **Taking the main branch in answers no question.** To fix the seat's launch the person merged main into the seal, and the change's waiting question closed and had to be asked again. A seal that takes the main branch in now leaves the question waiting.
 
+359. **The repository's plumbing needs no gate of its own.** On Vivarium's red first change the builder added `target/`, `node_modules/` and the report folders to `.gitignore`, which every new project needs. No gate watched `.gitignore`, so the layer asked for a new touch gate and another round of the checks role before the gates could run: the same role, again, for a file that ships nothing. `.gitignore` and `.editorconfig` no longer count as red product paths waiting for a touch gate; they still show among the paths that crossed no gate, for the reviewer to look at.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

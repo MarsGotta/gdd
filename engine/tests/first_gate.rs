@@ -443,6 +443,23 @@ fn uncovered_red_product_paths_wait_for_a_gate() {
 }
 
 #[test]
+fn the_repository_s_plumbing_needs_no_touch_gate_on_red() {
+    // Vivarium: the first builder added target/ and node_modules/ to .gitignore, no gate watched it,
+    // and the layer asked for a touch gate and another checks round for it.
+    let r = project("/src/ui/ @mars\n");
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - id: page\n    type: machine\n    command: 'true'\n    looks_at: [':(glob)src/ui/**']\n"));
+    r.commit("Install a touch gate for the page");
+    let brief = r.gdd(&["brief", ID, "--nature", "tidy", "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.commit_on(&format!("work/{ID}"), Some("main"), &[(PAGE, "new page\n"), (".gitignore", "target/\nnode_modules/\n"), (".editorconfig", "root = true\n")], "Build the page");
+    let report = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let gates = r.gdd(&["gates", ID]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert_ne!(gates.facts["refused"], "gate-coverage", "{}", gates.out);
+}
+
+#[test]
 fn a_gate_watching_only_the_sealed_tests_runs_on_the_first_judged_pass() {
     let r = project("");
     r.write(PLAN, &format!("{CONFIG}gates:\n  - id: tests\n    type: machine\n    command: sh {TEST}\n    looks_at: [':(glob)tests/**']\n"));

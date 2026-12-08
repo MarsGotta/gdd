@@ -1436,6 +1436,13 @@ pub(super) fn gate_touch_paths(l: &Loaded, touched: &[String]) -> R<Vec<String>>
     Ok(selected)
 }
 
+/// The repository's own plumbing, which tells git what to ignore and editors how to indent: it ships
+/// nothing, so no touch gate has to watch it, even on red. Vivarium's first builder ignored `target/`
+/// and `node_modules/`, and the layer asked for another checks round for it.
+fn plumbing(path: &str) -> bool {
+    matches!(path.rsplit('/').next(), Some(".gitignore" | ".editorconfig"))
+}
+
 pub(super) fn uncovered_red_paths(l: &Loaded, paths: &[String]) -> R<Vec<String>> {
     let gates = l.bp.checks();
     let watching = || gates.iter().filter(|gate| gates::product_touch_gate(&l.bp, gate));
@@ -1445,7 +1452,7 @@ pub(super) fn uncovered_red_paths(l: &Loaded, paths: &[String]) -> R<Vec<String>
     let tests = super::sealing::test_files(l, &l.bp, paths.to_vec())?;
     let judges = gates::judge_paths(&l.project.root, &l.bp, l.state.progress.start.as_deref())
         .map_err(Fail::usage)?;
-    let paths = paths.iter().filter(|path| !path.ends_with(".feature")
+    let paths = paths.iter().filter(|path| !path.ends_with(".feature") && !plumbing(path)
         && !tests.contains(path) && !super::sealing::judges_every_change(path)
         && !gates::ci_path(path) && !judges.iter().any(|judge| path.eq_ignore_ascii_case(judge)))
         .cloned().collect();
