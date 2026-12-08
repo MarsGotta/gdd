@@ -1538,7 +1538,8 @@ fn a_checks_role_whose_report_was_refused_hears_why_in_the_same_round_and_its_se
     let prompt = again.facts["prompt"].as_str().unwrap();
     assert!(prompt.contains("This is round 1 of checks"), "{prompt}");
     assert!(prompt.contains("Fix the report, never the round"), "{prompt}");
-    assert!(prompt.contains("The layer refused the last report of this round, which stays open: missing the rejects proof for tests"), "{prompt}");
+    // Every problem of its proofs at once, the first among them.
+    assert!(prompt.contains("The layer refused the last report of this round, which stays open: 3 problems with the proofs:\n- missing the rejects proof for tests"), "{prompt}");
     assert!(prompt.contains(words), "{prompt}");
     assert!(again.has("with --run the layer resumes the last checks session"), "{}", again.out);
 

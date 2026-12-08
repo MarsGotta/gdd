@@ -633,3 +633,50 @@ pub fn yellow_brief(r: &Repo, id: &str, path: &str) {
     ]);
     assert_eq!(b.code, 0, "{}", b.out);
 }
+
+/// A change of two stock scenarios, briefed, read on red and approved, whose checks role sealed
+/// `tests/stock.sh` on its seal: its checks step is next.
+pub fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str, tags: &str) {
+    let brief = format!("gdd/briefs/{id}.md");
+    let feature = format!("features/{id}.feature");
+    r.write(
+        &brief,
+        &format!(
+            "---\nid: {id}\nversion: 1\ncolor: {color}\nscenarios: [last-unit, cancelled]\n---\n"
+        ),
+    );
+    // The older cancellation case is linked by its id in the brief instead of a @brief tag.
+    r.write(&feature, &format!("Feature: Stock\n  Rule: The count reflects available units\n    @brief:{id} @id:last-unit {tags}\n    Scenario: Sell the last unit\n      When I sell the last unit\n      Then none remain\n\n    @id:cancelled\n    Scenario: Cancel a reservation\n      When I cancel the reservation\n      Then the unit is available again\n"));
+    for args in [
+        vec!["seal", id, &brief, &feature],
+        vec!["brief", id, &brief, &feature, "--paths", path],
+    ] {
+        let step = r.gdd(&args);
+        assert_eq!(step.code, 0, "{}", step.out);
+    }
+    if color == "red" {
+        let reading = r.report(id, "reading", &review_text("pass", "red", ""), &[]);
+        assert_eq!(reading.code, 0, "{}", reading.out);
+    }
+    let approval = r.gdd(&[
+        "approve",
+        id,
+        "--of",
+        "brief",
+        "--who",
+        "Owner",
+        "--where",
+        "conversation",
+        &feature,
+    ]);
+    assert_eq!(approval.code, 0, "{}", approval.out);
+    r.commit_on(
+        &format!("gdd-seal/{id}"),
+        None,
+        &[(
+            "tests/stock.sh",
+            "# gdd:last-unit\ntrue\n# gdd:cancelled\ntrue\n",
+        )],
+        "Seal",
+    );
+}
