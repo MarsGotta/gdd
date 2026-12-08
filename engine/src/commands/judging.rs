@@ -1041,12 +1041,14 @@ impl Checkout {
     fn read(root: &Path) -> Result<Self, String> {
         let mut files = LocalFiles::new();
         // Files git ignores and the layer's own `.gdd/` reach no commit and no gate copy, and hooks,
-        // indexers and dev servers write them at any time: they aren't the product.
+        // indexers and dev servers write them at any time: they aren't the product. The layer's
+        // binary is read all the same: an agent once patched and swapped it.
         let others = snapshot_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
         let others = String::from_utf8(others).map_err(|e| e.to_string())?;
         for path in others.split_terminator('\0').filter(|p| *p != ".gdd" && !p.starts_with(".gdd/")) {
             Self::read_local(&root.join(path), true, &mut files)?;
         }
+        Self::read_local(&root.join(".gdd/gdd"), false, &mut files)?;
         Ok(Self {
             head: snapshot_text(root, &["rev-parse", "HEAD"])?,
             refs: snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"])?,

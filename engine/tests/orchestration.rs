@@ -646,6 +646,24 @@ printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
     assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
+/// The layer's own binary stays in the check, ignored as it is: an agent once patched and swapped it.
+#[test]
+fn a_judgment_that_rewrites_the_layer_is_refused_naming_it() {
+    let r = judgment_repo();
+    r.write(".gitignore", "gdd/log/\n.gdd/\n");
+    r.commit("Ignore the layer's folder");
+    r.write(".gdd/gdd", "#!/bin/sh\n");
+    brief(&r, "search");
+    r.write(".gdd/judge", &format!(r#"
+printf 'exit 0\n' >> '{}'
+printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
+"#, r.path(".gdd/gdd").display()));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.out.contains(".gdd/gdd"), "{}", run.out);
+    assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
 #[test]
 fn a_file_that_vanishes_while_the_layer_reads_the_project_is_no_error() {
     let r = judgment_repo();
