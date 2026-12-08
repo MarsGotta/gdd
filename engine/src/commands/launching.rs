@@ -1920,7 +1920,7 @@ fn launch_once(
     prompt: String,
     out: &mut Out,
 ) -> R<()> {
-    let Launched { id, role, env, model, level, returned, fresh, .. } = who;
+    let Launched { id, role, env, model, level, returned, fresh, resuming, .. } = who;
     let resume_by_hand = returned && fresh.is_none();
     if let Some(why) = fresh {
         let start = json!({"why": why});
@@ -1944,24 +1944,24 @@ fn launch_once(
     // the layer reads its output itself.
     let last_message = runs.join(LAST_MESSAGE);
     // Proofs copied by hand were refused for what was copied wrong, round after round: the layer
-    // writes each from its run, and the role checks its report before it ends.
-    let prompt = if role == "checks" {
+    // writes each from its run, and the role checks its report before it ends. A role resumed
+    // has it from its first prompt. What names the files of this launch goes in the last line.
+    let mut last = vec![];
+    if role == "checks" && !resuming && !resume_by_hand {
         let proofs = runs.join("proofs.json");
-        format!(
-            "{prompt}\nSeal your checks, then record each run you prove with gdd prove {id} <gate> rejects|passes --to {} [--scenario <id> --example <file:line> --test <name> --wrong <what> --on <commit> --failed <the line that failed> --deviation <a patch that makes the product wrong>] -- <command>, from the project folder: the layer runs it in its own copy of the seal and writes its proof from what it printed. Run nothing twice: another proof from the same run takes --again <the output gdd prove printed> instead of the command. End your gdd-report block with proofs: {}. Before you finish, run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report and writes nothing.",
+        last.push(format!(
+            "Seal your checks, then record each run you prove with gdd prove {id} <gate> rejects|passes --to {} [--scenario <id> --example <file:line> --test <name> --wrong <what> --on <commit> --failed <the line that failed> --deviation <a patch that makes the product wrong>] -- <command>, from the project folder: the layer runs it in its own copy of the seal and writes its proof from what it printed. Run nothing twice: another proof from the same run takes --again <the output gdd prove printed> instead of the command. End your gdd-report block with proofs: {}. Before you finish, run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report and writes nothing.",
             proofs.display(),
             proofs.display()
-        )
-    } else {
-        prompt
-    };
-    let prompt = match a.run && template.is_some() {
-        true => prompt,
-        false => format!(
-            "{prompt}\nWhen you are done, write your whole last message, exactly as it is, to the file {}: the layer reads your report from there.",
+        ));
+    }
+    if !(a.run && template.is_some()) {
+        last.push(format!(
+            "When you are done, write your whole last message, exactly as it is, to the file {}: the layer reads your report from there.",
             last_message.display()
-        ),
-    };
+        ));
+    }
+    let prompt = if last.is_empty() { prompt } else { format!("{prompt}\n{}", last.join(" ")) };
     out.fact("prompt", json!(prompt));
     let prompt_file = runs.join("prompt.txt");
     crate::runs::write_new(&prompt_file, prompt.as_bytes())
