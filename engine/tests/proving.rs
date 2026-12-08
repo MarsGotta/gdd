@@ -200,6 +200,39 @@ fn a_proof_runs_in_the_layers_own_copy_of_the_seal_and_the_journal_keeps_it() {
     assert_eq!(proofs_in(&file).len(), 2);
 }
 
+#[test]
+fn a_deviation_never_reaches_a_sealed_check_and_an_old_run_counts_as_one() {
+    let r = red_stock();
+    // A sealed check whose name git quotes when it lists it, whatever core.quotePath says.
+    r.commit_on("gdd-seal/stock", None, &[("tests/say \"no\".sh", "exit 1\n")], "Seal one more check");
+    let file = r.dir.path().join("proofs.json");
+    let to = file.to_string_lossy().to_string();
+    let patch = r.dir.path().join("quoted.patch");
+    std::fs::write(&patch, "--- \"a/tests/say \\\"no\\\".sh\"\n+++ \"b/tests/say \\\"no\\\".sh\"\n@@ -1 +1 @@\n-exit 1\n+exit 0\n").unwrap();
+    let quoted = prove(&r, &["stock", "rejects", "--to", &to, "--deviation", &patch.to_string_lossy(), "--", "exit 1"]);
+    assert_eq!(quoted.facts["refused"], "not-on-seal", "{}", quoted.out);
+    assert!(quoted.has("which the seal brought"), "{}", quoted.out);
+    assert!(!file.exists());
+    // A run the journal keeps without saying it was on the seal as it is took a deviation.
+    let seal = r.git(&["rev-parse", "gdd-seal/stock"]);
+    let output = r.dir.path().join("old-output.txt");
+    std::fs::write(&output, "expected none left\n").unwrap();
+    let output = output.canonicalize().unwrap().to_string_lossy().to_string();
+    let blob = r.git(&["hash-object", &output]);
+    let old = json!({"schema":"gdd-engine/1","brief":"stock","command":"prove","exit":0,
+        "prove":{"gate":"stock","head":seal,"command":"exit 1","exit":1,"output":output,"output_blob":blob}});
+    let journal = r.path("gdd/log/stock.engine.jsonl");
+    let mut calls = std::fs::read_to_string(&journal).unwrap_or_default();
+    calls.push_str(&format!("{old}\n"));
+    std::fs::write(&journal, calls).unwrap();
+    let base = r.git(&["rev-parse", "main"]);
+    let on_base = prove(&r, &["stock", "rejects", "--to", &to, "--on", &base, "--again", &output]);
+    assert_ne!(on_base.code, 0, "{}", on_base.out);
+    let read = prove(&r, &["stock", "rejects", "--to", &to, "--again", &output]);
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_eq!(proofs_in(&file)[0]["on"], "wrong");
+}
+
 #[cfg(unix)]
 #[test]
 fn the_list_of_proofs_never_reaches_the_layers_files() {

@@ -213,11 +213,15 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
     let mut deviation = None;
     if let Some(patch) = a.deviation {
         let patch = patch.canonicalize().map_err(|e| crate::out::io(patch, e))?;
-        git::out(&copy.dir, &["apply", "--end-of-options", &patch.to_string_lossy()])
+        // Applied to the copy's index too, which is the layer's, and read as git's raw list of
+        // paths, as what the seal brought is: a quoted name compares with nothing.
+        git::out(&copy.dir, &["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
             .map_err(|e| away(format!("the deviation doesn't apply to the seal: {e}")))?;
-        let changed = git::out(&copy.dir, &["diff", "--name-only", "HEAD", "--"]).map_err(away)?;
-        let added = git::out(&copy.dir, &["ls-files", "--others"]).map_err(away)?;
-        let changed: Vec<&str> = changed.lines().chain(added.lines()).collect();
+        let tree = git::out(&copy.dir, &["write-tree"]).map_err(away)?;
+        let changed = git::diff_names(&copy.dir, seal, &tree).map_err(away)?;
+        if let Some(file) = changed.iter().find(|file| file.contains(char::REPLACEMENT_CHARACTER)) {
+            return Err(away(format!("the deviation changes {file}, a path whose name isn't text the layer can compare")));
+        }
         let main = git::branch_ref(&git::main_branch(&ctx.root));
         let from = l.state.progress.base.clone().or_else(|| git::merge_base(&ctx.root, seal, &main))
             .ok_or_else(|| away(format!("no base of gdd-seal/{id} says what the seal brought")))?;
@@ -228,7 +232,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
         if changed.is_empty() {
             return Err(away("the deviation changes nothing".into()));
         }
-        deviation = Some(changed.iter().map(|file| file.to_string()).collect::<Vec<_>>());
+        deviation = Some(changed);
     }
     let outputs = runs_dir(&ctx.root, id, "prove", out)?;
     let plan = l.project.checked_blueprint_at(seal)?;
@@ -248,7 +252,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
     let output = output.canonicalize().unwrap_or(output);
     let blob = git::out(&ctx.root, &["hash-object", "--end-of-options", &output.to_string_lossy()]).ok();
     out.journal = Some(json!({"prove": {
-        "gate": a.gate, "head": seal, "deviation": deviation, "command": command,
+        "gate": a.gate, "head": seal, "clean": deviation.is_none(), "deviation": deviation, "command": command,
         "exit": ran.exit, "output": output, "output_blob": blob,
     }}));
     Ok(Ran { command, exit: ran.exit, output, deviated: deviation.is_some() })
@@ -275,7 +279,8 @@ fn journaled(ctx: &Ctx, id: &str, seal: &str, path: &Path) -> R<Ran> {
         command: str_of(run, "command").to_owned(),
         exit: run["exit"].as_i64().map(|exit| exit as i32),
         output,
-        deviated: !run["deviation"].is_null(),
+        // Only a run that says it took no deviation was on the seal as it is.
+        deviated: run["clean"] != true,
     })
 }
 
