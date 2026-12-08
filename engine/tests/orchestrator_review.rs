@@ -209,6 +209,34 @@ fn a_failed_judgment_says_how_it_ended() {
     assert!(why.contains("env: node: Argument list too long") && !why.contains("noise"), "{why}");
 }
 
+/// A judgment's prompt too long for an argument goes on its standard input, and a path after it
+/// in the launch still resolves from the project's root.
+#[test]
+fn a_judgment_prompt_too_long_for_an_argument_goes_on_standard_input() {
+    let r = Repo::new();
+    let seen = r.dir.path().join("stdin.txt");
+    r.write(
+        "gdd/blueprint.md",
+        &BLUEPRINT.replace("    light: model-a", "    read_only: sh .gdd/judge <model> <prompt> .gdd/marker\n    light: model-a"),
+    );
+    r.write(
+        "gdd/decisions.md",
+        &format!("# Decisions\n\n## Delegated decisions\n\n- \"Decide it yourself.\" Scope: {}\n", "how it looks, ".repeat(10_000)),
+    );
+    r.commit("A long delegation");
+    r.write(".gdd/marker", "");
+    r.write(
+        ".gdd/judge",
+        &format!("test $# -eq 2 && test -f \"$2\" || exit 7\ncat > '{}'\nprintf '%s\\n' '{{\"decision\":\"nature\",\"nature\":\"text\",\"text\":\"Words only.\"}}'\n", seen.display()),
+    );
+    brief(&r, "search");
+    let result = r.gdd(&["judge", "search", "nature"]);
+    assert_eq!(result.code, 0, "{}", result.out);
+    assert!(result.has("it goes on standard input"), "{}", result.out);
+    let seen = std::fs::read_to_string(seen).unwrap();
+    assert!(seen.starts_with("One GDD judgment (nature)") && seen.contains("how it looks, how"), "{}", &seen[..200]);
+}
+
 #[test]
 fn automation_cannot_record_a_briefs_request() {
     let r = Repo::new();

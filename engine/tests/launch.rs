@@ -8,7 +8,10 @@ use std::time::Instant;
 
 /// A green change built and through its gates, waiting for its review.
 fn ready_for_review() -> Repo {
-    let r = Repo::new();
+    ready(Repo::new())
+}
+
+fn ready(r: Repo) -> Repo {
     r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]);
     let base = r.git(&["rev-parse", "main"]);
     r.commit_on(
@@ -312,6 +315,24 @@ fn a_role_that_never_writes_runs_to_its_timeout_and_says_so() {
         "no step is written for a role that said nothing"
     );
     assert_eq!(journal(&r).last().unwrap()["launch"]["started"], false);
+}
+
+/// A prompt longer than a command line takes goes on standard input, from its file, and the word
+/// that would have held it is left out: with the research copies in gdd/context/, a goals
+/// judgment's prompt was 952 KB, and its launch didn't start.
+#[test]
+fn a_prompt_too_long_for_an_argument_goes_on_standard_input() {
+    let r = Repo::new();
+    r.write("gdd/constitution.md", &format!("# Constitution\n\n{}\n", "Keep it short. ".repeat(10_000)));
+    r.commit("A constitution longer than an argument");
+    let r = ready(r);
+    let seen = r.dir.path().join("stdin.txt");
+    let s = script(&r, "long.sh", &format!("test $# -eq 1 || exit 7\ncat > '{}'\n{PASS}", seen.display()));
+    let l = r.gdd(&["launch", "l1", "review", "--run", "--command", &format!("sh {s} <model> <prompt>")]);
+    assert_eq!(l.code, 0, "{}", l.out);
+    assert!(l.has("it goes on standard input"), "{}", l.out);
+    let seen = std::fs::read_to_string(seen).unwrap();
+    assert!(seen.starts_with("Load the `gdd-review` skill") && seen.contains("Keep it short. Keep"), "{}", &seen[..200]);
 }
 
 /// Its standard input closed and in a session of its own, a role has no terminal to wait on: one

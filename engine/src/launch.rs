@@ -123,23 +123,42 @@ pub fn is_command(launch: &str) -> bool {
     launch.contains("<model>") && split(launch).is_ok_and(|w| !w.is_empty() && !w[0].contains(' '))
 }
 
-/// The words of a launch, with `<model>`, `<prompt>` and `<prompt file>` put in. Without a
-/// `<prompt>` or `<prompt file>`, the prompt goes last.
+/// The longest prompt the layer passes as an argument: Linux takes no argument over 128 KiB, and
+/// macOS takes 1 MiB for all of them and the environment together.
+pub const LONGEST_ARGUMENT: usize = 100_000;
+
+/// The words of a launch, with `<model>`, `<prompt>` and `<prompt file>` put in, and whether the
+/// prompt goes on standard input. Without a `<prompt>` or `<prompt file>`, the prompt goes last.
+/// One longer than an argument can be goes on standard input instead, from its file, where
+/// `claude -p`, `codex exec` and `opencode run` take a prompt they get no argument for: the word
+/// that would have held it is left out, which it can't be from inside a longer word.
 pub fn argv(
     template: &str,
     model: &str,
     prompt: &str,
     prompt_file: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, bool), String> {
     let words = split(template)?;
     if words.is_empty() {
         return Err("the launch is empty".into());
     }
+    let long = prompt.len() > LONGEST_ARGUMENT;
     let mut out = vec![];
     let mut placed = false;
+    let mut stdin = false;
     for w in words {
         if w.contains("<prompt>") || w.contains("<prompt file>") {
             placed = true;
+        }
+        if long && w.contains("<prompt>") {
+            if w != "<prompt>" {
+                return Err(format!(
+                    "the prompt is {} bytes, longer than a command line takes, and the launch puts it inside the word {w:?}: write <prompt> as a word of its own, and the layer gives the prompt on standard input, or use <prompt file>",
+                    prompt.len()
+                ));
+            }
+            stdin = true;
+            continue;
         }
         out.push(
             w.replace("<model>", model)
@@ -147,10 +166,10 @@ pub fn argv(
                 .replace("<prompt>", prompt),
         );
     }
-    if !placed {
+    if !placed && !long {
         out.push(prompt.to_string());
     }
-    Ok(out)
+    Ok((out, stdin || !placed && long))
 }
 
 /// The words that resume a session instead of starting one: the launch as it is, its model, sandbox
@@ -584,19 +603,20 @@ pub(crate) fn kill_group(pid: u32) {
         .status();
 }
 
-/// Run a role's command in `cwd`, standard input closed, its standard output to `out` and its
-/// standard error to `err`: what a role answers is what it writes to its output, and an environment
-/// that frames no events puts its progress in the other. It runs in a session of its own, with no
-/// terminal, so it can't sit waiting for a keyboard, and it is stopped only past `timeout`: one
-/// that writes only at its end is as alive as one that writes as it goes.
+/// Run a role's command in `cwd`, standard input closed or reading `stdin`, its standard output to
+/// `out` and its standard error to `err`: what a role answers is what it writes to its output, and
+/// an environment that frames no events puts its progress in the other. It runs in a session of
+/// its own, with no terminal, so it can't sit waiting for a keyboard, and it is stopped only past
+/// `timeout`: one that writes only at its end is as alive as one that writes as it goes.
 pub fn run(
     argv: &[String],
     cwd: &Path,
     out: &Path,
     err: &Path,
+    stdin: Option<&Path>,
     timeout: Duration,
 ) -> Result<Seen, String> {
-    run_in(argv, cwd, out, err, timeout, Some("role"))
+    run_in(argv, cwd, out, err, stdin, timeout, Some("role"))
 }
 
 /// Use the same launch transport with each subprocess's process guard.
@@ -605,6 +625,7 @@ pub(crate) fn run_in(
     cwd: &Path,
     out: &Path,
     err: &Path,
+    stdin: Option<&Path>,
     timeout: Duration,
     automation: Option<&str>,
 ) -> Result<Seen, String> {
@@ -614,10 +635,14 @@ pub(crate) fn run_in(
     let new = |p: &Path| crate::runs::create_new(p).map_err(|e| format!("{}: {e}", p.display()));
     let file = new(out)?;
     let errors = new(err)?;
+    let input = match stdin {
+        Some(p) => std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?.into(),
+        None => Stdio::null(),
+    };
     let mut c = Command::new(&argv[0]);
     c.args(&argv[1..])
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(file)
         .stderr(errors);
     if let Some(mode) = automation {
@@ -638,9 +663,13 @@ pub(crate) fn run_in(
         }
     }
     let started_at = std::time::Instant::now();
-    let mut child = c
-        .spawn()
-        .map_err(|e| format!("{} could not start: {e}", argv[0]))?;
+    let mut child = c.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::ArgumentListTooLong => format!(
+            "{} could not start: its command line and environment are longer than the system takes ({e})",
+            argv[0]
+        ),
+        _ => format!("{} could not start: {e}", argv[0]),
+    })?;
     let pid = child.id();
     let mut seen = Seen::default();
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
@@ -732,11 +761,11 @@ mod tests {
         assert!(is_command("claude -p --model <model>"));
         assert!(!is_command("the Agent tool, with its model field"));
         assert_eq!(
-            argv("sh run.sh --model <model>", "m1", "do it", "/tmp/p").unwrap(),
+            argv("sh run.sh --model <model>", "m1", "do it", "/tmp/p").unwrap().0,
             vec!["sh", "run.sh", "--model", "m1", "do it"]
         );
         assert_eq!(
-            argv("tool --file <prompt file> -m <model>", "m1", "x", "/tmp/p").unwrap(),
+            argv("tool --file <prompt file> -m <model>", "m1", "x", "/tmp/p").unwrap().0,
             vec!["tool", "--file", "/tmp/p", "-m", "m1"]
         );
     }
@@ -800,10 +829,32 @@ mod tests {
         assert_eq!(Adapter::of_program("sh"), Adapter::Plain);
     }
 
+    /// A prompt longer than an argument can be goes on standard input, and the word that would have
+    /// held it is left out. Inside a longer word it can't be left out, and the launch says so.
+    #[test]
+    fn a_prompt_too_long_for_an_argument_is_left_out_of_the_words() {
+        let long = "x".repeat(LONGEST_ARGUMENT + 1);
+        let words = |t: &str| argv(t, "m1", &long, "/tmp/p");
+        assert_eq!(words("claude -p --model <model> <prompt> --verbose").unwrap(), (split("claude -p --model m1 --verbose").unwrap(), true));
+        assert_eq!(words("codex exec -m <model>").unwrap(), (split("codex exec -m m1").unwrap(), true));
+        assert_eq!(words("tool --file <prompt file> -m <model>").unwrap(), (split("tool --file /tmp/p -m m1").unwrap(), false));
+        assert!(words("tool --prompt=<prompt> -m <model>").unwrap_err().contains("--prompt=<prompt>"));
+        assert_eq!(argv("tool -m <model>", "m1", "short", "/tmp/p").unwrap(), (split("tool -m m1 short").unwrap(), false));
+    }
+
+    #[test]
+    fn a_command_line_too_long_to_start_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        let argv = ["sh".to_string(), "-c".into(), "true".into(), "x".repeat(3 << 20)];
+        let (out, err) = (d.path().join("out"), d.path().join("err"));
+        let error = run_in(&argv, d.path(), &out, &err, None, Duration::from_secs(5), None).unwrap_err();
+        assert!(error.contains("longer than the system takes"), "{error}");
+    }
+
     /// A resume keeps every setting of the launch and only adds its own words (decision 208).
     #[test]
     fn a_resume_keeps_the_launch_and_adds_its_words_before_the_prompt() {
-        let words = |t: &str| argv(t, "m1", "do it", "p.txt").unwrap();
+        let words = |t: &str| argv(t, "m1", "do it", "p.txt").unwrap().0;
         let codex = words("codex exec --sandbox danger-full-access -m <model> --json");
         assert_eq!(
             resumed(Adapter::Codex, codex, "do it", "s1").unwrap(),

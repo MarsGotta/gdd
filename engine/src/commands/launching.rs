@@ -1434,7 +1434,7 @@ fn run_role(
     l: &Loaded,
     who: Launched,
     a: &LaunchArgs,
-    argv: &[String],
+    (argv, stdin): (&[String], Option<&Path>),
     runs: &Path,
     out: &mut Out,
 ) -> R<()> {
@@ -1473,7 +1473,7 @@ fn run_role(
     let before = reading.then(|| super::judging::ReadOnly::read(&ctx.root, id, role)).transpose()?;
     let settings = (!reading).then(|| super::judging::GitSettings::read(&ctx.root, id, role)).transpose()?;
     let guard = if reading { "judge" } else { "role" };
-    let launched = launch::run_in(argv, &ctx.root, &output, &errors, timeout, Some(guard));
+    let launched = launch::run_in(argv, &ctx.root, &output, &errors, stdin, timeout, Some(guard));
     let unchanged = match (before, settings) {
         (Some(before), _) => before.check(&ctx.root, id, role),
         (_, Some(settings)) => settings.check(&ctx.root, id, role),
@@ -1731,7 +1731,7 @@ fn resume_launch(
     };
     let session = session.filter(|s| launch::valid_session(s))
         .ok_or_else(|| format!("the log names no usable session for the last {role}"))?;
-    let words = launch::argv(template, "<model>", "<prompt>", "<prompt file>")?;
+    let (words, _) = launch::argv(template, "<model>", "<prompt>", "<prompt file>")?;
     let adapter = adapter_of(adapter, &words[0]).map_err(|f| f.why.to_string())?;
     let words = launch::resumed(adapter, words, "<prompt>", &session)
         .ok_or_else(|| format!("the launch cannot resume the {role} session {session}"))?;
@@ -1921,7 +1921,7 @@ fn launch_once(
         }
         return said;
     };
-    let argv = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
+    let (argv, stdin) = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
         .map_err(Fail::usage)?;
     let shown: Vec<String> = argv
         .iter()
@@ -1936,6 +1936,7 @@ fn launch_once(
     out.say(format!("command: {}", shown.join(" ")));
     out.say(format!("prompt: {}", prompt_file.display()));
     out.fact("argv", json!(shown));
+    let stdin = stdin.then(|| on_stdin(out, &prompt, &prompt_file));
     if !a.run {
         if resume_by_hand {
             out.say(format!("with --run the layer resumes the last {role} session when it can. If you resume it by hand: gdd report {id} {role} <file>"));
@@ -1944,7 +1945,19 @@ fn launch_once(
         }
         return Ok(());
     }
-    run_role(ctx, l, who, a, &argv, &runs, out)
+    run_role(ctx, l, who, a, (&argv, stdin), &runs, out)
+}
+
+/// A prompt too long for an argument goes on standard input, from its file, and the command says
+/// so: whoever runs it by hand gives it there too.
+fn on_stdin<'a>(out: &mut Out, prompt: &str, prompt_file: &'a Path) -> &'a Path {
+    out.say(format!(
+        "the prompt is {} bytes, longer than a command line takes: it goes on standard input, < {}",
+        prompt.len(),
+        prompt_file.display()
+    ));
+    out.fact("stdin", json!(prompt_file.display().to_string()));
+    prompt_file
 }
 
 /// A judgment uses the existing launch template and adapters, with no role session or project
@@ -1994,7 +2007,7 @@ fn launch_read_only(
             "agent": agent, "fresh": true,
         }}));
     }
-    let mut argv = launch::argv(template, &model, prompt, &prompt_file.to_string_lossy())
+    let (mut argv, stdin) = launch::argv(template, &model, prompt, &prompt_file.to_string_lossy())
         .map_err(|e| Fail::refuse("bad-launch", e, &retry))?;
     let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
     let program = Path::new(&argv[0]);
@@ -2002,7 +2015,9 @@ fn launch_read_only(
         argv[0] = root.join(program).canonicalize()
             .map_err(|e| Fail::refuse("not-started", e.to_string(), &retry))?.to_string_lossy().into_owned();
     }
+    // The words as the template has them, but for the prompt's where it went on standard input.
     let words = launch::split(template).map_err(Fail::usage)?;
+    let words = words.into_iter().filter(|word| !(stdin && word == "<prompt>"));
     for (arg, word) in argv.iter_mut().zip(words).skip(1) {
         let path = Path::new(&word);
         if !word.is_empty() && !word.starts_with('-') && !word.contains('<') && path.is_relative()
@@ -2011,6 +2026,7 @@ fn launch_read_only(
             *arg = root.join(path).to_string_lossy().into_owned();
         }
     }
+    let stdin = stdin.then(|| on_stdin(out, prompt, &prompt_file));
     if preview {
         let shown = argv.iter().map(|word| {
             if word == prompt { "<prompt>".into() } else { gates::quote(word) }
@@ -2034,7 +2050,7 @@ fn launch_read_only(
         (Duration::from_secs(60), Duration::from_secs_f64(remaining))
     };
     out.say(format!("{role} for {id}: {env}, {level}, model {model}. Output in {}", output.display()));
-    let seen = launch::run_in(&argv, scratch.path(), &output, &errors, timeout, Some("judge")).map_err(|e| {
+    let seen = launch::run_in(&argv, scratch.path(), &output, &errors, stdin, timeout, Some("judge")).map_err(|e| {
         Fail::refuse("not-started", e, format!("fix what kept the plan's read_only launch under levels.{env} from starting, then run {next}"))
     })?;
     let read = |file| std::fs::read(file).map(|data| String::from_utf8_lossy(&data).into_owned());
