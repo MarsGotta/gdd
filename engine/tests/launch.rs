@@ -1500,21 +1500,16 @@ fn a_run_role_whose_clone_cant_come_back_keeps_its_message_and_measures() {
     assert!(std::fs::read_to_string(kept.trim_matches('\'')).unwrap().contains("clone: "));
 }
 
-/// In one project the layer refused a checks report for missing proofs after 41 minutes, and the
-/// next launch was another round 1, with neither the refusal nor what the person answered since:
-/// they had to resume the role by hand. The relaunch is the same round, spends none, says why its
-/// report came back and what the person said since, and goes back to the session that wrote it.
-#[test]
-fn a_checks_role_whose_report_was_refused_hears_why_in_the_same_round_and_its_session() {
-    let r = Repo::new();
+/// A project whose roles run in a stand-in for Codex that starts the session given, writes down
+/// the arguments of each call and always answers the same: where those arguments go.
+fn codex_saying(r: &Repo, session: &str, text: &str) -> std::path::PathBuf {
     let codex = r.dir.path().join("codex");
     let args = r.dir.path().join("codex-args");
-    let unproved = report_block("gdd-checks", "sealed");
-    let reply = serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": unproved}});
+    let reply = serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": text}});
     std::fs::write(
         &codex,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat <<'END'\n{{\"type\":\"thread.started\",\"thread_id\":\"s-checks\"}}\n{reply}\n{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}}}\nEND\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat <<'END'\n{{\"type\":\"thread.started\",\"thread_id\":\"{session}\"}}\n{reply}\n{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}}}\nEND\n",
             args.display()
         ),
     )
@@ -1523,6 +1518,17 @@ fn a_checks_role_whose_report_was_refused_hears_why_in_the_same_round_and_its_se
     let launch = format!("{} exec --sandbox workspace-write --json -m <model>", codex.display());
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
     r.commit("Launch with codex");
+    args
+}
+
+/// In one project the layer refused a checks report for missing proofs after 41 minutes, and the
+/// next launch was another round 1, with neither the refusal nor what the person answered since:
+/// they had to resume the role by hand. The relaunch is the same round, spends none, says why its
+/// report came back and what the person said since, and goes back to the session that wrote it.
+#[test]
+fn a_checks_role_whose_report_was_refused_hears_why_in_the_same_round_and_its_session() {
+    let r = Repo::new();
+    let args = codex_saying(&r, "s-checks", &report_block("gdd-checks", "sealed"));
     approved(&r, "c1");
     r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
     let first = r.gdd(&["launch", "c1", "checks", "--run"]);
@@ -1592,4 +1598,31 @@ fn the_builder_gets_what_the_checks_role_left_under_missing() {
     assert!(prompt.contains("left these under MISSING"), "{prompt}");
     assert!(prompt.contains(&format!("- {}", serde_json::json!(note))), "{prompt}");
     assert!(prompt.contains("- \"the window must take focus\""), "{prompt}");
+}
+
+/// A build report refused for what it holds is fixed in the same round, by the session that wrote
+/// it, on the branch as that round left it: building again from <start> would do the same work twice.
+#[test]
+fn a_build_whose_report_was_refused_fixes_it_in_the_same_round_and_its_session() {
+    let r = Repo::new();
+    let contested = report_block("gdd-build", "done")
+        .replace("caught: none\n", "caught: none\ncontested: f9 | src/ui/page.txt:1 | the page asks for it\n");
+    let args = codex_saying(&r, "s-build", &contested);
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/l1", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+    let first = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(first.facts["refused"], "unbacked-contest", "{}", first.out);
+    let again = r.gdd(&["launch", "l1", "build"]);
+    assert_eq!(again.code, 0, "{}", again.out);
+    let prompt = again.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains("This is round 1 of build"), "{prompt}");
+    assert!(prompt.contains("The layer refused the last report of this round, which stays open: f9 is no finding of the last review"), "{prompt}");
+    assert!(prompt.contains("Fix the report, never the round"), "{prompt}");
+    assert!(prompt.contains("from its current tip") && !prompt.contains("from <start>"), "{prompt}");
+    assert!(again.has("with --run the layer resumes the last build session"), "{}", again.out);
+    let resumed = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert!(resumed.has("resuming the session of the last build: s-build"), "{}", resumed.out);
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert_eq!(runs.matches(" resume s-build ").count(), 1, "{runs}");
+    assert!(r.log_lines("l1").iter().all(|e| e["step"] != "build"), "nothing was written");
 }

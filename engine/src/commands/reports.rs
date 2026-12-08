@@ -345,13 +345,9 @@ pub(super) fn write_report(
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
     match st {
-        // A refused checks report writes no step: the journal keeps why, for the next launch of
-        // the same round.
-        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m).inspect_err(|f| {
-            out.journal.get_or_insert_with(|| json!({}))["refusal"] = json!(f.why);
-        })?,
+        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m).inspect_err(|f| keep_refusal(out, f))?,
         "build" => {
-            report_build(ctx, l, id, a, &r, proposal, &mut m)?;
+            report_build(ctx, l, id, a, &r, proposal, &mut m).inspect_err(|f| keep_refusal(out, f))?;
             if l.state.git.around_judges {
                 m.insert("around_judges".into(), json!(true));
             }
@@ -451,6 +447,12 @@ fn checked(st: &str, out: &mut Out) -> Option<usize> {
     out.say(format!("the {st} report holds: without --check, gdd report writes it as it is. Nothing was written"));
     out.fact("checked", true);
     None
+}
+
+/// A checks or build report refused for what it holds writes no step: the journal keeps why, for
+/// the next launch of the same round.
+fn keep_refusal(out: &mut Out, f: &Fail) {
+    out.journal.get_or_insert_with(|| json!({}))["refusal"] = json!(f.why);
 }
 
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.

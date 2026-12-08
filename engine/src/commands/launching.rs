@@ -85,20 +85,21 @@ pub(super) fn prefer_run(ctx: &Ctx, bp: &Blueprint, state: &mut State) {
 }
 
 /// A role whose next round goes back to the session that did the work: a build or checks after
-/// the first, and a reviewer or checks role whose report the layer sent back.
+/// the first, and any of them whose report the layer sent back.
 fn returned_role(p: &state::Progress, role: &str, sent_back: bool) -> bool {
-    (role == "build" && p.builds > 0)
+    (role == "build" && (p.builds > 0 || sent_back))
         || (role == "checks" && (p.checks_runs > 0 || sent_back))
         || (role == "review" && sent_back)
 }
 
-/// What a checks role hears when the layer refused the last report of its round: why, and what
-/// the person answered since that round's first refusal. No step was written, so the round is
-/// the same one and spends nothing; without this its next launch began it again from nothing.
-fn refused_round(l: &Loaded, refused: &[Value], prompt: &mut String) {
+/// What a checks role or builder hears when the layer refused the last report of its round: why,
+/// and what the person answered since that round's first refusal. No step was written, so the
+/// round is the same one and spends nothing; without this its next launch began it again.
+fn refused_round(l: &Loaded, role: &str, refused: &[Value], prompt: &mut String) {
     let (Some(last), Some(first)) = (refused.first(), refused.last()) else { return };
+    let (kept, held) = if role == "build" { ("built", "claims") } else { ("sealed", "proofs") };
     prompt.push_str(&format!(
-        "\nThe layer refused the last report of this round, which stays open: {}\nFix the report, never the round: what is sealed and the runs already made stand. Run only what the refusal says is missing, and give the whole report again, with the proofs it already had.\n",
+        "\nThe layer refused the last report of this round, which stays open: {}\nFix the report, never the round: what is {kept} and the runs already made stand. Run only what the refusal says is missing, and give the whole report again, with the {held} it already had.\n",
         str_of(last, "refusal")
     ));
     let since = first["attempt"]["after_line"].as_u64().unwrap_or(0) as usize;
@@ -559,7 +560,10 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
             if p.merging_checks_fix() && l.state.limits.line("rounds_per_change", "rounds").is_some_and(|l| l.full) {
                 s.push("Only merge the corrected seal. No build round remains for a product change.".into());
             }
-            let from = if p.builds == 0 {
+            // A first round whose report the layer refused left its work on the branch: it goes
+            // on from there, as a later round does, and never builds it again.
+            let built = l.state.git.head.as_ref().is_some_and(|head| Some(head) != p.start.as_ref());
+            let from = if p.builds == 0 && !built {
                 "from <start>"
             } else {
                 "from its current tip in the project (merge <start> into it if needed)"
@@ -1814,7 +1818,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             .then(|| review_sent_back(&ctx.root, id))
             .flatten();
         let refused = match role {
-            "checks" => crate::journal::refused_checks(&l.project.journal_path(id)),
+            "checks" | "build" => crate::journal::refused_reports(&l.project.journal_path(id), role),
             _ => vec![],
         };
         let returned = returned_role(&l.state.progress, role, sent_back.is_some() || !refused.is_empty());
@@ -1864,7 +1868,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             if role == "checks" && !checks_retry && log_kind(id) == LogKind::Change && l.bp.gate_key() == "gates" {
                 super::reports::gate_launch_note(&l, adding_gate, &mut prompt);
             }
-            refused_round(&l, &refused, &mut prompt);
+            refused_round(&l, role, &refused, &mut prompt);
             let who = Launched {
                 id,
                 role,
