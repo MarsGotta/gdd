@@ -1093,11 +1093,11 @@ fn check_proofs(
                 id,
                 if runs.unnamed.contains(test) {
                     format!(
-                        "on red, the rejects proof of each scenario test says in `failed` the expectation that failed, as its tail prints it: the one for {check} {test} has none, or one its tail doesn't hold. A test that never started rejected nothing"
+                        "on red, the rejects proof of each scenario test says in `failed` the expectation that failed and keeps in `tail` the output from that line to the end, not only its summary: the one for {check} {test} has none, or one its tail doesn't hold. A test that never started rejected nothing"
                     )
                 } else {
                     format!(
-                        "on red, the rejects proof of each scenario test is its run on a correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in `failed`, the expectation that failed as that tail prints it: the one for {check} {test} isn't"
+                        "on red, the rejects proof of each scenario test is its run on a correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in `failed` the expectation that failed, and in `tail` the output from that line to the end: the one for {check} {test} isn't"
                     )
                 },
             ));

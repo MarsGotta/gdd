@@ -963,11 +963,11 @@ esac
 
 #[test]
 fn a_role_cannot_leave_changes_to_shared_git_settings() {
-    for edit in [
-        "printf '%s\\n' '#!/bin/sh' > .git/hooks/post-commit",
-        "git config core.hooksPath .gdd/other-hooks",
-        "git config alias.example status",
-        "printf '%s\\n' '#!/bin/sh' > .gdd/hooks/post-commit",
+    for (edit, changed) in [
+        ("printf '%s\\n' '#!/bin/sh' > .git/hooks/post-commit", ".git/hooks/post-commit"),
+        ("git config core.hooksPath .gdd/other-hooks", ".git/config"),
+        ("git config alias.example status", ".git/config"),
+        ("printf '%s\\n' '#!/bin/sh' > .gdd/hooks/post-commit", ".gdd/hooks/post-commit"),
     ] {
         let r = fake_repo();
         r.git(&["config", "core.hooksPath", ".gdd/hooks"]);
@@ -983,8 +983,27 @@ REPORT
         let run = r.gdd(&["launch", "search", "build", "--run"]);
         assert_eq!(run.facts["refused"], "role-changed-git-settings", "{edit}: {}", run.out);
         assert!(run.has("tell the person"), "{}", run.out);
+        assert!(run.has(changed), "{edit}: {}", run.out);
         assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "build"));
     }
+}
+
+#[test]
+fn a_role_whose_git_repacks_by_itself_is_not_refused() {
+    // An automatic repack runs `git update-server-info`, which rewrites .git/info/refs.
+    let r = fake_repo();
+    brief(&r, "search");
+    r.commit_on("work/search", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+    r.write(".gdd/fake-launch", &format!(r#"
+git update-server-info
+cat <<'REPORT'
+{}
+REPORT
+"#, report_block("gdd-build", "done")));
+    let run = r.gdd(&["launch", "search", "build", "--run"]);
+    assert!(r.path(".git/info/refs").exists());
+    assert_ne!(run.facts["refused"], "role-changed-git-settings", "{}", run.out);
+    assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "build"), "{}", run.out);
 }
 
 #[test]

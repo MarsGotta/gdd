@@ -39,7 +39,7 @@ Template: `[{"gate":"<gate id>","scenario":"<id>","example":"<sealed file:line>"
 
 Filled in: `[{"gate":"form","scenario":"required-value","example":"checks/required.rules:9","test":"rejects a missing value","wrong":"accepts an incomplete record","check":"rejects","command":"./checks/required checks/required.rules","exit":1,"tail":"accepted record 4 with no value"}]`
 
-For `@property`, add `variation` with the distinct file and line that exercise other inputs. Record `passes` where you saw it pass. For `@preserve`, give the full base commit in `on` for the pass and use the same check and command for the rejecting run. For a planted fault, record `"on":"wrong"` and quote the failed assertion from the output in `failed`. For a `fix`, seal a regression check and give its repository-relative file path in `test`. The layer checks it against the seal. Record its rejecting run on the full base commit in `on`, with the assertion in `failed` and `tail`.
+For `@property`, add `variation` with the distinct file and line that exercise other inputs. Record `passes` where you saw it pass. For `@preserve`, give the full base commit in `on` for the pass and use the same check and command for the rejecting run. For a planted fault, record `"on":"wrong"`, quote the failed assertion in `failed`, and make `tail` the output from that line to the end: the last lines alone are often only the summary. For a `fix`, seal a regression check and give its repository-relative file path in `test`. The layer checks it against the seal. Record its rejecting run on the full base commit in `on`, with the assertion in `failed` and `tail`.
 
 ## The project's gates
 

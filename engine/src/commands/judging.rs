@@ -868,9 +868,17 @@ fn snapshot_text(root: &Path, args: &[&str]) -> Result<String, String> {
 pub(super) struct GitSettings {
     git_dir: PathBuf,
     common_dir: PathBuf,
-    before: (LocalFiles, Vec<Vec<u8>>),
+    before: Settings,
     hooks_path: Option<PathBuf>,
-    hooks_before: (LocalFiles, Vec<Vec<u8>>),
+    hooks_before: Settings,
+}
+
+/// Each settings file with its permissions, its kind and, when it holds text Git reads, its bytes.
+type Settings = std::collections::BTreeMap<PathBuf, (std::fs::Permissions, LocalFile, Option<Vec<u8>>)>;
+
+/// The first path whose entry differs between two readings.
+fn first_change(before: &Settings, after: &Settings) -> Option<PathBuf> {
+    before.keys().chain(after.keys()).find(|path| before.get(*path) != after.get(*path)).cloned()
 }
 
 impl GitSettings {
@@ -886,7 +894,7 @@ impl GitSettings {
         let common_dir = PathBuf::from(snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
         let before = Self::shared_settings(root, &git_dir, &common_dir)?;
         let hooks_path = Self::hooks_path(root)?;
-        let hooks_before = Self::read_paths(hooks_path.iter().map(|path| (path.clone(), true)))?;
+        let hooks_before = Self::read_paths(hooks_path.iter().map(|path| (path.clone(), true)), None)?;
         Ok(Self { git_dir, common_dir, before, hooks_path, hooks_before })
     }
 
@@ -899,7 +907,10 @@ impl GitSettings {
             .map(|path| root.join(path)))
     }
 
-    fn shared_settings(root: &Path, git_dir: &Path, common_dir: &Path) -> Result<(LocalFiles, Vec<Vec<u8>>), String> {
+    fn shared_settings(root: &Path, git_dir: &Path, common_dir: &Path) -> Result<Settings, String> {
+        // `git update-server-info`, which an automatic repack runs, rewrites info/refs for dumb
+        // HTTP servers; no local Git command reads it.
+        let server_info = common_dir.join("info").join("refs");
         Self::read_paths([
             (root.join(".git"), false),
             (git_dir.join("commondir"), false),
@@ -907,27 +918,33 @@ impl GitSettings {
             (common_dir.join("config"), false),
             (common_dir.join("hooks"), true),
             (common_dir.join("info"), true),
-        ])
+        ], Some(&server_info))
     }
 
-    fn unchanged(&self, root: &Path) -> Result<bool, String> {
+    /// The first settings path that changed, if any: `core.hooksPath` when the hooks moved.
+    fn changed(&self, root: &Path) -> Result<Option<PathBuf>, String> {
         // Check the settings on disk before asking Git anything.
-        Ok(Self::shared_settings(root, &self.git_dir, &self.common_dir)? == self.before
-            && Self::hooks_path(root)? == self.hooks_path
-            && Self::read_paths(self.hooks_path.iter().map(|path| (path.clone(), true)))? == self.hooks_before)
+        if let Some(path) = first_change(&self.before, &Self::shared_settings(root, &self.git_dir, &self.common_dir)?) {
+            return Ok(Some(path));
+        }
+        if Self::hooks_path(root)? != self.hooks_path {
+            return Ok(Some(PathBuf::from("core.hooksPath")));
+        }
+        let hooks = Self::read_paths(self.hooks_path.iter().map(|path| (path.clone(), true)), None)?;
+        Ok(first_change(&self.hooks_before, &hooks))
     }
 
     pub(super) fn check(&self, root: &Path, id: &str, role: &str) -> R<()> {
-        let why = match self.unchanged(root) {
-            Ok(true) => return Ok(()),
-            Ok(false) => format!("Git config, hooks or info files changed during the {role}"),
+        let why = match self.changed(root) {
+            Ok(None) => return Ok(()),
+            Ok(Some(path)) => format!("Git config, hooks or info files changed during the {role}: {}", path.display()),
             Err(error) => format!("cannot verify Git config or hooks after the {role}: {error}"),
         };
         Err(Fail::refuse("role-changed-git-settings", why,
             format!("tell the person, have them inspect and restore the Git settings, then relaunch {role} for {id}")))
     }
 
-    fn read_paths(paths: impl IntoIterator<Item = (PathBuf, bool)>) -> Result<(LocalFiles, Vec<Vec<u8>>), String> {
+    fn read_paths(paths: impl IntoIterator<Item = (PathBuf, bool)>, skip: Option<&Path>) -> Result<Settings, String> {
         let mut files = LocalFiles::new();
         for (path, recurse) in paths {
             match std::fs::symlink_metadata(&path) {
@@ -939,11 +956,15 @@ impl GitSettings {
                 Checkout::read_local(&target, true, &mut files)?;
             }
         }
-        let contents = files.iter().filter(|(path, (_, kind))| {
-            *kind == LocalFile::Regular || matches!(kind, LocalFile::Link(_)) && path.is_file()
-        }).map(|(path, _)| std::fs::read(path).map_err(|error| format!("{}: {error}", path.display())))
-            .collect::<Result<_, _>>()?;
-        Ok((files, contents))
+        if let Some(skip) = skip {
+            files.remove(skip);
+        }
+        files.into_iter().map(|(path, (permissions, kind))| {
+            let text = kind == LocalFile::Regular || matches!(kind, LocalFile::Link(_)) && path.is_file();
+            let bytes = text.then(|| std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display())))
+                .transpose()?;
+            Ok((path, (permissions, kind, bytes)))
+        }).collect()
     }
 }
 
@@ -1028,11 +1049,9 @@ impl ReadOnly {
 
     pub(super) fn check(&self, root: &Path, id: &str, role: &str) -> R<()> {
         // Read Git's settings from the filesystem before asking Git anything.
-        let after = self.settings.unchanged(root).and_then(|unchanged| {
-            if !unchanged {
-                return Err(format!("Git config, hooks or info files changed during the {role}"));
-            }
-            Checkout::read(root)
+        let after = self.settings.changed(root).and_then(|changed| match changed {
+            Some(path) => Err(format!("Git config, hooks or info files changed during the {role}: {}", path.display())),
+            None => Checkout::read(root),
         });
         if after.as_ref() == Ok(&self.before) {
             return Ok(());

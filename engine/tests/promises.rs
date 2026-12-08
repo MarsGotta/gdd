@@ -526,7 +526,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
     red_sealed(&r, "r1");
     // The role is told in its prompt.
     let prompt = r.gdd(&["launch", "r1", "checks"]).facts["prompt"].as_str().unwrap_or("").to_string();
-    assert!(prompt.contains("its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in \"failed\", the expectation that failed as that tail prints it"), "{prompt}");
+    assert!(prompt.contains("its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary"), "{prompt}");
     let entry = |more: serde_json::Value| {
         let mut e = json!({"check": "tests", "case": "rejects", "test": "pays once", "wrong": "charges twice", "command": "sh tests/run.sh", "exit": 1, "tail": "expected one charge, got two"});
         e.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -552,7 +552,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
         let c = r.report("r1", "checks", &checks_report("r1", entry(lacking.clone())), &[]);
         assert_eq!(c.facts["refused"], "missing-proofs", "{lacking}: {}", c.out);
         assert!(
-            c.has("on red, the rejects proof of each scenario test says in `failed` the expectation that failed, as its tail prints it: the one for tests pays once has none, or one its tail doesn't hold. A test that never started rejected nothing"),
+            c.has("on red, the rejects proof of each scenario test says in `failed` the expectation that failed and keeps in `tail` the output from that line to the end, not only its summary: the one for tests pays once has none, or one its tail doesn't hold. A test that never started rejected nothing"),
             "{}",
             c.out
         );

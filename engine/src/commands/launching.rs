@@ -1204,7 +1204,7 @@ fn prompt_for(
                 s.push(if setup {
                     format!("Give both a rejecting and a passing proof for each gate: {list}.")
                 } else if p.color.as_deref() == Some("red") {
-                    format!("Give each scenario test its rejecting entry under the gate it runs in, and a passing entry for each, or one without `test` for its whole gate. On red a rejecting entry is its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", the tail of that run and, in \"failed\", the expectation that failed as that tail prints it: a test that never started rejects nothing. Each of these gates needs at least one, and only entries under them count: {list}.")
+                    format!("Give each scenario test its rejecting entry under the gate it runs in, and a passing entry for each, or one without `test` for its whole gate. On red a rejecting entry is its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary: a test that never started rejects nothing. Each of these gates needs at least one, and only entries under them count: {list}.")
                 } else {
                     format!("Give each scenario test its rejecting entry under the gate it runs in. Each of these gates needs at least one, and only entries under them count: {list}.")
                 });
