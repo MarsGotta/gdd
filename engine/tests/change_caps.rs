@@ -667,7 +667,7 @@ fn a_seat_cannot_grant_a_different_decision_or_answer_after_writing() {
     assert_eq!(refused.facts["reason"], "seat-answer", "{}", refused.out);
     assert_eq!(r.log_lines("page").last().unwrap()["event"], "ask");
 
-    r.write(".gdd/seat", &format!("touch '{}'\nprintf '%s\\n' '{{\"decision\":\"yes\",\"why\":\"Ready.\"}}'", r.path("seat-wrote").display()));
+    r.write(".gdd/seat", &format!("printf 'seat\\n' >> '{}'\nprintf '%s\\n' '{{\"decision\":\"yes\",\"why\":\"Ready.\"}}'", r.path("src/ui/page.txt").display()));
     let refused = r.gdd(&["launch", "page", "seat", "--run"]);
     assert_eq!(refused.facts["reason"], "seat-wrote-product", "{}", refused.out);
     assert_eq!(r.log_lines("page").last().unwrap()["event"], "ask");

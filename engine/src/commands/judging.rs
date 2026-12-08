@@ -1006,15 +1006,19 @@ impl GitSettings {
     }
 }
 
+/// What a read-only call could change of the product and other work in the same checkout leaves
+/// alone, so that several changes advance from one checkout at once: HEAD, the main branch and the
+/// change's seal, the tracked files outside `gdd/` and `features/`, where the orchestrator and the
+/// layer write for every change, the change's own brief files and the layer's binary. Untracked
+/// files are left out: a session's hooks, an indexer or a dev server write them at any time, and
+/// no commit takes them unseen.
 #[derive(PartialEq)]
 struct Checkout {
     head: String,
     refs: String,
-    status: String,
     changes: String,
-    index: String,
-    /// The untracked files a commit could take, each regular one with the hash of its bytes.
-    local_files: Settings,
+    /// Each file read by name, a regular one with the hash of its bytes.
+    files: Settings,
 }
 
 /// The first record only one of two readings has, the records split by `sep`.
@@ -1038,24 +1042,19 @@ fn hash_files(root: &Path, paths: &[&PathBuf]) -> Result<Vec<(PathBuf, Vec<u8>)>
 }
 
 impl Checkout {
-    fn read(root: &Path) -> Result<Self, String> {
+    fn read(root: &Path, id: &str, own: &[String]) -> Result<Self, String> {
         let mut files = LocalFiles::new();
-        // Files git ignores and the layer's own `.gdd/` reach no commit and no gate copy, and hooks,
-        // indexers and dev servers write them at any time: they aren't the product. The layer's
-        // binary is read all the same: an agent once patched and swapped it.
-        let others = snapshot_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-        let others = String::from_utf8(others).map_err(|e| e.to_string())?;
-        for path in others.split_terminator('\0').filter(|p| *p != ".gdd" && !p.starts_with(".gdd/")) {
-            Self::read_local(&root.join(path), true, &mut files)?;
+        // The layer's binary too, ignored as it is: an agent once patched and swapped it.
+        for path in own.iter().map(String::as_str).chain([".gdd/gdd"]) {
+            Self::read_local(&root.join(path), false, &mut files)?;
         }
-        Self::read_local(&root.join(".gdd/gdd"), false, &mut files)?;
+        let (main, seal) = (git::branch_ref(&git::main_branch(root)), format!("refs/heads/gdd-seal/{id}"));
         Ok(Self {
             head: snapshot_text(root, &["rev-parse", "HEAD"])?,
-            refs: snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"])?,
-            index: snapshot_text(root, &["ls-files", "--stage", "-z"])?,
-            changes: snapshot_text(root, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"])?,
-            status: snapshot_text(root, &["--no-optional-locks", "status", "--porcelain=v1", "--branch", "--no-renames", "--untracked-files=no"])?,
-            local_files: Self::hashed(root, files)?,
+            refs: snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)", &main, &seal])?,
+            changes: snapshot_text(root, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--",
+                ".", ":(exclude)gdd", ":(exclude)features"])?,
+            files: Self::hashed(root, files)?,
         })
     }
 
@@ -1081,7 +1080,7 @@ impl Checkout {
 
     /// What differs in `after`, named as the person would look for it.
     fn changed(&self, after: &Self) -> String {
-        if let Some(path) = first_change(&self.local_files, &after.local_files) {
+        if let Some(path) = first_change(&self.files, &after.files) {
             return path.display().to_string();
         }
         if self.head != after.head {
@@ -1090,15 +1089,10 @@ impl Checkout {
         if let Some(line) = first_difference(&self.refs, &after.refs, "\n") {
             return line.split(' ').next().unwrap_or(line).to_owned();
         }
-        if let Some(entry) = first_difference(&self.index, &after.index, "\0") {
-            return format!("{} in the index", entry.split_once('\t').map_or(entry, |(_, path)| path));
-        }
-        if let Some(diff) = first_difference(&self.changes, &after.changes, "\ndiff --git ") {
-            let header = diff.lines().next().unwrap_or(diff).trim_start_matches("diff --git ");
-            let path = header.split_once(" b/").map_or(header, |(a, _)| a);
-            return path.strip_prefix("a/").unwrap_or(path).to_owned();
-        }
-        first_difference(&self.status, &after.status, "\n").unwrap_or("the working tree").to_owned()
+        let diff = first_difference(&self.changes, &after.changes, "\ndiff --git ").unwrap_or("the working tree");
+        let header = diff.lines().next().unwrap_or(diff).trim_start_matches("diff --git ");
+        let path = header.split_once(" b/").map_or(header, |(a, _)| a);
+        path.strip_prefix("a/").unwrap_or(path).to_owned()
     }
 
     fn read_local(path: &Path, recurse: bool, files: &mut LocalFiles) -> Result<(), String> {
@@ -1137,25 +1131,28 @@ impl Checkout {
 
 pub(super) struct ReadOnly {
     settings: GitSettings,
+    own: Vec<String>,
     before: Checkout,
 }
 
 impl ReadOnly {
-    pub(super) fn read(root: &Path, id: &str, role: &str) -> R<Self> {
+    pub(super) fn read(l: &Loaded, id: &str, role: &str) -> R<Self> {
+        let root = &l.project.root;
         let before_error = |why| Fail::refuse(
             &format!("{role}-checkout"), format!("cannot read the project before the {role}: {why}"),
             format!("check git status and HEAD, then rerun the {role} for {id}"),
         );
         let settings = GitSettings::read(root, id, role)?;
-        let before = Checkout::read(root).map_err(before_error)?;
-        Ok(Self { settings, before })
+        let own: Vec<String> = l.state.progress.brief_files.keys().cloned().collect();
+        let before = Checkout::read(root, id, &own).map_err(before_error)?;
+        Ok(Self { settings, own, before })
     }
 
     pub(super) fn check(&self, root: &Path, id: &str, role: &str) -> R<()> {
         // Read Git's settings from the filesystem before asking Git anything.
         let after = self.settings.changed(root).and_then(|changed| match changed {
             Some(path) => Err(format!("Git config, hooks or info files changed during the {role}: {}", path.display())),
-            None => Checkout::read(root),
+            None => Checkout::read(root, id, &self.own),
         });
         let why = match after {
             Ok(after) if after == self.before => return Ok(()),
@@ -1242,7 +1239,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             let protected = protected_work(ctx, &l.bp, &l.state)?;
             level_of(&l.bp, &l.state.progress, "judgment", protected, false, false, None)
         };
-        let before = ReadOnly::read(&ctx.root, id, "judgment")?;
+        let before = ReadOnly::read(&l, id, "judgment")?;
         let launched = launching::launch_judgment(ctx, &l, id, &level, &prompt, out);
         before.check(&ctx.root, id, "judgment")?;
         let (model, said, seconds) = launched?;

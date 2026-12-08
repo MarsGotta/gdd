@@ -615,17 +615,24 @@ printf '%s
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
+/// Several changes advance from one checkout: what other work writes there while a judgment runs,
+/// a session's hooks, another change's draft, the layer's bookkeeping and a role's branch, isn't
+/// the product, and the judgment stands.
 #[test]
-fn a_judgment_that_leaves_a_new_file_in_the_project_is_refused_naming_it() {
+fn a_judgment_is_kept_while_other_work_goes_on_in_the_checkout() {
     let r = judgment_repo();
     brief(&r, "search");
     r.write(".gdd/judge", &format!(r#"
-printf 'new\n' > '{}'
+mkdir -p '{0}/.remember' && printf 'now\n' > '{0}/.remember/now.md'
+mkdir -p '{0}/gdd/briefs' && printf '# Other\n' > '{0}/gdd/briefs/other.md'
+printf 'Feature: Other\n' > '{0}/features/other.feature'
+printf '| other | Another goal | yellow | | | todo |\n' >> '{0}/gdd/backlog.md'
+git -C '{0}' branch work/other
 printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
-"#, r.path("src/core/extra.txt").display()));
+"#, r.root.display()));
     let run = r.gdd(&["judge", "search", "split"]);
-    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
-    assert!(run.out.contains("src/core/extra.txt"), "{}", run.out);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
 #[test]
@@ -665,21 +672,6 @@ printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
 }
 
 #[test]
-fn a_file_that_vanishes_while_the_layer_reads_the_project_is_no_error() {
-    let r = judgment_repo();
-    brief(&r, "search");
-    r.write("scratch/gone.txt", "a file a dev server removes\n");
-    let git = r.dir.path().join("git");
-    std::fs::write(&git, format!(
-        "#!/bin/sh\ngit \"$@\"; code=$?\ncase \"$*\" in *'ls-files --others'*) rm -f '{}' ;; esac\nexit $code\n",
-        r.path("scratch/gone.txt").display())).unwrap();
-    assert!(std::process::Command::new("chmod").arg("+x").arg(&git).status().unwrap().success());
-    reply(&r, serde_json::json!({"decision":"one","text":"One behavior."}));
-    let run = r.gdd_env(&["judge", "search", "split"], &[("GDD_GIT", git.to_str().unwrap())]);
-    assert_eq!(run.code, 0, "{}", run.out);
-}
-
-#[test]
 fn a_judgment_can_read_the_project_through_gdd_without_leaving_a_journal() {
     let r = judgment_repo();
     brief(&r, "search");
@@ -702,13 +694,13 @@ fn a_judgment_that_moves_a_ref_is_refused() {
     let r = judgment_repo();
     brief(&r, "search");
     r.write(".gdd/judge", &format!(r#"
-git -C '{}' branch added-by-judgment
+git -C '{}' update-ref refs/heads/gdd-seal/search HEAD
 printf '%s
 ' '{{"decision":"one","text":"One behavior."}}'
 "#, r.root.display()));
     let run = r.gdd(&["judge", "search", "split"]);
     assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
-    assert!(run.out.contains("added-by-judgment"), "{}", run.out);
+    assert!(run.out.contains("refs/heads/gdd-seal/search"), "{}", run.out);
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
 }
 
