@@ -397,6 +397,24 @@ fn section(text: &str, header: &str, stops: &[&str]) -> Vec<String> {
     out
 }
 
+/// The headings that start a section of a role's report.
+const HEADINGS: [&str; 7] = ["LATER:", "MISSING:", "NOTES FOR THE BUILDER:", "EVIDENCE:", "UNDERSTOOD:", "COLOR:", "CANNOT:"];
+
+/// A section read through its blank lines, up to the next one: a heading or a fenced block. A
+/// checks role's MISSING can hold a block for the builder after a blank line, which a section
+/// that a blank line ends lost.
+fn section_to_next(text: &str, header: &str) -> Vec<String> {
+    let mut lines = text.lines().skip_while(|l| !plain(l).starts_with(header));
+    let Some(first) = lines.next() else { return vec![] };
+    let first = plain(first)[header.len()..].trim().to_string();
+    std::iter::once(first)
+        .chain(lines
+            .take_while(|l| !l.trim().starts_with("```") && !HEADINGS.iter().any(|h| plain(l).starts_with(h)))
+            .map(|l| plain(l).trim_start_matches(['-', '*', ' ']).trim().to_string()))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 fn finding(line: &str) -> Option<Finding> {
     let p = plain(line);
     let p = p
@@ -680,9 +698,9 @@ pub(crate) fn parse_with_blueprint(
         &["LATER:", "NOTES FOR THE BUILDER:", "EVIDENCE:"],
     );
     // A checks role's MISSING holds what it couldn't settle, for the brief and for the builder,
-    // whatever its result; a reading's, only the gaps of a fix.
+    // whatever its result and through its blank lines; a reading's, only the gaps of a fix.
     r.missing = if r.skill == "gdd-checks" {
-        bounded_lines(missing.iter().map(String::as_str))
+        bounded_lines(section_to_next(text, "MISSING:").iter().map(String::as_str))
     } else {
         missing_lines(r.verdict.as_deref().unwrap_or(&r.result), missing.iter().map(String::as_str))
     };

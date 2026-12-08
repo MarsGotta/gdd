@@ -1626,3 +1626,23 @@ fn a_build_whose_report_was_refused_fixes_it_in_the_same_round_and_its_session()
     assert_eq!(runs.matches(" resume s-build ").count(), 1, "{runs}");
     assert!(r.log_lines("l1").iter().all(|e| e["step"] != "build"), "nothing was written");
 }
+
+/// A blank line inside MISSING ends nothing: in one project the checks role put a block for the
+/// builder there after one, which the builder never got. The section runs to the next one.
+#[test]
+fn a_missing_block_after_a_blank_line_still_reaches_the_builder() {
+    let r = Repo::new();
+    approved(&r, "c1");
+    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
+    let missing = "MISSING:\n- c1-2 needs the stock it starts with\n\nFor the builder:\n- Tauri 2.13 doesn't link with the WebDriver plugin\n\n- pnpm 12 wants allowBuilds\n\nLATER:\n- a helper written twice\n\n";
+    let checks = r.report("c1", "checks", &format!("{missing}{}", sealed_case("c1")), &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let kept = r.log_lines("c1").pop().unwrap()["missing"].clone();
+    assert_eq!(kept, serde_json::json!([
+        "c1-2 needs the stock it starts with", "For the builder:",
+        "Tauri 2.13 doesn't link with the WebDriver plugin", "pnpm 12 wants allowBuilds",
+    ]));
+    let prompt = r.gdd(&["launch", "c1", "build"]).facts["prompt"].as_str().unwrap().to_string();
+    assert!(prompt.contains("- \"pnpm 12 wants allowBuilds\""), "{prompt}");
+    assert!(!prompt.contains("a helper written twice"), "{prompt}");
+}
