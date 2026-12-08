@@ -33,13 +33,11 @@ If a scenario needs a decision, [ask with proof](../gdd-build/references/evidenc
 
 Commit the checks on `gdd-seal/<id>` on top of the brief and scenarios. Free the branch with `git switch --detach`. When checks come back after review, correct the named checks on the same ref and leave the product untouched. Judge any protected check patch the builder proposes against the scenario before applying and proving it yourself. When the check correctly rejects the product, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its check from the seal in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
 
-For `new` and `fix`, give each scenario its own rejecting entry in a JSON list before the report block, even for a shared run or a brief without a path estimate. Name the gate that runs it.
+For `new` and `fix`, give each scenario its own rejecting entry, even for a shared run or a brief without a path estimate. Name the gate that runs it. Record each run with `gdd prove` from the folder it runs in, never by hand: it writes the proof from what the run printed into the list your prompt names. Run nothing twice: one run failing several tests proves each with `--output <its output> --exit <its exit>`, as `gdd prove` prints.
 
-Template: `[{"gate":"<gate id>","scenario":"<id>","example":"<sealed file:line>","test":"<check name>","wrong":"<wrong solution>","check":"rejects","command":"<command>","exit":1,"tail":"<last lines>"}]`
+Example: `gdd prove <id> form rejects --to <list> --scenario required-value --example checks/required.rules:9 --test "rejects a missing value" --wrong "accepts an incomplete record" --failed "accepted record 4" -- ./checks/required checks/required.rules`
 
-Filled in: `[{"gate":"form","scenario":"required-value","example":"checks/required.rules:9","test":"rejects a missing value","wrong":"accepts an incomplete record","check":"rejects","command":"./checks/required checks/required.rules","exit":1,"tail":"accepted record 4 with no value"}]`
-
-For `@property`, add `variation` with the distinct file and line that exercise other inputs. Record `passes` where you saw it pass: a run of the whole gate, or one whose output prints each test's name, covers those tests. For a planted fault, record `"on":"wrong"`, quote the failed assertion in `failed`, and make `tail` the output from that line to the end: the last lines alone are often only the summary. For a `fix`, seal a regression check and give its repository-relative file path in `test`. The layer checks it against the seal. Record its rejecting run on the full base commit in `on`, with the assertion in `failed` and `tail`.
+For `@property`, add `--variation`: another file:line exercising other inputs. Record `passes` where you saw it pass: one run printing each test's name covers them. For a planted fault, use `--on wrong` and the failed assertion in `--failed`. For a `fix`, seal a regression check: its repository-relative path in `--test`, the base commit in `--on`, its assertion in `--failed`. End the report block with `proofs: <the list's absolute path>`, and before you finish run `gdd report <id> checks <your last message> --check`, which lists every problem.
 
 ## The project's gates
 

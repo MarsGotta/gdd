@@ -261,6 +261,8 @@ pub struct RoleReport {
     pub proofs: Option<serde_json::Value>,
     /// Why that block couldn't be read, when it was there.
     pub proofs_error: Option<String>,
+    /// The list of proofs `gdd prove` wrote, which its `proofs:` line names.
+    pub proofs_file: Option<String>,
     /// The same block as the role gave it, when it is a JSON list of objects: what a builder
     /// says each check gave, or the commands a reviewer ran.
     pub list: Option<serde_json::Value>,
@@ -693,6 +695,7 @@ pub(crate) fn parse_with_blueprint(
     .join(" ");
     r.part = get("part").map(|part| part.trim_matches('`').to_ascii_lowercase());
     r.clone_path = get("clone").map(|c| c.trim_matches('`').trim().to_owned()).filter(|c| !c.is_empty() && c != "none");
+    r.proofs_file = get("proofs").map(|p| p.trim_matches('`').trim().to_owned()).filter(|p| !p.is_empty() && p != "none");
     match json_block(text) {
         Some(Ok(v)) => {
             if v.as_array()

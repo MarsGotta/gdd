@@ -24,9 +24,11 @@ pub struct ReportArgs {
     /// The clone a role launched by hand worked in, as `--from` names it.
     pub from: Option<String>,
     pub went: Vec<(String, String)>,
+    /// Read it as it would be written and write nothing.
+    pub check: bool,
 }
 
-fn json_file(path: &str) -> R<Vec<Value>> {
+pub(super) fn json_file(path: &str) -> R<Vec<Value>> {
     let text = std::fs::read_to_string(path)
         .map_err(|_| Fail::missing(path.to_string(), format!("{path} is missing")))?;
     let value =
@@ -47,8 +49,9 @@ pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out 
         {
             out.act(format!("{said}: this report is read with the blueprint the log recorded. {way}"));
         }
-        let (line, _) = write_report(ctx, &l, id, st, text, a, out)?;
-        out.fact("line", line);
+        if let (Some(line), _) = write_report(ctx, &l, id, st, text, a, out)? {
+            out.fact("line", line);
+        }
         Ok(())
     })
 }
@@ -177,7 +180,7 @@ pub(super) fn write_report(
     text: &str,
     a: &ReportArgs,
     out: &mut Out,
-) -> R<(usize, RoleReport)> {
+) -> R<(Option<usize>, RoleReport)> {
     let skill = match st {
         "checks" => "gdd-checks",
         "build" => "gdd-build",
@@ -207,11 +210,14 @@ pub(super) fn write_report(
     let question = (r.question.is_some() || question_only)
         .then(|| waiting::question_fields(l, id, st, &r, a, question_only)).transpose()?;
     if question_only && let Some(question) = question {
+        if a.check {
+            return Ok((checked(st, out), r));
+        }
         let event = new_event(id, "question", &time::now_string(), question);
         let line = write(l, id, &event)?;
         waiting::show_recorded_question(line, &event, out);
         out.fact("result", "question");
-        return Ok((line, r));
+        return Ok((Some(line), r));
     }
     let p = &l.state.progress;
     let proposal = st == "build" && (r.proposes.is_some() || r.result == "proposed");
@@ -374,6 +380,9 @@ pub(super) fn write_report(
     if let Some(question) = question {
         m.insert("role_question".into(), Value::Object(question));
     }
+    if a.check {
+        return Ok((checked(st, out), r));
+    }
     let ev = new_event(id, "step", &time::now_string(), m);
     let line = write(l, id, &ev)?;
     if let Some(question) = ev.get("role_question") {
@@ -423,7 +432,14 @@ pub(super) fn write_report(
     }
     out.fact("result", json!(result));
     out.fact("round", round);
-    Ok((line, r))
+    Ok((Some(line), r))
+}
+
+/// What a report checked with `--check` says when it holds: nothing was written.
+fn checked(st: &str, out: &mut Out) -> Option<usize> {
+    out.say(format!("the {st} report holds: without --check, gdd report writes it as it is. Nothing was written"));
+    out.fact("checked", true);
+    None
 }
 
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.
@@ -797,7 +813,8 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
 }
 
 fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
-    // Its proofs: --proofs overrides the json block of its last message.
+    // Its proofs: --proofs overrides the json block of its last message and the list its
+    // `proofs:` line names, which gdd prove wrote; those two go together.
     if let Some(path) = &a.proofs {
         let mut proofs = json_file(path)?;
         proofs.iter_mut().for_each(log::normalize_proof);
@@ -810,11 +827,24 @@ fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
             format!("pass them as a file: gdd report {id} checks <file> --proofs <json file>"),
         ));
     }
-    Ok(r.proofs
-        .as_ref()
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default())
+    let mut proofs = r.proofs.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(file) = &r.proofs_file {
+        let unread = |why: String| Fail::refuse(
+            "bad-proofs",
+            format!("the list of proofs its `proofs:` line names can't be read: {why}"),
+            format!("end the gdd-report block with the absolute path gdd prove printed, proofs: <path>, then gdd report {id} checks <file>"),
+        );
+        if !Path::new(file).is_absolute() {
+            return Err(unread(format!("{file} isn't an absolute path")));
+        }
+        for mut proof in json_file(file).map_err(|f| unread(f.why.to_string()))? {
+            log::normalize_proof(&mut proof);
+            if !proofs.contains(&proof) {
+                proofs.push(proof);
+            }
+        }
+    }
+    Ok(proofs)
 }
 
 pub(super) fn needs_gate_at_launch(ctx: &Ctx, l: &Loaded) -> R<bool> {

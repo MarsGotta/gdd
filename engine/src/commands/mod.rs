@@ -37,6 +37,7 @@ mod layer_review;
 mod measuring;
 mod next;
 mod own_steps;
+mod proving;
 mod reports;
 mod run;
 pub(crate) mod sealing;
@@ -58,6 +59,7 @@ pub use launching::*;
 pub use measuring::*;
 pub use next::*;
 pub use own_steps::*;
+pub use proving::*;
 pub use reports::*;
 pub use run::{
     AUTOMATION, automation_guard, automation_refusal, begin_automation, finish_run_ship, run_cmd, stopped_event,

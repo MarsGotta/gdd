@@ -288,6 +288,54 @@ enum Cmd {
         /// The clone a role launched by hand worked in, to bring its branch back from.
         #[arg(long)]
         from: Option<String>,
+        /// Read the report as it would be written and say every problem of its proofs, writing
+        /// nothing: no step, no round, no journal. A launched role may run it before it finishes.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Run a check here and add its proof to a JSON list, from what the run printed.
+    Prove {
+        id: String,
+        /// The machine gate the check runs under.
+        gate: String,
+        /// rejects or passes.
+        #[arg(value_parser = ["rejects", "passes"])]
+        check: String,
+        /// The JSON list of proofs, created if missing; the report names it in a `proofs:` line.
+        #[arg(long)]
+        to: PathBuf,
+        /// The scenario id a rejecting run proves.
+        #[arg(long)]
+        scenario: Option<String>,
+        /// The sealed test's file:line exercising the scenario's literal example.
+        #[arg(long)]
+        example: Option<String>,
+        /// For @property, another line exercising other inputs.
+        #[arg(long)]
+        variation: Option<String>,
+        /// The test's name.
+        #[arg(long)]
+        test: Option<String>,
+        /// The wrong solution the test rejects.
+        #[arg(long)]
+        wrong: Option<String>,
+        /// What it ran on: wrong, a copy made wrong on purpose, or a commit, kept in full.
+        #[arg(long)]
+        on: Option<String>,
+        /// A piece of the line that failed, as the run prints it: the proof keeps the output from there on.
+        #[arg(long)]
+        failed: Option<String>,
+        /// A run already made, which isn't run again: the file with what it printed, such as
+        /// the output an earlier proof saved. With --exit.
+        #[arg(long, requires = "exit")]
+        output: Option<PathBuf>,
+        /// The exit of that run.
+        #[arg(long, requires = "output", allow_negative_numbers = true)]
+        exit: Option<i32>,
+        /// The command, after --: one quoted word for sh -c, or its words. With --output, the
+        /// command that made it.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
     },
     /// What the plan's limits still allow a change.
     Limits { id: String },
@@ -591,7 +639,7 @@ impl Cmd {
                 && matches!(
                     self,
                     Self::Launch { .. } | Self::Seal { .. } | Self::Brief(_)
-                    | Self::Report { .. } | Self::Ship { .. } | Self::Close { .. }
+                    | Self::Report { check: false, .. } | Self::Ship { .. } | Self::Close { .. }
                     | Self::Ask { .. } | Self::Correct { .. } | Self::Inventory { .. }
                     | Self::Gates { only: None, list: false, .. }
                     | Self::Backlog { action: BacklogCmd::Add { .. } | BacklogCmd::Done { .. }
@@ -864,6 +912,7 @@ fn main() {
             closed,
             went,
             from,
+            check,
         } => {
             let text = if file == "-" {
                 let mut s = String::new();
@@ -902,6 +951,7 @@ fn main() {
                         launch_part: None,
                         launched: false,
                         from: from.clone(),
+                        check: *check,
                     },
                 ),
                 Err(e) if named => gdd::Out::new("report").with_fail(gdd::Fail::missing(
@@ -915,6 +965,26 @@ fn main() {
             };
             ("report", Some(id.clone()), out)
         }
+        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, output, exit, command } => (
+            "prove",
+            Some(id.clone()),
+            c::prove(&ctx, id, &c::Proving {
+                gate,
+                check,
+                to,
+                named: vec![
+                    ("scenario", scenario.as_deref()),
+                    ("example", example.as_deref()),
+                    ("variation", variation.as_deref()),
+                    ("test", test.as_deref()),
+                    ("wrong", wrong.as_deref()),
+                ],
+                on: on.as_deref(),
+                failed: failed.as_deref(),
+                command,
+                ran: output.as_deref().zip(*exit),
+            }),
+        ),
         Cmd::Limits { id } => ("limits", Some(id.clone()), c::limits_cmd(&ctx, id)),
         Cmd::Verify { ids, all, no_git } => (
             "verify",
@@ -1097,7 +1167,8 @@ fn main() {
             "--from",
         ],
     );
-    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. })
+    // A proof and a check of a report write nothing: a role runs them in its own worktree.
+    if !matches!(cli.command, Cmd::Gates { list: true, .. } | Cmd::Usage { .. } | Cmd::Prove { .. } | Cmd::Report { check: true, .. })
         && let Err(fail) = gdd::journal::record(
             &ctx.root,
             if out.facts.get("goal_id").is_some_and(serde_json::Value::is_string) && name == "close" { None } else { id.as_deref() },

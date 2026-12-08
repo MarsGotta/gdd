@@ -1943,6 +1943,18 @@ fn launch_once(
     // reaches the log as the role wrote it and not as someone typed it again. With --run
     // the layer reads its output itself.
     let last_message = runs.join(LAST_MESSAGE);
+    // Proofs copied by hand were refused for what was copied wrong, round after round: the layer
+    // writes each from its run, and the role checks its report before it ends.
+    let prompt = if role == "checks" {
+        let proofs = runs.join("proofs.json");
+        format!(
+            "{prompt}\nRecord each run you prove with gdd prove {id} <gate> rejects|passes --to {} [--scenario <id> --example <file:line> --test <name> --wrong <what> --on wrong|<commit> --failed <the line that failed>] -- <command>, from the folder it runs in: the layer runs it and writes its proof from what it printed. Run nothing twice: for a run already made, add --output <the file with what it printed> --exit <its exit>, as gdd prove prints for each of its runs. End your gdd-report block with proofs: {}. Before you finish, run gdd report {id} checks <your last message, in a file> --check, which lists every problem of the report and writes nothing.",
+            proofs.display(),
+            proofs.display()
+        )
+    } else {
+        prompt
+    };
     let prompt = match a.run && template.is_some() {
         true => prompt,
         false => format!(
