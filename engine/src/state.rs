@@ -820,7 +820,9 @@ impl Progress {
         // goes on waiting. Nor does a release, or a record the orchestrator keeps of its own work:
         // a question of the blueprint's log waits for the person through them.
         let project_gates = self.kind == Some(LogKind::Blueprint) && log::is_step(v, "gates");
-        let own_record = project_gates || matches!(k, "goal" | "confirm" | "question")
+        // Nor does the seal taking the main branch in: it changes nothing the person was asked.
+        let merged_main = k == "seal" && str_of(v, "why").starts_with("merged ");
+        let own_record = project_gates || merged_main || matches!(k, "goal" | "confirm" | "question")
             || k == "answer" && v["question"].is_u64()
             || k == "close" && v["goal_id"].is_string()
             || log::is_step(v, "reading") && !matches!(result(v), "pass" | "fix")

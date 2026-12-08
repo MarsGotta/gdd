@@ -1672,3 +1672,24 @@ fn backlog_and_reports_do_not_write_through_links() {
     );
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep this");
 }
+
+/// Taking the main branch into the seal answers no question: one that waits for the person goes
+/// on waiting, and their answer still reaches it.
+#[test]
+fn merging_main_into_the_seal_leaves_a_question_waiting() {
+    let r = Repo::new();
+    yellow_sealed(&r, "y7");
+    let asked = r.gdd(&["ask", "y7", "--of", "decision", "Keep the old label?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    r.write("src/ui/page.txt", "another page\n");
+    r.commit("Something else shipped");
+    let merged = r.gdd(&["seal", "y7", "--merge-main"]);
+    assert_eq!(merged.code, 0, "{}", merged.out);
+    let waiting = r.gdd(&["waiting"]);
+    assert!(waiting.has("Keep the old label?"), "{}", waiting.out);
+    let answered = r.gdd(&["answer", "y7", "Yes, keep it."]);
+    assert_eq!(answered.code, 0, "{}", answered.out);
+    let answer = r.log_lines("y7").into_iter().rfind(|e| e["event"] == "answer").unwrap();
+    assert_eq!(answer["of"], "decision", "{answer}");
+    assert_eq!(r.gdd(&["verify", "y7"]).facts["errors"], 0);
+}
