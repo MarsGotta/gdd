@@ -295,6 +295,25 @@ fn log_refuses_every_event_that_has_a_command_of_its_own() {
     assert!(g.has("the seal failed"), "{}", g.out);
 }
 
+/// The plan's install runs from the judged copy, so a broken seal stops a full pass before it,
+/// as it stops a probe (decision 394).
+#[test]
+fn a_broken_seal_stops_the_gates_before_install() {
+    let bp = BLUEPRINT
+        .replace("context: []", "  - id: protected-test\n    color: red\n    paths: [tests/l1.sh]\ncontext: []")
+        .replace("limits:\n  lines_per_change", "install: touch installed\nlimits:\n  lines_per_change");
+    let r = Repo::with(&bp);
+    let id = "l1";
+    let seal = yellow_sealed(&r, id);
+    loosened_and_built(&r, id, &seal);
+    let g = r.gdd(&["gates", id]);
+    assert_eq!(g.code, 1, "{}", g.out);
+    assert!(g.has("the seal failed"), "{}", g.out);
+    assert_eq!(g.facts["gates"].as_array().unwrap().len(), 1, "{}", g.out);
+    assert_eq!(g.facts["gates"][0]["gate"], "seal", "{}", g.out);
+    assert!(!g.err.contains("install    started"), "{}", g.err);
+}
+
 #[test]
 fn gates_take_start_from_the_seal_and_not_from_a_log_line() {
     let r = Repo::new();

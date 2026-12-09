@@ -1078,8 +1078,10 @@ fn judge(
         Some(copy) => *copy,
         None => GateCopy::open(ctx, id, at, (head, env), out)?,
     };
-    // A probe consults the seal before spending time preparing the selected check.
-    let (seal, checks) = plan.split_at(usize::from((probe || ready) && plan.first().is_some_and(|gate| gate.check == "seal")));
+    // The seal runs first in every pass: a probe consults it before spending time preparing the
+    // selected check, and nothing the judged copy holds, such as its install script, runs before
+    // the seal finds that copy untouched (decision 394).
+    let (seal, checks) = plan.split_at(usize::from(plan.first().is_some_and(|gate| gate.check == "seal")));
     let mut debt_paid = Vec::new();
     let mut debt_found = Vec::new();
     let mut ran = std::mem::take(&mut copy.seal);
@@ -1089,7 +1091,7 @@ fn judge(
         );
     }
     let installed = (|| -> R<_> {
-        if ((probe || ready) && ran.iter().any(gates::Ran::blocks)) || ((probe || project) && checks.is_empty()) {
+        if ran.iter().any(gates::Ran::blocks) || ((probe || project) && checks.is_empty()) {
             return Ok(None);
         }
         if !ready {

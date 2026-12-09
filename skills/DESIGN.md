@@ -1403,6 +1403,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 392. **A decision about a sealed check goes to the checks role.** On Vivarium the first builder showed that macOS dropped the onscreen flag for off-screen web views. The person approved looking up the window without that flag, keeping the demand that it lie outside every screen. Next sent the build to the gates. The next builder got the person's answer and instructions for reporting an applied test edit, changed `tests/whole/support/screen.mjs`, and stopped at the seal. A person's answer to the current builder's question about a named sealed test now sends the question, proof and answer to checks before the gates. The checks role judges the correction against the scenario and seals it. The builder's launch gives the existing `proposes:` route for an unapplied patch with proof and says who seals it.
 
+394. **The seal runs before the install in every pass.** A security review in Vivarium saw the plan's `install` run from the judged copy before the seal gate: a builder who changed `gdd/checks/install.sh` had the seal refuse the change, but only after the script had run with the layer's environment. A probe and a pass with a dependency map already ran the seal first; now every pass does, and a broken seal stops it before the install and the other gates. The gates still run the builder's code by design, since they run its tests; what this closes is a changed install script running before the seal sees it.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
