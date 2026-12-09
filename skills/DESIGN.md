@@ -1343,6 +1343,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 362. **A refused build report is fixed, not built again.** A checks report the layer refused already kept its round (decision 353), but a refused build report started round 1 again from `<start>`, in a new session, without the refusal: the same work twice. A build report refused for what it holds now keeps its round as well: the journal keeps why, the next launch says it, tells the builder to fix the report, resumes its session and goes on from the branch's tip.
 
+363. **The gates run with the toolchain the plan names.** Vivarium pins Node 26.14.0 and pnpm 12, but the Mac's PATH has Node 22 and pnpm 11. The roles set their own PATH; the layer would have run the install and the gates in its fresh copy with the machine's PATH, failed them on the environment and sent the change back to the builder. The person had to stop the layer and relaunch it with another PATH. The plan now takes an `env` map that the install, `affected`, every gate's command and a proof's run get besides the layer's own environment, where `$NAME` takes the layer's own value, so a pinned toolchain goes first on PATH. It is part of the plan the person approves. The layer doesn't check versions, which would need each area's files; a gate can.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

@@ -22,7 +22,7 @@ Outside protection you can correct where an existing check looks or update it fo
 
 Probe with `gdd gates <id> --only [<gate>]`. Probes spend no round.
 
-Ask with `question:` and `proof:` in your report and keep working where you can. Use `CANNOT:` when no work can proceed. If the layer refused your report, fix the report, never the round.
+Ask with `question:` and `proof:` in your report and keep working where you can. Use `CANNOT:` when no work can proceed. If the layer refused your report, fix it, never the round.
 
 Read `references/evidence.md` before reporting a failure, question or completed build. Repeat `decision:` for each open product choice you made.
 
