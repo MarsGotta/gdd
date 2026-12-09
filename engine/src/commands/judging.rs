@@ -1041,6 +1041,8 @@ struct Checkout {
     /// Each role's copy in `.gdd/copies/`, by its folder: the commit its HEAD names, or none when
     /// it isn't a worktree as `git worktree add` leaves one. Its files are in `files`.
     copies: std::collections::BTreeMap<String, Option<String>>,
+    /// The common Git folder, where each copy has a folder of its own.
+    common: PathBuf,
     /// The other changes whose run holds their lock, by the process of the layer that holds it and
     /// how long it has run: their own logs and branches go on.
     running: std::collections::BTreeMap<String, (String, u64)>,
@@ -1073,9 +1075,11 @@ fn copy_of(name: &str) -> Option<&str> {
     crate::valid_id(change).then_some(change)
 }
 
-/// The role's copy a path is in.
-fn copy_holding(path: &str) -> Option<&str> {
-    path.strip_prefix(".gdd/copies/").and_then(|rest| rest.split('/').next())
+/// The role's copy a path is in, or whose own folder it is in the common Git folder, named as
+/// `worktrees` is from the project.
+fn copy_holding<'a>(path: &'a str, worktrees: &str) -> Option<&'a str> {
+    path.strip_prefix(".gdd/copies/").or_else(|| path.strip_prefix(worktrees)?.strip_prefix('/'))
+        .and_then(|rest| rest.split('/').next())
 }
 
 /// The commands only a person's word lets the orchestrator run: none of them is a run's.
@@ -1153,7 +1157,8 @@ impl Checkout {
         let branches = snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"])?;
         let branches: std::collections::BTreeMap<String, String> = branches.lines().filter_map(|line| line.split_once(' '))
             .map(|(name, commit)| (name.to_owned(), commit.to_owned())).collect();
-        let copies = Self::copies(root, &branches, &mut files)?;
+        let common = PathBuf::from(snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
+        let copies = Self::copies(root, &common, &branches, &mut files)?;
         let mut files = Self::hashed(root, files)?;
         files.extend(Self::logs(root)?);
         // A run holds its change's lock while it works (decision 351).
@@ -1171,6 +1176,7 @@ impl Checkout {
             statuses,
             files,
             copies,
+            common,
             running,
             taken: std::time::Instant::now(),
         })
@@ -1179,18 +1185,19 @@ impl Checkout {
     /// Each role's copy, read without running git in it, which would run what the copy names: its
     /// files but its `.git` go to `files`, and its HEAD is read from its folder in the common Git
     /// folder, which its `.git` must name as `git worktree add` writes it.
-    fn copies(root: &Path, branches: &std::collections::BTreeMap<String, String>, files: &mut LocalFiles)
+    fn copies(root: &Path, common: &Path, branches: &std::collections::BTreeMap<String, String>, files: &mut LocalFiles)
         -> Result<std::collections::BTreeMap<String, Option<String>>, String> {
         let dir = root.join(".gdd/copies");
         let entries = match std::fs::read_dir(&dir) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
             entries => entries.map_err(|error| format!("{}: {error}", dir.display()))?,
         };
-        let common = PathBuf::from(snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
         let mut copies = std::collections::BTreeMap::new();
         for entry in entries {
             let copy = entry.map_err(|error| format!("{}: {error}", dir.display()))?.path();
             if !copy.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                // A file or a link here is no copy, and goes in as it is.
+                Self::read_local(&copy, false, files)?;
                 continue;
             }
             let name = copy.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1201,6 +1208,8 @@ impl Checkout {
                 }
             }
             let gitdir = common.join("worktrees").join(&name);
+            // Its own Git folder too: its index, HEAD, config and logs, staged or set inside it.
+            Self::read_local(&gitdir, true, files)?;
             let linked = std::fs::symlink_metadata(copy.join(".git")).is_ok_and(|meta| meta.is_file())
                 && std::fs::read_to_string(copy.join(".git")).ok()
                     .and_then(|text| text.strip_prefix("gitdir: ").map(|path| PathBuf::from(path.trim())))
@@ -1287,13 +1296,14 @@ impl Checkout {
             }
         }
         let relative = |path: &PathBuf| path.strip_prefix(root).unwrap_or(path).display().to_string();
+        let worktrees = relative(&self.common.join("worktrees"));
         let paths: std::collections::BTreeSet<String> = self.files.keys().chain(after.files.keys()).map(relative)
             .chain(self.statuses.keys().chain(after.statuses.keys()).cloned()).collect();
         for path in paths {
             let (before, now) = (self.files.get(&root.join(&path)), after.files.get(&root.join(&path)));
             let same = before == now && self.statuses.get(&path) == after.statuses.get(&path);
             if !same && !(running(log_of(&path)) && appended_by_its_run(&path, before, now))
-                && !copy_holding(&path).is_some_and(moves)
+                && !copy_holding(&path, &worktrees).is_some_and(moves)
             {
                 return Some(path);
             }
