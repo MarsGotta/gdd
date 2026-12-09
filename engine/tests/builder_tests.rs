@@ -652,7 +652,7 @@ fn declining_a_test_correction_resumes_the_builder(answer: &str, reason: &str) {
     let stopped = report_block("gdd-checks", "stopped");
     let retry = assert_ok(r.report(id, "checks", &stopped, &[]));
     assert_eq!(retry.facts["next"], "checks", "{}", retry.out);
-    let stopped = assert_ok(r.report(id, "checks", &format!("CANNOT: {SCREEN_CHECK}:1 {reason}\n{stopped}"), &[]));
+    let stopped = assert_ok(r.report(id, "checks", &format!("CANNOT: kept {SCREEN_CHECK}:1 {reason}\n{stopped}"), &[]));
     assert_eq!(stopped.facts["next"], "build", "{}", stopped.out);
     assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
     assert_eq!(r.git(&["rev-parse", "gdd-seal/quiet-gate-windows"]), seal);

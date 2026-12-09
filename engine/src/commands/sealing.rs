@@ -628,6 +628,11 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         git_writes(ctx)?;
         git_commits(ctx)?;
         seal_not_checked_out(ctx, id, "run this command again", out)?;
+        // A seal that moved where no step recorded it is never taken in: a merge of main or a new
+        // seal would make its commits the new <start>, and the join would hand them to the builder.
+        if let Some((why, instead)) = super::gating::seal_moved(&l, id) {
+            return Err(Fail::refuse("seal-moved", why, instead));
+        }
         let main = git::main_branch(&ctx.root);
         if merge_main {
             return merge_main_and_join(ctx, &l, id, &main, out);

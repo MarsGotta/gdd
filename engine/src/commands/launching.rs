@@ -1062,10 +1062,14 @@ pub(super) fn checks_stop(l: &Loaded, report: &report::RoleReport, asked: bool) 
     let names_blocker = asked || reason.ends_with('?') || needs.ends_with('?')
         || report::blocker_words(&text).any(|w| !w.starts_with('@') && w.contains(':') && report::blocker_file(w).is_some())
         || report::blocker_checks(&text).any(|gate| l.bp.check(gate).is_some());
-    if !names_blocker && p.checks_stopped == 0 && p.checks_retry_level.is_none() {
-        stop["retry"] = json!(true);
-    } else if p.needs_checks_fix() && p.checks_fix.as_ref().is_some_and(|f| f.from_answer) {
+    // After the person's answer about a sealed test, the role keeps the seal only by saying so,
+    // `CANNOT: kept <file:line> <reason>`; a question or a blocker goes the way of any stop.
+    let answering = p.needs_checks_fix() && p.checks_fix.as_ref().is_some_and(|f| f.from_answer);
+    let kept = reason.split_whitespace().next().is_some_and(|word| word.eq_ignore_ascii_case("kept"));
+    if answering && kept && !asked {
         stop["kept_seal"] = json!(true);
+    } else if !names_blocker && p.checks_stopped == 0 && p.checks_retry_level.is_none() {
+        stop["retry"] = json!(true);
     }
     stop
 }
@@ -1167,7 +1171,7 @@ fn prompt_for(
         && let Some(event) = l.entries.get(fix.line - 1).and_then(Entry::event)
     {
         if fix.from_answer {
-            s.push(format!("The builder asked about a correction to {}. Judge it against the scenarios and the person's answer. If the answer permits the correction and it preserves the scenarios, apply, prove and seal it yourself. Otherwise keep the seal and report `stopped` with `CANNOT: <file:line> <reason>` so the builder can continue.", fix.paths.iter().cloned().collect::<Vec<_>>().join(", ")));
+            s.push(format!("The builder asked about a correction to {}. Judge it against the scenarios and the person's answer. If the answer permits the correction and it preserves the scenarios, apply, prove and seal it yourself. Otherwise keep the seal and report `stopped` with `CANNOT: kept <file:line> <reason>` so the builder can continue.", fix.paths.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
         if let Some(diff) = event["proposes"].as_str() {
             s.push(format!("The builder proposes a test correction. Judge it against the scenarios and any recorded decision before applying, proving and sealing it yourself. Proposed diff (quoted): {}", json!(diff)));

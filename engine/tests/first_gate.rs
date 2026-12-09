@@ -941,7 +941,7 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
 }
 
 #[test]
-fn a_gate_edited_after_brief_approval_returns_to_the_change() {
+fn a_gate_edited_on_the_seal_without_a_record_is_never_taken_in() {
     let r = project("");
     r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: boundaries, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: startup, type: machine, command: 'true', scope: whole, why: floor}}\n"));
     r.commit("Prepare the floor");
@@ -960,31 +960,25 @@ fn a_gate_edited_after_brief_approval_returns_to_the_change() {
     r.git(&["commit", "-q", "-m", "Adjust the plan"]);
     assert_eq!(r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars", "--where", "conversation", PLAN, "gdd/protected"]).code, 0);
     assert_eq!(r.gdd(&["seal", ID, "--merge-main"]).code, 0);
-    // A later merge records an edit to the brief's own gate that nobody approved.
+    // Someone edits the brief's own gate on the seal without a step recording it. Nothing takes
+    // that commit in: not a merge of main, not a new seal, not the gates.
     let seal = format!("gdd-seal/{ID}");
+    let logged = r.git(&["rev-parse", &seal]);
     let plan = r.git(&["show", &format!("{seal}:{PLAN}")]);
     r.commit_on(&seal, None, &[(PLAN, &format!("{}\n", plan.replace(&format!("command: sh {TEST}"), "command: 'true'")))], "An edit nobody approved");
     r.write("README.md", "Other work on main\n");
     r.commit("Advance main again");
-    assert_eq!(r.gdd(&["seal", ID, "--merge-main"]).code, 0);
-    build(&r, "new page\n", Some(&seal));
-    let refused = r.gdd(&["gates", ID]);
-    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
-    assert!(refused.facts["instead"].as_str().unwrap().contains(&format!("gdd brief {ID}")), "{}", refused.out);
-
-    let main = r.git(&["rev-parse", "main"]);
-    r.commit_on(&seal, None, &[(PLAN, &format!("{plan}\n"))], "Restore the approved gate on the seal");
-    r.write(&files[0], &r.read(&files[0]).replace("version: 1", "version: 2"));
+    let merged = r.gdd(&["seal", ID, "--merge-main"]);
+    assert_eq!(merged.facts["refused"], "seal-moved", "{}", merged.out);
     let sealed = r.gdd(&["seal", ID, &files[0]]);
-    assert_eq!(sealed.code, 0, "{}", sealed.out);
-    let brief = r.gdd(&["brief", ID, &files[0], &files[1], "--paths", PAGE]);
-    assert_eq!(brief.code, 0, "{}", brief.out);
-    let next = r.gdd(&["next", ID]);
-    assert!(next.has(&format!("gdd launch {ID} checks")), "{}", next.out);
-    let test = r.git(&["show", &format!("{seal}:{TEST}")]);
-    r.commit_on(&seal, None, &[(TEST, &format!("# Checks for the revised brief\n{test}\n"))], "Recheck the sealed scenario");
-    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &["--proofs", r.path("proofs.json").to_str().unwrap()]);
-    assert_eq!(checks.code, 0, "{}", checks.out);
+    assert_eq!(sealed.facts["refused"], "seal-moved", "{}", sealed.out);
+    build(&r, "new page\n", Some(&logged));
+    let refused = r.gdd(&["gates", ID]);
+    assert_eq!(refused.facts["refused"], "seal-moved", "{}", refused.out);
+
+    // The person puts the seal back where the log has it, and the change goes on.
+    let main = r.git(&["rev-parse", "main"]);
+    r.git(&["update-ref", &format!("refs/heads/{seal}"), &logged]);
     let merged = r.gdd(&["seal", ID, "--merge-main"]);
     assert_eq!(merged.code, 0, "{}", merged.out);
     let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);

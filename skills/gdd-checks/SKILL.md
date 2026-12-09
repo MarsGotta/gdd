@@ -60,7 +60,7 @@ For a gate trial on protected work or a legacy setup, use a disposable copy. Pla
 
 Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Put there what the builder must know too: its launch quotes it. If the layer refused your report, fix the report, never the round. If a usage limit cut you, the layer waits it out as a `pause` and resumes you: carry on. Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction. If blocked, name `file:line` or `gate <id>`, or give the question you need answered. Give the action that would unblock you and use `stopped` in the report.
 
-If a person's answer keeps the test or the proposed correction would break the scenario, keep the seal and report `stopped` with `CANNOT: <file:line> <reason>` so the builder can continue.
+If a person's answer keeps the test or the proposed correction would break the scenario, keep the seal and report `stopped` with `CANNOT: kept <file:line> <reason>` so the builder can continue.
 
 ```gdd-report
 skill: gdd-checks 0.24.0

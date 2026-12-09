@@ -1215,18 +1215,23 @@ impl Progress {
                         self.checks_retry_level = v["report"]["level"].as_str()
                             .filter(|level| ["light", "standard", "deep"].contains(level)).map(str::to_owned);
                         self.checks_retry_environment = v["report"]["environment"].as_str().map(str::to_owned);
-                    } else if self.needs_checks_fix() {
-                        if let Some(fix) = self.checks_fix.as_mut()
-                            .filter(|f| f.from_answer && v["stop"]["kept_seal"] == true)
-                        {
-                            fix.kept_seal = true;
+                    } else if self.needs_checks_fix() && self.checks_fix.as_ref().is_some_and(|f| f.from_answer) {
+                        // Kept the seal: the builder goes on with the answer. A question or a
+                        // blocker keeps the correction open and counts like any stop of the role.
+                        if v["stop"]["kept_seal"] == true {
+                            if let Some(fix) = self.checks_fix.as_mut() {
+                                fix.kept_seal = true;
+                            }
                             self.built_since_seal = false;
                             self.build_stop = None;
                             self.last_gates = None;
                             self.last_review = None;
+                            self.checks_stopped = 0;
                         } else {
-                            self.checks_fix = None;
+                            self.checks_stopped += 1;
                         }
+                    } else if self.needs_checks_fix() {
+                        self.checks_fix = None;
                         self.checks_stopped = 0;
                     } else {
                         self.checks_stopped += 1;

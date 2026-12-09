@@ -791,6 +791,8 @@ fn a_test_older_than_the_seal_is_restored_and_never_sealed_back() {
     assert_eq!(r.report("so", "checks", &sealed_case("so"), &[]).code, 0);
     // It corrects its test after the orchestrator copied the first version.
     r.commit_on("gdd-seal/so", None, &[("tests/so.sh", "test -s src/core/app.txt\n")], "Correct");
+    let corrected = r.report("so", "checks", &sealed_case("so"), &[]);
+    assert_eq!(corrected.code, 0, "{}", corrected.out);
     r.write("tests/so.sh", "true\n");
     let tip = r.git(&["rev-parse", "gdd-seal/so"]);
     // The orchestrator's copy sits on main, and holds main's version of the other test.

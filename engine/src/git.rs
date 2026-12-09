@@ -727,6 +727,9 @@ pub fn guarded<'a>(args: &[&'a str]) -> Vec<&'a str> {
 /// require the worktree to have no untracked files.
 pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str, require_clean: bool) -> Result<(), String> {
     let reference = branch_ref(branch);
+    if let Some(dir) = rebasing_in(root, &reference)? {
+        return Err(format!("{} is rebasing {branch}; finish or abort the rebase before retrying", dir.display()));
+    }
     let Some(dir) = checked_out_in(root, branch)? else {
         return out(root, &guarded(&["update-ref", &reference, new, old])).map(|_| ());
     };
@@ -746,6 +749,22 @@ pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str, require_cle
     }
     out(&dir, &guarded(&["merge", "--ff-only", "--no-squash", "--quiet", "--no-autostash", "--no-overwrite-ignore", new]))
         .map(|_| ()).map_err(|why| format!("{}: {why}", dir.display()))
+}
+
+/// The worktree in the middle of a rebase of a branch, if one is: Git lists it as detached, and
+/// moving the branch under it would break the rebase.
+fn rebasing_in(root: &Path, reference: &str) -> Result<Option<PathBuf>, String> {
+    let list = out(root, &["worktree", "list", "--porcelain", "-z"])?;
+    for dir in list.split('\0').filter_map(|line| line.strip_prefix("worktree ")) {
+        let Ok(git_dir) = out(Path::new(dir), &["rev-parse", "--absolute-git-dir"]) else { continue };
+        let rebasing = ["rebase-merge/head-name", "rebase-apply/head-name"].iter().any(|name| {
+            std::fs::read_to_string(Path::new(&git_dir).join(name)).is_ok_and(|head| head.trim() == reference)
+        });
+        if rebasing {
+            return Ok(Some(PathBuf::from(dir)));
+        }
+    }
+    Ok(None)
 }
 
 /// The worktree that has a branch checked out, the project's own checkout included, if one has.
