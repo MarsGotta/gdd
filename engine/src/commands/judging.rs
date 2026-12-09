@@ -1250,7 +1250,9 @@ impl Checkout {
                 // itself would hide what it ignores.
                 let held = snapshot_git(root, &[&git[..], &["--cached", "--exclude-standard"]].concat())?;
                 let hiding = snapshot_git(root, &[&git[..], &["--ignored", "--exclude-standard", "--", ".gitignore", ":(glob)**/.gitignore"]].concat())?;
-                for path in String::from_utf8_lossy(&[held, hiding].concat()).split_terminator('\0') {
+                // Each path as git wrote its bytes: a lossy conversion could name another file.
+                for path in [held, hiding].concat().split(|byte| *byte == 0).filter(|path| !path.is_empty()) {
+                    let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
                     Self::read_local(&copy.join(path), false, files)?;
                 }
             } else {
