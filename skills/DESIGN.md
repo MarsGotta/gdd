@@ -1349,6 +1349,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 365. **`gdd prove` installs once and proves in a copy of its own.** Each `gdd prove` made a fresh worktree and ran the plan's install, about two installs per test on red. The layer now keeps one copy per change in its own run folder, outside the project. Under a lock, before each run, it checks the copy is a worktree this repository registered and resets what git tracks from an index of its own. It installs again only when the install, the plan's `env` or a manifest or lockfile changes. It judges a deviation from its patch before applying it, and refuses one that writes where git ignores or into git's own files. What a run itself writes into ignored caches stays between proofs of the same commit, since only a reinstall would clear it and doing that on every run is the work twice the rule forbids. A process free to write anywhere could tamper with the installed state between proofs; the role's sandbox, not the layer, is what stops that.
 
+366. **A project recipe can be a gate's norm.** The checks role cited `norm:gdd/recipes/desktop-tauri.md` for a release gate, and the layer refused it because it only looked for norms in `gdd/context/` and `gdd/sources/`. Prepare writes the project's recipe when the skills have none for the area, and the person approves it with the plan, so the rule it states is as much the project's as a file in `gdd/context/`. The layer now accepts `norm:<file>` under `gdd/recipes/` too. Whether the rule warrants the gate is still the reviewer's and the person's judgment.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.

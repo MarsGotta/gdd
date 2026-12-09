@@ -644,6 +644,12 @@ fn plan_approval_checks_a_new_gate_before_accepting_it() {
     r.write("gdd/sources/law.md", "A regulation Prepare read\n");
     let run = approve();
     assert_eq!(run.code, 0, "{}", run.out);
+    // Or the recipe Prepare wrote for the project's area.
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - id: check\n    type: machine\n    scope: piece\n    why: norm:gdd/context/standard.md\n    command: 'true'\n  - id: law\n    type: machine\n    scope: piece\n    why: norm:gdd/sources/law.md\n    command: 'true'\n  - id: release\n    type: machine\n    scope: piece\n    why: norm:gdd/recipes/desktop.md\n    command: 'true'\n"));
+    assert!(approve().facts["why"].as_str().unwrap().contains("desktop.md"));
+    r.write("gdd/recipes/desktop.md", "How releases are signed\n");
+    let run = approve();
+    assert_eq!(run.code, 0, "{}", run.out);
 }
 
 #[test]
