@@ -99,6 +99,51 @@ fn the_builder_can_fix_an_existing_test_and_the_reviewer_must_account_for_it() {
 }
 
 #[test]
+fn a_seal_merge_keeps_shipped_product_files_out_of_test_corrections() {
+    let r = repo(false);
+    let id = "resume";
+    let seal = "gdd-seal/resume";
+    let css = "src/ui/features/editor-pane.css";
+    let product = "src/ui/editor.js";
+    let helper = "src/ui/resume-check-helper.js";
+    let brief = brief_md(&r, id);
+    let feature = "features/resume.feature";
+    r.write(feature, &ok_feature(id));
+    assert_ok(r.gdd(&["seal", id, &brief, feature]));
+    assert_ok(r.gdd(&["brief", id, &brief, feature, "--goal", r.fixture_goal(), "--paths", css]));
+    assert_ok(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]));
+    r.commit_on(seal, None, &[
+        ("tests/resume.sh", "grep -q resume src/ui/editor.js # gdd:resume-1\n"),
+        (helper, "// support code sealed with the check\n"),
+    ], "Seal the Resume checks");
+
+    r.write(css, ".editor { color: red; }\n");
+    r.write(product, "// shipped editor\n");
+    r.commit("Ship the editor on main");
+    r.merge_into(seal, &["main"]);
+    r.write("src/ui/other.js", "// another shipped change\n");
+    r.commit("Advance main before recording the seal merge");
+    assert_ok(r.gdd(&["seal", id, "--merge-main"]));
+    assert_ok(r.report(id, "checks", &sealed_case(id), &[]));
+
+    r.commit_on("work/resume", Some(seal), &[
+        (css, ".editor { color: blue; }\n"),
+        (product, "// resume in the editor\n"),
+    ], "Build Resume on the shipped editor");
+    let report = report_block("gdd-build", "done");
+    assert_ok(r.report(id, "build", &report, &["--check"]));
+    let log = r.log_lines(id);
+    let checks = &log.last().unwrap()["seal"]["checks"];
+    assert!(checks[helper].is_string(), "{checks}");
+    assert!(checks[css].is_null() && checks[product].is_null(), "{checks}");
+
+    r.commit_on("work/resume", None, &[(helper, "// changed by the builder\n")], "Edit the sealed helper");
+    let refused = r.report(id, "build", &report, &["--check"]);
+    assert_eq!(refused.facts["refused"], "test-edit-scenario", "{}", refused.out);
+    assert!(refused.has(&format!("no scenario explains the correction of {helper}")), "{}", refused.out);
+}
+
+#[test]
 fn a_review_of_an_edited_earlier_seal_resumes_the_reviewer_for_an_answer() {
     let r = repo(false);
     let test = "src/ui/catalog.spec.mjs";
@@ -447,11 +492,71 @@ fn a_gate_runner_correction_goes_to_the_checks_role_as_a_patch() {
     assert_eq!(denied.facts["refused"], "test-proposal", "{}", denied.out);
     assert!(denied.facts["instead"].as_str().unwrap().contains("proposes:"));
     let patch = r.git(&["diff", "main", "work/runner", "--", "tests/run.sh"]);
-    r.commit_on("work/runner", None, &[("tests/run.sh", &before)], "Leave the runner correction to the checks role");
-    let msg = format!("proposes:\n```diff\n{patch}\n```\n{}", report_block("gdd-build", "proposed"));
+    let head = r.commit_on("work/runner", None, &[("tests/run.sh", &before)], "Leave the runner correction to the checks role");
+    let proof = serde_json::json!({
+        "what": "the runner accepts a valid result", "commit": head, "result": "passes with the proposed patch",
+        "command": "sh tests/run.sh", "output": "tests/run.sh"
+    });
+    let report = report_block("gdd-build", "proposed").replace("caught: none", &format!("caught: none\nproof: {proof}"));
+    let msg = format!("proposes:\n```diff\n{patch}\n```\n{report}");
     let proposed = assert_ok(r.report("runner", "build", &msg, &[]));
     assert_eq!(proposed.facts["next"], "checks", "{}", proposed.out);
-    assert!(r.gdd(&["launch", "runner", "checks"]).has("corrected runner"));
+    let launch = assert_ok(r.gdd(&["launch", "runner", "checks"]));
+    assert!(launch.has("corrected runner"), "{}", launch.out);
+    assert!(launch.has("passes with the proposed patch"), "{}", launch.out);
     r.commit_on("gdd-seal/runner", Some("main"), &[("tests/run.sh", &changed)], "Seal the corrected gate runner");
     assert_ok(r.report("runner", "checks", &report_block("gdd-checks", "sealed"), &[]));
+}
+
+#[test]
+fn a_persons_answer_about_a_sealed_check_goes_to_checks_before_the_gates() {
+    let r = repo(false);
+    let id = "quiet-gate-windows";
+    let screen = "tests/whole/support/screen.mjs";
+    let plan = r.read("gdd/gates.yaml")
+        .replace("sh tests/run.sh", &format!("sh tests/run.sh {screen}"))
+        .replace("    checks: each change\n", "");
+    r.write("gdd/gates.yaml", &plan);
+    r.commit("Name the screen helper in the gate");
+    assert_ok(r.gdd(&["brief", id, "--nature", "around", "--paths", "src/ui/page.txt"]));
+    let seal = r.commit_on("gdd-seal/quiet-gate-windows", Some("main"), &[
+        (screen, "const windows = allWindows.filter(window => window.onscreen);\n"),
+    ], "Seal the screen helper");
+    assert_ok(r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]));
+    let head = r.commit_on("work/quiet-gate-windows", Some(&seal), &[
+        ("src/ui/page.txt", "Start the window off screen\n"),
+    ], "Build with the original helper");
+    let question = format!("May the sealed check in {screen} find the window without its onscreen flag?");
+    let proof = serde_json::json!({
+        "what": "quiet-1 and quiet-2", "commit": head, "result": "0 of 3 as sealed, 5 of 5 with the correction",
+        "command": "sh tests/run.sh", "output": "tests/run.sh"
+    });
+    let message = report_block("gdd-build", "done").replace("caught: none", &format!(
+        "caught: none\nquestion: {question}\nquestion-scope: protected\nproof: {proof}"
+    ));
+    let reported = assert_ok(r.report(id, "build", &message, &[]));
+    let line = reported.facts["question_line"].to_string();
+    let answer = "Yes: find the window without its onscreen flag and keep checking that it lies outside every screen.";
+    let answered = assert_ok(r.gdd(&["--no-journal", "answer", id, "--question", &line, "--by", "person", answer]));
+    assert_eq!(answered.facts["next"], "checks", "{}", answered.out);
+    assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
+    let launch = assert_ok(r.gdd(&["launch", id, "checks"]));
+    for words in [question.as_str(), answer, "0 of 3 as sealed, 5 of 5 with the correction"] {
+        assert!(launch.has(words), "{}", launch.out);
+    }
+
+    r.commit_on("gdd-seal/quiet-gate-windows", None, &[
+        (screen, "const windows = allWindows;\n"),
+    ], "Seal the corrected window lookup");
+    let sealed = assert_ok(r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]));
+    assert_eq!(sealed.facts["next"], "build", "{}", sealed.out);
+    let build = assert_ok(r.gdd(&["launch", id, "build"]));
+    for words in ["proposes:", "proof:", "unapplied", "checks role", "seals"] {
+        assert!(build.has(words), "{}", build.out);
+    }
+    r.git(&["switch", "work/quiet-gate-windows"]);
+    r.git(&["merge", "--no-edit", "gdd-seal/quiet-gate-windows"]);
+    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]));
+    let gates = assert_ok(r.gdd(&["gates", id]));
+    assert!(gates.has("seal"), "{}", gates.out);
 }

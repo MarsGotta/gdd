@@ -31,19 +31,44 @@ pub(crate) fn judges_every_change(path: &str) -> bool {
 /// What the blueprint's `seal` command protects, as its template names them.
 pub(super) const SEALED_ROOTS: [&str; 7] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude", crate::blueprint::CODEOWNERS];
 
-fn test_file(l: &Loaded, path: &str, declared: &[String]) -> bool {
-    let p = &l.state.progress;
-    !path.ends_with(".feature")
-        && !p.brief_files.contains_key(path)
-        && !judges_every_change(path)
-        && (crate::judged::test_path(path) || p.checks_sealed.contains_key(path) || declared.iter().any(|test| test == path))
+/// A seal merge records its parents in Git, with the incoming main commit last.
+pub(super) fn seal_main(l: &Loaded, tip: &str) -> Option<String> {
+    let root = &l.project.root;
+    log::events(&l.entries).into_iter().rev().find_map(|(_, event)| {
+        let merged = event["to"].as_str().filter(|_| {
+            log::kind(event) == "seal" && str_of(event, "why").starts_with("merged ")
+        })?;
+        if merged != tip && !git::is_ancestor(root, merged, tip) {
+            return None;
+        }
+        git::parents(root, merged).pop()
+    })
+}
+
+pub(super) fn own_seal_paths(l: &Loaded, tip: &str) -> R<Option<Vec<String>>> {
+    seal_main(l, tip).map(|main| git::diff_names(&l.project.root, &main, tip)
+        .map_err(|why| Fail::missing(format!("the changes from {main} to {tip}"), why)))
+        .transpose()
 }
 
 pub(super) fn test_files(l: &Loaded, bp: &Blueprint, paths: Vec<String>) -> R<Vec<String>> {
     let declared = crate::judged::declared_tests(&l.project.root, bp, &paths).map_err(|why| {
         Fail::refuse("bad-blueprint", why, "fix the tests pathspecs in the approved plan, then run gdd next")
     })?;
-    Ok(paths.into_iter().filter(|path| test_file(l, path, &declared)).collect())
+    let p = &l.state.progress;
+    let named_test = |path: &String| crate::judged::test_path(path) || declared.contains(path);
+    let sealed = if paths.iter().any(|path| p.checks_sealed.contains_key(path) && !named_test(path))
+        && let Some(tip) = &p.start
+    {
+        own_seal_paths(l, tip)?
+    } else {
+        None
+    };
+    Ok(paths.into_iter().filter(|path| {
+        !path.ends_with(".feature") && !p.brief_files.contains_key(path) && !judges_every_change(path)
+            && (named_test(path) || p.checks_sealed.contains_key(path)
+                && sealed.as_ref().is_none_or(|own| own.contains(path)))
+    }).collect())
 }
 
 pub(super) fn debt_reduction(before: &str, after: &str) -> R<()> {
@@ -294,7 +319,11 @@ pub(super) fn check_build_test_edits(ctx: &Ctx, l: &Loaded, edits: &[String], he
     } else {
         true
     };
-    if edits == p.builder_test_edits && same {
+    // Older reports could list a product path as a test. Keep their evidence for the tests
+    // that still count, including the requirement that those files match the reported head.
+    if same && (edits == p.builder_test_edits
+        || edits == test_files(l, &l.bp, p.builder_test_edits.clone())?)
+    {
         return Ok(());
     }
     let id = &l.state.id;
@@ -312,17 +341,15 @@ pub(super) fn check_build_test_edits(ctx: &Ctx, l: &Loaded, edits: &[String], he
 }
 
 pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String]) -> R<Vec<String>> {
-    let candidates: Vec<_> = l.state.progress.sealed.keys().chain(touched.iter()).cloned().collect();
+    let p = &l.state.progress;
+    let own = p.start.as_deref().map(|tip| own_seal_paths(l, tip)).transpose()?.flatten();
+    let mut sealed: Vec<_> = p.sealed.keys().filter(|path| {
+        p.brief_files.contains_key(*path) || own.as_ref().is_none_or(|paths| paths.contains(path))
+    }).cloned().collect();
+    let candidates = sealed.iter().chain(touched.iter()).cloned().collect();
     let tests = test_files(l, &l.bp, candidates)?;
-    let mut sealed: Vec<_> = l
-        .state
-        .progress
-        .sealed
-        .keys()
-        .filter(|path| protects_tests || !tests.contains(path))
-        .cloned()
-        .collect();
     if !protects_tests {
+        sealed.retain(|path| !tests.contains(path));
         // The template also names entire roots. Let a test within one change without
         // dropping protection for the rest of that root.
         sealed.extend(

@@ -18,7 +18,7 @@ Respect path limits and build the actual result. Leave the seal, brief, scenario
 
 Within those limits, make each command in the constitution's table run from a fresh copy. Add the ones the product lacks, such as its type config and its `lint`, `typecheck` and `test` scripts, as product code beside the gates' own config.
 
-Outside protection you can correct where an existing check looks or update it for a recorded retirement. Follow `references/evidence.md` for evidence or an unapplied patch.
+Outside protection you can correct where a check looks or update it for a recorded retirement. Otherwise, even with a yes, propose a patch: `references/evidence.md`.
 
 Probe with `gdd gates <id> --only [<gate>]`. Probes spend no round.
 

@@ -213,7 +213,7 @@ pub(super) fn role_answers(entries: &[Entry], role: &str) -> Vec<String> {
     role_questions(entries)
         .filter_map(|(line, q, answer)| {
             let (answered, answer) = answer?;
-            (str_of(q, "role") == role && answered > since).then(|| {
+            (str_of(q, "role") == role && answered > since && answer["test_correction"].is_null()).then(|| {
                 format!(
                     "Answer to question {line} from {}. Question: {}. Answer: {}",
                     str_of(answer, "by"),
@@ -223,6 +223,22 @@ pub(super) fn role_answers(entries: &[Entry], role: &str) -> Vec<String> {
             })
         })
         .collect()
+}
+
+fn sealed_tests_in_question(l: &Loaded, line: usize, question: &Value) -> R<Vec<String>> {
+    let p = &l.state.progress;
+    if l.bp.gate_key() != "gates" || p.shipped.is_some() || question["role"] != "build"
+        || p.brief_line.is_some_and(|brief| brief > line)
+        || p.checks_line.is_some_and(|checks| checks > line)
+    {
+        return Ok(vec![]);
+    }
+    let named: std::collections::BTreeSet<_> = report::blocker_words(str_of(question, "what"))
+        .filter_map(report::blocker_file)
+        .filter(|file| p.checks_sealed.contains_key(*file))
+        .map(str::to_owned)
+        .collect();
+    super::sealing::test_files(l, &l.bp, named.into_iter().collect())
 }
 
 pub fn answer_role(
@@ -293,6 +309,14 @@ pub(super) fn answer_with_correction(
         if let Some((revision, _)) = &revised {
             event["scenario"] = revision.clone();
         }
+        let tests = if revised.is_none() && by == "person" && !changes_goal && question["person_required"] == true {
+            sealed_tests_in_question(&l, line, question)?
+        } else {
+            vec![]
+        };
+        if !tests.is_empty() {
+            event["test_correction"] = json!(tests);
+        }
         let written = write(&l, id, &event).inspect_err(|_| {
             if let Some((revision, _)) = &revised {
                 let _ = git::out(&ctx.root, &["update-ref", &seal::seal_ref(id),
@@ -312,10 +336,8 @@ pub(super) fn answer_with_correction(
                 }
             out.say(format!("sealed version {} of scenario {}", revision["version"], str_of(&revision, "id")));
         }
-        out.say(format!(
-            "answered question {line} on line {written}. The next {} round gets the answer.",
-            str_of(question, "role")
-        ));
+        let role = if tests.is_empty() { str_of(question, "role") } else { "checks" };
+        out.say(format!("answered question {line} on line {written}. The next {role} round gets the answer."));
         out.fact("line", written);
         Ok(())
     })

@@ -596,6 +596,11 @@ fn report_checks(
             }
         }
     }
+    if p.kind == Some(LogKind::Change)
+        && let Some(own) = super::sealing::own_seal_paths(l, &tip)?
+    {
+        changed.retain(|path| own.contains(path));
+    }
     if changed.iter().any(|file| file.eq_ignore_ascii_case("gdd/debt.md")) {
         super::sealing::check_debt_seal(&ctx.root, &git::branch_ref(&main), &tip)?;
     }
@@ -1460,21 +1465,27 @@ fn report_build(
             };
             return Err(Fail::refuse(
                 "test-proposal", why,
-                format!("save the patch, restore the tests on the build branch, and send the fenced diff under `proposes:` to the checks role: gdd report {id} build <file>"),
+                format!("save the patch, restore the tests on the build branch, and send the fenced diff under `proposes:` with `result: proposed` and `proof:` to the checks role that seals it: gdd report {id} build <file>"),
             ));
         }
         if proposal {
             let diff = r.proposes.as_deref().filter(|diff| diff.starts_with("diff --git ") || diff.starts_with("--- "));
-            let gate_patch = !protected && !tools.is_empty()
-                && diff.is_some_and(|diff| proposes_gate_test(&ctx.root, diff, &tools));
-            if !(protected || gate_patch) || diff.is_none() || !super::sealing::test_files(l, bp, paths)?.is_empty() {
+            let mut tests = tools;
+            tests.extend(super::sealing::test_files(l, bp, p.checks_sealed.keys().cloned().collect())?);
+            if diff.is_none_or(|diff| !protected && !proposes_test(&ctx.root, diff, &tests))
+                || !super::sealing::test_files(l, bp, paths)?.is_empty()
+            {
                 return Err(Fail::refuse(
                     "test-proposal",
-                    "a proposal needs a fenced diff for a protected change or a test that judges a gate, with its test edits kept off the build branch",
+                    "a proposal needs a fenced diff for a protected change, a sealed test or a test that judges a gate, with its test edits kept off the build branch",
                     format!("restore any test edits on the branch and report the proposed diff, or report a normal build: gdd report {id} build <file>"),
                 ));
             }
             m.insert("proposes".into(), json!(diff));
+            if r.question.is_none() && r.proof.is_some() {
+                let instead = format!("give the patch's measurement in `proof:` and report it again: gdd report {id} build <file>");
+                m.insert("proof".into(), super::measuring::proof(&ctx.root, r.proof.as_deref(), &instead)?);
+            }
         }
     }
     if l.bp.gate_key() == "gates" && !edits.is_empty() && !stopped {
@@ -1486,7 +1497,10 @@ fn report_build(
     Ok(())
 }
 
-fn proposes_gate_test(root: &Path, diff: &str, tests: &[String]) -> bool {
+fn proposes_test(root: &Path, diff: &str, tests: &[String]) -> bool {
+    if tests.is_empty() {
+        return false;
+    }
     use std::io::Write;
     let Ok(mut patch) = tempfile::NamedTempFile::new() else { return false };
     if writeln!(patch, "{diff}").is_err() {
@@ -1561,7 +1575,8 @@ pub(super) fn checks_test_edits(l: &Loaded) -> R<Vec<String>> {
         return Ok(vec![]);
     }
     let root = &l.project.root;
-    let Some(base) = git::merge_base(root, main, &gates.start) else {
+    let Some(base) = super::sealing::seal_main(l, &gates.start)
+        .or_else(|| git::merge_base(root, main, &gates.start)) else {
         return Ok(vec![]);
     };
     let paths = git::diff_names(root, &base, &gates.start)

@@ -143,13 +143,14 @@ pub struct Lowered {
     pub why: String,
 }
 
-/// Keep the files that were checks when the reviewer returned them. A reseal
+/// Keep the files that were checks when the change returned to them. A reseal
 /// can bring new files, including product changes from the main branch.
 #[derive(Debug, Clone)]
 pub struct ChecksFix {
     pub tests_only: bool,
     /// It came from a check of the gates, such as one of planted faults, and not from a review.
     pub from_gates: bool,
+    pub from_answer: bool,
     pub line: usize,
     pub head: Option<String>,
     pub paths: BTreeSet<String>,
@@ -528,6 +529,8 @@ impl Progress {
         self.checks_fix.as_ref().is_some_and(|f| {
             if f.from_gates {
                 self.last_gates.as_ref().is_some_and(|g| g.line == f.line)
+            } else if f.from_answer {
+                self.checked.as_ref().is_none_or(|(checked, _)| *checked < f.line)
             } else {
                 self.last_review.as_ref().is_some_and(|r| r.verdict != "stop" || self.stop_told)
                     || self.built_since_seal && self.last_build.is_some_and(|(line, _)| line == f.line)
@@ -872,6 +875,18 @@ impl Progress {
             };
         }
         match k {
+            "answer" if v["question"].is_u64() && v["by"] == "person"
+                && v["test_correction"].as_array().is_some_and(|paths| !paths.is_empty()) =>
+            {
+                self.checks_fix = Some(ChecksFix {
+                    line,
+                    tests_only: false,
+                    from_gates: false,
+                    from_answer: true,
+                    head: None,
+                    paths: strings(&v["test_correction"]).into_iter().collect(),
+                });
+            }
             "answer" if v["of"] == "brief" => self.request_corrected = true,
             "correction" if self.shipped.is_none()
                 && !self.has_brief()
@@ -1301,7 +1316,7 @@ impl Progress {
                 self.set_aside = None;
                 self.last_review = None;
                 if v["proposes"].is_string() {
-                    self.checks_fix = Some(ChecksFix { line, tests_only: false, from_gates: false, head: None, paths: Default::default() });
+                    self.checks_fix = Some(ChecksFix { line, tests_only: false, from_gates: false, from_answer: false, head: None, paths: Default::default() });
                 }
                 self.stop_told = false;
                 self.seal_told = false;
@@ -1355,6 +1370,7 @@ impl Progress {
                         line,
                         tests_only: v["fix_role"] == "checks",
                         from_gates: true,
+                        from_answer: false,
                         head: head.clone(),
                         paths: self.checks_sealed.keys().cloned().collect(),
                     });
@@ -1377,6 +1393,7 @@ impl Progress {
                             line,
                             tests_only: v["fix_role"] == "checks",
                             from_gates: false,
+                            from_answer: false,
                             head: self.last_gates.as_ref().and_then(|g| g.head.clone()),
                             paths: self.checks_sealed.keys().cloned().chain(
                                 v["test_edits"].as_object().into_iter().flatten()
@@ -1645,10 +1662,14 @@ impl Progress {
                 "the checks agent corrects its sealed tests first".into(),
             ));
         }
-        if st == "gates" && self.needs_checks_fix() && self.last_review.is_none() && self.last_gates.is_none() {
+        if self.needs_checks_fix()
+            && (matches!(st, "gates" | "review" | "ship")
+                && self.checks_fix.as_ref().is_some_and(|f| f.from_answer)
+                || st == "gates" && self.last_review.is_none() && self.last_gates.is_none())
+        {
             return Err((
                 "out-of-order",
-                "the checks role answers the proposed patch before the gates run".into(),
+                "the checks role answers the test correction before judging the change".into(),
             ));
         }
         if st == "gates" && self.merging_checks_fix() && !self.skips_build() {

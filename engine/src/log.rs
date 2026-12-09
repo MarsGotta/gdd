@@ -486,6 +486,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("what", Str, Must),
             ("question", Int, Must),
             ("by", OneOf(&["orchestrator", "person"]), Must),
+            ("test_correction", Arr, May),
         ],
         ("question", _) => vec![
             ("role", OneOf(&["checks", "build", "review", "reading"]), Must),

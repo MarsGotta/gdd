@@ -2,7 +2,7 @@
 
 When a check fails, read its scenario. Fix the cause it exposes. If you suspect a failure was already there, show the base evidence. A comparison gate warns about base-proven failures and records them as debt by piece. New failures still block a blocking gate.
 
-For each correction to an existing check, give `test-edit: <file> | <scenario-id>` and evidence that it still demands what the scenario says after any retirement. The layer raises the change to at least yellow and sends the edits to review. If the change is protected or a gate command names the file, leave the patch unapplied and send a fenced `diff` under `proposes:` with `result: proposed`. The checks role judges and seals it. Work confined to checks goes to the checks role.
+For each correction to an existing check, give `test-edit: <file> | <scenario-id>` and evidence that it still demands what the scenario says after any retirement. The layer raises the change to at least yellow and sends the edits to review. If the change is protected, the seal protects the file or a gate command names it, leave the patch unapplied and send a fenced `diff` under `proposes:` with `result: proposed` and its measurement in `proof:`. The checks role judges and seals it, also when the person already said yes. Work confined to checks goes to the checks role.
 
 For a question or check edit, give one JSON object in `proof:` with `what`, `commit` (the full hash of a commit Git can read), `result`, the repeatable `command` and `output` (the path to the output file you saved). Give the one-line question with the round's normal `result:`. Set `question-scope: goal` or `question-scope: protected` when the person must decide. A lone question spends no round. The answer comes in your next prompt.
 

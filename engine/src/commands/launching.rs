@@ -1123,7 +1123,10 @@ fn prompt_for(
     }
     s.extend(super::waiting::role_answers(&l.entries, role));
     if role == "build" && l.bp.gate_key() == "gates" {
-        s.push(format!("For each existing test you correct, give test-edit: <file> | <scenario-id> and the measurement as proof: {} in your gdd-report block.", super::measuring::PROOF));
+        s.push(format!(
+            "Leave tests intact when the change is protected or the seal protects the test, including when the person approves a correction. In your report, send the unapplied patch as a fenced `diff` under `proposes:` with `result: proposed` and the measurement as `proof:` {}. The checks role judges the patch against the scenario and seals the correction on gdd-seal/{id}. For eligible tests you correct yourself, give `test-edit: <file> | <scenario-id>` and the measurement.",
+            super::measuring::PROOF
+        ));
     }
     if role == "review" && p.retires {
         let what = retirement(l).or(p.request.as_deref())
@@ -1161,8 +1164,24 @@ fn prompt_for(
         && let Some(fix) = p.checks_fix.as_ref().filter(|_| p.needs_checks_fix())
         && let Some(event) = l.entries.get(fix.line - 1).and_then(Entry::event)
     {
+        if fix.from_answer {
+            s.push(format!("The builder asked about a correction to {}. Judge it against the scenarios and the person's answer. If the answer permits the correction and it preserves the scenarios, apply, prove and seal it yourself.", fix.paths.iter().cloned().collect::<Vec<_>>().join(", ")));
+        }
         if let Some(diff) = event["proposes"].as_str() {
-            s.push(format!("The builder proposes this patch for a protected test correction. Review it against the scenarios and seal the correction yourself. Proposed diff (quoted): {}", json!(diff)));
+            s.push(format!("The builder proposes a test correction. Judge it against the scenarios and any recorded decision before applying, proving and sealing it yourself. Proposed diff (quoted): {}", json!(diff)));
+            if let Some(proof) = event.get("proof") {
+                s.push(format!("The builder's measurement (quoted): {proof}"));
+            }
+        }
+        let question_line = if fix.from_answer { event["question"].as_u64().map(|line| line as usize) } else { Some(fix.line) };
+        if (fix.from_answer || event["proposes"].is_string())
+            && let Some((line, question, Some((_, answer)))) = super::waiting::role_questions(&l.entries)
+                .find(|(line, _, _)| Some(*line) == question_line)
+        {
+            s.push(format!(
+                "Builder question {line} and decision (quoted): {}. Measurement: {}. Answer from {}: {}.",
+                question["what"], question["measurement"], str_of(answer, "by"), answer["what"],
+            ));
         }
         if let Some(edits) = event["test_edits"].as_object() {
             let files: Vec<_> = edits.iter().filter(|(_, answer)| *answer == "loosened").map(|(path, _)| path.as_str()).collect();

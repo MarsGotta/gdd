@@ -42,8 +42,8 @@ pub struct GitView {
 
 pub(crate) fn test_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    path.rsplit_once('/').is_some_and(|(dirs, _)| dirs.split('/').any(|part| {
-        matches!(part, "test" | "tests" | "__tests__" | "testdata" | "spec" | "specs" | "e2e" | "features")
+    path.starts_with("features/") || path.rsplit_once('/').is_some_and(|(dirs, _)| dirs.split('/').any(|part| {
+        matches!(part, "test" | "tests" | "__tests__" | "testdata" | "spec" | "specs" | "e2e")
             || name.ends_with(".swift") && part.ends_with("Tests")
     })) || name == "tests.py" || name.contains(".test.") || name.contains(".spec.")
         || name.starts_with("test_") || name.rsplit_once('.').is_some_and(|(stem, ext)| {

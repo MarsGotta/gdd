@@ -775,7 +775,7 @@ fn checks_step(id: &str, p: &Progress, lim: &Limits) -> Next {
         n(
             "checks",
             if p.needs_checks_fix() {
-                "return the findings to the checks agent to correct its sealed tests"
+                "launch gdd-checks to judge and correct the sealed tests"
             } else if p.retires && !p.checks_done {
                 "launch gdd-checks to look for old checks the retirement leaves wrong and correct them before building"
             } else {
