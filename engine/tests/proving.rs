@@ -315,6 +315,28 @@ fn a_proof_keeps_one_copy_installs_it_again_only_for_what_the_install_reads_and_
 }
 
 #[test]
+fn a_proof_runs_with_the_plans_env_and_installs_again_when_it_changes() {
+    let installs = tempfile::tempdir().unwrap();
+    let counter = installs.path().join("installs.txt");
+    let plan = |greeting: &str| BLUEPRINT.replace("id: tests", "id: stock").replace("seal, tests", "seal, stock")
+        .replace("context: []", &format!("install: 'echo installed >> {}'\nenv:\n  GREETING: {greeting}\ncontext: []", counter.display()));
+    let r = Repo::with(&plan("one"));
+    stock_checks_ready(&r, "stock", "red", "src/pay/pay.txt", "");
+    let to = r.dir.path().join("proofs.json").to_string_lossy().to_string();
+    let installed = || std::fs::read_to_string(&counter).unwrap_or_default().lines().count();
+    let greets = |word: &str| prove(&r, &["stock", "rejects", "--to", &to, "--test", word, "--failed", &format!("hello {word}"),
+        "--", "echo \"hello $GREETING\"; exit 1"]);
+    let first = greets("one");
+    assert_eq!(first.code, 0, "{}", first.out);
+    assert_eq!(installed(), 1);
+    // The plan the seal holds changes its env: the copy installs again, and the run has it.
+    r.commit_on("gdd-seal/stock", None, &[("gdd/blueprint.md", &plan("two"))], "Another greeting");
+    let second = greets("two");
+    assert_eq!(second.code, 0, "{}", second.out);
+    assert_eq!(installed(), 2, "a changed env installs again");
+}
+
+#[test]
 fn a_copy_that_is_no_worktree_of_this_repository_is_made_again() {
     let r = red_stock();
     let to = r.dir.path().join("proofs.json").to_string_lossy().to_string();
@@ -361,6 +383,13 @@ fn a_deviation_into_what_git_ignores_is_refused() {
     assert!(unignoring.has(".gitignore"), "{}", unignoring.out);
     assert!(!copy.join("gdd/log/cache.txt").exists());
     assert_eq!(std::fs::read_to_string(copy.join(".gitignore")).unwrap(), "gdd/log/\n");
+    // In any case of its name, which a filesystem that ignores case takes as the same file.
+    for name in ["src/.GitIgnore", "src/.gitattributes"] {
+        std::fs::write(&patch, format!("--- /dev/null\n+++ b/{name}\n@@ -0,0 +1 @@\n+*.txt\n")).unwrap();
+        let named = prove(&r, &["stock", "rejects", "--to", &to, "--deviation", &patch.to_string_lossy(), "--", "exit 1"]);
+        assert_eq!(named.facts["refused"], "not-on-seal", "{name}: {}", named.out);
+        assert!(!copy.join(name).exists(), "{name}");
+    }
 }
 
 #[cfg(unix)]

@@ -225,8 +225,10 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         if let Some(file) = changed.iter().find(|file| file.contains(char::REPLACEMENT_CHARACTER)) {
             return Err(away(format!("the deviation changes {file}, a path whose name isn't text the layer can compare")));
         }
-        if let Some(file) = changed.iter().find(|file| file.rsplit('/').next() == Some(".gitignore") || file.starts_with(".git/")) {
-            return Err(away(format!("the deviation changes {file}, which says what git ignores")));
+        // In any case: a filesystem that ignores case takes `.GitIgnore` for `.gitignore`.
+        let git_reads = |file: &&String| file.split('/').any(|part| [".git", ".gitignore", ".gitattributes"].iter().any(|name| part.eq_ignore_ascii_case(name)));
+        if let Some(file) = changed.iter().find(git_reads) {
+            return Err(away(format!("the deviation changes {file}, which tells git what to ignore or how to read the tree")));
         }
         let main = git::branch_ref(&git::main_branch(&ctx.root));
         let from = l.state.progress.base.clone().or_else(|| git::merge_base(&ctx.root, seal, &main))
@@ -313,7 +315,8 @@ impl Copy {
 /// checked to be a worktree this repository registered, made again where it isn't, and brought
 /// back to `head`, the seal or the build the gates judged, from an index of its own, so nothing
 /// a run, a deviation or a hand left in what git tracks carries over. What git ignores, such as
-/// what the install left, stays; it installs again when the install or a file it reads changed.
+/// what the install left, stays; it installs again when the install, the plan's `env` it runs
+/// with or a file it reads changed.
 fn prepared(ctx: &Ctx, l: &Loaded, id: &str, head: &str, outputs: &Path) -> R<Copy> {
     let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
     let missing = |e: String| Fail::missing(format!("a copy of {} to prove in", git::short(head)), e);
@@ -342,18 +345,19 @@ fn prepared(ctx: &Ctx, l: &Loaded, id: &str, head: &str, outputs: &Path) -> R<Co
     copy.git(&["-c", "core.sparseCheckout=false", "reset", "-q", "--hard", head]).map_err(missing)?;
     copy.git(&["clean", "-fdq"]).map_err(missing)?;
     let plan = l.project.checked_blueprint_at(head)?;
-    let install = plan.as_ref().unwrap_or(&l.bp).install();
+    let plan = plan.as_ref().unwrap_or(&l.bp);
+    let (install, env) = (plan.install(), plan.env());
     let tree = git::out(&root, &["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", head]).map_err(missing)?;
     let read: Vec<&str> = tree.split('\0')
         .filter(|line| line.rsplit_once('\t').is_some_and(|(_, path)| MANIFESTS.contains(&path.rsplit('/').next().unwrap_or(path))))
         .collect();
-    let key = format!("{}\n{}", install.as_deref().unwrap_or(""), read.join("\n"));
+    let env_said: Vec<String> = env.iter().map(|(name, value)| format!("{name}={value}")).collect();
+    let key = format!("{}\n{}\n{}", install.as_deref().unwrap_or(""), env_said.join("\n"), read.join("\n"));
     let marker = copy.admin.join("gdd-prepared");
     if std::fs::read_to_string(&marker).ok().as_deref() != Some(key.as_str()) {
         let _ = std::fs::remove_file(&marker);
         if let Some(install) = install {
             let log = outputs.join("install.out");
-            let env = plan.as_ref().unwrap_or(&l.bp).env();
             let r = gates::run_check((&copy.dir, &env), "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
             if !r.passed {
                 return Err(Fail::refuse(
