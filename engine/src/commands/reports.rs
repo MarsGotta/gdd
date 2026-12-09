@@ -26,6 +26,8 @@ pub struct ReportArgs {
     pub went: Vec<(String, String)>,
     /// Read it as it would be written and write nothing.
     pub check: bool,
+    /// The file the report was read from, which a launch after its refusal names.
+    pub report_file: Option<String>,
 }
 
 pub(super) fn json_file(path: &str) -> R<Vec<Value>> {
@@ -345,9 +347,9 @@ pub(super) fn write_report(
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
     match st {
-        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m).inspect_err(|f| keep_refusal(out, f))?,
+        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m).inspect_err(|f| keep_refusal(out, f, a, &r))?,
         "build" => {
-            report_build(ctx, l, id, a, &r, proposal, &mut m).inspect_err(|f| keep_refusal(out, f))?;
+            report_build(ctx, l, id, a, &r, proposal, &mut m).inspect_err(|f| keep_refusal(out, f, a, &r))?;
             if l.state.git.around_judges {
                 m.insert("around_judges".into(), json!(true));
             }
@@ -456,11 +458,17 @@ const REPORT_REFUSALS: [&str; 6] =
     ["bad-proofs", "missing-proofs", "hidden-examples-missing", "unbacked-contest", "contest-upheld", "test-edit-scenario"];
 
 /// A checks or build report refused for what it holds writes no step: the journal keeps why, for
-/// the next launch of the same round.
-fn keep_refusal(out: &mut Out, f: &Fail) {
-    if REPORT_REFUSALS.contains(&f.reason.as_str()) {
-        out.journal.get_or_insert_with(|| json!({}))["refusal"] = json!(f.why);
+/// the next launch of the same round, with where the report is and the list of proofs it named, so
+/// that a clean session starts from them and proves nothing twice.
+fn keep_refusal(out: &mut Out, f: &Fail, a: &ReportArgs, r: &RoleReport) {
+    if !REPORT_REFUSALS.contains(&f.reason.as_str()) {
+        return;
     }
+    let absolute = |path: &String| std::path::absolute(path).map_or(path.clone(), |p| p.display().to_string());
+    let journal = out.journal.get_or_insert_with(|| json!({}));
+    journal["refusal"] = json!(f.why);
+    journal["refused_report"] = json!(a.report_file.as_ref().map(absolute));
+    journal["proofs_list"] = json!(a.proofs.as_ref().or(r.proofs_file.as_ref()).map(absolute));
 }
 
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.

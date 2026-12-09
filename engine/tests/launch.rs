@@ -1547,6 +1547,9 @@ fn a_checks_role_whose_report_was_refused_hears_why_in_the_same_round_and_its_se
     // Every problem of its proofs at once, the first among them.
     assert!(prompt.contains("The layer refused the last report of this round, which stays open: 3 problems with the proofs:\n- missing the rejects proof for tests"), "{prompt}");
     assert!(prompt.contains(words), "{prompt}");
+    // The report the layer refused when it ran the role is kept, and named.
+    let kept = prompt.split("the refused report is ").nth(1).and_then(|rest| rest.split([',', '\n']).next()).unwrap();
+    assert!(std::fs::read_to_string(kept.trim_end_matches('.')).unwrap().contains("skill: gdd-checks"), "{prompt}");
     assert!(again.has("with --run the layer resumes the last checks session"), "{}", again.out);
 
     // With --run, the layer goes back to the session that wrote the refused report.
@@ -1664,4 +1667,25 @@ fn a_refusal_that_asks_for_work_starts_no_round_of_fixing_the_report() {
     assert!(!prompt.contains("Fix the report, never the round"), "{prompt}");
     assert!(prompt.contains("from <start>"), "{prompt}");
     assert!(!again.has("resumes the last build session"), "{}", again.out);
+}
+
+/// A clean session after a refused report starts from what that report held: the layer names the
+/// report and its list of proofs, and the list stays the role's, so nothing is proved twice.
+#[test]
+fn a_fresh_session_after_a_refused_report_is_given_the_report_and_its_proofs() {
+    let r = Repo::new();
+    approved(&r, "c1");
+    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
+    let list = r.dir.path().join("proofs.json");
+    std::fs::write(&list, serde_json::json!([{"gate":"tests","check":"passes","command":"sh tests/run.sh","exit":0,"tail":"ok"}]).to_string()).unwrap();
+    let report = report_block("gdd-checks", "sealed").replace("caught: none\n", &format!("caught: none\nproofs: {}\n", list.display()));
+    let refused = r.report("c1", "checks", &report, &[]);
+    assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
+    let fresh = r.gdd(&["launch", "c1", "checks", "--fresh", "--why", "a clean start"]);
+    assert_eq!(fresh.code, 0, "{}", fresh.out);
+    let prompt = fresh.facts["prompt"].as_str().unwrap();
+    let reported = r.dir.path().join("report-c1-checks.txt");
+    assert!(prompt.contains(&format!("the refused report is {}", reported.display())), "{prompt}");
+    assert!(prompt.contains(&format!("Your list of proofs is {}.", list.display())), "{prompt}");
+    assert_eq!(prompt.matches("Your list of proofs is").count(), 1, "{prompt}");
 }

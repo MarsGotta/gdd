@@ -952,6 +952,7 @@ fn main() {
                         launched: false,
                         from: from.clone(),
                         check: *check,
+                        report_file: (file != "-").then(|| file.clone()),
                     },
                 ),
                 Err(e) if named => gdd::Out::new("report").with_fail(gdd::Fail::missing(

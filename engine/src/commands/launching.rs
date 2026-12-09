@@ -102,6 +102,13 @@ fn refused_round(l: &Loaded, role: &str, refused: &[Value], prompt: &mut String)
         "\nThe layer refused the last report of this round, which stays open: {}\nFix the report, never the round: what is {kept} and the runs already made stand. Run only what the refusal says is missing, and give the whole report again, with the {held} it already had.\n",
         str_of(last, "refusal")
     ));
+    let report = last["refused_report"].as_str().map(|file| format!("the refused report is {file}"));
+    let list = refused.iter().find_map(|j| j["proofs_list"].as_str())
+        .map(|list| format!("the proofs it gave are in {list}, which stays your list"));
+    let held: Vec<String> = report.into_iter().chain(list).collect();
+    if !held.is_empty() {
+        prompt.push_str(&format!("Start from what it held: {}.\n", held.join(", and ")));
+    }
     let since = first["attempt"]["after_line"].as_u64().unwrap_or(0) as usize;
     let events = log::events(&l.entries);
     let answers: Vec<String> = events.iter()
@@ -1448,6 +1455,8 @@ struct Launched<'a> {
     returned: bool,
     fresh: Option<&'a str>,
     resuming: bool,
+    /// The list of proofs of a report the layer refused this round, which stays the role's.
+    proofs_list: Option<&'a str>,
 }
 
 fn unavailable(out: &mut Out, code: &str, why: String) -> Fail {
@@ -1610,7 +1619,12 @@ fn run_role(
             .map(|e| e.to_string())
             .unwrap_or_else(|| "none".into())
     ));
+    // The role sealed or committed while it ran: its report is judged against the project as it
+    // left it, not as it was when it was launched, with what its clone held brought back.
+    // Refused, the round it measured is reported again from its last message, kept in a file.
+    let message = runs.join(LAST_MESSAGE);
     let ra = ReportArgs {
+        report_file: Some(message.display().to_string()),
         launch_reviewed: reviewed,
         launch_part: part.map(str::to_string),
         launched: true,
@@ -1623,10 +1637,6 @@ fn run_role(
         session: said.session_id.clone(),
         ..ReportArgs::default()
     };
-    // The role sealed or committed while it ran: its report is judged against the project as it
-    // left it, not as it was when it was launched, with what its clone held brought back.
-    // Refused, the round it measured is reported again from its last message, kept in a file.
-    let message = runs.join(LAST_MESSAGE);
     let mut again = format!("gdd report {id} {role} {} --model {} --level {level} --seconds {}", gates::quote(&message.to_string_lossy()), gates::quote(model), seen.seconds);
     if let Some(t) = tokens {
         again.push_str(&format!(" --tokens {t}"));
@@ -1642,6 +1652,7 @@ fn run_role(
     l.fresh_launch = out.facts.get("fresh").cloned();
     let report_ctx = Ctx { env: Some(env.to_string()), ..ctx.clone() };
     let written = write_report(&report_ctx, &l, id, role, &said.text, &ra, out).map_err(|f| {
+        let _ = crate::runs::write_new(&message, said.text.as_bytes());
         if f.reason != "no-report" {
             return f;
         }
@@ -1880,6 +1891,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
                 returned,
                 fresh,
                 resuming,
+                proofs_list: refused.iter().find_map(|j| j["proofs_list"].as_str()),
             };
             launch_once(ctx, &l, who, a, (template, launch_text.as_deref()), prompt, out)
         };
@@ -1924,7 +1936,7 @@ fn launch_once(
     prompt: String,
     out: &mut Out,
 ) -> R<()> {
-    let Launched { id, role, env, model, level, returned, fresh, resuming, .. } = who;
+    let Launched { id, role, env, model, level, returned, fresh, resuming, proofs_list, .. } = who;
     let resume_by_hand = returned && fresh.is_none();
     if let Some(why) = fresh {
         let start = json!({"why": why});
@@ -1952,7 +1964,8 @@ fn launch_once(
     // last line.
     let mut last = vec![];
     if role == "checks" && !resuming && !resume_by_hand {
-        last.push(format!("Your list of proofs is {}.", runs.join("proofs.json").display()));
+        let list = proofs_list.map_or_else(|| runs.join("proofs.json"), PathBuf::from);
+        last.push(format!("Your list of proofs is {}.", list.display()));
     }
     if !(a.run && template.is_some()) {
         last.push(format!(
