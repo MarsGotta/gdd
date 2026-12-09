@@ -1184,8 +1184,13 @@ pub(super) fn role_copies<'a>(root: &Path, project: &Path, id: &'a str) -> Optio
     Some(move |dir: &Path| {
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         // `<id>-<role>-<round>`, read from its end: the id itself may have hyphens.
+        // The copy gdd prove prepares, `<id>-prove-<commit>`, goes with them.
         let ours = name.strip_prefix(id).and_then(|r| r.strip_prefix('-')).and_then(|r| r.split_once('-'))
-            .is_some_and(|(role, round)| ["checks", "build"].contains(&role) && !round.is_empty() && round.bytes().all(|b| b.is_ascii_digit()));
+            .is_some_and(|(role, round)| !round.is_empty() && match role {
+                "checks" | "build" => round.bytes().all(|b| b.is_ascii_digit()),
+                "prove" => round.bytes().all(|b| b.is_ascii_hexdigit()),
+                _ => false,
+            });
         // Git registered it under that very name: a worktree moved there keeps the name it had.
         let gitdir = common.as_ref().and_then(|c| std::fs::read_to_string(c.join("worktrees").join(name).join("gitdir")).ok());
         let registered = gitdir.and_then(|g| Path::new(g.trim()).parent().and_then(real)).as_deref() == Some(dir);

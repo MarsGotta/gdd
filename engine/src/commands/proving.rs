@@ -41,20 +41,6 @@ struct Ran {
     deviated: bool,
 }
 
-/// A fresh worktree of the seal the layer made itself, gone when dropped: what it holds is the
-/// seal, whatever the role's own copy, its index or its ignored files say.
-struct Fresh<'a> {
-    root: &'a Path,
-    dir: PathBuf,
-    _tmp: tempfile::TempDir,
-}
-
-impl Drop for Fresh<'_> {
-    fn drop(&mut self) {
-        let _ = git::worktree_remove(self.root, &self.dir);
-    }
-}
-
 /// Add a proof of a check to a list, its command, its exit and what it printed taken from a run
 /// the layer made in its own copy of the change's seal and journaled, never from the role. A run
 /// that says otherwise than the proof records nothing.
@@ -209,30 +195,27 @@ fn write_list(path: &Path, text: &str) -> std::io::Result<()> {
     std::io::Write::write_all(&mut file, text.as_bytes())
 }
 
-/// Run the command in a fresh copy of `head`, the seal or the build the gates judged, with the
-/// deviation applied when there is one and the plan's install, and journal what ran. A deviation
-/// changes the product, never a file the seal brought: the checks run as they were sealed.
+/// Run the command in the prepared copy of `head`, the seal or the build the gates judged, with
+/// the deviation applied when there is one, and journal what ran. A deviation changes the
+/// product, never a file the seal brought: the checks run as they were sealed.
 fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &Proving, out: &mut Out) -> R<Ran> {
     let command = match a.command {
         [] => return Err(Fail::usage("give the command after --, or --again with the output of an earlier run")),
         [one] => one.clone(),
         words => gates::quote_words(words),
     };
-    let tmp = tempfile::Builder::new().prefix("gdd-prove-").tempdir()
-        .map_err(|e| Fail::missing("a temporary folder for the copy", e.to_string()))?;
-    let dir = tmp.path().join("seal");
-    git::worktree_add(&ctx.root, &dir, head).map_err(|e| Fail::missing(format!("a worktree of {}", git::short(head)), e))?;
-    let copy = Fresh { root: &ctx.root, dir, _tmp: tmp };
+    let outputs = runs_dir(&ctx.root, id, "prove", out)?;
+    let dir = prepared(ctx, l, id, head, &outputs)?;
     let away = |why: String| Fail::refuse("not-on-seal", why, "give in --deviation a patch of the product alone, as git diff writes it");
     let mut deviation = None;
     if let Some(patch) = a.deviation {
         let patch = patch.canonicalize().map_err(|e| crate::out::io(patch, e))?;
         // Applied to the copy's index too, which is the layer's, and read as git's raw list of
         // paths, as what the seal brought is: a quoted name compares with nothing.
-        git::out(&copy.dir, &["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
+        git::out(&dir, &["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
             .map_err(|e| away(format!("the deviation doesn't apply to the seal: {e}")))?;
-        let tree = git::out(&copy.dir, &["write-tree"]).map_err(away)?;
-        let changed = git::diff_names(&copy.dir, head, &tree).map_err(away)?;
+        let tree = git::out(&dir, &["write-tree"]).map_err(away)?;
+        let changed = git::diff_names(&dir, head, &tree).map_err(away)?;
         if let Some(file) = changed.iter().find(|file| file.contains(char::REPLACEMENT_CHARACTER)) {
             return Err(away(format!("the deviation changes {file}, a path whose name isn't text the layer can compare")));
         }
@@ -248,22 +231,9 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         }
         deviation = Some(changed);
     }
-    let outputs = runs_dir(&ctx.root, id, "prove", out)?;
-    let plan = l.project.checked_blueprint_at(head)?;
-    let env = plan.as_ref().unwrap_or(&l.bp).env();
-    if let Some(install) = plan.as_ref().unwrap_or(&l.bp).install() {
-        let log = outputs.join("install.out");
-        let r = gates::run_check((&copy.dir, &env), "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
-        if !r.passed {
-            return Err(Fail::refuse(
-                "environment",
-                format!("the plan's install, `{install}`, failed in the copy of the seal: {}", r.tail.lines().last().unwrap_or("")),
-                format!("nothing ran: if it is the environment, try once more. Its output is in {}", log.display()),
-            ));
-        }
-    }
+    let env = l.project.checked_blueprint_at(head)?.as_ref().unwrap_or(&l.bp).env();
     let output = outputs.join("output.txt");
-    let ran = gates::run_check((&copy.dir, &env), a.gate, &command, &output, 1, crate::blueprint::CHECK_TIMEOUT, "an hour, the most a proof runs");
+    let ran = gates::run_check((&dir, &env), a.gate, &command, &output, 1, crate::blueprint::CHECK_TIMEOUT, "an hour, the most a proof runs");
     let output = output.canonicalize().unwrap_or(output);
     let blob = git::out(&ctx.root, &["hash-object", "--end-of-options", &output.to_string_lossy()]).ok();
     out.journal = Some(json!({"prove": {
@@ -271,6 +241,52 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         "exit": ran.exit, "output": output, "output_blob": blob,
     }}));
     Ok(Ran { command, exit: ran.exit, output, deviated: deviation.is_some() })
+}
+
+/// The copy of `head` the layer prepares once, with the plan's install, at
+/// `.gdd/copies/<id>-prove-<commit>`, for every proof run on that commit: a fresh worktree and an
+/// install for each run made the install of a red change's proofs happen twice for each test.
+/// Before each run it goes back to `head` from an index of its own, so nothing done to it since,
+/// a deviation or an entry marked unchanged among them, counts; what git ignores, such as what
+/// the install left, stays. One copy at a time: a new commit's replaces the last, and the ship
+/// removes it with the roles' copies.
+fn prepared(ctx: &Ctx, l: &Loaded, id: &str, head: &str, outputs: &Path) -> R<PathBuf> {
+    let copies = ctx.root.join(".gdd/copies");
+    let prefix = format!("{id}-prove-");
+    let dir = copies.join(format!("{prefix}{}", &head[..head.len().min(12)]));
+    let missing = |e: String| Fail::missing(format!("a copy of {} to prove in", git::short(head)), e);
+    if !dir.is_dir() {
+        for old in std::fs::read_dir(&copies).into_iter().flatten().flatten() {
+            let commit = old.file_name().to_str().and_then(|n| n.strip_prefix(&prefix)).map(str::to_owned);
+            if commit.is_some_and(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit())) {
+                let _ = git::worktree_remove(&ctx.root, &old.path());
+            }
+        }
+        std::fs::create_dir_all(&copies).map_err(|e| crate::out::io(&copies, e))?;
+        git::worktree_add(&ctx.root, &dir, head).map_err(missing)?;
+    }
+    let git_path = |name: &str| git::out(&dir, &["rev-parse", "--path-format=absolute", "--git-path", name]).map(PathBuf::from).map_err(missing);
+    let _ = std::fs::remove_file(git_path("index")?);
+    git::out(&dir, &["-c", "core.sparseCheckout=false", "reset", "-q", "--hard", head]).map_err(missing)?;
+    git::out(&dir, &["clean", "-fdq"]).map_err(missing)?;
+    let ready = git_path("gdd-prepared")?;
+    if !ready.exists() {
+        let plan = l.project.checked_blueprint_at(head)?;
+        if let Some(install) = plan.as_ref().unwrap_or(&l.bp).install() {
+            let log = outputs.join("install.out");
+            let env = plan.as_ref().unwrap_or(&l.bp).env();
+            let r = gates::run_check((&dir, &env), "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
+            if !r.passed {
+                return Err(Fail::refuse(
+                    "environment",
+                    format!("the plan's install, `{install}`, failed in the copy of {}: {}", git::short(head), r.tail.lines().last().unwrap_or("")),
+                    format!("nothing ran: if it is the environment, try once more. Its output is in {}", log.display()),
+                ));
+            }
+        }
+        std::fs::write(&ready, head).map_err(|e| crate::out::io(&ready, e))?;
+    }
+    Ok(dir)
 }
 
 /// A run of `gdd prove` on the seal as it stands that this change's journal keeps, read again from
