@@ -18,6 +18,7 @@ limits:
   rounds_per_change: 3
   # tokens_per_change: <cap where the environment reports tokens>
   lines_per_change: 400  # size notice for the reviewer
+  scenarios_per_change: 8  # past it, the person says whether a new change goes whole
 open_goals: 3  # warn when more goals in use await a verdict
 parallel: 2  # open changes can share paths and run their gates again after taking in main
 

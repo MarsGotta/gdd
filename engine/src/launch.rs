@@ -172,6 +172,124 @@ pub fn argv(
     Ok((out, stdin || !placed && long))
 }
 
+/// How many seconds until a tool's usage limit lifts, from the line it reported, with a margin:
+/// an epoch after `|`, as Claude writes it; a span, "try again in 2h 13m"; or a clock time, "try
+/// again at 17:00", "resets 3:30pm", the next one in local time, `offset` seconds east of UTC.
+/// None when the line names no time (decision 375).
+pub fn limit_lifts_in(line: &str, now: i64, offset: i64) -> Option<i64> {
+    let lower = line.to_ascii_lowercase();
+    let after = |marks: &[&str]| marks.iter().find_map(|m| lower.split_once(m).map(|(_, rest)| rest.trim().to_owned()));
+    if let Some(epoch) = lower.rsplit_once('|').and_then(|(_, t)| t.trim().parse::<i64>().ok()).filter(|t| *t > 1_000_000_000) {
+        return Some((epoch - now).max(0) + 30);
+    }
+    if let Some(span) = after(&["try again in ", "retry in ", "resets in ", "available in "]) {
+        // Pairs of a number and its unit, "2h 13m", "1h30m" or "45 minutes", up to the first word
+        // that is neither; milliseconds count as nothing.
+        let (mut seconds, mut number, mut unit) = (0i64, None::<i64>, String::new());
+        let mut add = |number: &mut Option<i64>, unit: &mut String| -> bool {
+            let scale = match unit.as_str() {
+                "" => return true,
+                u if u.starts_with("ms") || u.starts_with("milli") => 0,
+                u if u.starts_with('h') => 3600,
+                u if u.starts_with('m') => 60,
+                u if u.starts_with('s') => 1,
+                _ => return false,
+            };
+            seconds = seconds.saturating_add(number.take().unwrap_or(0).saturating_mul(scale));
+            unit.clear();
+            true
+        };
+        for c in span.chars().chain([' ']) {
+            if c.is_ascii_digit() {
+                if !unit.is_empty() && !add(&mut number, &mut unit) {
+                    break;
+                }
+                number = Some(number.unwrap_or(0).saturating_mul(10).saturating_add(i64::from(c as u8 - b'0')));
+            } else if c.is_ascii_alphabetic() {
+                if number.is_none() {
+                    break;
+                }
+                unit.push(c);
+            } else if !unit.is_empty() && !add(&mut number, &mut unit) {
+                break;
+            }
+        }
+        return (seconds > 0).then_some(seconds + 5);
+    }
+    let clock = after(&["try again at ", "resets at ", "reset at ", "resets ", "available at "])?;
+    let word: String = clock.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == ':').collect();
+    let rest = clock[word.len()..].trim_start();
+    let (time, meridiem) = match word.strip_suffix("am").or_else(|| word.strip_suffix("pm")) {
+        Some(time) => (time.to_owned(), Some(word.ends_with("pm"))),
+        None if rest.starts_with("am") || rest.starts_with("pm") => (word.clone(), Some(rest.starts_with("pm"))),
+        None => (word.clone(), None),
+    };
+    let (h, m) = time.split_once(':').map_or((time.as_str(), "0"), |(h, m)| (h, m));
+    let (mut h, m) = (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?);
+    if let Some(pm) = meridiem {
+        h = h % 12 + if pm { 12 } else { 0 };
+    }
+    if !(0..24).contains(&h) || !(0..60).contains(&m) {
+        return None;
+    }
+    let local = now + offset;
+    let today = local - local.rem_euclid(86_400) + h * 3600 + m * 60;
+    let at = if today > local { today } else { today + 86_400 };
+    Some(at - local + 60)
+}
+
+/// The local time's offset east of UTC, in seconds, as `date` gives it; 0 where it can't.
+pub fn local_offset() -> i64 {
+    let out = std::process::Command::new("date").arg("+%z").output().ok();
+    let z = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    let (sign, digits) = match z.as_bytes().first() {
+        Some(b'-') => (-1, &z[1..]),
+        Some(b'+') => (1, &z[1..]),
+        _ => return 0,
+    };
+    match (digits.get(..2).and_then(|h| h.parse::<i64>().ok()), digits.get(2..4).and_then(|m| m.parse::<i64>().ok())) {
+        (Some(h), Some(m)) => sign * (h * 3600 + m * 60),
+        _ => 0,
+    }
+}
+
+/// Whether a Codex command lets its role write the project's git, as building, sealing checks and
+/// planting a fault with `gdd prove` do: its `read-only` and `workspace-write` sandboxes both keep
+/// `.git` read-only, so only `danger-full-access` or no sandbox lets it commit or add a worktree
+/// (decision 372). With no sandbox in the command, the user's Codex configuration decides.
+pub fn codex_writes_git(words: &[String]) -> bool {
+    let mode = |setting: &str| {
+        let setting = setting.split('#').next().unwrap_or_default().replace([' ', '\t'], "");
+        setting.strip_prefix("sandbox_mode=").map(|v| v.trim_matches(['"', '\'']).to_owned())
+    };
+    let (mut said, mut own_config) = (None, true);
+    let mut words = words.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        match word {
+            "--dangerously-bypass-approvals-and-sandbox" => return true,
+            "--ignore-user-config" => own_config = false,
+            // A profile can set the sandbox, and the layer doesn't read profiles: trust it.
+            "-p" | "--profile" => return true,
+            "--full-auto" => said = Some("workspace-write".to_owned()),
+            "-s" | "--sandbox" => said = words.next().map(str::to_owned),
+            "-c" | "--config" => said = words.next().and_then(mode).or(said),
+            _ => {
+                said = word.strip_prefix("--sandbox=").map(str::to_owned)
+                    .or_else(|| word.strip_prefix("--config=").and_then(mode))
+                    .or(said);
+            }
+        }
+    }
+    let configured = || {
+        let home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".codex")))?;
+        let text = std::fs::read_to_string(home.join("config.toml")).ok()?;
+        text.lines().take_while(|line| !line.trim_start().starts_with('['))
+            .find_map(mode)
+    };
+    said.or_else(|| own_config.then(configured).flatten()).as_deref() == Some("danger-full-access")
+}
+
 /// The words that resume a session instead of starting one: the launch as it is, its model, sandbox
 /// and every other setting kept, with Codex's `resume <id>`, Claude's `--resume=<id>` or opencode's
 /// `--session <id>` just before the prompt. Another program has no resume the layer knows (decision 208).
@@ -621,7 +739,7 @@ pub fn run(
     stdin: Option<&Path>,
     timeout: Duration,
 ) -> Result<Seen, String> {
-    run_in(argv, cwd, out, err, stdin, timeout, Some("role"))
+    run_in(argv, cwd, out, err, stdin, timeout, (Some("role"), &[]))
 }
 
 /// Use the same launch transport with each subprocess's process guard.
@@ -632,7 +750,7 @@ pub(crate) fn run_in(
     err: &Path,
     stdin: Option<&Path>,
     timeout: Duration,
-    automation: Option<&str>,
+    (automation, env): (Option<&str>, &[(String, String)]),
 ) -> Result<Seen, String> {
     if argv.is_empty() {
         return Err("an empty command".into());
@@ -645,6 +763,9 @@ pub(crate) fn run_in(
         None => Stdio::null(),
     };
     let mut c = Command::new(&argv[0]);
+    // The plan's env reaches the roles and judgments it launches too, as it reaches the gates
+    // (decisions 363 and 378): a shared build folder, a pinned toolchain.
+    c.envs(env.iter().map(|(name, value)| (name, value)));
     c.args(&argv[1..])
         .current_dir(cwd)
         .stdin(input)
@@ -788,6 +909,52 @@ mod tests {
         assert_eq!(s.usage["model-a"].cache_read, 1000);
     }
 
+    /// Only a Codex command with no sandbox, or `danger-full-access`, lets a role write git (decision 372).
+    #[test]
+    fn a_codex_role_writes_git_only_outside_its_sandboxes() {
+        let says = |command: &str| codex_writes_git(&command.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        for writes in [
+            "codex exec --ignore-user-config --sandbox danger-full-access --json -m m",
+            "codex exec --ignore-user-config -s danger-full-access -m m",
+            "codex exec --ignore-user-config --sandbox=danger-full-access -m m",
+            "codex exec --ignore-user-config -c sandbox_mode=\"danger-full-access\" -m m",
+            "codex exec --dangerously-bypass-approvals-and-sandbox -m m",
+            "codex exec -p work -m m",
+        ] {
+            assert!(says(writes), "{writes}");
+        }
+        // One word in the shell, with its spaces: -c 'sandbox_mode = "danger-full-access"'.
+        let spaced = ["codex", "exec", "--ignore-user-config", "-c", "sandbox_mode = \"danger-full-access\""];
+        assert!(codex_writes_git(&spaced.map(str::to_owned)));
+        for keeps in [
+            "codex exec --ignore-user-config --json -m m",
+            "codex exec --ignore-user-config -s read-only -m m",
+            "codex exec --ignore-user-config --sandbox workspace-write -m m",
+            "codex exec --ignore-user-config --full-auto -m m",
+            "codex exec --ignore-user-config -c model_reasoning_effort=xhigh -m m",
+        ] {
+            assert!(!says(keeps), "{keeps}");
+        }
+    }
+
+    /// When a usage limit lifts, from the line the tool wrote (decision 375).
+    #[test]
+    fn a_usage_limit_says_when_it_lifts() {
+        // 2026-12-09 10:00 UTC, an hour east of it.
+        let (now, offset) = (1_796_810_400, 3600);
+        let lifts = |line: &str| limit_lifts_in(line, now, offset);
+        assert_eq!(lifts("Claude AI usage limit reached|1796814000"), Some(3600 + 30));
+        assert_eq!(lifts("You've hit your usage limit. Try again in 2h 13m."), Some(2 * 3600 + 13 * 60 + 5));
+        assert_eq!(lifts("rate limited, retry in 45 minutes"), Some(45 * 60 + 5));
+        // 11:00 local now: 17:00 is six hours on, 3:30pm four and a half, 9am tomorrow.
+        assert_eq!(lifts("You've hit your usage limit. Try again at 17:00."), Some(6 * 3600 + 60));
+        assert_eq!(lifts("5-hour limit reached - resets 3:30pm (Europe/Madrid)"), Some(4 * 3600 + 30 * 60 + 60));
+        assert_eq!(lifts("usage limit, try again at 9 AM"), Some(22 * 3600 + 60));
+        assert_eq!(lifts("try again in 1h30m"), Some(5400 + 5));
+        assert_eq!(lifts("retry in 2 hours, 5 minutes"), Some(7500 + 5));
+        assert_eq!(lifts("You've hit your usage limit."), None);
+    }
+
     /// A role stopped before its result still named its session in its first event (decision 369).
     #[test]
     fn a_claude_stream_cut_before_its_result_keeps_its_session() {
@@ -861,7 +1028,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let argv = ["sh".to_string(), "-c".into(), "true".into(), "x".repeat(3 << 20)];
         let (out, err) = (d.path().join("out"), d.path().join("err"));
-        let error = run_in(&argv, d.path(), &out, &err, None, Duration::from_secs(5), None).unwrap_err();
+        let error = run_in(&argv, d.path(), &out, &err, None, Duration::from_secs(5), (None, &[])).unwrap_err();
         assert!(error.contains("longer than the system takes"), "{error}");
     }
 

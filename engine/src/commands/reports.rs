@@ -792,8 +792,33 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     let candidate = l.project.checked_blueprint_at(tip)?
         .filter(|bp| bp.config_path() == file)
         .ok_or_else(|| refuse(format!("the seal must contain {file}")))?;
-    let old = &l.bp.front["gates"];
-    let old = old.as_array().map(Vec::as_slice).unwrap_or_default();
+    let rows_at = |commit: &str| -> Vec<Value> {
+        l.project.checked_blueprint_at(commit).ok().flatten()
+            .and_then(|bp| bp.front["gates"].as_array().cloned()).unwrap_or_default()
+    };
+    // What the seal held unrecorded when a merge of the main branch moved <start> past it is still
+    // the role's proposal, though the plan at <start> now holds it: its gates count as added here,
+    // and taking them back out is no change (decision 377).
+    let mut old: Vec<Value> = l.bp.front["gates"].as_array().cloned().unwrap_or_default();
+    let mut pending: BTreeSet<String> = BTreeSet::new();
+    for (a, b) in l.state.progress.unrecorded.iter()
+        .filter(|(a, b)| git::is_ancestor(&l.project.root, a, b) && git::is_ancestor(&l.project.root, b, tip))
+    {
+        let (was, held) = (rows_at(a), rows_at(b));
+        // A row the role changed is the approved one again, so a change to it is still refused.
+        old = old.into_iter().filter_map(|row| {
+            if was.contains(&row) || !held.contains(&row) {
+                return Some(row);
+            }
+            let approved = was.iter().find(|w| w["id"] == row["id"]).cloned();
+            if approved.is_none() {
+                pending.extend(row["id"].as_str().map(str::to_owned));
+            }
+            approved
+        }).collect();
+    }
+    let took_back = !pending.is_empty();
+    let old = old.as_slice();
     let rows = candidate.front["gates"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut same_config = candidate.front.clone();
     let mut existing = l.bp.front.clone();
@@ -811,7 +836,7 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     {
         return Err(refuse(format!("this checks step can only add machine gates to {file} and set its `install`")));
     }
-    let mut ids: BTreeSet<_> = l.bp.checks().into_iter().map(|gate| gate.id).collect();
+    let mut ids: BTreeSet<String> = l.bp.checks().into_iter().map(|gate| gate.id).filter(|id| !pending.contains(id)).collect();
     ids.insert("seal".into());
     let mut added = BTreeSet::new();
     for row in new_rows {
@@ -826,6 +851,9 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
         added.insert(name.into());
     }
     if added.is_empty() {
+        if took_back && rows == old {
+            return Ok(added);
+        }
         return Err(refuse(format!("no machine gate was added in {file}")));
     }
     super::gating::check_gate_reasons(l, &candidate, Some(&l.bp), Some(tip), &remedy)?;

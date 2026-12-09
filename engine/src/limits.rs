@@ -215,6 +215,8 @@ impl Tally {
             return;
         }
         let t = ts(v);
+        // A pause while a person's answer was awaited is already left out with that wait.
+        let was_waiting = self.waiting;
         let mut elapsed = None;
         if let Some(t) = t {
             elapsed = self.previous.replace(t).map(|previous| {
@@ -229,6 +231,14 @@ impl Tally {
                 self.waited += t - self.asked;
                 self.waiting = false;
             }
+        }
+        // A wait for a tool's usage limit counts no minutes either (decision 375).
+        if kind(v) == "pause"
+            && self.shipped.is_none()
+            && !was_waiting
+            && let (Some(end), Some(from)) = (t, v["from"].as_str().and_then(crate::time::parse))
+        {
+            self.waited += (end - from).max(0);
         }
         if kind(v) == "ask"
             && self.shipped.is_none()
@@ -671,6 +681,14 @@ mod tests {
         assert!(text.contains(&"minutes 20 of 45".to_string()), "{text:?}");
         assert!(l.stop.is_empty());
         assert_eq!(l.judge, "gates");
+    }
+
+    /// A wait for a tool's usage limit counts no minutes (decision 375).
+    #[test]
+    fn a_wait_for_a_tools_limit_is_left_out() {
+        let pause = r#""event":"pause","from":"2026-11-10T10:10:00Z","why":"usage limit""#;
+        let l = run(&[ev(0, BRIEF), ev(5, CHECKS), ev(70, pause), ev(75, BUILD)], 80);
+        assert!(l.text().contains(&"minutes 20 of 45".to_string()), "{:?}", l.text());
     }
 
     #[test]

@@ -846,7 +846,7 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":%s,"cached_input_toke
     let codex = script(
         &r,
         "codex",
-        "test \"$1 $2 $3 $4 $5\" = 'exec --sandbox workspace-write --json -m' || exit 1\nmodel=$6\ntest \"$7\" = resume || exit 1\nshift 7\nexec sh role.sh \"$model\" \"$@\"",
+        "test \"$1 $2 $3 $4 $5\" = 'exec --sandbox danger-full-access --json -m' || exit 1\nmodel=$6\ntest \"$7\" = resume || exit 1\nshift 7\nexec sh role.sh \"$model\" \"$@\"",
     );
     assert!(
         std::process::Command::new("chmod")
@@ -1369,7 +1369,7 @@ fn a_codex_report_counts_after_a_rate_limit_retry() {
 fn a_usage_limit_makes_the_tool_unavailable_without_spending_a_round() {
     let (r, args) = returned_codex_builder();
     let before = r.log_lines("l1");
-    let limit = "You've hit your usage limit. Try again at 17:00.";
+    let limit = "You've hit your usage limit. Try again later.";
     let event = serde_json::json!({"type": "turn.failed", "error": {"message": limit}});
     for (diagnostic, redirect) in [(limit.to_owned(), ">&2"), (event.to_string(), "")] {
         std::fs::write(
@@ -1515,7 +1515,7 @@ fn codex_saying(r: &Repo, session: &str, text: &str) -> std::path::PathBuf {
     )
     .unwrap();
     assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
-    let launch = format!("{} exec --sandbox workspace-write --json -m <model>", codex.display());
+    let launch = format!("{} exec --sandbox danger-full-access --json -m <model>", codex.display());
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
     r.commit("Launch with codex");
     args
@@ -1697,7 +1697,7 @@ fn a_round_the_usage_limit_cut_resumes_its_session() {
     let r = Repo::new();
     let codex = r.dir.path().join("codex");
     let args = r.dir.path().join("codex-args");
-    let limit = "You've hit your usage limit. Try again at 17:00.";
+    let limit = "You've hit your usage limit. Try again later.";
     std::fs::write(&codex, format!(
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-cut\"}}'\ncat >&2 <<'END'\n{limit}\nEND\nexit 1\n",
         args.display()
@@ -1733,7 +1733,7 @@ fn a_later_round_the_usage_limit_cut_resumes_its_own_session() {
     let codex = args.with_file_name("codex");
     let success = std::fs::read_to_string(&codex).unwrap();
     std::fs::write(&codex, format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-cut2\"}}'\ncat >&2 <<'END'\nYou've hit your usage limit. Try again at 17:00.\nEND\nexit 1\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-cut2\"}}'\ncat >&2 <<'END'\nYou've hit your usage limit. Try again later.\nEND\nexit 1\n",
         args.display()
     )).unwrap();
     let cut = r.gdd(&["launch", "l1", "build", "--run"]);
@@ -1744,4 +1744,60 @@ fn a_later_round_the_usage_limit_cut_resumes_its_own_session() {
     assert!(resumed.has("resuming the session of the last build: s-cut2"), "{}", resumed.out);
     assert!(resumed.facts["prompt"].as_str().unwrap().contains("the tool's usage limit stopped you"), "{}", resumed.out);
     assert_eq!(resumed.facts["round"], 2);
+}
+
+/// A Codex role that writes, launched in a sandbox that keeps .git read-only, is refused before it
+/// starts, with the way to change the plan (decision 372).
+#[test]
+fn a_codex_role_in_a_sandbox_that_keeps_git_read_only_is_refused_before_it_starts() {
+    let r = Repo::new();
+    let codex = r.dir.path().join("codex");
+    let args = r.dir.path().join("codex-args");
+    std::fs::write(&codex, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", args.display())).unwrap();
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
+    let launch = format!("{} exec --ignore-user-config --json -m <model>", codex.display());
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
+    r.commit("Launch with codex, read-only");
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    let refused = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(refused.facts["refused"], "sandbox", "{}", refused.out);
+    assert!(refused.has("add --sandbox danger-full-access to that launch in the plan"), "{}", refused.out);
+    assert!(!args.exists(), "the role never started");
+}
+
+/// A usage limit that says when it lifts is waited for, the wait goes in the log as a pause that
+/// counts no minutes, and the next launch resumes the session (decision 375).
+#[test]
+fn a_usage_limit_that_says_when_it_lifts_is_waited_for_and_resumed() {
+    let (r, args) = returned_codex_builder();
+    let codex = args.with_file_name("codex");
+    let success = std::fs::read_to_string(&codex).unwrap();
+    std::fs::write(&codex, format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-lim\"}}'\ncat >&2 <<'END'\nYou've hit your usage limit. Try again in 1s.\nEND\nexit 1\n",
+        args.display()
+    )).unwrap();
+    let waited = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(waited.facts["refused"], "tool-unavailable", "{}", waited.out);
+    assert_eq!(waited.facts["paused"]["seconds"], 6, "{}", waited.out);
+    let pause = r.log_lines("l1").pop().unwrap();
+    assert_eq!(pause["event"], "pause", "{pause}");
+    assert!(pause["why"].as_str().unwrap().contains("usage limit"), "{pause}");
+    assert_eq!(r.gdd(&["verify", "l1"]).facts["errors"], 0);
+    std::fs::write(&codex, success.replace("s-build", "s-lim")).unwrap();
+    let resumed = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(resumed.code, 0, "{}", resumed.out);
+    assert!(resumed.has("resuming the session of the last build: s-lim"), "{}", resumed.out);
+}
+
+/// The roles the layer launches get the plan's env, as its gates do: on one project the
+/// orchestrator had to export a shared build folder by hand for each role (decision 378).
+#[test]
+fn a_role_gets_the_plans_env() {
+    let r = Repo::with(&BLUEPRINT.replace("context: []", "env:\n  GDD_SHARED_BUILD: shared\ncontext: []"));
+    let r = ready(r);
+    let seen = r.dir.path().join("env.txt");
+    let s = script(&r, "env.sh", &format!("echo \"$GDD_SHARED_BUILD\" > '{}'\n{PASS}", seen.display()));
+    let l = r.gdd(&["launch", "l1", "review", "--run", "--command", &format!("sh {s} <model>")]);
+    assert_eq!(l.code, 0, "{}", l.out);
+    assert_eq!(std::fs::read_to_string(seen).unwrap().trim(), "shared");
 }

@@ -1265,7 +1265,7 @@ fn prompt_for(
                 } else {
                     ""
                 };
-                s.push(format!("In a fix, number each finding f1, f2 and so on, and end it with | and its citation: @id:<scenario>, zone <name>: <rule>, constitution: <rule>, request: <words> or gate <id>{ran}. The layer refuses a fix whose findings lack them."));
+                s.push(format!("A numbered finding holds the change: give one only for what breaks a sealed scenario, a zone rule, the plan or the request, and say what a person would see. Anything else, however real, is minor: put it under LATER:, which goes to the backlog when the change ships (decision 374). In a fix, number each finding f1, f2 and so on, and end it with | and its citation: @id:<scenario>, zone <name>: <rule>, constitution: <rule>, request: <words> or gate <id>{ran}. The layer refuses a fix whose findings lack them."));
             }
         }
         _ => {}
@@ -1285,6 +1285,9 @@ pub struct LaunchArgs {
     pub timeout: Option<Duration>,
     pub adapter: Option<String>,
     pub part: Option<String>,
+    /// How long a usage limit that says when it lifts is waited for: `gdd run`, which drives the
+    /// work, waits hours; a launch by hand only minutes, to fit the tool that called it (decision 375).
+    pub limit_wait: Duration,
 }
 
 impl LaunchArgs {
@@ -1531,7 +1534,7 @@ fn run_role(
     let before = reading.then(|| super::judging::ReadOnly::read(l, id, role)).transpose()?;
     let settings = (!reading).then(|| super::judging::GitSettings::read(&ctx.root, id, role)).transpose()?;
     let guard = if reading { "judge" } else { "role" };
-    let launched = launch::run_in(argv, &ctx.root, &output, &errors, stdin, timeout, Some(guard));
+    let launched = launch::run_in(argv, &ctx.root, &output, &errors, stdin, timeout, (Some(guard), &l.bp.env()));
     let unchanged = match (before, settings) {
         (Some(before), _) => before.check(&ctx.root, id, role),
         (_, Some(settings)) => settings.check(&ctx.root, id, role),
@@ -1578,6 +1581,32 @@ fn run_role(
         && report::parse(&said.text).is_err()
     {
         let why = format!("the tool is unavailable. It reported {line:?}");
+        // A limit that says when it lifts, within five hours, is waited for, and no minute of the
+        // wait counts; the next launch resumes the session (decisions 369 and 375).
+        let lifts = launch::limit_lifts_in(&line, time::now(), launch::local_offset());
+        if let Some(wait) = lifts.filter(|w| *w as u64 <= a.limit_wait.as_secs()) {
+            let from = time::now_string();
+            out.say(format!("the tool's usage limit lifts in about {} min: the layer waits for it", (wait + 59) / 60));
+            std::thread::sleep(Duration::from_secs(wait as u64));
+            let mut m = serde_json::Map::new();
+            m.insert("from".into(), json!(from));
+            m.insert("why".into(), json!(line));
+            // Read the log again: another command may have written to it during the wait.
+            let pause = crate::log::new_event(id, "pause", &time::now_string(), m);
+            match load(ctx, id).and_then(|fresh| write(&fresh, id, &pause)) {
+                Ok(written) => out.fact("paused", json!({"line": written, "seconds": wait})),
+                Err(fail) => {
+                    out.say(format!("the wait wasn't written as a pause, so its minutes count: {}", fail.why));
+                    out.fact("paused", json!({"line": null, "seconds": wait}));
+                }
+            }
+            out.attempt = None;
+            return Err(Fail::refuse("tool-unavailable", why, format!("the layer waited until the limit lifted: gdd launch {id} {role} --run resumes the session")));
+        }
+        if let Some(wait) = lifts.filter(|w| *w <= 5 * 3600) {
+            out.attempt = None;
+            return Err(Fail::refuse("tool-unavailable", why, format!("it lifts in about {} min: gdd run waits for it and resumes the session, or launch again then", (wait + 59) / 60)));
+        }
         if crate::journal::tool_outages(&l.project.journal_path(id), role) >= 2 {
             let waiting = run::tool_waiting(id, role);
             out.act(format!("Ask the person when to retry. {}", str_of(&waiting, "ask")));
@@ -2036,6 +2065,18 @@ fn launch_once(
     };
     let (argv, stdin) = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
         .map_err(Fail::usage)?;
+    // A role that commits, seals or plants a fault needs the project's git (decision 372). A
+    // wrapper sets its own sandbox: only Codex named as the program is read.
+    if matches!(role, "checks" | "build" | "review")
+        && Adapter::of_program(&argv[0]) == Adapter::Codex
+        && !launch::codex_writes_git(&argv)
+    {
+        return Err(Fail::refuse(
+            "sandbox",
+            format!("the launch for {env} runs Codex in a sandbox that keeps the project's .git read-only, where the {role} can't commit, seal or plant a fault with gdd prove: on one project a review worked 7 minutes and its proofs list stayed empty"),
+            format!("add --sandbox danger-full-access to that launch in the plan, as gdd-prepare's references/levels.md says, and keep -s read-only for read_only. The plan is the person's to change, through gdd-adjust. Then: gdd launch {id} {role} --run"),
+        ));
+    }
     let shown: Vec<String> = argv
         .iter()
         .map(|w| {
@@ -2163,7 +2204,7 @@ fn launch_read_only(
         (Duration::from_secs(60), Duration::from_secs_f64(remaining))
     };
     out.say(format!("{role} for {id}: {env}, {level}, model {model}. Output in {}", output.display()));
-    let seen = launch::run_in(&argv, scratch.path(), &output, &errors, stdin, timeout, Some("judge")).map_err(|e| {
+    let seen = launch::run_in(&argv, scratch.path(), &output, &errors, stdin, timeout, (Some("judge"), &l.bp.env())).map_err(|e| {
         Fail::refuse("not-started", e, format!("fix what kept the plan's read_only launch under levels.{env} from starting, then run {next}"))
     })?;
     let read = |file| std::fs::read(file).map(|data| String::from_utf8_lossy(&data).into_owned());

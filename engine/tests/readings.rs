@@ -218,7 +218,7 @@ fn a_brief_whose_color_asks_for_three_readings_is_read_in_three_parts() {
     let rule = "rule: The app reports its status";
     let (first, second) = (n.out.find(understood), n.out.find(rule));
     assert!(first.is_some() && first < second, "{}", n.out);
-    assert!(n.has("Give 'understood' first"), "{}", n.out);
+    assert!(n.has("Give 'understood' right after what it won't do yet"), "{}", n.out);
 }
 
 #[test]

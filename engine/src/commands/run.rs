@@ -199,6 +199,7 @@ fn runnable<'a>(
                 timeout: None,
                 adapter: None,
                 part: None,
+                limit_wait: Duration::from_secs(5 * 3600),
             };
             let mut flags = flags;
             while let Some((flag, rest)) = flags.split_first() {
@@ -425,6 +426,11 @@ fn run_one(
             receipt.commit_log = out.commit_log.take();
         }
         eprint!("{}", out.render_human());
+        // The layer waited for a tool's usage limit: the next launch resumes the session (decision 375).
+        if let Some(paused) = out.facts.get("paused") {
+            emit(&mut stream, json!({"event": "paused", "id": id, "step": n.step, "pause": paused}))?;
+            continue;
+        }
         let line = written_line(&out, l.entries.len(), || l.project.read_log(id).len());
         if let Some(line) = line {
             emit(

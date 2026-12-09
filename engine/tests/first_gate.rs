@@ -893,3 +893,42 @@ fn a_yes_before_checks_gives_the_checks_role_the_context_of_the_question_it_acce
         }
     }
 }
+
+/// A gate the checks role sealed and never reported, taken into <start> by a merge of the main
+/// branch, is still its addition: its report records it, and taking it back out is no change
+/// (decision 377).
+#[test]
+fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
+    let r = project("");
+    let review = "  - id: review\n    type: reviewer\n";
+    r.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
+    r.commit("Prepare the existing reviewer gate");
+    start(&r, false);
+    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
+    assert_eq!(reading.code, 0, "{}", reading.out);
+    let new = format!("  - id: page\n    type: machine\n    scope: piece\n    why: scenario:{ID}-1\n    command: sh {TEST}\n");
+    r.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")],
+        "The role seals its gate and runs out of time");
+    r.write("README.md", "Something else on the main branch\n");
+    r.commit("Another change on the main branch");
+    let merged = r.gdd(&["seal", ID, "--merge-main"]);
+    assert_eq!(merged.code, 0, "{}", merged.out);
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    // Past the gate check: what it still lacks is its proofs, not a gate it may add.
+    assert_eq!(checks.facts["refused"], "missing-proofs", "{}", checks.out);
+    // Taken back out, it is no change either.
+    let r2 = project("");
+    r2.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
+    r2.commit("Prepare the existing reviewer gate");
+    start(&r2, false);
+    assert_eq!(r2.report(ID, "reading", &review_text("pass", "yellow", ""), &[]).code, 0);
+    r2.commit_on(&format!("gdd-seal/{ID}"), None,
+        &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")], "Seal a gate");
+    r2.write("README.md", "Something else on the main branch\n");
+    r2.commit("Another change on the main branch");
+    assert_eq!(r2.gdd(&["seal", ID, "--merge-main"]).code, 0);
+    r2.commit_on(&format!("gdd-seal/{ID}"), None, &[(PLAN, &format!("{CONFIG}gates:\n{review}"))], "Take the gate back out");
+    let back = r2.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
+    assert_eq!(back.facts["refused"], "missing-proofs", "{}", back.out);
+}

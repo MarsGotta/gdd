@@ -919,6 +919,10 @@ fn write_ship(
         } else {
             out.say(format!("no backlog item names {id}"));
         }
+        // What is minor never holds the ship: a backlog that can't take it says so.
+        if let Err(fail) = later_to_backlog(l, id, out) {
+            out.say(format!("what its reviews left for later didn't reach the backlog: {}. Add it with gdd backlog add", fail.why));
+        }
     }
     // A zone drawn before its code existed can name a path nobody wrote, and what was built
     // for it lands in another zone, or in none. What ships is when it shows.
@@ -1241,4 +1245,44 @@ pub fn finish(ctx: &Ctx, out: &mut Out) {
         }
         Err(e) => out.say(not_done(e.lines().last().unwrap_or("git commit failed"))),
     }
+}
+
+/// What its reviews left for later, minor by the reviewer's judgment, goes to the backlog as the
+/// change ships, once each and with an item of its own, so nothing minor holds the change and
+/// nothing is lost (decision 374). An item already in the backlog with the same words stays as it is.
+fn later_to_backlog(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
+    let mut later: Vec<String> = vec![];
+    for v in l.entries.iter().filter_map(Entry::event).filter(|v| step(v) == "review") {
+        for line in v["later"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !line.is_empty() && !later.contains(&line) {
+                later.push(line);
+            }
+        }
+    }
+    if later.is_empty() {
+        return Ok(());
+    }
+    let color = l.state.progress.color.clone().unwrap_or_else(|| "yellow".into());
+    let mut added = vec![];
+    change_backlog(&l.project.root, |text| {
+        let mut text = text.to_owned();
+        for what in &later {
+            let items = backlog::items(&text);
+            if items.iter().any(|i| i.what.split_whitespace().collect::<Vec<_>>().join(" ") == *what) {
+                continue;
+            }
+            let item_id = (1..).map(|n| format!("{id}-later-{n}")).find(|c| !items.iter().any(|i| &i.id == c))
+                .expect("an unused id");
+            let item = backlog::Item { id: item_id.clone(), what: what.clone(), color: color.clone(), state: "todo".into(), ..backlog::Item::default() };
+            text = backlog::add(&text, &item).map_err(|e| Fail::missing("gdd/backlog.md", e))?;
+            added.push(item_id);
+        }
+        Ok((!added.is_empty()).then_some(text))
+    })?;
+    if !added.is_empty() {
+        out.say(format!("what its reviews left for later is in the backlog: {}", added.join(", ")));
+        out.fact("later_items", json!(added));
+    }
+    Ok(())
 }

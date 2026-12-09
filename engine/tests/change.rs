@@ -2596,7 +2596,7 @@ fn the_review_block_closes_findings_in_manual_and_run_reports() {
                 "review",
                 "--run",
                 "--command",
-                &format!("'{cmd}' exec --json -m <model>"),
+                &format!("'{cmd}' exec --sandbox danger-full-access --json -m <model>"),
             ])
         } else {
             r.report(
@@ -2688,7 +2688,7 @@ fn run_review(r: &Repo, id: &str, session: &str, findings: &str) {
         "review",
         "--run",
         "--command",
-        &format!("'{codex}' exec --json -m <model>"),
+        &format!("'{codex}' exec --sandbox danger-full-access --json -m <model>"),
     ]);
     assert_eq!(review.code, 0, "{}", review.out);
 }
@@ -2811,7 +2811,7 @@ cat <<'EOF'
 EOF
 "));
     assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
-    let launch = format!("{} exec -m <model>", codex.display());
+    let launch = format!("{} exec --sandbox danger-full-access -m <model>", codex.display());
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
     r.commit("Set up the simulated checks role");
     yellow_brief(&r, "yx", "src/core/app.txt");

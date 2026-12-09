@@ -24,7 +24,12 @@ fn last_brief(r: &Repo, id: &str) -> serde_json::Value {
 #[test]
 fn a_first_brief_above_green_is_refused_until_its_parts_are_decided() {
     let r = Repo::new();
-    for (id, path) in [("y1", CORE), ("r1", PAY)] {
+    // Red and the project's first change, only the person's answer will do (decision 368).
+    let files = sealed_brief(&r, "r1");
+    let red = brief(&r, "r1", &files, PAY, &[]);
+    assert_eq!(red.facts["refused"], "parts-undecided", "{}", red.out);
+    assert!(red.has("is the person's to say"), "{}", red.out);
+    for (id, path) in [("y1", CORE)] {
         let files = sealed_brief(&r, id);
         let refused = brief(&r, id, &files, path, &[]);
         assert_eq!(refused.code, 1, "{}", refused.out);
@@ -310,4 +315,27 @@ fn on_red_the_projects_first_change_goes_whole_only_on_the_persons_word() {
     let briefed = brief(&r, "r1", &files, PAY, &[]);
     assert_eq!(briefed.code, 0, "{}", briefed.out);
     assert_eq!(last_brief(&r, "r1")["parts"], json!({"asked": asked.facts["line"]}));
+}
+
+#[test]
+fn past_the_plans_scenarios_per_change_a_new_change_goes_whole_only_on_the_persons_word() {
+    // Decision 373: past the cap, the person hears how many scenarios it holds; under it, the
+    // orchestrator's reason still holds.
+    let r = Repo::new();
+    let plan = r.read("gdd/blueprint.md");
+    let capped = plan.replacen("limits:\n", "limits:\n  scenarios_per_change: 1\n", 1);
+    assert_ne!(plan, capped, "the fixture plan has limits");
+    r.write("gdd/blueprint.md", &capped);
+    r.commit("Cap the scenarios of a change");
+    r.approve_fixture_plan();
+    let files = sealed_brief(&r, "y1");
+    r.write(&files[1], &format!("{}\n    @brief:y1 @id:y1-2\n    Scenario: It says ok again\n      Given the app\n      When I read its status again\n      Then it says ok\n", ok_feature("y1")));
+    assert_eq!(r.gdd(&["seal", "y1", &files[0], &files[1]]).code, 0);
+    let refused = brief(&r, "y1", &files, CORE, &["--one-thing", "the person asked for it whole"]);
+    assert_eq!(refused.facts["refused"], "parts-undecided", "{}", refused.out);
+    assert!(refused.has("y1 is yellow with 2 scenarios, past the plan's 1 scenarios per change"), "{}", refused.out);
+    assert!(refused.has("gdd ask y1 --of parts \"2 scenarios, yellow: <the proposal, in a line>\""), "{}", refused.out);
+    parts_answered(&r, "y1", "Keep it whole");
+    let briefed = brief(&r, "y1", &files, CORE, &[]);
+    assert_eq!(briefed.code, 0, "{}", briefed.out);
 }

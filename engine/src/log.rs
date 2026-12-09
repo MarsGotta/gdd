@@ -351,7 +351,7 @@ enum Need {
 
 type Field = (&'static str, T, Need);
 
-pub const EVENTS: [&str; 13] = [
+pub const EVENTS: [&str; 14] = [
     "approval",
     "waiver",
     "lower",
@@ -365,6 +365,7 @@ pub const EVENTS: [&str; 13] = [
     "goal",
     "confirm",
     "question",
+    "pause",
 ];
 pub const STEPS: [&str; 15] = [
     "prepare", "reading", "brief", "checks", "build", "gates", "review", "ship", "adjust", "exam",
@@ -456,6 +457,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             // The commit whose unjudged content it keeps (decision 212).
             ("at", Str, May),
         ],
+        // A wait for a tool's usage limit, written as it ends: no minute of it counts (decision 375).
+        ("pause", _) => vec![("from", Str, Must), ("why", Str, Must)],
         ("lower", _) => vec![
             ("who", Str, Must),
             ("why", Str, Must),

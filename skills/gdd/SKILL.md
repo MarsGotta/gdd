@@ -94,7 +94,7 @@ Use these when the request or the person's decision calls for them outside the c
 |---|---|
 | A fix addresses something already shipped | Add `--fixes <change>` to its brief, as in `gdd brief <id> --nature fix --fixes <change>`. |
 | A log line is wrong | `gdd correct <id> --line <n> "<what was wrong>"`. To void it, use `gdd correct <id> --line <n> --void --who "<person>" --why "<their words>"` only on the person's decision and with their words. |
-| Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>`. |
+| Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>`; a review's `LATER:` goes in at ship. |
 | The person declares an emergency | `gdd waiver <id> --who "<person>" --gate <gate> --why "<their words>" --backlog <item>` for a gate the approved plan lets them defer. An emergency is theirs to request. Never propose one. |
 | The person asks to lower the change's color | `gdd lower <id> --to <color> --who "<person>" --why "<their words>"`. Never propose lowering it. You only raise the color. |
 

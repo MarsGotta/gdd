@@ -456,8 +456,9 @@ fn the_decisions_of_a_brief_are_said_as_yours() {
     let lines = format!("{LINES}\nyours: Long lines wrap at 80 characters.\nyours: Titles keep their case, as the person typed them.\nread: gdd/briefs/lines.md\n{CLOSES}");
     assert!(next.has(&lines), "{}", next.out);
     assert!(!next.has("a quoted line") && !next.has("technical decisions you took"), "{}", next.out);
-    // What it won't do yet is said on red only.
-    assert!(!next.has("won't do yet:"), "{}", next.out);
+    // What it won't do yet is said on every color, before anything else (decision 376).
+    let wont = next.out.find("won't do yet: A title longer than the page is cut");
+    assert!(wont.is_some() && wont < next.out.find("yours: Long lines"), "{}", next.out);
     // A brief whose decisions are still the template's, or none, says none.
     for nothing in ["## Decisions\n\n<The technical decisions you took.>\n", "## Decisions\n\nNone.\n"] {
         let plain = Repo::new();
@@ -473,9 +474,11 @@ fn on_red_what_it_wont_do_yet_goes_to_the_person_as_its_consequence() {
     let r = Repo::new();
     red(&r);
     let next = ok(&r, &["next", "lines"]);
-    assert!(next.has("yours: Long lines wrap at 80 characters.\nyours: Titles keep their case, as the person typed them.\nwon't do yet: A title longer than the page is cut, with no way to see the rest (backlog: long-titles).\nread: gdd/briefs/lines.md\n"), "{}", next.out);
+    let wont = next.out.find("won't do yet: A title longer than the page is cut, with no way to see the rest (backlog: long-titles).\n");
+    assert!(wont.is_some() && wont < next.out.find("yours: Long lines"), "{}", next.out);
+    assert!(next.has("yours: Long lines wrap at 80 characters.\nyours: Titles keep their case, as the person typed them.\nread: gdd/briefs/lines.md\n"), "{}", next.out);
     assert!(!next.has("won't do yet: Nothing else"), "{}", next.out);
-    assert!(next.has("Tell each 'won't do yet' to the person as the consequence the brief gives, in their words."), "{}", next.out);
+    assert!(next.has("Start with each 'won't do yet', before anything else, as the consequence the brief gives"), "{}", next.out);
 }
 
 #[test]

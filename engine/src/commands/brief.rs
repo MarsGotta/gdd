@@ -100,9 +100,9 @@ fn stop_message(id: &str, path: Option<&str>, needed: bool) -> R<Option<usize>> 
 /// How the first brief of a change took its request, one thing or parts (decision 178): the
 /// person's answer to a question of parts in its log, whatever it was, `--one-thing` with why, or
 /// `--part-of` the change whose log holds that answer. Above green and when it fixes nothing, one
-/// of them is needed; elsewhere what is given is kept. On red, while the project has shipped no
-/// new change, only the person's answer says it is one thing (decision 368). A later version
-/// decides nothing of it. `retry` is the brief again, without either flag.
+/// of them is needed; elsewhere what is given is kept. On red while the project has shipped no
+/// new change, or past the plan's scenarios per change, only the person's answer says a new change
+/// is one thing (decisions 368 and 373). A later version decides nothing of it. `retry` is the brief again, without either flag.
 fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), retry: &str, out: &mut Out) -> R<Option<Value>> {
     let p = &l.state.progress;
     if log_kind(id) != LogKind::Change || p.brief_line.is_some() {
@@ -123,18 +123,21 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), ret
     {
         return Err(part_not_agreed(id, id, ask));
     }
+    // Only the person says a new change goes whole when it is red and the project's first, or when
+    // it holds more scenarios than the plan's cap (decisions 368 and 373). With no brief yet there
+    // is nothing to count: a new change is refused for its brief first.
+    let count = scenario_count(l, id, a.files);
+    let cap = l.bp.cap(color, "scenarios_per_change");
+    let fixes_nothing = a.fixes.is_none_or(|f| f == "none");
+    let first_red = color == "red" && !crate::ship::has_shipped_new(&l.project, Some(id));
+    let over = count.zip(cap).filter(|(n, cap)| *n as i64 > *cap);
+    let persons = new && fixes_nothing && !a.files.is_empty() && (first_red || over.is_some());
     let kept = match (super::events::parts_answer(l), one_thing, a.part_of) {
         (Some((line, _)), _, _) => json!({"asked": line}),
-        // With no brief yet there is nothing to count: a new change is refused for its brief first.
-        (None, Some(_), None)
-            if new && color == "red" && !a.files.is_empty() && a.fixes.is_none_or(|f| f == "none")
-                && !crate::ship::has_shipped_new(&l.project, Some(id)) =>
-        {
-            return Err(first_on_red(l, id, a.files, retry));
-        }
+        (None, _, None) if persons => return Err(persons_word(id, color, count, over.map(|(_, cap)| cap), retry)),
         (None, Some(why), _) => json!({"one_thing": why}),
         (None, None, Some(other)) => json!({"part_of": other}),
-        (None, None, None) if color == "green" || a.fixes.is_some_and(|f| f != "none") => return Ok(None),
+        (None, None, None) if color == "green" || !fixes_nothing => return Ok(None),
         (None, None, None) => {
             return Err(Fail::refuse(
                 "parts-undecided",
@@ -146,22 +149,31 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), ret
     Ok(Some(kept))
 }
 
-/// The project's first new change on red goes whole only on the person's word, given with how many
-/// scenarios it holds (decision 368): a judgment's or the orchestrator's reason is not enough.
-fn first_on_red(l: &Loaded, id: &str, files: &[String], retry: &str) -> Fail {
+/// How many scenarios a first brief holds: its header's list, or what its features tag for it.
+fn scenario_count(l: &Loaded, id: &str, files: &[String]) -> Option<usize> {
     let read = |f: &str| std::fs::read_to_string(l.project.root.join(f)).ok();
-    let count = scenarios(&l.state.progress, id, read).map(|s| s.len()).filter(|n| *n > 0).or_else(|| {
+    scenarios(&l.state.progress, id, read).map(|s| s.len()).filter(|n| *n > 0).or_else(|| {
         let n: usize = files.iter().filter(|f| f.ends_with(".feature")).filter_map(|f| read(f))
             .map(|text| feature(&text, true).scenarios.iter().filter(|s| s.for_brief(id) == Some(true)).count())
             .sum();
         (n > 0).then_some(n)
-    });
+    })
+}
+
+/// Whether a new change goes whole or in parts is the person's to say, asked with how many
+/// scenarios it holds: a reason of the orchestrator's or a judgment's is not their answer. `over`
+/// is the plan's cap the brief went past, if it did.
+fn persons_word(id: &str, color: &str, count: Option<usize>, over: Option<i64>, retry: &str) -> Fail {
     let scenarios = count.map(|n| format!("{n} scenario{}", if n == 1 { "" } else { "s" }));
     let held = scenarios.as_ref().map_or_else(String::new, |s| format!(" with {s}"));
-    let said = scenarios.map_or_else(|| "red".to_owned(), |s| format!("{s}, red"));
+    let said = scenarios.map_or_else(|| color.to_owned(), |s| format!("{s}, {color}"));
+    let why = match over {
+        Some(cap) => format!("{id} is {color}{held}, past the plan's {cap} scenarios per change: a change of four to eight goes faster"),
+        None => format!("{id} is red{held} and the project's first change"),
+    };
     Fail::refuse(
         "parts-undecided",
-        format!("{id} is red{held} and the project's first change: whether it goes whole or in parts is the person's to say, and a reason of the orchestrator's or a judgment's is not their answer"),
+        format!("{why}, and whether it goes whole or in parts is the person's to say: a reason of the orchestrator's or a judgment's is not their answer"),
         format!("ask them, saying how many scenarios it holds and proposing first the smallest piece someone can use, as gdd-brief's references/proposing-parts.md says: gdd ask {id} --of parts \"{said}: <the proposal, in a line>\", record their answer, whatever it is, with gdd answer {id} \"<their words>\", with --part <id> for each agreed part only on a clear yes, then: {retry}"),
     )
 }
@@ -1156,20 +1168,17 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
         }
         lines.push(format!("read: {file}"));
     }
-    // What the agent chose that no rule says, and on red what the person won't get yet.
+    // What the agent chose that no rule says, and what the person won't get yet, on every color:
+    // that goes first (decision 376).
     let brief_file = format!("gdd/briefs/{id}.md");
-    let mut wont = false;
+    let mut wont: Vec<String> = vec![];
     if let Some(file) = files.keys().find(|f| f.trim_start_matches("./") == brief_file)
         && let Some(text) = git::show(root, seal, file)
     {
         let listed = |title: &str| crate::project::section(&text, title).map(|s| crate::project::items(&s)).unwrap_or_default();
-        let mut said: Vec<String> = listed("Decisions").into_iter().map(|d| format!("yours: {d}")).collect();
-        if p.color_now() == Some("red") {
-            let later = listed("What it won't do yet");
-            wont = !later.is_empty();
-            said.extend(later.into_iter().map(|w| format!("won't do yet: {w}")));
-        }
-        if !said.is_empty() {
+        let said: Vec<String> = listed("Decisions").into_iter().map(|d| format!("yours: {d}")).collect();
+        wont = listed("What it won't do yet").into_iter().map(|w| format!("won't do yet: {w}")).collect();
+        if !said.is_empty() || !wont.is_empty() {
             found = true;
             lines.extend(said);
             lines.push(format!("read: {file}"));
@@ -1226,7 +1235,7 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
     if lines.iter().any(|line| line.starts_with("unchecked: ")) {
         guidance.push("Mark each 'unchecked' as something you took as true of the outside without seeing it.".into());
     }
-    if wont {
+    if !wont.is_empty() {
         guidance.push(WONT.into());
     }
     if from_ticket {
@@ -1248,9 +1257,10 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
             && matches!(log::result(v), "pass" | "fix"))
         .find_map(|(_, v)| v["understood"].as_str());
     if let Some(understood) = understood {
-        guidance.push("Give 'understood' first: it is what a reader who saw only the brief took the change to do.".into());
+        guidance.push("Give 'understood' right after what it won't do yet: it is what a reader who saw only the brief took the change to do.".into());
         lines.insert(0, format!("understood: {understood}"));
     }
+    lines.splice(0..0, wont);
     Some((guidance, lines))
 }
 
@@ -1338,8 +1348,8 @@ fn checks_by_what(l: &Loaded, brief: &Value, paths_unknown: bool) -> Option<Stri
     (!parts.is_empty()).then(|| format!("gates: {}", parts.join("; ")))
 }
 
-/// How a red brief's "What it won't do yet" reaches the person.
-const WONT: &str = "Tell each 'won't do yet' to the person as the consequence the brief gives, in their words.";
+/// How a brief's "What it won't do yet" reaches the person, first (decision 376).
+const WONT: &str = "Start with each 'won't do yet', before anything else, as the consequence the brief gives, in their words, and ask whether it can wait: in one run a payment shipped with no order and no stock taken, and the person had approved it without hearing that.";
 
 /// The `brief` step: the planned color from the paths, the base, the files with their hashes and
 /// the seal's tip, which must hold those same files.

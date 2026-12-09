@@ -10,7 +10,7 @@ On the first reading, start from the recorded goal and the behavior the draft pr
 4. **Twice, or from two places.** What happens if someone repeats the action, tries again when they get no answer, or acts at the same time as someone else?
 5. **What the person would answer.** Even when they delegate the build, rounding, limits and timing belong to them. Which value did you choose? State it, including any limit you ruled out, as an `@assumed` rule. When they leave it to you or no question remains, use the usual rule in their field and show your assumption so they can correct it.
 6. **What waits for later.** If a part waits for another backlog item, does the product still tell the truth about what happened and what is available? If it doesn't, that part goes in this change with its scenario. A line under question 7 isn't enough.
-7. **What it won't do.** Tell the person under "What it won't do yet", three at most, each as a consequence they can weigh. "Until you can save a draft, closing it means starting again." Never as what stays as it was.
+7. **What it won't do.** Tell the person under "What it won't do yet", three at most, each as a consequence they can weigh. "Until you can save a draft, closing it means starting again." Never as what stays as it was. Never put there something the request names: leaving it out splits the request, which the person decides. The approval starts with these lines.
 
 When a change has an effect visible elsewhere, require both an `@assumed` rule for when it changes and a scenario that says what is visible there afterwards. Number the finding even if the brief leaves that effect for later. Ask for both even when the brief already checks the person who acts or could make "What it won't do yet" clearer.
 

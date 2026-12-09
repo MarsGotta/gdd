@@ -1054,6 +1054,7 @@ fn main() {
                     timeout: timeout.map(Duration::from_secs),
                     adapter: adapter.clone(),
                     part: part.clone(),
+                    limit_wait: Duration::from_secs(5 * 60),
                 },
             ),
         ),
