@@ -1201,7 +1201,7 @@ pub struct Waiver<'a> {
     pub who: &'a str,
     pub check: &'a str,
     pub why: &'a str,
-    pub backlog: &'a str,
+    pub backlog: Option<&'a str>,
     pub limit: Option<&'a str>,
     pub to: Option<i64>,
     /// Where the person gave it, when they say so (decision 213).
@@ -1299,9 +1299,15 @@ pub(super) fn waiver_action<'a>(
             Some(at) => Some(git::commit_of(&ctx.root, at).ok_or(Fail::missing(at, format!("--at {at} names no commit here")))?),
             None => None,
         };
-        check_id(w.backlog)?;
-        if !state::product_id(w.backlog) {
-            return Err(Fail::usage(format!("--backlog needs a product item id. {} is reserved for the project", w.backlog)));
+        let followup = format!("{id}-unjudged");
+        let backlog = match w.backlog {
+            Some(item) => item,
+            None if keeps => &followup,
+            None => return Err(Fail::usage("a waiver needs --backlog <item>")),
+        };
+        check_id(backlog)?;
+        if !state::product_id(backlog) {
+            return Err(Fail::usage(format!("--backlog needs a product item id. {backlog} is reserved for the project")));
         }
         // A waiver is the person's to give, never the agent's: who they are and their words.
         let limit = match (w.limit, w.to, &at) {
@@ -1310,8 +1316,8 @@ pub(super) fn waiver_action<'a>(
             _ => String::new(),
         };
         let again = format!(
-            "gdd waiver {id} --who <person> --gate {} --why \"<their words>\" --backlog {}{limit}",
-            w.check, w.backlog
+            "gdd waiver {id} --who <person> --gate {} --why \"<their words>\" --backlog {backlog}{limit}",
+            w.check
         );
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
@@ -1339,7 +1345,7 @@ pub(super) fn waiver_action<'a>(
             ("who", json!(who)),
             ("gate", json!(w.check)),
             ("why", json!(why)),
-            ("backlog", json!(w.backlog)),
+            ("backlog", json!(backlog)),
         ]);
         if let Some(place) = w.place {
             m.insert("where".into(), json!(place));
@@ -1366,7 +1372,15 @@ pub(super) fn waiver_action<'a>(
         if let Some(at) = &at {
             let (start, judged) = super::shipping::judged_commit(l).unwrap_or_default();
             let main = git::main_branch(&ctx.root);
-            match crate::ship::went_in_at(&ctx.root, id, &main, &start, &judged, at) {
+            let review_open = l.state.progress.ship_without_review().is_some();
+            if review_open && !super::shipping::landed_on_main(&ctx.root, &main, at) {
+                return Err(Fail::refuse(
+                    "out-of-order",
+                    format!("{at} is not a landing commit on {main}'s own line"),
+                    format!("the waiver names the commit gdd ship {id} --done named in its refusal"),
+                ));
+            }
+            match crate::ship::went_in_at(&ctx.root, id, &main, &start, &judged, at, review_open) {
                 Err(crate::ship::NotIn { code: "unjudged", at: Some(a), .. }) if &a == at => {}
                 Err(crate::ship::NotIn { code: "unjudged", why, at: None }) => {
                     return Err(Fail::refuse(
@@ -1442,7 +1456,7 @@ pub(super) fn waiver_action<'a>(
         let mut opened = false;
         if let Some((file, text)) = &mut board {
             let item = backlog::Item {
-                id: w.backlog.into(),
+                id: backlog.into(),
                 what: super::items::waiver_what(id, &ev),
                 color: l.state.progress.color.clone().unwrap_or_default(),
                 state: "todo".into(),
@@ -1485,9 +1499,9 @@ pub(super) fn waiver_action<'a>(
         }
         if opened {
             if undoing {
-                out.say(format!("added {} to the backlog, which keeps their decision in sight", w.backlog));
+                out.say(format!("added {backlog} to the backlog, which keeps their decision in sight"));
             } else {
-                out.say(format!("added {} to the backlog, so the change goes through what it left afterwards", w.backlog));
+                out.say(format!("added {backlog} to the backlog, so the change goes through what it left afterwards"));
             }
         }
         out.fact("line", line);

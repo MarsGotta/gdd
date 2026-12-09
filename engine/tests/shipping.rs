@@ -2677,6 +2677,109 @@ fn what_nobody_judged_ships_only_on_the_persons_waiver() {
     assert_eq!(d.code, 0, "{}", d.out);
 }
 
+/// Decision 388: the person's waiver records an already-made merge and keeps its open findings.
+#[test]
+fn a_fix_already_merged_needs_the_persons_waiver_and_keeps_its_findings() {
+    let r = tracked_logs_repo();
+    yellow_through_gates(&r, "y1");
+    let findings = "f1 src/core/app.txt:1 misses the restored state | @id:y1-1\nf2 src/core/app.txt:1 repeats the saved entry | @id:y1-1";
+    let review = r.report("y1", "review", &review_text("fix", "yellow", findings), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    let done = || r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(done().facts["refused"], "out-of-order");
+    assert_eq!(r.gdd(&["ship", "y1", "--bookkeeping"]).facts["refused"], "out-of-order");
+
+    for path in ["features/y1.feature", "gdd/briefs/y1.md"] {
+        std::fs::remove_file(r.path(path)).unwrap();
+    }
+    r.git(&["merge", "--no-ff", "-m", "The person keeps the change", "work/y1"]);
+    let landed = r.git(&["rev-parse", "main"]);
+    let log = r.path("gdd/log/y1.jsonl");
+    let board = r.path("gdd/backlog.md");
+    let original_log = std::fs::read_to_string(&log).unwrap();
+    let original_board = std::fs::read_to_string(&board).unwrap();
+    let refused = done();
+    assert_eq!(refused.facts["refused"], "unjudged", "{}", refused.out);
+    for line in findings.lines() {
+        assert!(refused.has(line), "{}", refused.out);
+    }
+    assert!(refused.has(&landed), "{}", refused.out);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), original_log);
+    assert_eq!(std::fs::read_to_string(&board).unwrap(), original_board);
+
+    let keep = r.gdd(&["waiver", "y1", "--gate", "unjudged", "--at", &landed, "--who", "Person", "--why", "Keep this change and fix these cases later"]);
+    assert_eq!(keep.code, 0, "{}", keep.out);
+    let ship = done();
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    let events = r.log_lines("y1");
+    let shipped = events.iter().find(|e| e["step"] == "ship").unwrap();
+    assert_eq!(shipped["head"], landed);
+    assert!(shipped["unjudged"].is_string(), "{shipped}");
+    let backlog = std::fs::read_to_string(&board).unwrap();
+    assert_eq!(ship.facts["later_items"].as_array().unwrap().len(), 2);
+    for what in ["misses the restored state", "repeats the saved entry"] {
+        assert_eq!(backlog.matches(what).count(), 1, "{backlog}");
+    }
+    let verified = r.gdd(&["verify", "y1"]);
+    assert_eq!(verified.facts["errors"], 0, "{}", verified.out);
+    assert!(verified.has("which the person kept"), "{}", verified.out);
+
+    let without_waiver = std::fs::read_to_string(&log).unwrap().lines()
+        .filter(|line| !line.contains("\"event\":\"waiver\"")).collect::<Vec<_>>().join("\n");
+    std::fs::write(&log, format!("{without_waiver}\n")).unwrap();
+    let verified = r.gdd(&["verify", "y1"]);
+    assert!(verified.has("no waiver of theirs"), "{}", verified.out);
+}
+
+#[test]
+fn an_unreviewed_rebuild_can_be_kept_only_at_its_landing_commit() {
+    let r = tracked_logs_repo();
+    yellow_through_gates(&r, "y1");
+    let findings = "f1 src/core/app.txt:1 misses the restored state | @id:y1-1";
+    let review = r.report("y1", "review", &review_text("fix", "yellow", findings), &[]);
+    assert_eq!(review.code, 0, "{}", review.out);
+    r.commit_on("work/y1", None, &[("src/core/app.txt", "ok, rebuilt\n")], "Rebuild");
+    let build = r.report("y1", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(build.code, 0, "{}", build.out);
+    let gates = r.gdd(&["gates", "y1"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let keep = |at: &str| r.gdd(&["waiver", "y1", "--gate", "unjudged", "--at", at, "--who", "Person", "--why", "Keep the work"]);
+    let work = r.git(&["rev-parse", "work/y1"]);
+    let early = keep(&work);
+    assert_eq!(early.facts["refused"], "out-of-order", "{}", early.out);
+
+    let landed = platform_squash(&r, "work/y1", &[]);
+    let refused = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(refused.facts["refused"], "unjudged", "{}", refused.out);
+    assert!(refused.has(&landed), "{}", refused.out);
+    assert!(refused.has(findings), "{}", refused.out);
+    let kept = keep(&landed);
+    assert_eq!(kept.code, 0, "{}", kept.out);
+    let shipped = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(shipped.facts["head"], landed, "{}", shipped.out);
+    assert!(r.read("gdd/backlog.md").contains("misses the restored state"));
+    let verified = r.gdd(&["verify", "y1"]);
+    assert_eq!(verified.facts["errors"], 0, "{}", verified.out);
+}
+
+#[test]
+fn an_unreviewed_merge_cannot_keep_unseen_edits_to_its_log() {
+    let r = tracked_logs_repo();
+    yellow_through_gates(&r, "y1");
+    let path = "gdd/log/y1.jsonl";
+    let existing = r.read(path);
+    let edited = format!("{existing}{{\"contract\":\"gdd/2\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"y1\",\"event\":\"step\",\"step\":\"note\"}}\n");
+    let landed = platform_squash(&r, "work/y1", &[(path, &edited)]);
+    // The local copy now agrees with the merge, but the layer never put that log in Git.
+    r.write_as_it_is(path, &edited);
+    let refused = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(refused.facts["refused"], "unjudged", "{}", refused.out);
+    assert!(!refused.has("gdd waiver"), "{}", refused.out);
+    let kept = r.gdd(&["waiver", "y1", "--gate", "unjudged", "--at", &landed, "--who", "Person", "--why", "Keep the work"]);
+    assert_eq!(kept.facts["refused"], "unjudged", "{}", kept.out);
+    assert_eq!(r.read(path), edited);
+}
+
 /// Decision 213: the description is printed once, as the lines a pull request takes.
 #[test]
 fn the_description_is_printed_once() {

@@ -274,6 +274,9 @@ fn order_and_caps(
         // What went in that nobody judged stays in sight too, kept by the person (decision 212).
         if st == "ship" && let Some(why) = v["unjudged"].as_str() {
             f.push(line, "warning", "unjudged", format!("it shipped with what nobody judged, which the person kept: {why}"));
+            if crate::ship::kept_unjudged(&p, str_of(v, "head")).is_none() {
+                f.push(line, "error", "unjudged", "it says the person kept what nobody judged, and no waiver of theirs since its gates names that commit".into());
+            }
         }
         if st == "gates" {
             // A check is left only by the emergency gate, which a person opens with a waiver.
@@ -461,7 +464,7 @@ pub fn check_git(
             }
             "ship" => {
                 c.shipped_in_main(line, v, &p, main_tip.as_deref());
-                c.shipped_what_was_judged(line, v, &p);
+                c.shipped_what_was_judged(line, v, &p, main_tip.as_deref());
             }
             "release" => c.release(line, v, main_tip.as_deref()),
             "research" => c.research(line, v),
@@ -827,20 +830,20 @@ impl GitCheck<'_> {
 
     /// What shipped is what was judged, or differs from it only in the bookkeeping; a review
     /// before the last gates holds only when nothing after it touched the change's files.
-    fn shipped_what_was_judged(&mut self, line: usize, v: &Value, p: &Progress) {
+    fn shipped_what_was_judged(&mut self, line: usize, v: &Value, p: &Progress, main_tip: Option<&str>) {
         use crate::judged;
         let (root, id) = (self.root, self.id);
         let g = p.last_gates.as_ref().and_then(|g| g.head.clone());
-        // What went in that nobody judged ships on the person's waiver alone (decision 212).
         let kept = v["unjudged"].is_string();
-        if kept && crate::ship::kept_unjudged(p, str_of(v, "head")).is_none() {
-            self.found.push(line, "error", "unjudged", "it says the person kept what nobody judged, and no waiver of theirs since its gates names that commit".into());
-        }
         // And only what --done would let them keep: nothing that wrote the layer's own logs.
         let start = p.last_gates.as_ref().map(|g| g.start.as_str()).unwrap_or_default();
+        let review_open = p.ship_without_review().is_some();
         if kept
             && let (Some(h), Some(g)) = (v["head"].as_str(), &g)
-            && !crate::ship::keepable(root, id, self.main, start, g, h)
+            && (!matches!(
+                crate::ship::went_in_at(root, id, self.main, start, g, h, review_open),
+                Err(crate::ship::NotIn { code: "unjudged", at: Some(at), .. }) if at == h
+            ) || review_open && main_tip.is_some_and(|tip| !crate::ship::on_main_line(root, h, tip)))
         {
             self.found.push(line, "error", "unjudged", format!("what it kept at {h} nobody keeps: it wrote the layer's own logs or backlog, or isn't where the change went in with what nobody judged"));
         }
@@ -858,7 +861,8 @@ impl GitCheck<'_> {
                 ),
             );
         }
-        if let (Some(r), Some(g)) = (p.last_review.as_ref(), &g)
+        if !(kept && review_open)
+            && let (Some(r), Some(g)) = (p.last_review.as_ref(), &g)
             && let Some(rh) = &r.head
             && rh != g
             && !judged::only_bookkeeping(root, id, rh, g)

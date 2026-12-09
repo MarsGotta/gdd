@@ -78,6 +78,14 @@ fn fetch_main(root: &Path, remote: &str, main: &str) -> Result<String, String> {
     git::commit_of(root, "FETCH_HEAD").ok_or_else(|| format!("{remote} gave no {main}"))
 }
 
+pub(super) fn landed_on_main(root: &Path, main: &str, at: &str) -> bool {
+    let Some(tip) = git::commit_of(root, &git::branch_ref(main)) else { return false };
+    crate::ship::on_main_line(root, at, &tip)
+        || main_remote(root, main).and_then(|remote| fetch_main(root, &remote, main).ok())
+            .is_some_and(|fetched| git::is_ancestor(root, &tip, &fetched)
+                && crate::ship::on_main_line(root, at, &fetched))
+}
+
 /// Bring this copy's main up to `tip`, fetched from `from`, when it only falls behind it: the
 /// copy's logs and backlog, which hold more than any branch's, are set aside and put back as
 /// `--merge` does. Then what comes next here sees the change shipped. Otherwise, what to do.
@@ -178,6 +186,18 @@ pub(super) fn way_back_or_decision(l: &Loaded, id: &str) -> String {
 /// for the state being ready, so a head nobody judged never goes in.
 fn ready_to_ship(l: &Loaded, id: &str) -> R<()> {
     allowed(l, id, "ship", None)?;
+    ship_requirements(l, id)?;
+    if l.state.next.step != "ship" {
+        return Err(Fail::refuse(
+            "out-of-order",
+            format!("{id} isn't ready to ship: {}", l.state.next.say),
+            way_on(l, id),
+        ));
+    }
+    Ok(())
+}
+
+fn ship_requirements(l: &Loaded, id: &str) -> R<()> {
     // Nothing ships from a seal that moved where the layer didn't record it, as nothing is judged.
     if let Some((said, way)) = super::gating::seal_moved(l, id) {
         return Err(Fail::refuse("seal-moved", format!("{said}, so nothing ships from it"), way));
@@ -186,13 +206,6 @@ fn ready_to_ship(l: &Loaded, id: &str) -> R<()> {
         // A brief the layer has still to read is the agent's to write; a decision is the person's.
         let code = if l.state.progress.undoing.is_some() { "needs-person" } else { "undoing-form" };
         return Err(Fail::refuse(code, why, way_back_or_decision(l, id)));
-    }
-    if l.state.next.step != "ship" {
-        return Err(Fail::refuse(
-            "out-of-order",
-            format!("{id} isn't ready to ship: {}", l.state.next.say),
-            way_on(l, id),
-        ));
     }
     Ok(())
 }
@@ -920,7 +933,12 @@ fn write_ship(
             out.say(format!("no backlog item names {id}"));
         }
         // What is minor never holds the ship: a backlog that can't take it says so.
-        if let Err(fail) = later_to_backlog(l, id, out) {
+        let findings = if unjudged.is_some() && l.state.progress.ship_without_review().is_some() {
+            open_findings(l)
+        } else {
+            Vec::new()
+        };
+        if let Err(fail) = later_to_backlog(l, id, findings, out) {
             out.say(format!("what its reviews left for later didn't reach the backlog: {}. Add it with gdd backlog add", fail.why));
         }
     }
@@ -965,9 +983,16 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         let l = load_attempt(ctx, id, "ship", out)?;
         need_repo(ctx, "shipping is checked against git")?;
         let main = git::main_branch(&ctx.root);
-        ready_to_ship(&l, id)?;
-        let head = ship_head(&l, id)?;
-        let (judged, first_with_floor) = judged_for(ctx, &l, id, &head)?;
+        let ready = ready_to_ship(&l, id);
+        let review_open = ready.as_ref().is_err_and(|f| f.reason == "out-of-order"
+            && l.state.progress.ship_without_review() == Some(f.why.as_ref()));
+        let (judged, mut first_with_floor) = if review_open {
+            let Some((_, judged)) = judged_commit(&l) else { return ready };
+            (judged, false)
+        } else {
+            ready.clone()?;
+            judged_for(ctx, &l, id, &ship_head(&l, id)?)?
+        };
         let main_tip = git::commit_of(&ctx.root, &git::branch_ref(&main)).ok_or(Fail::missing(
             format!("refs/heads/{main}"),
             format!("there is no {main} branch"),
@@ -983,7 +1008,7 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         let branch_tip = gv.branch.as_ref().and_then(|b| {
             git::commit_of(&ctx.root, &format!("refs/heads/{b}")).map(|t| (b.clone(), t))
         });
-        if let Some((branch, tip)) = &branch_tip
+        if !review_open && let Some((branch, tip)) = &branch_tip
             && !stands(tip)
         {
             return Err(Fail::refuse(
@@ -1027,6 +1052,31 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                 Err(e) => out.say(format!("{} couldn't be fetched: {e}", crate::gates::quote(r))),
             }
         }
+        let review_only = review_open && went.is_ok();
+        let before_landing = if review_open {
+            if matches!(&went, Err(n) if n.code == "not-merged") {
+                return ready;
+            }
+            ship_requirements(&l, id)?;
+            first_with_floor = check_floor(&l, id, &start, &judged)?;
+            if l.state.progress.nature() == "undo" {
+                super::sealing::check_undo(ctx, &l, &start, &judged)?;
+            }
+            let before = match &went {
+                Ok(crate::ship::WentIn::Merged { tip, .. }) => Some(tip.clone()),
+                Ok(crate::ship::WentIn::Content { .. }) => Some(judged.clone()),
+                _ => None,
+            };
+            went = crate::ship::unreviewed_landing(&ctx.root, id, &main, &start, went);
+            if let Err(n) = &mut went {
+                for finding in open_findings(&l) {
+                    n.why.push_str(&format!("\n- {finding}"));
+                }
+            }
+            before
+        } else {
+            None
+        };
         let refused = |n: crate::ship::NotIn| {
             let place = crate::gates::quote(place);
             let instead = match n.code {
@@ -1035,6 +1085,9 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                 ),
                 // What wrote the layer's own logs nobody keeps: the way out is undoing it.
                 "unjudged" => match &n.at {
+                    Some(at) if review_open => format!(
+                        "show the person what landed and the open findings (gdd ask {id} --of waiver \"<what landed and what the review found>\"). If they decide to keep it, record their decision: gdd waiver {id} --gate unjudged --at {at} --who \"<person>\" --why \"<their words>\", then gdd ship {id} --done {place}. If they decide to undo it, they revert {at} in {main}"
+                    ),
                     Some(at) => format!(
                         "it is in {main} either way, and what to do is the person's: ask them (gdd ask {id} --of waiver \"<what went in that nobody judged>\"). To undo it they revert it in {main}, and the change ships again; to keep it, their waiver records it for that commit: gdd waiver {id} --who <person> --gate {} --at {at} --why \"<their words>\" --backlog <item>, then gdd ship {id} --done {place}",
                         crate::ship::UNJUDGED
@@ -1082,7 +1135,7 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
                 ));
                 (tip.clone(), None, tip)
             }
-            Ok(crate::ship::WentIn::Content { files, at }) => {
+            Ok(crate::ship::WentIn::Content { files, at, .. }) => {
                 out.say(format!(
                     "matched by content: {main} took at {} exactly what was judged at {} in each of the {files} files the change touched, and nothing else, though not its commits (a merge by squash or rebase)",
                     git::short(&at),
@@ -1094,9 +1147,9 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
         };
         // What the main branch held there that the change didn't: `--merge` refuses a change
         // behind the main branch, and here the merge is already made.
-        let mut behind = git::diff_names(&ctx.root, &shipped, &landed).unwrap_or_default();
+        let mut behind = git::diff_names(&ctx.root, before_landing.as_deref().unwrap_or(&shipped), &landed).unwrap_or_default();
         behind.retain(|p| !crate::judged::is_bookkeeping(p));
-        if first_with_floor && (unjudged.is_some() || !behind.is_empty()) {
+        if first_with_floor && (!behind.is_empty() || unjudged.is_some() && !review_only) {
             return Err(Fail::refuse(
                 "missing-floor", "the first new change landed in a tree its form and start gates never judged",
                 format!("have the checks role confirm the form and start gates and judge what will ship. Tell the person what already landed: gdd launch {id} checks"),
@@ -1247,17 +1300,24 @@ pub fn finish(ctx: &Ctx, out: &mut Out) {
     }
 }
 
-/// What its reviews left for later, minor by the reviewer's judgment, goes to the backlog as the
-/// change ships, once each and with an item of its own, so nothing minor holds the change and
-/// nothing is lost (decision 374). An item already in the backlog with the same words stays as it is.
-fn later_to_backlog(l: &Loaded, id: &str, out: &mut Out) -> R<()> {
-    let mut later: Vec<String> = vec![];
-    for v in l.entries.iter().filter_map(Entry::event).filter(|v| step(v) == "review") {
-        for line in v["later"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !line.is_empty() && !later.contains(&line) {
-                later.push(line);
-            }
+fn open_findings(l: &Loaded) -> Vec<String> {
+    log::events(&l.entries).into_iter().rev().map(|(_, v)| v)
+        .find(|v| step(v) == "review").filter(|v| v["verdict"] != "pass")
+        .and_then(|v| v["findings"].as_array()).into_iter().flatten()
+        .filter_map(|f| f["what"].as_str().map(|what| format!("{} {} {what}", str_of(f, "id"), str_of(f, "where"))))
+        .collect()
+}
+
+/// When the change ships, its reviews' later items and any findings the person kept go to the
+/// backlog, once each (decisions 374 and 388).
+fn later_to_backlog(l: &Loaded, id: &str, findings: Vec<String>, out: &mut Out) -> R<()> {
+    let noted = l.entries.iter().filter_map(Entry::event).filter(|v| step(v) == "review")
+        .flat_map(|v| v["later"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    let mut later = Vec::new();
+    for line in noted.chain(findings.iter().map(String::as_str)) {
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "/");
+        if !line.is_empty() && !later.contains(&line) {
+            later.push(line);
         }
     }
     if later.is_empty() {

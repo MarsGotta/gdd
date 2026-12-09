@@ -1466,6 +1466,7 @@ impl Progress {
                 && self.kind == Some(LogKind::Blueprint) => Ok(()),
             "step" => self.allows_round(
                 bp, step(v), v["head"].as_str(), !strings(&v["setup_gates"]).is_empty(),
+                v["unjudged"].is_string() && crate::ship::kept_unjudged(self, str_of(v, "head")).is_some(),
             ),
             "goal" if self.kind != Some(LogKind::Blueprint) => {
                 Err(("out-of-order", "a goal is recorded in the blueprint log".into()))
@@ -1624,10 +1625,10 @@ impl Progress {
 
     /// Whether a step may be written next. `head` is the commit a gates step would judge.
     pub fn allows_step(&self, bp: Option<&Blueprint>, st: &str, head: Option<&str>) -> Allowed {
-        self.allows_round(bp, st, head, false)
+        self.allows_round(bp, st, head, false, false)
     }
 
-    fn allows_round(&self, bp: Option<&Blueprint>, st: &str, head: Option<&str>, setting_up: bool) -> Allowed {
+    fn allows_round(&self, bp: Option<&Blueprint>, st: &str, head: Option<&str>, setting_up: bool, kept: bool) -> Allowed {
         let kind = self.kind.unwrap_or(LogKind::Change);
         if kind == LogKind::Blueprint {
             return match st {
@@ -1771,7 +1772,7 @@ impl Progress {
                     }
                 }
             }
-            "ship" => self.may_ship(kind, bp.is_some_and(|b| self.needs_person_review(b)), &color)?,
+            "ship" => self.may_ship(kind, bp.is_some_and(|b| self.needs_person_review(b)), &color, kept)?,
             _ => {}
         }
         // Last, so that `verify`, which only warns of it in older logs, still finds what else is wrong.
@@ -1861,9 +1862,21 @@ impl Progress {
         Ok(())
     }
 
+    /// The review-order refusal that `--done` can turn into a decision about an existing merge.
+    pub(crate) fn ship_without_review(&self) -> Option<&'static str> {
+        if self.kind != Some(LogKind::Change) {
+            return None;
+        }
+        match self.last_review.as_ref().map(|r| r.verdict.as_str()) {
+            None => Some("a ship before its review passed"),
+            Some("fix") => Some("a ship after a review that said fix"),
+            _ => None,
+        }
+    }
+
     /// A change ships when its gates and its review passed on the same work, and after the
-    /// person's review where its color asks for one; a setup log, when its trial passed.
-    fn may_ship(&self, kind: LogKind, person_reviews: bool, color: &str) -> Allowed {
+    /// person's review where its color asks for one. A waiver can record work already in main.
+    fn may_ship(&self, kind: LogKind, person_reviews: bool, color: &str, kept: bool) -> Allowed {
         if kind == LogKind::Change {
             let Some(g) = &self.last_gates else {
                 return Err(("out-of-order", "a ship before its gates passed".into()));
@@ -1871,25 +1884,27 @@ impl Progress {
             if !g.passed {
                 return Err(("out-of-order", "a ship after gates that failed".into()));
             }
-            let Some(r) = &self.last_review else {
-                return Err(("out-of-order", "a ship before its review passed".into()));
-            };
-            if r.verdict != "pass" {
-                return Err((
-                    "out-of-order",
-                    format!("a ship after a review that said {}", r.verdict),
-                ));
-            }
-            // A review before the last gates may hold for a later head that only brought
-            // bookkeeping or the main branch: git says so, in `verify`.
-            if let (Some(gh), Some(rh)) = (&g.head, &r.head)
-                && gh != rh
-                && r.line > g.line
-            {
-                return Err((
-                    "out-of-order",
-                    "a ship whose gates and review judged different heads".into(),
-                ));
+            // The waiver is the person's decision for the commit in main: it stands for the
+            // review's verdict, never for the person's own review where the color asks for one.
+            if let Some(why) = self.ship_without_review() {
+                if !kept {
+                    return Err(("out-of-order", why.into()));
+                }
+            } else {
+                let Some(r) = &self.last_review else {
+                    return Err(("out-of-order", "a ship before its review passed".into()));
+                };
+                if r.verdict != "pass" {
+                    return Err(("out-of-order", format!("a ship after a review that said {}", r.verdict)));
+                }
+                // A review before the last gates may hold for a later head that only brought
+                // bookkeeping or the main branch: git says so, in `verify`.
+                if let (Some(gh), Some(rh)) = (&g.head, &r.head)
+                    && gh != rh
+                    && r.line > g.line
+                {
+                    return Err(("out-of-order", "a ship whose gates and review judged different heads".into()));
+                }
             }
         } else if self
             .last_review

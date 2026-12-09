@@ -174,7 +174,7 @@ enum Cmd {
         #[arg(long)]
         why: String,
         #[arg(long)]
-        backlog: String,
+        backlog: Option<String>,
         #[arg(long)]
         limit: Option<String>,
         #[arg(long)]
@@ -838,7 +838,7 @@ fn main() {
                     who,
                     check,
                     why,
-                    backlog,
+                    backlog: backlog.as_deref(),
                     limit: limit.as_deref(),
                     to: *to,
                     place: place.as_deref(),

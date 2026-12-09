@@ -271,7 +271,7 @@ pub enum WentIn {
     FastForward { tip: String },
     /// By squash or rebase: the commits of the main branch that brought the change's files, the
     /// last one `at`, hold exactly what was judged in each of its `files`, and nothing else.
-    Content { files: usize, at: String },
+    Content { files: usize, at: String, first: String },
 }
 
 /// Why what the main branch holds can't be said to be what was judged: a refusal's code and words,
@@ -302,14 +302,58 @@ pub fn kept_unjudged<'a>(p: &'a crate::state::Progress, at: &str) -> Option<&'a 
 /// What went in at `at`, taken for the main branch's tip, of a change judged at `judged` from
 /// `start`: what `--done` finds there. A person keeps it only where this is `unjudged` with that
 /// very `at`, which never wrote the layer's logs or backlog; a waiver and verify hold it to that.
-pub fn went_in_at(root: &Path, id: &str, main: &str, start: &str, judged: &str, at: &str) -> Result<WentIn, NotIn> {
+pub fn went_in_at(root: &Path, id: &str, main: &str, start: &str, judged: &str, at: &str, review_open: bool) -> Result<WentIn, NotIn> {
     let stands = |c: &str| c == judged || crate::judged::only_bookkeeping(root, id, judged, c);
-    went_in(root, id, main, at, start, judged, None, &stands)
+    let went = went_in(root, id, main, at, start, judged, review_open.then_some(at), &stands);
+    if review_open { unreviewed_landing(root, id, main, start, went) } else { went }
 }
 
-/// Whether a person may keep what nobody judged at `at` ([`went_in_at`]).
-pub fn keepable(root: &Path, id: &str, main: &str, start: &str, judged: &str, at: &str) -> bool {
-    matches!(went_in_at(root, id, main, start, judged, at), Err(NotIn { code: "unjudged", at: Some(a), .. }) if a == at)
+/// A landing commit belongs to the main branch's first-parent line.
+pub(crate) fn on_main_line(root: &Path, at: &str, tip: &str) -> bool {
+    at == tip || git::is_ancestor(root, at, tip)
+        && git::first_parents(root, at, tip).ok().and_then(|line| {
+            git::parents(root, line.first()?).into_iter().next()
+        }).as_deref() == Some(at)
+}
+
+/// A landed change with a fix or no review is also unjudged. A copy on main can already hold
+/// the files the merge wrote, so only a bookkeeping receipt can vouch for a change to them.
+pub(crate) fn unreviewed_landing(
+    root: &Path, id: &str, main: &str, start: &str, went: Result<WentIn, NotIn>,
+) -> Result<WentIn, NotIn> {
+    let (at, from, extra) = match went {
+        Ok(WentIn::Merged { merge, .. }) => {
+            let from = format!("{merge}^1");
+            (merge, Some(from), None)
+        }
+        Ok(WentIn::FastForward { tip }) => (tip, Some(start.to_owned()), None),
+        Ok(WentIn::Content { at, first, .. }) => {
+            let from = format!("{first}^1");
+            (at, Some(from), None)
+        }
+        Err(NotIn { code: UNJUDGED, at: Some(at), why }) => {
+            let from = if git::parents(root, &at).len() > 1 { Some(format!("{at}^1")) }
+                else { git::merge_base(root, start, &at) };
+            (at, from, Some(why))
+        }
+        Err(n) => return Err(n),
+    };
+    let commits = crate::judged::bookkeeping_commits(root, id);
+    let wrote_logs = from.and_then(|from| git::diff_names(root, &from, &at).ok()).is_none_or(|paths| {
+        paths.iter().filter(|p| crate::judged::is_bookkeeping(p)).any(|p| {
+            !git::blob_at(root, &at, p).is_some_and(|blob| {
+                commits.iter().any(|(_, files)| files.get(p) == Some(&blob))
+            })
+        })
+    });
+    let mut why = format!("{id} landed in {main} at {at} without a passing review");
+    if let Some(extra) = extra {
+        why.push_str(&format!(". {extra}"));
+    }
+    if wrote_logs {
+        why.push_str(". The merge changed the layer's logs or backlog without a bookkeeping receipt");
+    }
+    Err(unjudged(&at, wrote_logs, why))
 }
 
 /// In the main branch at `at`, with what nobody judged; never to keep when it wrote the layer's
@@ -357,7 +401,7 @@ pub fn went_in(
 ) -> Result<WentIn, NotIn> {
     if !git::is_ancestor(root, judged, main_tip) {
         return by_content(root, id, main, main_tip, start, judged)
-            .map(|(files, at)| WentIn::Content { files, at });
+            .map(|(files, at, first)| WentIn::Content { files, at, first });
     }
     let base = (!start.is_empty())
         .then(|| git::merge_base(root, start, main_tip))
@@ -461,7 +505,7 @@ pub fn went_in(
 /// and the layer's bookkeeping, and the last of them must hold the judged blob of every file the
 /// change touched. Commits before the first of them and after the last, which touch none of its
 /// files, are taken for other changes; one between them can't be told from the change, and is
-/// refused. Returns how many files matched and the commit where it landed.
+/// refused. Returns how many files matched and the last and first commits that brought them.
 pub fn by_content(
     root: &Path,
     id: &str,
@@ -469,7 +513,7 @@ pub fn by_content(
     main_tip: &str,
     start: &str,
     judged: &str,
-) -> Result<(usize, String), NotIn> {
+) -> Result<(usize, String, String), NotIn> {
     let missing = |why: String| {
         not_in(
             "not-merged",
@@ -534,5 +578,5 @@ pub fn by_content(
             },
         ));
     }
-    Ok((files, line[last].clone()))
+    Ok((files, line[last].clone(), line[first].clone()))
 }

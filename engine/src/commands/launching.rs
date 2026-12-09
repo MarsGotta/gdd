@@ -2395,7 +2395,7 @@ fn launch_seat(ctx: &Ctx, id: &str, args: &LaunchArgs, out: &mut Out) -> R<()> {
     })).ok_or_else(|| bad_answer("the seat must raise a cap named in the question above the current cap and spend"))?;
     let backlog = format!("seat-{id}-{}", ask.line);
     let waiver = Waiver {
-        who: agent, check: limit, why: &why, backlog: &backlog, limit: Some(limit),
+        who: agent, check: limit, why: &why, backlog: Some(&backlog), limit: Some(limit),
         to: Some(to), place: Some("layer launch"), at: None,
     };
     super::events::waiver_action(ctx, id, &waiver, Some(&l))(out)

@@ -4,6 +4,7 @@ Open the recipes for the product's areas and the team's way of working during Pr
 
 - [Software](software.md) covers the pyramid, dependencies between pieces and what the project's runners report.
 - [Web](web.md) covers visual prototypes, browser gates and accessibility.
+- [Desktop](desktop.md) covers native startup, headless UI checks and where to run gates that open windows.
 - [Design](design.md) covers comparing the result with a design the person wants followed.
 - [Trackers](trackers.md) covers how stories become goals and how the backlog follows the tracker.
 - [GitHub Platform](github-platform.md) covers repository permissions and the probes that show what they enforce.

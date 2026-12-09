@@ -119,7 +119,7 @@ pub fn is_bookkeeping(path: &str) -> bool {
 
 /// The bookkeeping commits the layer made for a change, as its journal in the working copy keeps
 /// them: each commit with the blob of every file it changed.
-fn bookkeeping_commits(
+pub(crate) fn bookkeeping_commits(
     root: &std::path::Path,
     id: &str,
 ) -> Vec<(String, BTreeMap<String, String>)> {
