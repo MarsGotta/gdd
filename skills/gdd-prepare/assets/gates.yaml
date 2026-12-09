@@ -55,6 +55,11 @@ gates:
   #   checks: each change
   #   after: [<producer gate id>]
 
+# Optional: what the install and the gates get in their environment, such as the toolchain the
+# project pins first on PATH. $NAME takes the layer's own value.
+# env:
+#   PATH: "<the pinned toolchain's bin folder>:$PATH"
+
 # Optional dependency map. Print one dependent path per line.
 # affected: "<map command taking <touched> or <since>>"
 

@@ -258,6 +258,34 @@ pub fn split_front_matter(text: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// A name a shell takes for a variable.
+fn env_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A value of `env` with each `$NAME` or `${NAME}` taken from the layer's own environment.
+fn expand(value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, next) = match after.strip_prefix('{').and_then(|inner| inner.split_once('}')) {
+            Some(braced) => braced,
+            None => after.split_at(after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len())),
+        };
+        if env_name(name) {
+            out.push_str(&std::env::var(name).unwrap_or_default());
+        } else {
+            out.push('$');
+        }
+        rest = if env_name(name) { next } else { after };
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Read YAML into JSON values, failing loudly with the reader's own message.
 pub fn read_yaml(text: &str) -> Result<Value, String> {
     if text.trim().is_empty() {
@@ -796,6 +824,14 @@ impl Blueprint {
 
     pub(crate) fn gate_key(&self) -> &'static str {
         if self.front["contract"] == crate::CONTRACT { "gates" } else { "checks" }
+    }
+
+    /// What `install`, `affected` and every gate's command get in their environment besides the
+    /// layer's own, such as a `PATH` that puts the toolchain the project pins first. A `$NAME` or
+    /// `${NAME}` in a value is the layer's own variable, empty when it has none.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let Value::Object(vars) = &self.front["env"] else { return vec![] };
+        vars.iter().filter_map(|(name, value)| Some((name.clone(), expand(value.as_str()?)))).collect()
     }
 
     /// The command that gives a fresh copy of the repository what the checks need, such as the
@@ -1355,6 +1391,11 @@ impl Blueprint {
         let mut p = self.mixed_gate_keys();
         if let Some((why, _)) = self.gate_problem() {
             p.push(why);
+        }
+        match &self.front["env"] {
+            Value::Null => {}
+            Value::Object(vars) if vars.iter().all(|(name, value)| env_name(name) && value.is_string()) => {}
+            _ => p.push("env is not a map of variable names to text: the gates run without it".into()),
         }
         match self.contract().as_deref() {
             Some(crate::CONTRACT | crate::OLD_CONTRACT) => {}

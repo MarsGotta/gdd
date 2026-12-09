@@ -491,3 +491,33 @@ install: echo installed >> installed
         }
     }
 }
+
+/// The plan's `env` reaches the install and every gate, so they run with the toolchain the project
+/// pins rather than whatever the layer's own PATH holds: a folder put first on PATH, and a variable
+/// that takes the layer's own `$HOME`.
+#[test]
+fn the_plans_env_reaches_the_install_and_every_gate() {
+    let tools = tempfile::tempdir().unwrap();
+    let tool = tools.path().join("pinned-node");
+    std::fs::write(&tool, "#!/bin/sh\necho 26.14.0\n").unwrap();
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&tool).status().unwrap().success());
+    let bp = format!(r#"---
+contract: gdd/2
+env:
+  PATH: {}:$PATH
+  PINNED: ${{HOME}}/pinned
+install: pinned-node > installed
+affected: "test \"$(pinned-node)\" = 26.14.0 && printf '%s\\n' <touched>"
+gates:
+  - id: ready
+    type: machine
+    command: test "$(cat installed)" = 26.14.0 && test "$(pinned-node)" = 26.14.0 && test "$PINNED" = "$HOME/pinned"
+---
+"#, tools.path().display());
+    let r = Repo::with(&bp);
+    build_page(&r);
+    let run = r.gdd(&["gates", ID]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "ready" && g["result"] == "pass"), "{}", run.out);
+    assert_eq!(run.facts["affected"]["used"], true, "{}", run.out);
+}

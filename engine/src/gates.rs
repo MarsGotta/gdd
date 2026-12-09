@@ -736,11 +736,12 @@ fn read_lossy(output: &Path) -> String {
     String::from_utf8_lossy(&std::fs::read(output).unwrap_or_default()).into_owned()
 }
 
-/// Run one check's command with `sh -c` in a directory, standard input closed, its output to a
-/// file, and say what came out in its last `lines` lines. One that runs past `timeout` seconds is
-/// stopped and has failed: its output ends saying so, and `past` says whose limit that was.
+/// Run one check's command with `sh -c` in a directory, with the plan's `env` added to the layer's
+/// own, standard input closed, its output to a file, and say what came out in its last `lines`
+/// lines. One that runs past `timeout` seconds is stopped and has failed: its output ends saying
+/// so, and `past` says whose limit that was.
 pub fn run_check(
-    dir: &Path,
+    (dir, env): (&Path, &[(String, String)]),
     check: &str,
     command: &str,
     output: &Path,
@@ -751,7 +752,7 @@ pub fn run_check(
     let started = std::time::Instant::now();
     let ended = crate::runs::create_new(output).and_then(|f| {
         let mut c = Command::new("sh");
-        c.arg("-c").arg(command).current_dir(dir).stdin(Stdio::null());
+        c.arg("-c").arg(command).current_dir(dir).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null());
         match f.try_clone() {
             Ok(e) => c.stderr(e),
             Err(_) => c.stderr(Stdio::null()),
@@ -906,7 +907,7 @@ mod tests {
     fn runs_a_command() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("o.txt");
-        let r = run_check(dir.path(), "x", "echo one; echo two >&2; exit 3", &out, 5, 60, "");
+        let r = run_check((dir.path(), &[]), "x", "echo one; echo two >&2; exit 3", &out, 5, 60, "");
         assert_eq!(r.exit, Some(3));
         assert!(!r.passed);
         assert!(r.tail.contains("one") && r.tail.contains("two"));
@@ -916,7 +917,7 @@ mod tests {
     fn stops_a_command_at_its_timeout() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("o.txt");
-        let r = run_check(dir.path(), "x", "echo waiting; sleep 30", &out, 5, 2, PAST_ITS_TIMEOUT);
+        let r = run_check((dir.path(), &[]), "x", "echo waiting; sleep 30", &out, 5, 2, PAST_ITS_TIMEOUT);
         assert_eq!((r.exit, r.passed), (None, false));
         assert!(r.seconds.unwrap() < 10.0, "{:?}", r.seconds);
         let (said, stopped) = r.tail.split_once('\n').unwrap();

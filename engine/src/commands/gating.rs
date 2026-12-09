@@ -403,10 +403,10 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         let mut prepared = None;
         let mut affected = None;
         if let Some(command) = l.bp.affected().filter(|_| !list) {
-            let mut copy = GateCopy::open(ctx, id, at, &head, out)?;
+            let mut copy = GateCopy::open(ctx, id, at, (&head, l.bp.env()), out)?;
             let seal = [planned_seal(ctx, &l, &start, &paths)?];
             let commands = fill_commands(ctx, &l, id, &start, (&direct, &direct), &seal)?;
-            copy.seal = run_checks((&copy.dir, &copy.outputs), (&seal, &commands.filled), &[], &[], false,
+            copy.seal = run_checks((&copy.dir, &copy.env, &copy.outputs), (&seal, &commands.filled), &[], &[], false,
                 (None, &mut Vec::new(), &mut Vec::new()), out);
             if copy.seal.iter().all(|gate| gate.passed) {
                 copy.install(l.bp.install().filter(|_| install).as_deref(), (&format!("gdd gates {id}"), &head), out)?;
@@ -478,7 +478,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         out.fact("order", order);
         let debt = comparison_debt(&l, &paths, &plan, &commands)?;
         let Judged { installed, ran, skipped, place, outputs, debt_paid, debt_found, slow } =
-            judge(ctx, l.bp.install().filter(|_| install), id, at, &head, (&plan, &commands.filled), &reporting, &maps, Pass::Change(debt.as_ref(), prepared), out)?;
+            judge(ctx, (l.bp.install().filter(|_| install), l.bp.env()), id, at, &head, (&plan, &commands.filled), &reporting, &maps, Pass::Change(debt.as_ref(), prepared), out)?;
         // A check that passed and failed on this same commit is flaky: with the person's rule of
         // quarantine it reports from its next run on, for a while; this run counts as it came out.
         let flaky = super::gate_states::flaky_now(&l.entries, &head, &ran);
@@ -783,7 +783,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
         gates::order_by_cost(&mut plan, &l.entries, l.bp.cheap_seconds());
         let commands = fill_commands(ctx, &l, &format!("--{trigger}"), &head, (&[], &[]), &plan)?;
         let Judged { installed, ran, place, outputs, slow, .. } = judge(
-            ctx, l.bp.install().filter(|_| at.is_none()), id, at, &head, (&plan, &commands.filled), &[], &[], Pass::Project(trigger), out,
+            ctx, (l.bp.install().filter(|_| at.is_none()), l.bp.env()), id, at, &head, (&plan, &commands.filled), &[], &[], Pass::Project(trigger), out,
         )?;
         let mut fields = obj(vec![
             ("step", json!("gates")),
@@ -924,7 +924,7 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: Option<&str>,
     out.fact("head", head.as_str());
     out.fact("start", start.as_str());
     let Judged { ran, skipped, place, outputs, .. } =
-        judge(ctx, l.bp.install().filter(|_| install), id, at, &head, (&plan, &commands.filled), &[], &[], Pass::Probe(check), out)?;
+        judge(ctx, (l.bp.install().filter(|_| install), l.bp.env()), id, at, &head, (&plan, &commands.filled), &[], &[], Pass::Probe(check), out)?;
     let passed = ran.iter().all(|r| r.passed);
     out.say(format!("probed {} in {place}. Outputs in {}", git::short(&head), outputs.display()));
     out.fact("skipped", skipped);
@@ -984,6 +984,8 @@ struct Judged {
 struct GateCopy<'a> {
     root: &'a Path,
     dir: PathBuf,
+    /// The plan's `env`, which its install and its gates get.
+    env: Vec<(String, String)>,
     place: Place,
     _temp: Option<tempfile::TempDir>,
     outputs: PathBuf,
@@ -992,15 +994,15 @@ struct GateCopy<'a> {
 }
 
 impl<'a> GateCopy<'a> {
-    fn open(ctx: &'a Ctx, id: &str, at: Option<&Path>, head: &str, out: &mut Out) -> R<Self> {
+    fn open(ctx: &'a Ctx, id: &str, at: Option<&Path>, (head, env): (&str, Vec<(String, String)>), out: &mut Out) -> R<Self> {
         let outputs = runs_dir(&ctx.root, id, "gates", out)?;
         let (dir, place, _temp) = place_for(ctx, at, head)?;
-        Ok(Self { root: &ctx.root, dir, place, _temp, outputs, installed: None, seal: vec![] })
+        Ok(Self { root: &ctx.root, dir, env, place, _temp, outputs, installed: None, seal: vec![] })
     }
 
     fn install(&mut self, command: Option<&str>, judgment: (&str, &str), out: &mut Out) -> R<()> {
         self.installed = command.map(|cmd| {
-            install_in(&self.dir, &self.outputs, cmd, judgment, crate::blueprint::CHECK_TIMEOUT, out)
+            install_in((&self.dir, &self.env), &self.outputs, cmd, judgment, crate::blueprint::CHECK_TIMEOUT, out)
         }).transpose()?;
         Ok(())
     }
@@ -1023,7 +1025,7 @@ fn affected_paths(copy: &GateCopy<'_>, command: &str, start: &str, head: &str, t
     let command = format!("(\n{command}\n) > {}", gates::quote(&stdout.to_string_lossy()));
     let output = copy.outputs.join("affected.stderr");
     started("affected", &output);
-    let ran = gates::run_check(&copy.dir, "affected", &command, &output, 5,
+    let ran = gates::run_check((&copy.dir, &copy.env), "affected", &command, &output, 5,
         crate::blueprint::CHECK_TIMEOUT, gates::PAST_ITS_TIMEOUT);
     if !ran.passed {
         return Err(ran.exit.map_or_else(|| "could not finish".into(), |exit| format!("exited {exit}")));
@@ -1047,7 +1049,7 @@ fn affected_paths(copy: &GateCopy<'_>, command: &str, start: &str, head: &str, t
 #[allow(clippy::too_many_arguments)]
 fn judge(
     ctx: &Ctx,
-    install: Option<String>,
+    (install, env): (Option<String>, Vec<(String, String)>),
     id: &str,
     at: Option<&Path>,
     head: &str,
@@ -1069,7 +1071,7 @@ fn judge(
     let ready = prepared.is_some();
     let mut copy = match prepared {
         Some(copy) => *copy,
-        None => GateCopy::open(ctx, id, at, head, out)?,
+        None => GateCopy::open(ctx, id, at, (head, env), out)?,
     };
     // A probe consults the seal before spending time preparing the selected check.
     let (seal, checks) = plan.split_at(usize::from((probe || ready) && plan.first().is_some_and(|gate| gate.check == "seal")));
@@ -1078,7 +1080,7 @@ fn judge(
     let mut ran = std::mem::take(&mut copy.seal);
     if !ready {
         ran = run_checks(
-            (&copy.dir, &copy.outputs), (seal, commands), reporting, maps, false, (None, &mut debt_paid, &mut debt_found), out,
+            (&copy.dir, &copy.env, &copy.outputs), (seal, commands), reporting, maps, false, (None, &mut debt_paid, &mut debt_found), out,
         );
     }
     let installed = (|| -> R<_> {
@@ -1089,7 +1091,7 @@ fn judge(
             copy.install(install.as_deref(), (&command, head), out)?;
         }
         ran.extend(run_checks(
-            (&copy.dir, &copy.outputs), (checks, commands), reporting, maps, project, (debt, &mut debt_paid, &mut debt_found), out,
+            (&copy.dir, &copy.env, &copy.outputs), (checks, commands), reporting, maps, project, (debt, &mut debt_paid, &mut debt_found), out,
         ));
         Ok(copy.installed.take())
     })();
@@ -1112,11 +1114,11 @@ fn judge(
         return Err(Fail::refuse(
             "environment",
             format!(
-                "the gate {} ended with exit 127, command not found: the fresh copy lacks what it needs, such as the project's dependencies. It judged nothing, and nothing was written",
+                "the gate {} ended with exit 127, command not found: the fresh copy lacks what it needs, such as the project's dependencies or the toolchain it pins. It judged nothing, and nothing was written",
                 r.check
             ),
             format!(
-                "run the gates where the dependencies are installed: {command} --at <a directory with {} checked out, and clean>. For good, the blueprint names the command that installs them (install: <command>), a change to the blueprint the person approves",
+                "run the gates where the dependencies are installed: {command} --at <a directory with {} checked out, and clean>. For good, the blueprint names the command that installs them (install: <command>) and puts a pinned toolchain first on the gates' PATH (env: PATH: <its bin folder>:$PATH), a change to the blueprint the person approves",
                 git::short(head)
             ),
         ));
@@ -1298,7 +1300,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, pr
         None => "the commit it shipped in, since the one its gates judged is gone",
     };
     let mut plan = vec![];
-    let mut install = None;
+    let (mut install, mut env) = (None, vec![]);
     let mut from_main = Map::new();
     for (n, check) in owes.iter().enumerate() {
         let (bp, fallback) = owed_from(ctx, l, id, check)?;
@@ -1310,7 +1312,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, pr
         }
         // They were left under one approved blueprint as a rule: its install is the first one's.
         if n == 0 {
-            install = bp.install();
+            (install, env) = (bp.install(), bp.env());
         }
         let Some(mut gate) = bp.check(check).filter(|c| c.kind == "machine" && c.command.is_some()) else {
             return Err(Fail::refuse(
@@ -1343,7 +1345,7 @@ fn owed_gates(ctx: &Ctx, l: &Loaded, id: &str, at: Option<&Path>, list: bool, pr
     // they are all of one tier and the seal is never owed. None of them only reports: what it
     // owed passes or fails.
     let Judged { installed, ran, place, outputs, slow, .. } =
-        judge(ctx, install.filter(|_| prepare), id, at, &head, (&plan, &commands.filled), &[], &[], Pass::Change(None, None), out)?;
+        judge(ctx, (install.filter(|_| prepare), env), id, at, &head, (&plan, &commands.filled), &[], &[], Pass::Change(None, None), out)?;
     let mut m = obj(vec![
         ("step", json!("gates")),
         ("start", json!(start)),
@@ -1765,7 +1767,7 @@ fn place_for(
 /// with no `timeout` gets. If it fails, or is stopped there, the copy can't judge anything, and
 /// that isn't the change failing: nothing is written, no round counts.
 fn install_in(
-    dir: &Path,
+    (dir, env): (&Path, &[(String, String)]),
     outputs: &Path,
     cmd: &str,
     (command, head): (&str, &str),
@@ -1774,7 +1776,7 @@ fn install_in(
 ) -> R<Value> {
     let file = outputs.join("install.out");
     started("install", &file);
-    let r = gates::run_check(dir, "install", cmd, &file, 5, timeout, gates::PAST_AN_INSTALL);
+    let r = gates::run_check((dir, env), "install", cmd, &file, 5, timeout, gates::PAST_AN_INSTALL);
     let said = format!(
         "{:<10} {} exit {} in {} s",
         "install",
@@ -1798,7 +1800,7 @@ fn install_in(
                 outputs.join("install.out").display()
             ),
             format!(
-                "if it is the environment (no network, a registry that is down), try once more, or run the gates where the dependencies are installed: {command} --at <a directory with {} checked out, and clean>. If the change broke it, it is the builder's to fix: tell the person",
+                "if it is the environment (no network, a registry that is down), try once more, or run the gates where the dependencies are installed: {command} --at <a directory with {} checked out, and clean>. Exit 127 is a command the copy can't find: a toolchain the project pins goes first on the gates' PATH through the plan's env (env: PATH: <its bin folder>:$PATH), a change to the plan the person approves. If the change broke it, it is the builder's to fix: tell the person",
                 git::short(head)
             ),
         ));
@@ -1818,6 +1820,7 @@ struct DebtComparison<'a> {
     commands: &'a GateCommands<'a>,
     base: Option<&'a str>,
     install: Option<String>,
+    env: Vec<(String, String)>,
     pieces: BTreeMap<String, Vec<String>>,
     outstanding: Vec<backlog::Debt>,
     paid: Vec<backlog::Debt>,
@@ -1872,7 +1875,7 @@ fn comparison_debt<'a>(
     }
     Ok(Some(DebtComparison {
         root, plan, commands, base: debt_base(l),
-        install: l.bp.install(), pieces, outstanding, paid,
+        install: l.bp.install(), env: l.bp.env(), pieces, outstanding, paid,
     }))
 }
 
@@ -1884,7 +1887,7 @@ impl DebtComparison<'_> {
         if let Some(install) = &self.install {
             let path = output.with_extension("base-install.out");
             started("install (base)", &path);
-            if !gates::run_check(&dir, "install", install, &path, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL).passed {
+            if !gates::run_check((&dir, &self.env), "install", install, &path, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL).passed {
                 return None;
             }
         }
@@ -1901,7 +1904,7 @@ impl DebtComparison<'_> {
             let command = self.commands.filled.get(&producer.check)?;
             started(&format!("{} (base)", producer.check), &path);
             let mut run = super::inventory::with_junit(&dir, producer.junit.as_deref(), &path, || {
-                gates::run_check(&dir, &producer.check, command, &path, 5, producer.timeout, gates::PAST_ITS_TIMEOUT)
+                gates::run_check((&dir, &self.env), &producer.check, command, &path, 5, producer.timeout, gates::PAST_ITS_TIMEOUT)
                     .failing_for(producer.fails_for.as_ref())
             });
             run.failing_on(&path, &producer.fails_on);
@@ -1915,7 +1918,7 @@ impl DebtComparison<'_> {
         let path = output.with_extension("base.out");
         started(&format!("{} (base)", gate.check), &path);
         let mut run = super::inventory::with_junit(&dir, gate.junit.as_deref(), &path, || {
-            gates::run_check(&dir, &gate.check, command, &path, 5, gate.timeout, gates::PAST_ITS_TIMEOUT)
+            gates::run_check((&dir, &self.env), &gate.check, command, &path, 5, gate.timeout, gates::PAST_ITS_TIMEOUT)
         });
         if run.failing_on(&path, &gate.fails_on) || gate.fails_for.is_some() {
             return None;
@@ -2005,7 +2008,7 @@ fn compare_failures(
 /// Run the computed order. A seal failure stops the pass, and the before-review tier waits for a
 /// clean result from the gates already run.
 fn run_checks(
-    (dir, outputs): (&Path, &Path),
+    (dir, env, outputs): (&Path, &[(String, String)], &Path),
     (plan, commands): (&[gates::Planned], &std::collections::BTreeMap<String, String>),
     reporting: &[String],
     maps: &[String],
@@ -2034,7 +2037,7 @@ fn run_checks(
         let output = outputs.join(format!("{}.out", p.check));
         started(&p.check, &output);
         let mut r = super::inventory::with_junit(dir, p.junit.as_deref(), &output, || {
-            gates::run_check(dir, &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT)
+            gates::run_check((dir, env), &p.check, &command, &output, lines, p.timeout, gates::PAST_ITS_TIMEOUT)
                 .failing_for(p.fails_for.as_ref())
         });
         let policy_failed = r.failing_on(&output, &p.fails_on) || p.fails_for.is_some();
@@ -2102,7 +2105,7 @@ mod tests {
     fn an_install_that_waits_for_ever_is_stopped_and_judges_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let mut out = Out::new("gates");
-        let stopped = install_in(dir.path(), dir.path(), "sleep 30", ("gdd gates g1", "abc"), 2, &mut out);
+        let stopped = install_in((dir.path(), &[]), dir.path(), "sleep 30", ("gdd gates g1", "abc"), 2, &mut out);
         let fail = stopped.unwrap_err();
         assert_eq!(fail.reason, "environment");
         let said = fail.lines.join("\n");

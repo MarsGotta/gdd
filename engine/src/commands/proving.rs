@@ -236,9 +236,10 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
     }
     let outputs = runs_dir(&ctx.root, id, "prove", out)?;
     let plan = l.project.checked_blueprint_at(seal)?;
+    let env = plan.as_ref().unwrap_or(&l.bp).env();
     if let Some(install) = plan.as_ref().unwrap_or(&l.bp).install() {
         let log = outputs.join("install.out");
-        let r = gates::run_check(&copy.dir, "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
+        let r = gates::run_check((&copy.dir, &env), "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
         if !r.passed {
             return Err(Fail::refuse(
                 "environment",
@@ -248,7 +249,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
         }
     }
     let output = outputs.join("output.txt");
-    let ran = gates::run_check(&copy.dir, a.gate, &command, &output, 1, crate::blueprint::CHECK_TIMEOUT, "an hour, the most a proof runs");
+    let ran = gates::run_check((&copy.dir, &env), a.gate, &command, &output, 1, crate::blueprint::CHECK_TIMEOUT, "an hour, the most a proof runs");
     let output = output.canonicalize().unwrap_or(output);
     let blob = git::out(&ctx.root, &["hash-object", "--end-of-options", &output.to_string_lossy()]).ok();
     out.journal = Some(json!({"prove": {

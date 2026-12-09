@@ -744,7 +744,7 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
                     output.display()
                 );
                 let mut ran = with_junit(&dir, junit, &output, || gates::run_check(
-                    &dir,
+                    (&dir, &l.bp.env()),
                     &id,
                     &command,
                     &output,
