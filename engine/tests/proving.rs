@@ -351,6 +351,16 @@ fn a_deviation_into_what_git_ignores_is_refused() {
     let refused = prove(&r, &["stock", "rejects", "--to", &to, "--deviation", &patch.to_string_lossy(), "--", "exit 1"]);
     assert_eq!(refused.facts["refused"], "not-on-seal", "{}", refused.out);
     assert!(refused.has("gdd/log/cache.txt"), "{}", refused.out);
+    // Refused before it was applied: it left nothing in the copy.
+    let copy = std::path::PathBuf::from(refused.facts["copy"].as_str().unwrap());
+    assert!(!copy.join("gdd/log/cache.txt").exists());
+    // Nor can it stop ignoring the path it writes to: a deviation of what git ignores is refused.
+    std::fs::write(&patch, "--- a/.gitignore\n+++ b/.gitignore\n@@ -1 +0,0 @@\n-gdd/log/\n--- /dev/null\n+++ b/gdd/log/cache.txt\n@@ -0,0 +1 @@\n+planted\n").unwrap();
+    let unignoring = prove(&r, &["stock", "rejects", "--to", &to, "--deviation", &patch.to_string_lossy(), "--", "exit 1"]);
+    assert_eq!(unignoring.facts["refused"], "not-on-seal", "{}", unignoring.out);
+    assert!(unignoring.has(".gitignore"), "{}", unignoring.out);
+    assert!(!copy.join("gdd/log/cache.txt").exists());
+    assert_eq!(std::fs::read_to_string(copy.join(".gitignore")).unwrap(), "gdd/log/\n");
 }
 
 #[cfg(unix)]

@@ -211,14 +211,22 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
     let mut deviation = None;
     if let Some(patch) = a.deviation {
         let patch = patch.canonicalize().map_err(|e| crate::out::io(patch, e))?;
-        // Applied to the copy's index too, which is the layer's, and read as git's raw list of
-        // paths, as what the seal brought is: a quoted name compares with nothing.
-        copy.git(&["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
-            .map_err(|e| away(format!("the deviation doesn't apply to the seal: {e}")))?;
-        let tree = copy.git(&["write-tree"]).map_err(away)?;
-        let changed = git::diff_names_env(&copy.dir, head, &tree, &copy.env()).map_err(away)?;
+        let patch = patch.to_string_lossy();
+        // Every path it changes, read from the patch as git's raw list before anything is
+        // applied, so a refused one leaves nothing in the copy, and judged against the copy as it
+        // stands at `head`: what the seal brought, a name that isn't text, a rule of what git
+        // ignores, or a path git ignores, which the copy keeps from one proof to the next.
+        let listed = git::run_env(&copy.dir, &["apply", "--check", "--numstat", "-z", "--end-of-options", &patch], &copy.env())
+            .map_err(away)?;
+        if !listed.status.success() {
+            return Err(away(format!("the deviation doesn't apply to {}: {}", git::short(head), String::from_utf8_lossy(&listed.stderr).trim())));
+        }
+        let changed = patch_paths(&String::from_utf8_lossy(&listed.stdout));
         if let Some(file) = changed.iter().find(|file| file.contains(char::REPLACEMENT_CHARACTER)) {
             return Err(away(format!("the deviation changes {file}, a path whose name isn't text the layer can compare")));
+        }
+        if let Some(file) = changed.iter().find(|file| file.rsplit('/').next() == Some(".gitignore") || file.starts_with(".git/")) {
+            return Err(away(format!("the deviation changes {file}, which says what git ignores")));
         }
         let main = git::branch_ref(&git::main_branch(&ctx.root));
         let from = l.state.progress.base.clone().or_else(|| git::merge_base(&ctx.root, seal, &main))
@@ -230,7 +238,6 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         if changed.is_empty() {
             return Err(away("the deviation changes nothing".into()));
         }
-        // What git ignores stays in the copy from one proof to the next: a deviation writes none.
         let mut ask = vec!["check-ignore", "--no-index", "--"];
         ask.extend(changed.iter().map(String::as_str));
         let ignored = git::run_env(&copy.dir, &ask, &copy.env()).map_err(away)?;
@@ -242,6 +249,8 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
             ))),
             _ => return Err(away(format!("git can't say whether the deviation writes where it ignores: {}", String::from_utf8_lossy(&ignored.stderr).trim()))),
         }
+        copy.git(&["apply", "--index", "--end-of-options", &patch])
+            .map_err(|e| away(format!("the deviation doesn't apply to {}: {e}", git::short(head))))?;
         deviation = Some(changed);
     }
     let env = l.project.checked_blueprint_at(head)?.as_ref().unwrap_or(&l.bp).env();
@@ -254,6 +263,21 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         "exit": ran.exit, "output": output, "output_blob": blob,
     }}));
     Ok(Ran { command, exit: ran.exit, output, deviated: deviation.is_some() })
+}
+
+/// The paths of `git apply --numstat -z`: one after the counts, or, for a rename or a copy, the
+/// two that follow them.
+fn patch_paths(listed: &str) -> Vec<String> {
+    let mut parts = listed.split('\0');
+    let mut paths = vec![];
+    while let Some(entry) = parts.next() {
+        match entry.splitn(3, '\t').nth(2) {
+            Some("") => paths.extend(parts.next().into_iter().chain(parts.next()).map(str::to_owned)),
+            Some(path) => paths.push(path.to_owned()),
+            None => {}
+        }
+    }
+    paths
 }
 
 /// The files an install reads to know what to fetch, wherever the tree holds them: a copy installs
