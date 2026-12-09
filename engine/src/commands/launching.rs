@@ -1507,7 +1507,7 @@ fn run_role(
         resuming,
         ..
     } = who;
-    let adapter = adapter_of(a.adapter.as_deref(), &argv[0])?;
+    let adapter = adapter_of(a.adapter.as_deref(), launch::program(argv))?;
     let left = l
         .state
         .limits
@@ -1837,7 +1837,7 @@ fn resume_launch(
     let session = session.filter(|s| launch::valid_session(s))
         .ok_or_else(|| format!("the log names no usable session for the last {role}"))?;
     let (words, _) = launch::argv(template, "<model>", "<prompt>", "<prompt file>")?;
-    let adapter = adapter_of(adapter, &words[0]).map_err(|f| f.why.to_string())?;
+    let adapter = adapter_of(adapter, launch::program(&words)).map_err(|f| f.why.to_string())?;
     let words = launch::resumed(adapter, words, "<prompt>", &session)
         .ok_or_else(|| format!("the launch cannot resume the {role} session {session}"))?;
     let template = gates::quote_words(&words);
@@ -2069,7 +2069,7 @@ fn launch_once(
     // Codex's workspace-write sandbox, which keeps `.git` read-only, the layer adds the project's
     // git folder as the one more folder it may write, the narrowest access that works. A wrapper
     // sets its own sandbox: only Codex named as the program is read.
-    if matches!(role, "checks" | "build" | "review") && Adapter::of_program(&argv[0]) == Adapter::Codex {
+    if matches!(role, "checks" | "build" | "review") && Adapter::of_command(&argv) == Adapter::Codex {
         match launch::codex_sandbox(&argv).as_deref() {
             Some("danger-full-access") => {}
             Some("workspace-write") => {
@@ -2181,7 +2181,7 @@ fn launch_read_only(
     }
     let (mut argv, stdin) = launch::argv(template, &model, prompt, &prompt_file.to_string_lossy())
         .map_err(|e| Fail::refuse("bad-launch", e, &retry))?;
-    let direct = matches!(Adapter::of_program(&argv[0]), Adapter::Claude | Adapter::Codex);
+    let direct = matches!(Adapter::of_command(&argv), Adapter::Claude | Adapter::Codex);
     warn_launch_config(out, &argv);
     let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
     let program = Path::new(&argv[0]);
@@ -2208,7 +2208,7 @@ fn launch_read_only(
         out.say(format!("Run {next} to start the seat."));
         return Ok(None);
     }
-    let adapter = adapter_of(seat.and_then(|(args, _)| args.adapter.as_deref()), &argv[0])?;
+    let adapter = adapter_of(seat.and_then(|(args, _)| args.adapter.as_deref()), launch::program(&argv))?;
     let scratch = tempfile::tempdir().map_err(|e| Fail::missing(format!("{role} working directory"), e.to_string()))?;
     let output = runs.join("output.txt");
     let errors = runs.join("errors.txt");

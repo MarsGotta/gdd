@@ -322,6 +322,17 @@ pub fn local_offset() -> i64 {
     }
 }
 
+/// The program a command runs: the first word, or past `env`, its options and its `NAME=value`
+/// settings, the word after them.
+pub fn program(words: &[String]) -> &str {
+    let mut rest = words.iter().map(String::as_str);
+    let first = rest.next().unwrap_or_default();
+    if Path::new(first).file_name().is_some_and(|name| name == "env") {
+        return rest.find(|word| !word.starts_with('-') && !word.contains('=')).unwrap_or_default();
+    }
+    first
+}
+
 /// The sandbox a Codex command runs its role in: `danger-full-access` for no sandbox, also for a
 /// profile, which the layer can't read and trusts; the mode it names; or with none, the user's Codex
 /// configuration's (decision 372).
@@ -387,6 +398,13 @@ pub enum Adapter {
 }
 
 impl Adapter {
+    /// The tool a command runs, past `env` and its settings: Vivarium's plan launched
+    /// `env OPENCODE_CONFIG_DIR=... opencode run ...`, and reading `env` as the program left
+    /// opencode's output unread (decision 390).
+    pub fn of_command(words: &[String]) -> Adapter {
+        Adapter::of_program(program(words))
+    }
+
     pub fn of_program(program: &str) -> Adapter {
         let base = Path::new(program)
             .file_name()
@@ -975,6 +993,16 @@ mod tests {
         assert_eq!(s.session_id.as_deref(), Some("s1"));
         assert_eq!(s.tokens(), Some(35));
         assert_eq!(s.usage["model-a"].cache_read, 1000);
+    }
+
+    /// A command run through `env` is read as the program after it (decision 390).
+    #[test]
+    fn a_command_through_env_is_read_as_its_program() {
+        let words = |command: &str| command.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(Adapter::of_command(&words("env OPENCODE_CONFIG_DIR=/x A=1 opencode run --format json -m m")), Adapter::Opencode);
+        assert_eq!(Adapter::of_command(&words("/usr/bin/env -i CODEX_HOME=/y codex exec -m m")), Adapter::Codex);
+        assert_eq!(Adapter::of_command(&words("claude -p --model m")), Adapter::Claude);
+        assert_eq!(Adapter::of_command(&words("sh role.sh")), Adapter::Plain);
     }
 
     /// The sandbox a Codex command asks for, as the layer reads it (decision 372).

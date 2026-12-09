@@ -1397,6 +1397,8 @@ What the three reviews of 6 December 2026 fixed in decisions already taken:
 
 389. **The main branch's plan with the gates the brief added runs.** On Vivarium a change added a gate, `cfg-guard`, approved with its brief. Then the main branch's plan changed through Adjust, and the seal took it in with `gdd seal --merge-main`. The gates refused the seal's plan as "neither the version approved with the brief nor main's", and every way out failed: the brief was already approved, Adjust refused the gate because its scenario lives only in the change, and putting the old plan back would have brought it into main. The person had approved both halves, one through Adjust and one with the brief. Now the seal's plan also runs when it is the main branch's with exactly the gates the brief's approval added, and the `install` of either; a gate the main branch's plan also names stays the main branch's, so the brief's version never replaces one approved through Adjust; anything else still needs the person.
 
+390. **A command run through `env` is read as the program after it.** Vivarium launched its opencode builder as `env OPENCODE_CONFIG_DIR=... opencode run --format json`, and the layer took `env` for the program: it read opencode's JSON stream as plain text and found no report, and the Codex sandbox check would have missed a Codex launch through `env` the same way. Now the layer reads the program past `env`, its options and its `NAME=value` settings, wherever it chooses how to read a launch.
+
 ## Still open
 
 - Which caps should hold for separate setup in legacy `gdd/1` plans. A setup log has no change brief, so caps set only for a color do not reach it.
