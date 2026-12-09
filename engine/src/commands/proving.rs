@@ -230,6 +230,18 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         if changed.is_empty() {
             return Err(away("the deviation changes nothing".into()));
         }
+        // What git ignores stays in the copy from one proof to the next: a deviation writes none.
+        let mut ask = vec!["check-ignore", "--no-index", "--"];
+        ask.extend(changed.iter().map(String::as_str));
+        let ignored = git::run_env(&copy.dir, &ask, &copy.env()).map_err(away)?;
+        match ignored.status.code() {
+            Some(1) => {}
+            Some(0) => return Err(away(format!(
+                "the deviation changes {}, which git ignores and the copy keeps from one proof to the next",
+                String::from_utf8_lossy(&ignored.stdout).lines().next().unwrap_or_default()
+            ))),
+            _ => return Err(away(format!("git can't say whether the deviation writes where it ignores: {}", String::from_utf8_lossy(&ignored.stderr).trim()))),
+        }
         deviation = Some(changed);
     }
     let env = l.project.checked_blueprint_at(head)?.as_ref().unwrap_or(&l.bp).env();

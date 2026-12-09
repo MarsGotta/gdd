@@ -341,6 +341,18 @@ fn a_copy_that_is_no_worktree_of_this_repository_is_made_again() {
     assert!(!copy.join("tests.txt").exists());
 }
 
+#[test]
+fn a_deviation_into_what_git_ignores_is_refused() {
+    let r = red_stock();
+    let to = r.dir.path().join("proofs.json").to_string_lossy().to_string();
+    // What git ignores stays in the copy between proofs: a deviation may not write there.
+    let patch = r.dir.path().join("ignored.patch");
+    std::fs::write(&patch, "--- /dev/null\n+++ b/gdd/log/cache.txt\n@@ -0,0 +1 @@\n+planted\n").unwrap();
+    let refused = prove(&r, &["stock", "rejects", "--to", &to, "--deviation", &patch.to_string_lossy(), "--", "exit 1"]);
+    assert_eq!(refused.facts["refused"], "not-on-seal", "{}", refused.out);
+    assert!(refused.has("gdd/log/cache.txt"), "{}", refused.out);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_list_of_proofs_never_reaches_the_layers_files() {
