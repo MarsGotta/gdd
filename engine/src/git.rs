@@ -402,6 +402,16 @@ pub fn diff_names_in(
     Ok(z_list(&o.stdout))
 }
 
+/// The paths that differ between two commits or trees, as `diff_names` lists them, in a
+/// repository named by the environment, such as `GIT_DIR` and `GIT_WORK_TREE`.
+pub fn diff_names_env(root: &Path, a: &str, b: &str, env: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    let o = run_env(root, &["diff", "--name-only", "-z", "--no-renames", "--end-of-options", a, b, "--"], env)?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    Ok(z_list(&o.stdout))
+}
+
 /// Files changed, lines added and lines taken out between two commits, within some pathspecs.
 fn numstat(root: &Path, a: &str, b: &str, specs: &[&str]) -> Option<(i64, i64, i64)> {
     // A start or head read from a log is never taken for an option.

@@ -20,10 +20,7 @@ pub fn for_run(
     what: &str,
     stamp: &str,
 ) -> io::Result<(PathBuf, Option<String>)> {
-    let base = match std::env::var("GDD_RUNS_DIR") {
-        Ok(v) if !v.is_empty() => PathBuf::from(v),
-        _ => std::env::temp_dir().join(format!("gdd-runs-{}", user())),
-    };
+    let base = base();
     let project = base.join(project_folder(root));
     let change = project.join(id);
     if let Some(project_root) = crate::project::output_project(root, &base)? {
@@ -48,6 +45,28 @@ pub fn for_run(
         .tempdir_in(&parent)?
         .keep();
     Ok((leaf, note))
+}
+
+/// `GDD_RUNS_DIR` when it is set, else `gdd-runs-<uid>` in the temporary folder.
+fn base() -> PathBuf {
+    match std::env::var("GDD_RUNS_DIR") {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => std::env::temp_dir().join(format!("gdd-runs-{}", user())),
+    }
+}
+
+/// The folder of one change, `<base>/<project>-<hash>/<id>`, checked level by level as a run's
+/// is, for what lasts from one run to the next, such as the copy gdd prove keeps. It has no
+/// fresh folder to fall back on: one that others could write is refused.
+pub fn change_folder(root: &Path, id: &str) -> io::Result<PathBuf> {
+    let base = base();
+    let project = base.join(project_folder(root));
+    let change = project.join(id);
+    if let Some(project_root) = crate::project::output_project(root, &base)? {
+        crate::project::write_dir(&project_root, &change, false)?;
+    }
+    private(&base).and_then(|_| private(&project)).and_then(|_| private(&change)).map_err(io::Error::other)?;
+    Ok(change)
 }
 
 /// A new folder with a random name that no one had, readable by this user only: `tempfile` makes

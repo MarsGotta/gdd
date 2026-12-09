@@ -205,17 +205,18 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
         words => gates::quote_words(words),
     };
     let outputs = runs_dir(&ctx.root, id, "prove", out)?;
-    let dir = prepared(ctx, l, id, head, &outputs)?;
+    let copy = prepared(ctx, l, id, head, &outputs)?;
+    out.fact("copy", copy.dir.display().to_string());
     let away = |why: String| Fail::refuse("not-on-seal", why, "give in --deviation a patch of the product alone, as git diff writes it");
     let mut deviation = None;
     if let Some(patch) = a.deviation {
         let patch = patch.canonicalize().map_err(|e| crate::out::io(patch, e))?;
         // Applied to the copy's index too, which is the layer's, and read as git's raw list of
         // paths, as what the seal brought is: a quoted name compares with nothing.
-        git::out(&dir, &["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
+        copy.git(&["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
             .map_err(|e| away(format!("the deviation doesn't apply to the seal: {e}")))?;
-        let tree = git::out(&dir, &["write-tree"]).map_err(away)?;
-        let changed = git::diff_names(&dir, head, &tree).map_err(away)?;
+        let tree = copy.git(&["write-tree"]).map_err(away)?;
+        let changed = git::diff_names_env(&copy.dir, head, &tree, &copy.env()).map_err(away)?;
         if let Some(file) = changed.iter().find(|file| file.contains(char::REPLACEMENT_CHARACTER)) {
             return Err(away(format!("the deviation changes {file}, a path whose name isn't text the layer can compare")));
         }
@@ -233,7 +234,7 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
     }
     let env = l.project.checked_blueprint_at(head)?.as_ref().unwrap_or(&l.bp).env();
     let output = outputs.join("output.txt");
-    let ran = gates::run_check((&dir, &env), a.gate, &command, &output, 1, crate::blueprint::CHECK_TIMEOUT, "an hour, the most a proof runs");
+    let ran = gates::run_check((&copy.dir, &env), a.gate, &command, &output, 1, crate::blueprint::CHECK_TIMEOUT, "an hour, the most a proof runs");
     let output = output.canonicalize().unwrap_or(output);
     let blob = git::out(&ctx.root, &["hash-object", "--end-of-options", &output.to_string_lossy()]).ok();
     out.journal = Some(json!({"prove": {
@@ -243,39 +244,81 @@ fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &
     Ok(Ran { command, exit: ran.exit, output, deviated: deviation.is_some() })
 }
 
-/// The copy of `head` the layer prepares once, with the plan's install, at
-/// `.gdd/copies/<id>-prove-<commit>`, for every proof run on that commit: a fresh worktree and an
-/// install for each run made the install of a red change's proofs happen twice for each test.
-/// Before each run it goes back to `head` from an index of its own, so nothing done to it since,
-/// a deviation or an entry marked unchanged among them, counts; what git ignores, such as what
-/// the install left, stays. One copy at a time: a new commit's replaces the last, and the ship
-/// removes it with the roles' copies.
-fn prepared(ctx: &Ctx, l: &Loaded, id: &str, head: &str, outputs: &Path) -> R<PathBuf> {
-    let copies = ctx.root.join(".gdd/copies");
-    let prefix = format!("{id}-prove-");
-    let dir = copies.join(format!("{prefix}{}", &head[..head.len().min(12)]));
-    let missing = |e: String| Fail::missing(format!("a copy of {} to prove in", git::short(head)), e);
-    if !dir.is_dir() {
-        for old in std::fs::read_dir(&copies).into_iter().flatten().flatten() {
-            let commit = old.file_name().to_str().and_then(|n| n.strip_prefix(&prefix)).map(str::to_owned);
-            if commit.is_some_and(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit())) {
-                let _ = git::worktree_remove(&ctx.root, &old.path());
-            }
-        }
-        std::fs::create_dir_all(&copies).map_err(|e| crate::out::io(&copies, e))?;
-        git::worktree_add(&ctx.root, &dir, head).map_err(missing)?;
+/// The files an install reads to know what to fetch, wherever the tree holds them: a copy installs
+/// again when one of them, or the install itself, is not what it was when it last installed.
+const MANIFESTS: [&str; 20] = [
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
+    "bun.lock", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "pyproject.toml", "poetry.lock", "uv.lock",
+    "requirements.txt", "Pipfile.lock", "Gemfile.lock", "composer.lock", "pubspec.lock", "mix.lock",
+];
+
+/// The copy of the change the layer proves in, held for one run: the lock is let go with it.
+struct Copy {
+    dir: PathBuf,
+    /// Its folder in the project's git directory, which git named for it.
+    admin: PathBuf,
+    _lock: std::fs::File,
+}
+
+impl Copy {
+    /// Git on the copy alone, named outright: no `.git` file in it chooses the repository.
+    fn git(&self, args: &[&str]) -> Result<String, String> {
+        git::out_env(&self.dir, args, &self.env())
     }
-    let git_path = |name: &str| git::out(&dir, &["rev-parse", "--path-format=absolute", "--git-path", name]).map(PathBuf::from).map_err(missing);
-    let _ = std::fs::remove_file(git_path("index")?);
-    git::out(&dir, &["-c", "core.sparseCheckout=false", "reset", "-q", "--hard", head]).map_err(missing)?;
-    git::out(&dir, &["clean", "-fdq"]).map_err(missing)?;
-    let ready = git_path("gdd-prepared")?;
-    if !ready.exists() {
-        let plan = l.project.checked_blueprint_at(head)?;
-        if let Some(install) = plan.as_ref().unwrap_or(&l.bp).install() {
+
+    fn env(&self) -> [(&str, &str); 2] {
+        [("GIT_DIR", self.admin.to_str().unwrap_or_default()), ("GIT_WORK_TREE", self.dir.to_str().unwrap_or_default())]
+    }
+}
+
+/// The copy of the change the layer proves in, prepared once and kept in the change's own folder
+/// of the layer's runs, outside the project: a fresh worktree and an install for each run made a
+/// red change's install happen about twice for each test. Before each run, under a lock, it is
+/// checked to be a worktree this repository registered, made again where it isn't, and brought
+/// back to `head`, the seal or the build the gates judged, from an index of its own, so nothing
+/// a run, a deviation or a hand left in what git tracks carries over. What git ignores, such as
+/// what the install left, stays; it installs again when the install or a file it reads changed.
+fn prepared(ctx: &Ctx, l: &Loaded, id: &str, head: &str, outputs: &Path) -> R<Copy> {
+    let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
+    let missing = |e: String| Fail::missing(format!("a copy of {} to prove in", git::short(head)), e);
+    let folder = crate::runs::change_folder(&root, id).map_err(|e| missing(e.to_string()))?;
+    let lock_file = folder.join("prove.lock");
+    let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&lock_file)
+        .and_then(|file| file.lock().map(|()| file)).map_err(|e| crate::out::io(&lock_file, e))?;
+    let dir = folder.join("prove");
+    let common = git::out(&root, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).map_err(missing)?;
+    let common = Path::new(&common).canonicalize().map_err(|e| missing(e.to_string()))?;
+    let admin = match registered(&common, &dir) {
+        Some(admin) => admin,
+        None => {
+            if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                std::fs::remove_dir_all(&dir).map_err(|e| crate::out::io(&dir, e))?;
+            } else {
+                let _ = std::fs::remove_file(&dir);
+            }
+            let _ = git::out(&root, &["worktree", "prune"]);
+            git::worktree_add(&root, &dir, head).map_err(missing)?;
+            registered(&common, &dir).ok_or_else(|| missing("git doesn't hold the copy it made as its own".into()))?
+        }
+    };
+    let copy = Copy { dir, admin, _lock: lock };
+    let _ = std::fs::remove_file(copy.admin.join("index"));
+    copy.git(&["-c", "core.sparseCheckout=false", "reset", "-q", "--hard", head]).map_err(missing)?;
+    copy.git(&["clean", "-fdq"]).map_err(missing)?;
+    let plan = l.project.checked_blueprint_at(head)?;
+    let install = plan.as_ref().unwrap_or(&l.bp).install();
+    let tree = git::out(&root, &["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", head]).map_err(missing)?;
+    let read: Vec<&str> = tree.split('\0')
+        .filter(|line| line.rsplit_once('\t').is_some_and(|(_, path)| MANIFESTS.contains(&path.rsplit('/').next().unwrap_or(path))))
+        .collect();
+    let key = format!("{}\n{}", install.as_deref().unwrap_or(""), read.join("\n"));
+    let marker = copy.admin.join("gdd-prepared");
+    if std::fs::read_to_string(&marker).ok().as_deref() != Some(key.as_str()) {
+        let _ = std::fs::remove_file(&marker);
+        if let Some(install) = install {
             let log = outputs.join("install.out");
             let env = plan.as_ref().unwrap_or(&l.bp).env();
-            let r = gates::run_check((&dir, &env), "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
+            let r = gates::run_check((&copy.dir, &env), "install", &install, &log, 5, crate::blueprint::CHECK_TIMEOUT, gates::PAST_AN_INSTALL);
             if !r.passed {
                 return Err(Fail::refuse(
                     "environment",
@@ -284,9 +327,34 @@ fn prepared(ctx: &Ctx, l: &Loaded, id: &str, head: &str, outputs: &Path) -> R<Pa
                 ));
             }
         }
-        std::fs::write(&ready, head).map_err(|e| crate::out::io(&ready, e))?;
+        std::fs::write(&marker, &key).map_err(|e| crate::out::io(&marker, e))?;
     }
-    Ok(dir)
+    Ok(copy)
+}
+
+/// The folder git keeps for `dir` in `common`, the repository's own git directory, when `dir` is a
+/// worktree that repository registered: its `.git` file names a folder under `common/worktrees`,
+/// and that folder's `gitdir` names `dir` back. Anything else is no copy of this repository's.
+fn registered(common: &Path, dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    if !std::fs::symlink_metadata(dir).ok()?.is_dir() || !std::fs::symlink_metadata(&dot_git).ok()?.is_file() {
+        return None;
+    }
+    let named = std::fs::read_to_string(&dot_git).ok()?;
+    let admin = Path::new(named.trim().strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
+    let back = std::fs::read_to_string(admin.join("gitdir")).ok()?;
+    let back = Path::new(back.trim()).canonicalize().ok()?;
+    (admin.parent()? == common.join("worktrees") && back == dot_git.canonicalize().ok()?).then_some(admin)
+}
+
+/// Take away the copy gdd prove kept for the change, once it shipped.
+pub(super) fn remove_prepared(ctx: &Ctx, id: &str) {
+    let Ok(root) = ctx.root.canonicalize() else { return };
+    let Ok(folder) = crate::runs::change_folder(&root, id) else { return };
+    let dir = folder.join("prove");
+    if dir.is_dir() {
+        let _ = git::worktree_remove(&root, &dir);
+    }
 }
 
 /// A run of `gdd prove` on the seal as it stands that this change's journal keeps, read again from

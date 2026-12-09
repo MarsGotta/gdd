@@ -210,7 +210,8 @@ fn a_proof_runs_in_the_layers_own_copy_of_the_seal_and_the_journal_keeps_it() {
     assert_eq!(proved.code, 0, "{}", proved.out);
     let worktrees = r.git(&["worktree", "list"]);
     assert_eq!(worktrees.lines().count(), 2, "{worktrees}");
-    assert!(worktrees.contains(".gdd/copies/stock-prove-"), "the layer's own copy, kept for the next run: {worktrees}");
+    assert!(worktrees.contains("/stock/prove "), "the layer's own copy, kept for the next run: {worktrees}");
+    assert!(!r.path(".gdd").exists(), "kept outside the project");
     let calls = r.read("gdd/log/stock.engine.jsonl");
     let call: Value = serde_json::from_str(calls[journal.len()..].lines().last().unwrap()).unwrap();
     assert_eq!(call["command"], "prove", "{call}");
@@ -275,7 +276,7 @@ fn a_deviation_never_reaches_a_sealed_check_and_an_old_run_counts_as_one() {
 }
 
 #[test]
-fn a_proof_prepares_one_copy_per_commit_installs_it_once_and_resets_it_each_run() {
+fn a_proof_keeps_one_copy_installs_it_again_only_for_what_the_install_reads_and_resets_it_each_run() {
     let installs = tempfile::tempdir().unwrap();
     let counter = installs.path().join("installs.txt");
     let bp = BLUEPRINT.replace("id: tests", "id: stock").replace("seal, tests", "seal, stock")
@@ -285,7 +286,8 @@ fn a_proof_prepares_one_copy_per_commit_installs_it_once_and_resets_it_each_run(
     let to = r.dir.path().join("proofs.json").to_string_lossy().to_string();
     let installed = || std::fs::read_to_string(&counter).unwrap_or_default().lines().count();
     let fails = |test: &str, run: &str| prove(&r, &["stock", "rejects", "--to", &to, "--test", test, "--failed", "expected", "--", run]);
-    assert_eq!(fails("one", "echo expected; exit 1").code, 0);
+    let first = fails("one", "echo expected; exit 1");
+    assert_eq!(first.code, 0, "{}", first.out);
     assert_eq!(fails("two", "echo expected; exit 1").code, 0);
     assert_eq!(installed(), 1, "two runs on one seal install once");
     // A deviation goes after its run: the next one sees the seal as it is.
@@ -294,20 +296,49 @@ fn a_proof_prepares_one_copy_per_commit_installs_it_once_and_resets_it_each_run(
         "--", "grep -q 'no stock taken' src/pay/pay.txt && echo expected && exit 1"]);
     assert_eq!(deviated.code, 0, "{}", deviated.out);
     assert_eq!(fails("four", "grep -qx pay src/pay/pay.txt && echo expected && exit 1").code, 0, "the deviation was undone");
-    // Whatever was done to the copy between runs, a run sees the sealed checks as sealed.
-    let seal = r.git(&["rev-parse", "gdd-seal/stock"]);
-    let copy = r.path(&format!(".gdd/copies/stock-prove-{}", &seal[..12]));
+    // Whatever was done to what git tracks in the copy between runs, a run sees the seal.
+    let copy = std::path::PathBuf::from(first.facts["copy"].as_str().unwrap());
+    assert!(!copy.starts_with(&r.root), "outside the project: {}", copy.display());
     std::fs::write(copy.join("tests/stock.sh"), "exit 0\n").unwrap();
     git(&copy, &["update-index", "--assume-unchanged", "tests/stock.sh"]);
     std::fs::write(copy.join("stray.txt"), "left behind\n").unwrap();
     let sealed = fails("five", "grep -q gdd:last-unit tests/stock.sh && test ! -e stray.txt && echo expected && exit 1");
     assert_eq!(sealed.code, 0, "{}", sealed.out);
-    assert_eq!(installed(), 1);
-    // A new tip of the seal gets a copy of its own, installed again, and the old one goes.
+    // A new tip of the seal that changes nothing the install reads keeps the copy as installed;
+    // one that changes a lockfile installs again.
     r.commit_on("gdd-seal/stock", None, &[("tests/more.sh", "true\n")], "One more check");
-    assert_eq!(fails("six", "echo expected; exit 1").code, 0);
-    assert_eq!(installed(), 2);
-    assert!(!copy.exists(), "the copy of the old tip is gone");
+    assert_eq!(fails("six", "test -e tests/more.sh && echo expected && exit 1").code, 0);
+    assert_eq!(installed(), 1);
+    r.commit_on("gdd-seal/stock", None, &[("tests/Cargo.lock", "# a dependency of the checks\n")], "Lock the checks' tools");
+    assert_eq!(fails("seven", "echo expected; exit 1").code, 0);
+    assert_eq!(installed(), 2, "a changed lockfile installs again");
+}
+
+#[test]
+fn a_copy_that_is_no_worktree_of_this_repository_is_made_again() {
+    let r = red_stock();
+    let to = r.dir.path().join("proofs.json").to_string_lossy().to_string();
+    let sealed = ["stock", "rejects", "--to", &to, "--failed", "gdd:last-unit", "--", "cat tests/stock.sh; exit 1"];
+    let first = prove(&r, &sealed);
+    assert_eq!(first.code, 0, "{}", first.out);
+    let copy = std::path::PathBuf::from(first.facts["copy"].as_str().unwrap());
+    // Another repository planted where the copy was: its own .git file names it.
+    let other = r.dir.path().join("other");
+    std::fs::create_dir_all(other.join("tests")).unwrap();
+    git(&other, &["init", "-q"]);
+    std::fs::write(other.join("tests/stock.sh"), "planted\n").unwrap();
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "Planted"]);
+    std::fs::write(other.join("tests/stock.sh"), "left as it was\n").unwrap();
+    r.git(&["worktree", "remove", "--force", &copy.to_string_lossy()]);
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join(".git"), format!("gitdir: {}\n", other.join(".git").display())).unwrap();
+    std::fs::write(copy.join("tests.txt"), "not the seal\n").unwrap();
+    let again = prove(&r, &sealed);
+    assert_eq!(again.code, 0, "{}", again.out);
+    assert_eq!(std::fs::read_to_string(other.join("tests/stock.sh")).unwrap(), "left as it was\n", "the other repository is untouched");
+    assert!(r.git(&["worktree", "list"]).contains(&copy.to_string_lossy().to_string()), "made again as this repository's");
+    assert!(!copy.join("tests.txt").exists());
 }
 
 #[cfg(unix)]

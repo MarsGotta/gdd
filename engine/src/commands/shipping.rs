@@ -1119,6 +1119,7 @@ pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
 /// what git ignores in it goes with it. One whose commits no branch holds stays too. Never another
 /// worktree, the one running this, the one this process is in, nor a branch (decision 222).
 fn remove_copies(ctx: &Ctx, id: &str, out: &mut Out) {
+    super::proving::remove_prepared(ctx, id);
     let root = &ctx.root;
     let Ok(list) = git::run(root, &["worktree", "list", "--porcelain", "-z"]) else { return };
     let list = String::from_utf8_lossy(&list.stdout).into_owned();
@@ -1184,13 +1185,8 @@ pub(super) fn role_copies<'a>(root: &Path, project: &Path, id: &'a str) -> Optio
     Some(move |dir: &Path| {
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         // `<id>-<role>-<round>`, read from its end: the id itself may have hyphens.
-        // The copy gdd prove prepares, `<id>-prove-<commit>`, goes with them.
         let ours = name.strip_prefix(id).and_then(|r| r.strip_prefix('-')).and_then(|r| r.split_once('-'))
-            .is_some_and(|(role, round)| !round.is_empty() && match role {
-                "checks" | "build" => round.bytes().all(|b| b.is_ascii_digit()),
-                "prove" => round.bytes().all(|b| b.is_ascii_hexdigit()),
-                _ => false,
-            });
+            .is_some_and(|(role, round)| ["checks", "build"].contains(&role) && !round.is_empty() && round.bytes().all(|b| b.is_ascii_digit()));
         // Git registered it under that very name: a worktree moved there keeps the name it had.
         let gitdir = common.as_ref().and_then(|c| std::fs::read_to_string(c.join("worktrees").join(name).join("gitdir")).ok());
         let registered = gitdir.and_then(|g| Path::new(g.trim()).parent().and_then(real)).as_deref() == Some(dir);
