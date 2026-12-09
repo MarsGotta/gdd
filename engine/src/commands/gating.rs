@@ -366,7 +366,11 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         if let Some((file, hash)) = l.state.progress.gate_plan() {
             let sealed = git::blob_at(&ctx.root, &start, file);
             let on_main = l.state.git.main_tip.as_deref().and_then(|tip| git::blob_at(&ctx.root, tip, file));
-            if sealed.as_deref() != Some(hash) && (sealed.is_none() || sealed != on_main) {
+            let added = &l.state.progress.setup_gates;
+            let both = |sealed: &str, main: &str| main_with_approved_gates(&ctx.root, (sealed, main, hash), added);
+            if sealed.as_deref() != Some(hash) && (sealed.is_none() || sealed != on_main)
+                && !sealed.as_deref().zip(on_main.as_deref()).is_some_and(|(s, m)| both(s, m))
+            {
                 let main = &l.state.git.main;
                 return Err(Fail::refuse(
                     "needs-approval",
@@ -2096,6 +2100,35 @@ pub(super) fn show_skipped(
         }
     }
     skipped
+}
+
+/// Whether a seal's gate configuration is the main branch's with the gates the person approved
+/// with the brief, as a merge of the main branch leaves it once both moved: the person approved
+/// one half through Adjust and the other with the brief (decision 389). The added gates must be
+/// the rows approved, and the rest the main branch's, with the `install` of either.
+fn main_with_approved_gates(root: &Path, (sealed, main, approved): (&str, &str, &str), added: &std::collections::BTreeSet<String>) -> bool {
+    let read = |blob: &str| git::blob_text(root, blob).and_then(|text| crate::blueprint::read_yaml(&text).ok());
+    let (Some(mut sealed), Some(mut main), Some(approved)) = (read(sealed), read(main), read(approved)) else {
+        return false;
+    };
+    let ours = |row: &Value| row["id"].as_str().is_some_and(|id| added.contains(id));
+    let rows = |config: &Value| -> Vec<Value> { config["gates"].as_array().into_iter().flatten().filter(|row| ours(row)).cloned().collect() };
+    if added.is_empty() || rows(&sealed) != rows(&approved) || rows(&sealed).len() != added.len() {
+        return false;
+    }
+    let install = sealed.get("install").cloned();
+    if install.is_some() && install != main.get("install").cloned() && install != approved.get("install").cloned() {
+        return false;
+    }
+    for config in [&mut sealed, &mut main] {
+        if let Some(object) = config.as_object_mut() {
+            object.shift_remove("install");
+            if let Some(gates) = object.get_mut("gates").and_then(Value::as_array_mut) {
+                gates.retain(|row| !ours(row));
+            }
+        }
+    }
+    sealed == main
 }
 
 #[cfg(test)]

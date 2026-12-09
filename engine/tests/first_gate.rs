@@ -786,11 +786,11 @@ fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added
     };
     adjust(&r.read(PLAN).replacen("levels:", "install: 'true'\nlevels:", 1));
     build(&r, "new page\n", Some(&format!("gdd-seal/{ID}")));
-    // Its plan is now neither the one approved with the brief nor the main branch's, and the
-    // refusal names the way that gets out.
-    let refused = r.gdd(&["gates", ID]);
-    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
-    assert!(refused.has(&format!("gdd seal {ID} --merge-main")), "{}", refused.out);
+    // Its plan is now the main branch's with the gate the person approved with the brief: both
+    // halves were approved, so its gates run (decision 389).
+    let merged = r.gdd(&["gates", ID]);
+    assert_ne!(merged.facts["refused"], "needs-approval", "{}", merged.out);
+    assert!(merged.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page"), "{}", merged.out);
     // The person approves on the main branch the plan with the change's gate, as the seal holds it.
     adjust(&format!("{}\n", r.git(&["show", &format!("gdd-seal/{ID}:{PLAN}")])));
     r.merge_into(&format!("work/{ID}"), &[&format!("gdd-seal/{ID}")]);
@@ -931,4 +931,35 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     r2.commit_on(&format!("gdd-seal/{ID}"), None, &[(PLAN, &format!("{CONFIG}gates:\n{review}"))], "Take the gate back out");
     let back = r2.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(back.facts["refused"], "missing-proofs", "{}", back.out);
+}
+
+/// The main branch's plan with the approved gates runs, and nothing beyond them: a gate the person
+/// approved nowhere still stops the seal (decision 389).
+#[test]
+fn the_main_branchs_plan_with_the_approved_gates_runs_and_nothing_more() {
+    let r = project("");
+    r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: boundaries, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: startup, type: machine, command: 'true', scope: whole, why: floor}}\n"));
+    r.commit("Prepare the floor");
+    approve_plan_without_context(&r);
+    let files = start(&r, true);
+    assert_eq!(r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]).code, 0);
+    setup(&r);
+    r.write("proofs.json", &json!([reject_proof()]).to_string());
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    assert_eq!(r.gdd(&["ask", ID, "--of", "context", "Is there a design for the gate to read?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", ID, "There is no design yet."]).code, 0);
+    approve(&r, &files, "Mars");
+    r.write(PLAN, &r.read(PLAN).replacen("levels:", "install: 'true'\nlevels:", 1));
+    r.git(&["add", PLAN]);
+    r.git(&["commit", "-q", "-m", "Adjust the plan"]);
+    assert_eq!(r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars", "--where", "conversation", PLAN, "gdd/protected"]).code, 0);
+    assert_eq!(r.gdd(&["seal", ID, "--merge-main"]).code, 0);
+    // A gate nobody approved, added to the seal's plan after the merge, stops it.
+    let seal = format!("gdd-seal/{ID}");
+    let plan = r.git(&["show", &format!("{seal}:{PLAN}")]);
+    r.commit_on(&seal, None, &[(PLAN, &format!("{plan}  - {{id: extra, type: machine, command: 'true', scope: piece, why: floor}}\n"))], "A gate nobody approved");
+    build(&r, "new page\n", Some(&seal));
+    let refused = r.gdd(&["gates", ID]);
+    assert!(matches!(refused.facts["refused"].as_str(), Some("needs-approval" | "seal-moved")), "{}", refused.out);
 }
