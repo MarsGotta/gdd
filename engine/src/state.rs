@@ -216,7 +216,6 @@ pub struct Progress {
     pub(crate) hidden_due: bool,
     pub(crate) setup_gates: BTreeSet<String>,
     pub(crate) uncovered_red: Vec<String>,
-    pub(crate) gate_proofs_due: BTreeSet<String>,
     pub(crate) gate_plan_line: Option<usize>,
     pub sealed: BTreeMap<String, String>,
     pub uncovered: Vec<String>,
@@ -1663,13 +1662,8 @@ impl Progress {
         {
             return Err(("out-of-order", "report the resolved merge or seal the corrected scenario's checks before running the gates".into()));
         }
-        if matches!(st, "build" | "gates" | "review" | "ship") {
-            if !self.gate_proofs_due.is_empty() {
-                return Err(("missing-proofs", "the new gate needs proof on the protected paths first".into()));
-            }
-            if !self.gate_plan_approved() {
-                return Err(("needs-approval", "the person approves the new gate with the brief first".into()));
-            }
+        if matches!(st, "build" | "gates" | "review" | "ship") && !self.gate_plan_approved() {
+            return Err(("needs-approval", "the person approves the new gate with the brief first".into()));
         }
         let modern = bp.is_some_and(|b| b.gate_key() == "gates");
         let asks_approval = bp.is_some_and(|b| self.asks_brief_approval(b));
@@ -1686,7 +1680,7 @@ impl Progress {
                 if self.brief_line.is_none() {
                     return Err(("out-of-order", format!("a {st} step before the brief step")));
                 }
-                if st == "checks" && !setting_up && self.gate_proofs_due.is_empty()
+                if st == "checks" && !setting_up
                     && asks_approval && !self.approved()
                 {
                     return Err((

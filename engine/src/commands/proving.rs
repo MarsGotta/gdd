@@ -28,6 +28,8 @@ pub struct Proving<'a> {
     pub command: &'a [String],
     /// The output of an earlier run of `gdd prove` for this change, read instead of running again.
     pub again: Option<&'a Path>,
+    /// Run on the build the gates judged, as the reviewer plants a fault, instead of the seal.
+    pub build: bool,
 }
 
 /// One run of a check, as the journal keeps it.
@@ -76,9 +78,21 @@ pub fn prove(ctx: &Ctx, id: &str, a: &Proving) -> Out {
             format!("gdd-seal/{id} doesn't exist: a proof runs the checks sealed there"),
             format!("seal the checks on gdd-seal/{id}, then prove them"),
         ))?;
+        // The reviewer plants its faults in the build the gates judged, which holds the sealed
+        // checks as they were sealed: the checks role proves them on the seal.
+        let (head, copy_of) = if a.build {
+            let judged = l.state.progress.last_gates.as_ref().and_then(|gates| gates.head.clone()).ok_or_else(|| Fail::refuse(
+                "not-judged",
+                format!("the gates judged no build of {id} yet: --build runs on the one they judged"),
+                format!("gdd gates {id}"),
+            ))?;
+            (judged, "the build the gates judged".to_string())
+        } else {
+            (seal.clone(), format!("gdd-seal/{id}"))
+        };
         let ran = match a.again {
-            Some(path) => journaled(ctx, id, &seal, path)?,
-            None => run_on_seal(ctx, &l, id, &seal, a, out)?,
+            Some(path) => journaled(ctx, id, &head, path)?,
+            None => run_in_copy(ctx, &l, id, (&seal, &head), a, out)?,
         };
         if ran.deviated && on.is_some() {
             return Err(Fail::usage("that run took a deviation: it stands for no commit"));
@@ -135,7 +149,7 @@ pub fn prove(ctx: &Ctx, id: &str, a: &Proving) -> Out {
         let list = serde_json::to_string_pretty(&proofs).expect("a list of proofs is JSON");
         write_list(&to, &(list + "\n")).map_err(|e| crate::out::io(&to, e))?;
         let test = proof["test"].as_str().map(|test| format!(", {test}")).unwrap_or_default();
-        out.say(format!("proved: {} under {}{test}, exit {}, on gdd-seal/{id} at {}", a.check, a.gate, proof["exit"], git::short(&seal)));
+        out.say(format!("proved: {} under {}{test}, exit {}, on {copy_of} at {}", a.check, a.gate, proof["exit"], git::short(&head)));
         out.say(format!("{} proofs in {}", proofs.len(), to.display()));
         out.say(format!(
             "its whole output is in {}: another proof from this same run takes --again {} instead of the command",
@@ -195,10 +209,10 @@ fn write_list(path: &Path, text: &str) -> std::io::Result<()> {
     std::io::Write::write_all(&mut file, text.as_bytes())
 }
 
-/// Run the command in a fresh copy of the seal, with the deviation applied when there is one and
-/// the plan's install, and journal what ran. A deviation changes the product, never a file the
-/// seal brought: the checks run as they were sealed.
-fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &mut Out) -> R<Ran> {
+/// Run the command in a fresh copy of `head`, the seal or the build the gates judged, with the
+/// deviation applied when there is one and the plan's install, and journal what ran. A deviation
+/// changes the product, never a file the seal brought: the checks run as they were sealed.
+fn run_in_copy(ctx: &Ctx, l: &Loaded, id: &str, (seal, head): (&str, &str), a: &Proving, out: &mut Out) -> R<Ran> {
     let command = match a.command {
         [] => return Err(Fail::usage("give the command after --, or --again with the output of an earlier run")),
         [one] => one.clone(),
@@ -207,7 +221,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
     let tmp = tempfile::Builder::new().prefix("gdd-prove-").tempdir()
         .map_err(|e| Fail::missing("a temporary folder for the copy", e.to_string()))?;
     let dir = tmp.path().join("seal");
-    git::worktree_add(&ctx.root, &dir, seal).map_err(|e| Fail::missing(format!("a worktree of gdd-seal/{id}"), e))?;
+    git::worktree_add(&ctx.root, &dir, head).map_err(|e| Fail::missing(format!("a worktree of {}", git::short(head)), e))?;
     let copy = Fresh { root: &ctx.root, dir, _tmp: tmp };
     let away = |why: String| Fail::refuse("not-on-seal", why, "give in --deviation a patch of the product alone, as git diff writes it");
     let mut deviation = None;
@@ -218,7 +232,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
         git::out(&copy.dir, &["apply", "--index", "--end-of-options", &patch.to_string_lossy()])
             .map_err(|e| away(format!("the deviation doesn't apply to the seal: {e}")))?;
         let tree = git::out(&copy.dir, &["write-tree"]).map_err(away)?;
-        let changed = git::diff_names(&copy.dir, seal, &tree).map_err(away)?;
+        let changed = git::diff_names(&copy.dir, head, &tree).map_err(away)?;
         if let Some(file) = changed.iter().find(|file| file.contains(char::REPLACEMENT_CHARACTER)) {
             return Err(away(format!("the deviation changes {file}, a path whose name isn't text the layer can compare")));
         }
@@ -235,7 +249,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
         deviation = Some(changed);
     }
     let outputs = runs_dir(&ctx.root, id, "prove", out)?;
-    let plan = l.project.checked_blueprint_at(seal)?;
+    let plan = l.project.checked_blueprint_at(head)?;
     let env = plan.as_ref().unwrap_or(&l.bp).env();
     if let Some(install) = plan.as_ref().unwrap_or(&l.bp).install() {
         let log = outputs.join("install.out");
@@ -253,7 +267,7 @@ fn run_on_seal(ctx: &Ctx, l: &Loaded, id: &str, seal: &str, a: &Proving, out: &m
     let output = output.canonicalize().unwrap_or(output);
     let blob = git::out(&ctx.root, &["hash-object", "--end-of-options", &output.to_string_lossy()]).ok();
     out.journal = Some(json!({"prove": {
-        "gate": a.gate, "head": seal, "clean": deviation.is_none(), "deviation": deviation, "command": command,
+        "gate": a.gate, "head": head, "clean": deviation.is_none(), "deviation": deviation, "command": command,
         "exit": ran.exit, "output": output, "output_blob": blob,
     }}));
     Ok(Ran { command, exit: ran.exit, output, deviated: deviation.is_some() })

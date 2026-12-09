@@ -181,7 +181,9 @@ impl Roles {
             }
             _ => unreachable!(),
         };
-        accepted(r.report("example", step, &text, &[]));
+        let planted = planted_faults(r, "example");
+        let extra = if step == "review" { vec!["--proofs", planted.as_str()] } else { vec![] };
+        accepted(r.report("example", step, &text, &extra));
     }
 }
 

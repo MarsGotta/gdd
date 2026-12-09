@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const ID: &str = "first-page";
 const PLAN: &str = "gdd/gates.yaml";
@@ -56,7 +56,7 @@ fn setup(r: &Repo) {
 
 fn reject_proof() -> serde_json::Value {
     json!({"gate":"page","check":"rejects","command":format!("sh {TEST}"),"exit":1,
-        "tail":"expected new page","failed":"expected new page","test":"page","wrong":"leave the old page","on":"wrong",
+        "tail":"expected new page","failed":"expected new page","test":"page","wrong":"leave the old page",
         "scenario":format!("{ID}-1"),"example":format!("{TEST}:1")})
 }
 
@@ -185,15 +185,16 @@ fn protected_first_gate(floor: bool) {
     let report = report_block("gdd-checks", "sealed");
     let missing = r.report(ID, "checks", &report, &[]);
     assert_eq!(missing.facts["refused"], "missing-proofs", "{}", missing.out);
-    let reject = reject_proof();
-    let pass = json!({"gate":"page","check":"passes","command":format!("sh {TEST}"),"exit":0,"tail":""});
-    r.write("proofs.json", &json!([reject]).to_string());
+    // A run on the base that names the expectation it failed on: no throwaway product, no pass.
+    let mut unnamed = reject_proof();
+    unnamed.as_object_mut().unwrap().remove("failed");
+    r.write("proofs.json", &json!([unnamed]).to_string());
     let proofs = r.path("proofs.json");
     let extra = ["--proofs", proofs.to_str().unwrap()];
     let missing = r.report(ID, "checks", &report, &extra);
     assert_eq!(missing.facts["refused"], "missing-proofs", "{}", missing.out);
-    assert!(missing.has("passes proof"), "{}", missing.out);
-    r.write("proofs.json", &json!([reject, pass]).to_string());
+    assert!(missing.has("the one for page page has none"), "{}", missing.out);
+    r.write("proofs.json", &json!([reject_proof()]).to_string());
     let checks = r.report(ID, "checks", &report, &extra);
     assert_eq!(checks.code, 0, "{}", checks.out);
     let question = r.gdd(&["ask", ID, "--of", "brief", "Do you approve the gate with the brief?"]);
@@ -212,7 +213,11 @@ fn protected_first_gate(floor: bool) {
     assert_eq!(launch.code, 0, "{}", launch.out);
     let ran = format!("```json\n[{{\"command\":\"sh {TEST}\",\"exit\":0,\"tail\":\"ok\"}}]\n```");
     let report = launch.with_reviewed(&review_text("pass", "red", &ran));
-    let review = r.report(ID, "review", &report, &[]);
+    // The reviewer breaks the real build for the new gate and its test before it passes.
+    let unplanted = r.report(ID, "review", &report, &[]);
+    assert_eq!(unplanted.facts["refused"], "unbacked-pass", "{}", unplanted.out);
+    assert!(unplanted.has("no planted fault for page under page"), "{}", unplanted.out);
+    let review = r.report(ID, "review", &report, &["--proofs", &planted_faults(&r, ID)]);
     assert_eq!(review.code, 0, "{}", review.out);
     let question = r.gdd(&["ask", ID, "--of", "change", "Does the new page pass your review?"]);
     assert_eq!(question.code, 0, "{}", question.out);
@@ -789,7 +794,7 @@ fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added
     assert_eq!(gates.code, 0, "{}", gates.out);
     assert!(gates.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page" && g["result"] == "pass"));
     // It ships, and the next change starts under the plan the person approved on the main branch.
-    let review = r.report(ID, "review", &r.review_pass(ID, "yellow", ""), &[]);
+    let review = r.report(ID, "review", &r.review_pass(ID, "yellow", ""), &["--proofs", &planted_faults(&r, ID)]);
     assert_eq!(review.code, 0, "{}", review.out);
     let shipped = r.gdd(&["ship", ID, "--merge"]);
     assert_eq!(shipped.code, 0, "{}", shipped.out);
@@ -820,18 +825,23 @@ fn the_checks_launch_says_what_its_color_takes_as_a_rejecting_run() {
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
     let prompt = launch.facts["prompt"].as_str().unwrap();
-    assert!(prompt.contains("On red the layer takes as a rejecting entry only its run on your correct throwaway version made wrong as its `wrong` says"), "{prompt}");
-    assert!(prompt.contains("A run on <base>, without the product, rejects nothing"), "{prompt}");
-    // And it is what the report is held to.
+    assert!(prompt.contains("On red the layer takes as a rejecting entry the test's failing run on <base>, without the product"), "{prompt}");
+    assert!(prompt.contains("the reviewer breaks the real build for each test"), "{prompt}");
+    // And it is what the report is held to: a run on the base that names its failure takes.
     r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "exit 1\n")], "Seal the check");
     let mut on_base = reject_proof();
     on_base["gate"] = json!("form");
-    on_base.as_object_mut().unwrap().remove("on");
+    on_base.as_object_mut().unwrap().remove("failed");
     r.write("proofs.json", &json!([on_base]).to_string());
-    let refused = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
-        &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    let file = r.path("proofs.json");
+    let proofs = ["--proofs", file.to_str().unwrap()];
+    let refused = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &proofs);
     assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
-    assert!(refused.has("a correct throwaway version made wrong"), "{}", refused.out);
+    assert!(refused.has("A test that never started rejected nothing"), "{}", refused.out);
+    on_base["failed"] = json!("expected new page");
+    r.write("proofs.json", &json!([on_base]).to_string());
+    let taken = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &proofs);
+    assert_eq!(taken.facts["refused"], Value::Null, "{}", taken.out);
 
     // Below red a run on the base takes.
     let r = floor_project("");

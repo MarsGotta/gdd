@@ -1105,12 +1105,6 @@ fn prompt_for(
                 p.unwatched.join(", "),
             ));
         }
-        if role == "checks" && !p.gate_proofs_due.is_empty() {
-            s.push(format!(
-                "The change touched protected paths. Report a planted fault and a passing run for {} in the checks proofs.",
-                p.gate_proofs_due.iter().cloned().collect::<Vec<_>>().join(", "),
-            ));
-        }
         if role == "review" {
             if let Some(line) = super::brief::nature_review(&l.state) {
                 s.push(line);
@@ -1261,6 +1255,7 @@ fn prompt_for(
                 "Nothing comes before the verdict. Right above the gdd-report block, after the rest of your answer, give a json block with each command you ran: [{\"command\":\"<command>\",\"exit\":0,\"tail\":\"<its last lines>\"}]."
                     .into(),
             );
+            s.extend(super::reports::fault_rules(l, id));
             // Where the reviewer runs the change, a finding it sends back shows how it fails.
             if !setup
                 && p.color.as_deref() == Some("red")
@@ -1963,7 +1958,8 @@ fn launch_once(
     // resumed has it from its first prompt. What names the files of this launch goes in the
     // last line.
     let mut last = vec![];
-    if role == "checks" && !resuming && !resume_by_hand {
+    let lists = role == "checks" || role == "review" && !super::reports::faults_due(l, id).is_empty();
+    if lists && !resuming && !resume_by_hand {
         let list = proofs_list.map_or_else(|| runs.join("proofs.json"), PathBuf::from);
         last.push(format!("Your list of proofs is {}.", list.display()));
     }

@@ -474,7 +474,6 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
     let mut l = Loaded { project, bp, entries, state, fresh_launch: None };
     l.state.git.tests_only = crate::judged::only_tests(&ctx.root, &l.bp, id, &l.state.progress, &l.state.git);
-    let paths = brief::gate_paths(ctx, &l.bp, &l.state)?;
     let p = &l.state.progress;
     let modern = l.bp.gate_key() == "gates" && p.kind == Some(LogKind::Change) && p.shipped.is_none();
     let declared_irreversible = p.undoing.as_ref().is_some_and(|read| read["no_way_back"].is_string());
@@ -498,13 +497,12 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
                 zone.owner_choices().iter().map(|who| state::owner_name(who)).collect()
             }).collect();
         }
-    l.state.progress.gate_proofs_due = reports::gate_proofs_due(&l.project, &l.bp, &l.state.progress, &l.entries, &paths)?;
     let p = &l.state.progress;
     if modern && p.has_scenarios() && !p.hidden_examples && p.checks_done {
         l.state.progress.hidden_due = sealing::hidden_examples(&l).map_err(Fail::usage)?;
     }
     let state = &mut l.state;
-    if modern || !state.progress.gate_proofs_due.is_empty() {
+    if modern {
         state.next = crate::next::next_step(id, &l.bp, &state.progress, &state.limits, &state.git, now);
     }
     if !state.progress.uncovered_red.is_empty()

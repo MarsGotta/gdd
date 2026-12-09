@@ -15,9 +15,9 @@ fn red_stock() -> Repo {
     r
 }
 
-/// A scenario test seen failing on a correct version made wrong, as red asks.
+/// A scenario test seen failing on the base, without the product, on the expectation it names.
 fn seen_failing(test: &str, scenario: &str, line: u32, failed: &str) -> Value {
-    json!({"gate":"stock","check":"rejects","on":"wrong","failed":failed,"test":test,"scenario":scenario,
+    json!({"gate":"stock","check":"rejects","failed":failed,"test":test,"scenario":scenario,
         "example":format!("tests/stock.sh:{line}"),"wrong":"stock stays unchanged","command":"sh tests/stock.sh",
         "exit":1,"tail":format!("{failed}\n1 failed")})
 }
@@ -58,10 +58,9 @@ fn a_refused_checks_report_names_every_problem_of_its_proofs_at_once() {
     let refused = report_with(&r, proofs, &[]);
     assert_eq!(refused.facts["refused"], "bad-proofs", "{}", refused.out);
     for problem in [
-        "4 problems",
+        "3 problems",
         "the rejects proof for stock cancelled sale needs the test name and the wrong solution it rejects",
         "the passes proof for stock needs the command's exit code",
-        "missing the passes proof for stock last unit",
         "lists 2 scenarios but only 1 distinct scenario tests have a rejects proof",
     ] {
         assert!(refused.has(problem), "{problem}: {}", refused.out);
@@ -70,21 +69,61 @@ fn a_refused_checks_report_names_every_problem_of_its_proofs_at_once() {
 }
 
 #[test]
-fn a_passing_run_whose_output_names_each_test_covers_them_all() {
+fn on_red_a_rejection_runs_on_the_base_and_the_review_plants_each_fault_in_the_real_build() {
     let r = red_stock();
+    let launch = r.gdd(&["launch", "stock", "checks"]);
+    let prompt = launch.facts["prompt"].as_str().unwrap_or_default().to_string();
+    assert!(prompt.contains("On red the layer takes as a rejecting entry the test's failing run on <base>, without the product"), "{prompt}");
+    assert!(!prompt.contains("throwaway version"), "{prompt}");
+    // A run on the base that names the expectation it failed on is the proof; no passing run.
+    let mut never_started = seen_failing("cancelled sale", "cancelled", 4, "expected one left");
+    never_started["tail"] = json!("ModuleNotFoundError: No module named 'stock'");
+    let refused = report_with(&r, json!([seen_failing("last unit", "last-unit", 2, "expected none left"), never_started]), &[]);
+    assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
+    assert!(refused.has("the one for stock cancelled sale has none"), "{}", refused.out);
     let found = [
         seen_failing("last unit", "last-unit", 2, "expected none left"),
         seen_failing("cancelled sale", "cancelled", 4, "expected one left"),
     ];
-    let by_folder = |tail: &str| {
-        json!({"gate":"stock","check":"passes","test":"tests/","command":"sh tests/stock.sh","exit":0,"tail":tail})
-    };
-    let one_named = report_with(&r, json!([found[0], found[1], by_folder("ok last unit\n1 passed")]), &[]);
-    assert_eq!(one_named.facts["refused"], "missing-proofs", "{}", one_named.out);
-    assert!(one_named.has("missing the passes proof for stock cancelled sale"), "{}", one_named.out);
-    assert!(!one_named.has("stock last unit"), "{}", one_named.out);
-    let both = report_with(&r, json!([found[0], found[1], by_folder("ok last unit\nok cancelled sale\n2 passed")]), &[]);
-    assert_eq!(both.facts["next"], "build", "{}", both.out);
+    let checks = report_with(&r, json!(found), &[]);
+    assert_eq!(checks.facts["next"], "build", "{}", checks.out);
+    let seal = r.git(&["rev-parse", "gdd-seal/stock"]);
+    let build = r.commit_on("work/stock", Some(&seal), &[("src/pay/pay.txt", "stock taken\n")], "Take stock");
+    assert_eq!(r.report("stock", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.gdd(&["gates", "stock"]).code, 0);
+    // The reviewer is told to break the real build for each test, and a pass without it goes back.
+    let launch = r.gdd(&["launch", "stock", "review"]);
+    let prompt = launch.facts["prompt"].as_str().unwrap_or_default().to_string();
+    for words in ["last unit", "cancelled sale", "stock stays unchanged", "--build", "--deviation", "Your list of proofs is"] {
+        assert!(prompt.contains(words), "{words}: {prompt}");
+    }
+    let ran = "```json\n[{\"command\":\"sh tests/run.sh\",\"exit\":0,\"tail\":\"ok\"}]\n```";
+    let pass = |extra: &str| launch.with_reviewed(&review_text("pass", "red", ran)).replace("caught: none", &format!("caught: none{extra}"));
+    let unproved = r.report("stock", "review", &pass(""), &[]);
+    assert_eq!(unproved.facts["refused"], "unbacked-pass", "{}", unproved.out);
+    for test in ["last unit", "cancelled sale"] {
+        assert!(unproved.has(test), "{test}: {}", unproved.out);
+    }
+    // One run on the judged build, made wrong outside the sealed checks, proves both.
+    let patch = r.dir.path().join("build-wrong.patch");
+    std::fs::write(&patch, "--- a/src/pay/pay.txt\n+++ b/src/pay/pay.txt\n@@ -1 +1 @@\n-stock taken\n+stock unchanged\n").unwrap();
+    let file = r.dir.path().join("planted.json");
+    let to = file.to_string_lossy().to_string();
+    let run = "grep -q 'stock taken' src/pay/pay.txt || { echo 'expected none left'; echo 'expected one left'; exit 1; }";
+    let first = prove(&r, &["stock", "rejects", "--build", "--to", &to, "--test", "last unit", "--wrong", "stock stays unchanged",
+        "--failed", "expected none left", "--deviation", &patch.to_string_lossy(), "--", run]);
+    assert_eq!(first.code, 0, "{}", first.out);
+    let output = first.facts["output"].as_str().unwrap().to_string();
+    let second = prove(&r, &["stock", "rejects", "--build", "--to", &to, "--test", "cancelled sale", "--wrong", "stock stays unchanged",
+        "--failed", "expected one left", "--again", &output]);
+    assert_eq!(second.code, 0, "{}", second.out);
+    let journal = r.read("gdd/log/stock.engine.jsonl");
+    let call: Value = journal.lines().rev().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|c| c["prove"].is_object()).unwrap();
+    assert_eq!(call["prove"]["head"], build.as_str(), "{call}");
+    let passed = r.report("stock", "review", &pass(&format!("\nproofs: {}", file.display())), &[]);
+    assert_eq!(passed.code, 0, "{}", passed.out);
+    let step = r.log_lines("stock").into_iter().rfind(|e| e["step"] == "review").unwrap();
+    assert_eq!(step["planted"].as_array().map(Vec::len), Some(2), "{step}");
 }
 
 #[test]
@@ -261,13 +300,12 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     let r = red_stock();
     let launch = r.gdd(&["launch", "stock", "checks"]);
     let prompt = launch.facts["prompt"].as_str().unwrap_or_default().to_string();
-    for words in ["prove stock", "Your list of proofs is", "proofs.json", "proofs: ", "--again", "--deviation", "--check", "prints the test's name"] {
+    for words in ["prove stock", "Your list of proofs is", "proofs.json", "proofs: ", "--again", "--deviation", "--check"] {
         assert!(prompt.contains(words), "{words}: {prompt}");
     }
-    let wrong = made_wrong(&r);
     let file = r.dir.path().join("role-proofs.json");
     let to = file.to_string_lossy().to_string();
-    // One run of the suite fails both scenario tests, and proves both: it runs once.
+    // One run of the suite on the seal fails both scenario tests, and proves both: it runs once.
     let runs_made = r.dir.path().join("runs-made.txt");
     let suite = format!("echo run >> {}; echo 'expected none left'; echo 'expected one left'; echo '2 failed'; exit 1", runs_made.display());
     let mut output: Option<String> = None;
@@ -277,26 +315,28 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
             "--test", test, "--wrong", "stock stays unchanged", "--failed", failed];
         match &output {
             Some(made) => args.extend(["--again", made]),
-            None => args.extend(["--deviation", &wrong, "--", &suite]),
+            None => args.extend(["--", &suite]),
         }
         let proved = prove(&r, &args);
         assert_eq!(proved.code, 0, "{}", proved.out);
         output.get_or_insert_with(|| proved.facts["output"].as_str().unwrap().to_string());
     }
     assert_eq!(std::fs::read_to_string(&runs_made).unwrap(), "run\n", "the suite ran once");
-    assert!(proofs_in(&file).iter().all(|proof| proof["command"] == suite.as_str() && proof["on"] == "wrong"));
+    assert!(proofs_in(&file).iter().all(|proof| proof["command"] == suite.as_str() && proof.get("on").is_none()));
     let text = |proofs: &Path| {
         report_text("gdd-checks", "sealed", "").replace("caught: none", &format!("caught: none\nproofs: {}", proofs.display()))
     };
     let journal = r.read("gdd/log/stock.engine.jsonl");
     let before = r.log_lines("stock");
-    // Without a passing run, the check names what is missing; the role, as a role, may run it.
-    let checked = r.report("stock", "checks", &text(&file), &["--check"]);
+    // With one scenario short, the check names what is missing; the role, as a role, may run it.
+    let short = r.dir.path().join("short.json");
+    std::fs::write(&short, json!([proofs_in(&file)[0]]).to_string()).unwrap();
+    let checked = r.report("stock", "checks", &text(&short), &["--check"]);
     assert_eq!(checked.facts["refused"], "missing-proofs", "{}", checked.out);
-    assert!(checked.has("missing the passes proof for stock"), "{}", checked.out);
+    assert!(checked.has("give `scenario` cancelled a rejects run"), "{}", checked.out);
     let runs = r.runs.path().to_string_lossy().to_string();
     let draft = r.dir.path().join("draft.md");
-    std::fs::write(&draft, text(&file)).unwrap();
+    std::fs::write(&draft, text(&short)).unwrap();
     let draft = draft.to_string_lossy().to_string();
     let as_role = |extra: &[&str]| {
         let mut args = vec!["report", "stock", "checks", draft.as_str()];
@@ -306,9 +346,6 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     assert_eq!(as_role(&["--check"]).facts["refused"], "missing-proofs");
     assert_eq!(as_role(&[]).facts["refused"], "automation-guard");
     assert_eq!(r.read("gdd/log/stock.engine.jsonl"), journal, "a check journals nothing");
-    let passed = prove(&r, &["stock", "passes", "--to", &to, "--deviation", &wrong, "--", "echo 'ok last unit'; echo 'ok cancelled sale'"]);
-    assert_eq!(passed.code, 0, "{}", passed.out);
-    let journal = r.read("gdd/log/stock.engine.jsonl");
     let ready = r.report("stock", "checks", &text(&file), &["--check"]);
     assert_eq!(ready.code, 0, "{}", ready.out);
     assert_eq!(r.log_lines("stock"), before, "a check writes nothing to the log");
@@ -319,7 +356,7 @@ fn a_report_takes_the_proofs_prove_wrote_and_a_check_of_it_writes_nothing() {
     let written = r.report("stock", "checks", &text(&file), &[]);
     assert_eq!(written.facts["next"], "build", "{}", written.out);
     let step = r.log_lines("stock").into_iter().rfind(|e| e["step"] == "checks").unwrap();
-    assert_eq!(step["seal"]["proofs"].as_array().unwrap().len(), 3, "{step}");
+    assert_eq!(step["seal"]["proofs"].as_array().unwrap().len(), 2, "{step}");
 }
 
 #[test]

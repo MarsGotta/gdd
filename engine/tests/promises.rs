@@ -36,7 +36,8 @@ const NO_WAY_BACK: &str = "## Undoing it\n\nNo way back: a charge can't be taken
 
 fn review_passes(r: &Repo, id: &str) {
     let launch = r.gdd(&["launch", id, "review"]);
-    let pass = r.report(id, "review", &launch.with_reviewed(&review_text("pass", "red", RAN)), &[]);
+    let planted = planted_faults(r, id);
+    let pass = r.report(id, "review", &launch.with_reviewed(&review_text("pass", "red", RAN)), &["--proofs", &planted]);
     assert_eq!(pass.code, 0, "{}", pass.out);
 }
 
@@ -521,34 +522,22 @@ fn checks_report(id: &str, mut rejecting: serde_json::Value) -> String {
 }
 
 #[test]
-fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
+fn on_red_each_scenario_test_is_seen_rejecting_on_the_expectation_it_names() {
     let r = Repo::new();
     red_sealed(&r, "r1");
     // The role is told in its prompt.
     let prompt = r.gdd(&["launch", "r1", "checks"]).facts["prompt"].as_str().unwrap_or("").to_string();
-    assert!(prompt.contains("its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary"), "{prompt}");
+    assert!(prompt.contains("the test's failing run on <base>, without the product, with in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary"), "{prompt}");
     let entry = |more: serde_json::Value| {
         let mut e = json!({"check": "tests", "case": "rejects", "test": "pays once", "wrong": "charges twice", "command": "sh tests/run.sh", "exit": 1, "tail": "expected one charge, got two"});
         e.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         e
     };
-    // Read from the test and run on the code as it is, as before: on red it is no proof.
-    let expectation = json!("expected one charge, got two");
-    for lacking in [json!({"failed": expectation}), json!({"on": "code", "failed": expectation}), json!({"on": "wrong", "tail": " ", "failed": " "})] {
-        let c = r.report("r1", "checks", &checks_report("r1", entry(lacking.clone())), &[]);
-        assert_eq!(c.facts["refused"], "missing-proofs", "{lacking}: {}", c.out);
-        assert!(c.has("on red, the rejects proof of each scenario test is its run on a correct throwaway version made wrong"), "{}", c.out);
-        assert!(c.has("the one for tests pays once isn't"), "{}", c.out);
-        assert!(r.log_lines("r1").iter().all(|e| e["step"] != "checks"), "nothing was logged");
-    }
     // A test that never started exits with a failure too: the outside review got one taken as
-    // the run on the wrong version. The entry says which expectation failed, as its tail has it.
+    // its rejection. The entry says which expectation failed, as its tail has it.
+    let expectation = json!("expected one charge, got two");
     let never_ran = "ModuleNotFoundError: No module named 'shop'\nFAILED (errors=1)";
-    for lacking in [
-        json!({"on": "wrong"}),
-        json!({"on": "wrong", "failed": "  "}),
-        json!({"on": "wrong", "tail": never_ran, "failed": expectation}),
-    ] {
+    for lacking in [json!({}), json!({"failed": "  "}), json!({"tail": never_ran, "failed": expectation})] {
         let c = r.report("r1", "checks", &checks_report("r1", entry(lacking.clone())), &[]);
         assert_eq!(c.facts["refused"], "missing-proofs", "{lacking}: {}", c.out);
         assert!(
@@ -558,12 +547,13 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
         );
         assert!(r.log_lines("r1").iter().all(|e| e["step"] != "checks"), "nothing was logged");
     }
-    // Seen failing on the version made wrong, on the expectation it names: that run is its rejecting entry.
-    let c = r.report("r1", "checks", &checks_report("r1", entry(json!({"on": "wrong", "failed": expectation}))), &[]);
+    // Seen failing on the base, without the product, on the expectation it names: that run is
+    // its rejecting entry, and no throwaway product is built to break.
+    let c = r.report("r1", "checks", &checks_report("r1", entry(json!({"failed": expectation}))), &[]);
     assert_eq!(c.code, 0, "{}", c.out);
     let proof = r.log_lines("r1").pop().unwrap()["seal"]["proofs"][0].clone();
-    assert_eq!((&proof["on"], &proof["failed"]), (&json!("wrong"), &expectation));
-    // Below red an entry with no `on` reads as it did.
+    assert_eq!((&proof["on"], &proof["failed"]), (&json!(null), &expectation));
+    // Below red an entry with no `failed` reads as it did.
     yellow_brief(&r, "y1", "src/core/app.txt");
     let yes = ["approve", "y1", "--of", "brief", "--who", "Person", "--where", "conversation", "features/y1.feature"];
     assert_eq!(r.gdd(&yes).code, 0);
@@ -574,7 +564,7 @@ fn on_red_each_scenario_test_is_seen_rejecting_its_wrong_solution() {
 }
 
 #[test]
-fn a_red_proof_logged_before_the_rule_is_answered_by_a_run_on_the_version_made_wrong() {
+fn a_red_proof_logged_before_the_rule_is_answered_by_a_run_that_names_its_failure() {
     let r = Repo::new();
     red_sealed(&r, "r1");
     let entry = |on: Option<&str>| {
@@ -600,7 +590,7 @@ fn a_red_proof_logged_before_the_rule_is_answered_by_a_run_on_the_version_made_w
     assert_eq!(b.facts["next"], "checks", "{}", b.out);
     let copied = r.report("r1", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(copied.facts["refused"], "missing-proofs", "{}", copied.out);
-    assert!(copied.has("the one for tests pays once isn't"), "{}", copied.out);
+    assert!(copied.has("the one for tests pays once has none"), "{}", copied.out);
     let seen = r.report("r1", "checks", &checks_report("r1", entry(Some("wrong"))), &[]);
     assert_eq!(seen.code, 0, "{}", seen.out);
     assert!(seen.has("the checks sealed before stand for this version of the brief"), "{}", seen.out);

@@ -751,7 +751,7 @@ fn a_red_pass_that_ran_nothing_goes_back_to_its_reviewer() {
         "r1",
         "review",
         &again.with_reviewed(&review_text("pass", "red", RAN)),
-        &[],
+        &["--proofs", &planted_faults(&r, "r1")],
     );
     assert_eq!(pass.code, 0, "{}", pass.out);
     assert_eq!(r.log_lines("r1").last().unwrap()["ran"][0]["exit"], 0);
@@ -822,7 +822,7 @@ fn a_person_who_approves_gets_the_reviewers_evidence() {
         "r1",
         "review",
         &launch.with_reviewed(&review_text("pass", "red", &format!("{evidence}\n{RAN}"))),
-        &[],
+        &["--proofs", &planted_faults(&r, "r1")],
     );
     assert_eq!(pass.code, 0, "{}", pass.out);
     assert_eq!(
@@ -867,7 +867,7 @@ fn missing_evidence_stops_nothing_and_is_asked_only_where_a_person_approves() {
     let r = Repo::new();
     red_through_gates(&r, "r1");
     let pass = r.review_pass("r1", "red", RAN);
-    assert_eq!(r.report("r1", "review", &pass, &[]).code, 0);
+    assert_eq!(r.report("r1", "review", &pass, &["--proofs", &planted_faults(&r, "r1")]).code, 0);
     let next = r.gdd(&["next", "r1"]);
     assert_eq!(next.facts["state"]["next"]["step"], "ask", "{}", next.out);
     assert!(!next.has("evidence"), "{}", next.out);
@@ -995,7 +995,7 @@ fn the_evidence_is_bounded_quoted_and_fenced() {
         "r1",
         "review",
         &launch.with_reviewed(&review_text("pass", "red", &format!("{evidence}\n{RAN}"))),
-        &[],
+        &["--proofs", &planted_faults(&r, "r1")],
     );
     assert_eq!(pass.code, 0, "{}", pass.out);
     let kept = r.log_lines("r1").pop().unwrap()["evidence"].clone();
@@ -1869,7 +1869,7 @@ fn checks_reports_require_the_proofs_of_their_color() {
         stock_checks_ready(&r, id, color, path, "");
         let before = r.log_lines(id);
         let report = report_block("gdd-checks", "sealed");
-        // Each seen failing on a correct version made wrong, which red asks for and yellow takes.
+        // Each seen failing on the expectation it names, which red asks for and yellow takes.
         let reject = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected none left","test":"last unit","scenario":"last-unit","example":"tests/stock.sh:2","wrong":"stock stays unchanged","command":"check stock","exit":1,"tail":"expected none left"});
         let cancelled = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected one left","test":"cancelled sale","scenario":"cancelled","example":"tests/stock.sh:4","wrong":"keeps the last unit","command":"check stock","exit":1,"tail":"expected one left"});
         let pass =
@@ -1909,25 +1909,16 @@ fn checks_reports_require_the_proofs_of_their_color() {
             let bad = with_proofs(json!([reject, incomplete, pass]));
             assert_eq!(bad.facts["refused"], "bad-proofs", "{}", bad.out);
         }
-        let proofs = if color == "red" {
-            let missing = with_proofs(json!([reject, cancelled]));
-            assert!(
-                missing.code != 0 && missing.has("passes") && missing.has("stock"),
-                "{}",
-                missing.out
-            );
-            let mut one_test_passed = pass.clone();
-            one_test_passed["test"] = reject["test"].clone();
-            let partial = with_proofs(json!([reject, cancelled, one_test_passed]));
-            assert_eq!(partial.facts["refused"], "missing-proofs");
-            assert!(partial.has("cancelled sale"));
-            let mut unrelated = pass.clone();
-            unrelated["gate"] = json!("lint");
-            assert_ne!(with_proofs(json!([reject, cancelled, unrelated])).code, 0);
-            json!([reject, cancelled, pass])
-        } else {
-            json!([reject, cancelled])
-        };
+        // On red each test names the expectation it failed on; no passing run is asked of new
+        // behavior, as its review plants a fault in the real build.
+        if color == "red" {
+            let mut unnamed = cancelled.clone();
+            unnamed.as_object_mut().unwrap().remove("failed");
+            let missing = with_proofs(json!([reject, unnamed]));
+            assert_eq!(missing.facts["refused"], "missing-proofs", "{}", missing.out);
+            assert!(missing.has("cancelled sale"), "{}", missing.out);
+        }
+        let proofs = json!([reject, cancelled]);
         assert_eq!(r.log_lines(id), before);
         let mut proofs = proofs;
         proofs.as_array_mut().unwrap().push(

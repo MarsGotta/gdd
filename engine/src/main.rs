@@ -333,6 +333,9 @@ enum Cmd {
         /// isn't run again.
         #[arg(long, conflicts_with = "command")]
         again: Option<PathBuf>,
+        /// Run on the build the gates judged instead of the seal, as the reviewer plants a fault there.
+        #[arg(long)]
+        build: bool,
         /// The command, after --: one quoted word for sh -c, or its words.
         #[arg(last = true, required_unless_present = "again")]
         command: Vec<String>,
@@ -966,7 +969,7 @@ fn main() {
             };
             ("report", Some(id.clone()), out)
         }
-        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, deviation, again, command } => (
+        Cmd::Prove { id, gate, check, to, scenario, example, variation, test, wrong, on, failed, deviation, again, build, command } => (
             "prove",
             Some(id.clone()),
             c::prove(&ctx, id, &c::Proving {
@@ -985,6 +988,7 @@ fn main() {
                 deviation: deviation.as_deref(),
                 command,
                 again: again.as_deref(),
+                build: *build,
             }),
         ),
         Cmd::Limits { id } => ("limits", Some(id.clone()), c::limits_cmd(&ctx, id)),

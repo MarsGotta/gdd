@@ -230,7 +230,7 @@ fn review_red(r: &Repo, id: &str) -> Run {
 [{"command":"git diff --check","exit":0,"tail":""}]
 ```"#,
     );
-    r.report(id, "review", &pass, &[])
+    r.report(id, "review", &pass, &["--proofs", &planted_faults(r, id)])
 }
 
 #[test]

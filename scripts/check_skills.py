@@ -185,17 +185,14 @@ def words(text):
 
 
 def scenario_proof_examples(path):
-    """A checks agent can copy either the blank proof or its worked example."""
+    """A checks agent can copy the worked example of the `gdd prove` that records a scenario's
+    rejecting run, the layer writing the rest of the proof from the run."""
     body = path.read_text(encoding="utf-8")
-    required = {"scenario", "example", "gate", "test", "wrong", "check", "command", "exit", "tail"}
-    for label in ("Template", "Filled in"):
-        match = re.search(rf"{label}: `(\[.*?\])`", body)
-        try:
-            proofs = json.loads(match[1]) if match else []
-        except ValueError:
-            proofs = []
-        if not proofs or not all(isinstance(p, dict) and required <= p.keys() for p in proofs):
-            problem(path, f"{label} needs a complete JSON scenario proof")
+    match = re.search(r"Example: `(gdd prove [^`]*)`", body)
+    words = match[1].split() if match else []
+    required = {"rejects", "--to", "--scenario", "--example", "--test", "--wrong", "--failed", "--"}
+    if not required <= set(words):
+        problem(path, "Example needs a complete gdd prove of a scenario's rejecting run")
 
 
 def layer():

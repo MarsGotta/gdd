@@ -680,3 +680,27 @@ pub fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str, tags: &st
         "Seal",
     );
 }
+
+/// The faults a review's pass plants in the judged build on red, and after new gates: a rejecting
+/// run made wrong for each scenario test the last checks step proved and each gate it added, in
+/// a file to give with `--proofs`.
+pub fn planted_faults(r: &Repo, id: &str) -> String {
+    use serde_json::json;
+    let fault = |gate: &Value, test: &Value, wrong: &Value| json!({"gate": gate, "check": "rejects", "test": test,
+        "wrong": wrong, "on": "wrong", "failed": "planted fault", "command": "sh tests/run.sh", "exit": 1, "tail": "planted fault"});
+    let mut faults = vec![];
+    if let Some(checks) = r.log_lines(id).into_iter().rfind(|e| e["step"] == "checks") {
+        for proof in checks["seal"]["proofs"].as_array().into_iter().flatten() {
+            if (proof["check"] == "rejects" || proof["case"] == "rejects") && proof["scenario"].is_string() {
+                let gate = if proof["gate"].is_string() { &proof["gate"] } else { &proof["check"] };
+                faults.push(fault(gate, &proof["test"], &proof["wrong"]));
+            }
+        }
+        for gate in checks["setup_gates"].as_array().into_iter().flatten() {
+            faults.push(fault(gate, &json!("its test"), &json!("a planted fault")));
+        }
+    }
+    let file = r.dir.path().join(format!("planted-{id}.json"));
+    std::fs::write(&file, json!(faults).to_string()).unwrap();
+    file.to_string_lossy().to_string()
+}

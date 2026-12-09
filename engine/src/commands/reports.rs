@@ -554,10 +554,9 @@ fn report_checks(
     // A new version of the brief sends its checks back to the role, which may find that what it
     // sealed before still covers it: in one run the brief only gained a port, and the layer refused
     // the role's word that nothing had to change, round after round.
-    let proof_only = tip == from && pending.is_empty() && !p.gate_proofs_due.is_empty();
     let standing = if tip == from && pending.is_empty() {
-        let s = (!p.checks_done || proof_only).then(|| {
-            if proof_only || !p.scenario_checks.is_empty() {
+        let s = (!p.checks_done).then(|| {
+            if !p.scenario_checks.is_empty() {
                 return Some((p.checks_sealed.iter().map(|(file, hash)| (file.clone(), json!(hash))).collect(), vec![]));
             }
             standing_checks(ctx, l, id, &tip)
@@ -666,10 +665,7 @@ fn report_checks(
     let paths = super::brief::gate_paths(ctx, &l.bp, &l.state)?;
     let protected = !new_gates.is_empty() && (p.color_now() == Some("red")
         || super::sealing::protected(l, &paths).map_err(Fail::usage)?);
-    let mut protected_gates = p.gate_proofs_due.clone();
-    if protected {
-        protected_gates.extend(new_gates.iter().cloned());
-    }
+    let protected_gates = if protected { new_gates.clone() } else { BTreeSet::new() };
     let modern = l.bp.gate_key() == "gates" && p.kind == Some(LogKind::Change);
     let known_plan = if modern && !new_gates.is_empty() {
         l.project.checked_blueprint_at(&tip)?
@@ -763,9 +759,6 @@ fn report_checks(
         "seal".into(),
         json!({"ref": format!("gdd-seal/{id}"), "commit": tip, "checks": checks, "hidden": hidden, "proofs": proofs}),
     );
-    if proof_only {
-        m.get_mut("seal").unwrap()["proof_only"] = json!(true);
-    }
     // A setup log's color is the one the paths it sealed give, from where it was cut.
     if log_kind(id) == LogKind::Setup {
         let base = p.base.clone().or_else(cut).unwrap_or_else(|| start.clone());
@@ -844,10 +837,8 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
 fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
     // Its proofs: --proofs overrides the json block of its last message and the list its
     // `proofs:` line names, which gdd prove wrote; those two go together.
-    if let Some(path) = &a.proofs {
-        let mut proofs = json_file(path)?;
-        proofs.iter_mut().for_each(log::normalize_proof);
-        return Ok(proofs);
+    if a.proofs.is_some() {
+        return listed_proofs(id, "checks", a, r);
     }
     if let Some(err) = &r.proofs_error {
         return Err(Fail::refuse(
@@ -857,22 +848,33 @@ fn reported_proofs(id: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
         ));
     }
     let mut proofs = r.proofs.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-    if let Some(file) = &r.proofs_file {
-        let unread = |why: String| Fail::refuse(
-            "bad-proofs",
-            format!("the list of proofs its `proofs:` line names can't be read: {why}"),
-            format!("end the gdd-report block with the absolute path gdd prove printed, proofs: <path>, then gdd report {id} checks <file>"),
-        );
-        if !Path::new(file).is_absolute() {
-            return Err(unread(format!("{file} isn't an absolute path")));
-        }
-        for mut proof in json_file(file).map_err(|f| unread(f.why.to_string()))? {
-            log::normalize_proof(&mut proof);
-            if !proofs.contains(&proof) {
-                proofs.push(proof);
-            }
+    for proof in listed_proofs(id, "checks", a, r)? {
+        if !proofs.contains(&proof) {
+            proofs.push(proof);
         }
     }
+    Ok(proofs)
+}
+
+/// The list of proofs a report's `proofs:` line names, which gdd prove wrote, or the file
+/// `--proofs` gives instead; none when it names neither.
+fn listed_proofs(id: &str, st: &str, a: &ReportArgs, r: &RoleReport) -> R<Vec<Value>> {
+    let mut proofs = match (&a.proofs, &r.proofs_file) {
+        (Some(path), _) => json_file(path)?,
+        (None, Some(file)) => {
+            let unread = |why: String| Fail::refuse(
+                "bad-proofs",
+                format!("the list of proofs its `proofs:` line names can't be read: {why}"),
+                format!("end the gdd-report block with the absolute path gdd prove printed, proofs: <path>, then gdd report {id} {st} <file>"),
+            );
+            if !Path::new(file).is_absolute() {
+                return Err(unread(format!("{file} isn't an absolute path")));
+            }
+            json_file(file).map_err(|f| unread(f.why.to_string()))?
+        }
+        (None, None) => vec![],
+    };
+    proofs.iter_mut().for_each(log::normalize_proof);
     Ok(proofs)
 }
 
@@ -902,7 +904,7 @@ pub(super) fn gate_launch_note(l: &Loaded, adding_gate: bool, prompt: &mut Strin
     let p = &l.state.progress;
     let file = l.bp.config_path();
     if !p.uncovered_red.is_empty() {
-        prompt.push_str(&format!("\nRed product paths need a touch gate ({}). Add it in {file} on the seal, then report its planted fault and passing run. The person approves it with the brief.",
+        prompt.push_str(&format!("\nRed product paths need a touch gate ({}). Add it in {file} on the seal, then report each of its tests failing on the expectation it names; the reviewer breaks the real build for it after the gates. The person approves it with the brief.",
             p.uncovered_red.join(", ")));
     } else if matches!(p.nature(), "new" | "fix") {
         let action = if adding_gate {
@@ -977,11 +979,8 @@ pub(super) fn required_proofs(l: &Loaded, id: &str) -> R<BTreeSet<String>> {
     Ok(required)
 }
 
-/// A rejecting entry where red asks for one: what `proof_runs` counts as `seen`.
-const ON_WRONG: &str = "its run on your correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary";
-
-/// The passing entry red asks for beside each test's rejecting one.
-const PASSING: &str = "a passing entry too, exit 0, its run on that correct version: with the same `test`, without `test` for its whole gate, or with an output that prints the test's name, so one run that lists every test passing covers them all";
+/// A rejecting entry where red, or a new gate, asks for one: what `proof_runs` counts as `seen`.
+const NAMED: &str = "the test's failing run on <base>, without the product, with in \"failed\" the expectation that failed as the output prints it, and in \"tail\" the output from that line to the end, not only its summary: a test that never started rejects nothing";
 
 /// Every rule of the proofs that `check_proofs` and the fix's regression hold a checks report to,
 /// for the color the change is held to, said in the checks launch before the role starts: kept
@@ -1009,10 +1008,9 @@ pub(super) fn proof_rules(l: &Loaded, id: &str) -> Vec<String> {
     if log_kind(id) == LogKind::Setup {
         return rules;
     }
-    // Below red only a change a person lowered, or one that already owes them, touches protected
-    // paths: red says it for every test.
-    let protected = (!p.gate_proofs_due.is_empty() || p.lowered.is_some()).then(|| {
-        format!("A gate you add on protected paths takes as each test's rejecting entry {ON_WRONG}, and needs {PASSING}.")
+    // Below red only a change a person lowered touches protected paths: red says it for every test.
+    let protected = p.lowered.is_some().then(|| {
+        format!("A gate you add on protected paths takes as each test's rejecting entry {NAMED}. The reviewer breaks the real build for it after the gates.")
     });
     if p.nature() == "fix" {
         rules.push("Prove the regression check, on any color, with a rejecting run on the pre-fix product: its machine gate in `gate`, the full <base> commit in `on`, the sealed test's repository-relative path in `test`, and in `failed` the expectation that failed, which `tail` holds.".into());
@@ -1023,7 +1021,7 @@ pub(super) fn proof_rules(l: &Loaded, id: &str) -> Vec<String> {
         rules.push("In each rejecting entry, name the test in `test` and the wrong solution it rejects in `wrong`. For each scenario, give its id in `scenario` and the sealed test line exercising its literal example in `example` (file:line). For @property cite the check over other inputs in `variation`. For @preserve run the same named check on <base> (passes, full commit in `on`) and on a disposable copy with one deviation (rejects, `on: wrong`, its assertion in `failed`).".into());
     }
     match p.color_now() {
-        Some("red") => rules.push(format!("On red the layer takes as a rejecting entry only {ON_WRONG}. A run on <base>, without the product, rejects nothing, nor does a test that never started. Each test with a rejecting entry needs {PASSING}. Discard the throwaway version before sealing.")),
+        Some("red") => rules.push(format!("On red the layer takes as a rejecting entry {NAMED}. It asks for no passing entry and no throwaway product: after the gates, the reviewer breaks the real build for each test as its `wrong` says.")),
         Some(color) => {
             rules.push(format!("On {color} the layer takes as a rejecting entry the test's failing run, wherever it ran: on <base>, without the product, too. It asks for no `on`, `failed` or passing entry, except for @preserve."));
             rules.extend(protected);
@@ -1072,27 +1070,13 @@ fn entry(proof: &Value) -> String {
 struct CheckRuns<'a> {
     rejects: BTreeSet<&'a str>,
     passes: BTreeSet<&'a str>,
-    /// What the passing runs printed.
-    passing_output: Vec<&'a str>,
-    /// The tests seen rejecting on a correct version made wrong, as red asks: `"on":"wrong"`, and
-    /// in `failed` the expectation that failed, which the tail of that run holds.
+    /// The tests seen rejecting on the expectation they name in `failed`, which the tail of that
+    /// run holds: a test that never started exits with a failure too, and rejected nothing.
     seen: BTreeSet<&'a str>,
-    /// The tests with a run on the version made wrong that names no expectation its tail holds:
-    /// a test that never started exits with a failure too.
-    unnamed: BTreeSet<&'a str>,
 }
 
-impl CheckRuns<'_> {
-    /// Whether a test was seen passing: in a run of the whole check, in its own run, or in a run
-    /// whose output names it, as a runner prints each test that passed.
-    fn passed(&self, test: &str) -> bool {
-        self.passes.contains("") || self.passes.contains(test)
-            || !test.is_empty() && self.passing_output.iter().any(|output| output.contains(test))
-    }
-}
-
-/// The runs of each check among the proofs, and which of its tests were seen failing on a correct
-/// throwaway version made wrong on purpose; and what is wrong with each entry that can't count.
+/// The runs of each check among the proofs, and which of its tests were seen failing on the
+/// expectation they name; and what is wrong with each entry that can't count.
 fn proof_runs<'a>(
     id: &str,
     required: &'a BTreeSet<String>,
@@ -1126,19 +1110,14 @@ fn proof_runs<'a>(
                     continue;
                 }
                 let runs = runs.entry(check).or_default();
-                if field("on") == "wrong" && !field("tail").is_empty() {
-                    if failed_assertion(proof) {
-                        runs.seen.insert(test);
-                    } else {
-                        runs.unnamed.insert(test);
-                    }
+                if failed_assertion(proof) {
+                    runs.seen.insert(test);
                 }
                 runs.rejects.insert(test);
             }
             ("passes", 0) => {
                 let runs = runs.entry(check).or_default();
                 runs.passes.insert(test);
-                runs.passing_output.push(field("tail"));
             }
             _ => bad.push(format!(
                 "{} must say rejects with a failing exit or passes with exit 0, and its run exited {exit}",
@@ -1155,42 +1134,6 @@ fn failed_assertion(proof: &Value) -> bool {
         && proof["tail"]
             .as_str()
             .is_some_and(|tail| tail.contains(failed))
-}
-
-pub(super) fn gate_proofs_due(
-    project: &Project, bp: &Blueprint, p: &state::Progress, entries: &[Entry], paths: &[String],
-) -> R<BTreeSet<String>> {
-    let mut due = BTreeSet::new();
-    if p.setup_gates.is_empty() || paths.is_empty() {
-        return Ok(due);
-    }
-    let protected = if p.color_now() == Some("red") {
-        paths.to_vec()
-    } else {
-        let (zones, _) = color::sort_paths(&project.root, bp, paths).map_err(Fail::usage)?;
-        bp.zones().into_iter().filter(|zone| zone.color == "red")
-            .filter_map(|zone| zones.get(&zone.id)).flatten().cloned().collect()
-    };
-    if protected.is_empty() {
-        return Ok(due);
-    }
-    let none = BTreeSet::new();
-    for gate in bp.checks().into_iter().filter(|gate| p.setup_gates.contains(&gate.id)) {
-        if !gate.when.is_empty() && git::match_paths(&project.root, &protected, &gate.when).map_err(Fail::usage)?.is_empty() {
-            continue;
-        }
-        let proved = entries.iter().filter_map(Entry::event).filter(|event| log::is_step(event, "checks"))
-            .filter_map(|event| event["seal"]["proofs"].as_array())
-            .any(|proofs| {
-                let (runs, bad) = proof_runs("", &none, &none, proofs);
-                bad.is_empty() && runs.get(gate.id.as_str()).is_some_and(|r| !r.rejects.is_empty()
-                    && r.rejects.is_subset(&r.seen) && r.rejects.iter().all(|test| r.passed(test)))
-            });
-        if !proved {
-            due.insert(gate.id);
-        }
-    }
-    Ok(due)
 }
 
 /// For a preserved outcome the role ran the same case twice before the change was built.
@@ -1250,31 +1193,20 @@ fn check_proofs(
             missing.push(format!("missing the rejects proof for {check}{preserve}"));
             continue;
         }
-        // A wrong solution named from reading the test, with a run on the code as it is, shows
-        // nothing was seen. On red one entry of each test is its run on the version made wrong:
-        // an entry copied from a step logged before that rule is answered by a new one beside it.
+        // The red rule, and a new gate's: each test's rejecting run names the expectation that
+        // failed, which its tail holds, since a test that never started exits with a failure too.
+        // It runs on the base, without the product, as below red: the reviewer breaks the real
+        // build for each test after the gates, so nobody builds a throwaway product.
         if red || new_gate {
             for test in runs.rejects.difference(&runs.seen) {
-                missing.push(if runs.unnamed.contains(test) {
-                    format!(
-                        "on red, the rejects proof of each scenario test says in `failed` the expectation that failed and keeps in `tail` the output from that line to the end, not only its summary: the one for {check} {test} has none, or one its tail doesn't hold. A test that never started rejected nothing"
-                    )
-                } else {
-                    format!(
-                        "on red, the rejects proof of each scenario test is its run on a correct throwaway version made wrong as its `wrong` says, with \"on\":\"wrong\", in `failed` the expectation that failed, and in `tail` the output from that line to the end: the one for {check} {test} isn't"
-                    )
-                });
+                missing.push(format!(
+                    "on red, the rejects proof of each scenario test says in `failed` the expectation that failed and keeps in `tail` the output from that line to the end, not only its summary: the one for {check} {test} has none, or one its tail doesn't hold. A test that never started rejected nothing"
+                ));
             }
         }
-        if !setup && !red && !new_gate {
-            continue;
-        }
-        if runs.passes.is_empty() {
+        // Only a setup, judged on the product that already exists, proves its gates passing too.
+        if setup && runs.passes.is_empty() {
             missing.push(format!("missing the passes proof for {check}"));
-        } else if !setup {
-            for test in runs.rejects.iter().filter(|test| !runs.passed(test)) {
-                missing.push(format!("missing the passes proof for {check} {test}"));
-            }
         }
     }
     if !setup && (scenario_gates.is_some() || !required.is_empty()) {
@@ -1568,7 +1500,7 @@ pub(super) fn backed(reason: &str) -> &'static str {
 
 const BACKED_FIX: &str = "Each numbered finding of a fix ends with its citation: | @id:<scenario>, | gate <id>, | zone <name>: <rule>, | constitution: <rule> or | request: <the person's words>. On red, after it, | ran: <the command of your json block that shows it fail>.";
 
-const BACKED_PASS: &str = "On red, a pass gives, right above the gdd-report block, the json block of each command it ran, with its exit code and last lines.";
+const BACKED_PASS: &str = "On red, a pass gives, right above the gdd-report block, the json block of each command it ran, with its exit code and last lines. On red, and after new gates, it also names in a proofs: line the list of its planted faults, one for each scenario test and new gate, made with gdd prove --build --deviation.";
 
 fn review_refusal(id: &str, verdict: &str, reason: &str, lacks: &[String], out: &mut Out) -> Fail {
     let mut journal = out.journal.take().unwrap_or_else(|| json!({}));
@@ -1624,6 +1556,70 @@ pub(super) const NO_TEST_EDIT_ANSWERS: &str = "This review lists no test edits. 
 /// Whether the reviewer runs the change: on a red change, not on the setup of checks.
 fn runs_the_change(l: &Loaded, id: &str) -> bool {
     log_kind(id) == LogKind::Change && l.state.progress.color.as_deref() == Some("red")
+}
+
+/// A fault the reviewer plants in the build the gates judged: for a scenario test the checks
+/// proved on red, as its `wrong` says, or under a gate the change added, with any of its tests.
+pub(super) struct Fault {
+    gate: String,
+    test: Option<String>,
+    wrong: String,
+}
+
+/// The faults a pass plants, once, in the real build: on red one for each scenario test, and on
+/// any color one under each gate the change added. In Vivarium and in the shop, the checks role
+/// built a whole throwaway product to break, and the builder then built it again.
+pub(super) fn faults_due(l: &Loaded, id: &str) -> Vec<Fault> {
+    let p = &l.state.progress;
+    let mut due: Vec<Fault> = vec![];
+    if log_kind(id) != LogKind::Change {
+        return due;
+    }
+    if runs_the_change(l, id) {
+        let checks = p.checked.as_ref().and_then(|(line, _)| l.entries.get(line - 1)).and_then(Entry::event);
+        let proofs = checks.and_then(|step| step["seal"]["proofs"].as_array()).map(Vec::as_slice).unwrap_or_default();
+        for proof in proofs.iter().filter(|proof| proof["check"] == "rejects" && !str_of(proof, "scenario").trim().is_empty()) {
+            let (gate, test) = (str_of(proof, "gate").trim(), str_of(proof, "test").trim());
+            if !test.is_empty() && !due.iter().any(|f| f.gate == gate && f.test.as_deref() == Some(test)) {
+                due.push(Fault { gate: gate.into(), test: Some(test.into()), wrong: str_of(proof, "wrong").trim().into() });
+            }
+        }
+    }
+    for gate in &p.setup_gates {
+        if !due.iter().any(|f| &f.gate == gate) {
+            due.push(Fault { gate: gate.clone(), test: None, wrong: String::new() });
+        }
+    }
+    due
+}
+
+/// What the review launch says of the faults its pass plants, beside the check of its report.
+pub(super) fn fault_rules(l: &Loaded, id: &str) -> Vec<String> {
+    let due = faults_due(l, id);
+    if due.is_empty() {
+        return vec![];
+    }
+    let each: Vec<String> = due.iter().map(|f| match &f.test {
+        Some(test) => format!("{test} under {}, made wrong as: {}", f.gate, f.wrong),
+        None => format!("the new gate {}, with any of its tests", f.gate),
+    }).collect();
+    vec![
+        format!("Before a pass, break the build the gates judged on purpose for each of these, never touching a sealed check, and see each one rejected for the reason its scenario names: {}.", each.join("; ")),
+        format!("Record each with gdd prove {id} <gate> rejects --build --deviation <a patch of the build's product> --test <name> --wrong <what> --failed <a piece of the line that failed> --to <your list of proofs> -- <command>, from the project folder: the layer applies the patch to its own copy of that build. Another from the same run takes --again <the output gdd prove printed> in place of the command. End your gdd-report block with proofs: <your list of proofs>, by its absolute path: a pass without one of them comes back to you."),
+    ]
+}
+
+/// The faults due that a review's list of proofs doesn't plant, each with what it lacks.
+fn unplanted(l: &Loaded, id: &str, planted: &[Value]) -> Vec<String> {
+    let rejected = |fault: &Fault, proof: &Value| {
+        proof["check"] == "rejects" && proof["on"] == "wrong" && str_of(proof, "gate").trim() == fault.gate
+            && proof["exit"].as_i64().is_some_and(|exit| exit != 0) && failed_assertion(proof)
+            && fault.test.as_deref().is_none_or(|test| str_of(proof, "test").trim() == test)
+    };
+    faults_due(l, id).iter().filter(|fault| !planted.iter().any(|proof| rejected(fault, proof))).map(|fault| match &fault.test {
+        Some(test) => format!("no planted fault for {test} under {}: the judged build made wrong as `{}` says, rejected, with `failed` in its tail", fault.gate, fault.wrong),
+        None => format!("no planted fault under the new gate {}: the judged build made wrong, rejected, with `failed` in its tail", fault.gate),
+    }).collect()
 }
 
 /// What each finding of a fix lacks to back it, a line each. A fix holds the change for what its
@@ -1816,20 +1812,22 @@ fn report_review(
     let rank = |c: Option<&str>| c.and_then(crate::color_rank);
     let rose = rank(colorobj["color"].as_str()) > rank(p.color.as_deref());
     let ran = commands_ran(r);
+    let planted = listed_proofs(id, "review", a, r)?;
     // On red the reviewer runs the change: a pass that ran nothing didn't look (decision 112).
     let ran_one = ran
         .iter()
         .any(|x| !str_of(x, "command").trim().is_empty() && x["exit"].is_i64());
     let back = if verdict == "fix" && !rose && (!loosened || !r.findings.is_empty()) {
         Some(("unbacked-fix", unbacked(l, id, r)))
-    } else if passed_in_report && !ran_one && runs_the_change(l, id) {
-        Some((
-            "unbacked-pass",
-            vec![
-                "a pass on red with no json block of the commands it ran and their exit codes"
-                    .into(),
-            ],
-        ))
+    } else if passed_in_report {
+        let mut lacks = vec![];
+        if !ran_one && runs_the_change(l, id) {
+            lacks.push("a pass on red with no json block of the commands it ran and their exit codes".into());
+        }
+        if verdict == "pass" {
+            lacks.extend(unplanted(l, id, &planted));
+        }
+        Some(("unbacked-pass", lacks))
     } else {
         None
     };
@@ -1842,6 +1840,9 @@ fn report_review(
         out.say("its last message has no json block of what it ran: the log can't show it");
     }
     m.insert("ran".into(), json!(ran));
+    if !planted.is_empty() {
+        m.insert("planted".into(), json!(planted));
+    }
     m.insert(
         "findings".into(),
         json!(

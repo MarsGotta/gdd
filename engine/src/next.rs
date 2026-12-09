@@ -652,14 +652,6 @@ fn before_the_build(
             format!("gdd brief {id} <files of the new version>"),
         ));
     }
-    if !p.gate_proofs_due.is_empty() {
-        let mut next = checks_step(id, p, lim);
-        if next.step == "checks" {
-            next.say = format!("launch gdd-checks to prove {} on the protected paths this change touched",
-                p.gate_proofs_due.iter().cloned().collect::<Vec<_>>().join(", "));
-        }
-        return Some(next);
-    }
     if let Some((file, _)) = p.gate_plan().filter(|_| !p.gate_plan_approved()) {
         return Some(waiting_or_ask(
             id, p, "brief",
