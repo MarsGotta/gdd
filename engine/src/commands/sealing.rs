@@ -422,61 +422,78 @@ pub(super) fn restore_from_seal(root: &Path, id: &str, tip: &str, file: &str) ->
 
 /// The seal moves its ref without a checkout, so a worktree that has the branch checked out would
 /// fall behind it without a word, and a commit made there would undo what the seal added. Only the
-/// worktree running the command may hold it, and the engine never removes one (decision 209). A
-/// copy of the change's roles that holds it is what a stopped role left when no other run works on
-/// the change and its role's last launch is over, which one launched by hand is only once it
-/// reported: the layer detaches it, its files and commits kept, and goes on (decision 351).
+/// worktree running the command may hold it, and the engine never removes one (decision 209).
 /// `again` is the command to run once the worktree lets it go.
 pub(super) fn seal_not_checked_out(ctx: &Ctx, id: &str, again: &str, out: &mut Out) -> R<()> {
-    // Where git can't tell, the seal doesn't move blind.
-    let dir = match git::checked_out_in(&ctx.root, &format!("gdd-seal/{id}")) {
+    free_branch(ctx, id, &format!("gdd-seal/{id}"), (None, None), again, out)
+}
+
+/// Let `branch` go from the worktree that has it checked out, when that is a copy of the change's
+/// roles a role that no longer runs left: no other run works on the change, and its role's last
+/// launch is over, which one launched by hand is only once it reported. The layer detaches it,
+/// its files and commits kept, and goes on (decision 351); any other worktree is refused. The role
+/// whose report is being read, `reporting`, has ended whatever the journal says, and the copy a
+/// round being launched may take up again, `keep`, stays as it is.
+pub(super) fn free_branch(
+    ctx: &Ctx, id: &str, branch: &str, (reporting, keep): (Option<&str>, Option<&str>), again: &str, out: &mut Out,
+) -> R<()> {
+    let code = if branch == format!("gdd-seal/{id}") { "seal-checked-out" } else { "branch-checked-out" };
+    // Where git can't tell, the branch doesn't move blind.
+    let dir = match git::checked_out_in(&ctx.root, branch) {
         Ok(None) => return Ok(()),
         Ok(Some(dir)) => dir,
         Err(e) => {
             return Err(Fail::refuse(
-                "seal-checked-out",
-                format!("git can't say whether a worktree has gdd-seal/{id} checked out ({e}), and the seal doesn't move blind"),
+                code,
+                format!("git can't say whether a worktree has {branch} checked out ({e}), and it doesn't move blind"),
                 format!("git worktree list --porcelain; once it answers, {again}"),
             ));
         }
     };
-    // Whoever seals from that very worktree sees what it seals.
+    // Whoever works from that very worktree sees what moves.
     let here = git::out(&ctx.root, &["rev-parse", "--show-toplevel"]).ok();
     let here = here.and_then(|h| std::fs::canonicalize(h).ok());
     if here.is_some() && here == std::fs::canonicalize(&dir).ok() {
         return Ok(());
     }
     let wt = gates::quote(&dir.to_string_lossy());
-    let held = format!("gdd-seal/{id} is checked out in the worktree {}: moving it would leave that copy behind the seal, and a commit there would undo what this one seals", dir.display());
+    let held = format!("{branch} is checked out in the worktree {}: moving it would leave that copy behind, and a commit there would undo the move", dir.display());
     let by_hand = format!("git worktree remove {wt}, or to keep its files: git -C {wt} switch --detach; then {again}");
     // The launch prompts put the copies in the project as this command sees it.
     let ours = here.as_ref().and_then(|project| super::shipping::role_copies(&ctx.root, project, id));
     let copy = std::fs::canonicalize(&dir).ok().filter(|dir| ours.is_some_and(|ours| ours(dir)));
+    // `<id>-<role>-<round>`: the copy's name and the role whose copy it is.
+    let name = copy.as_ref().and_then(|c| c.file_name()?.to_str().map(str::to_owned));
+    // Before a round, its own copy is where it may work again, and a worktree that is no copy of
+    // the change's roles is someone's own: the round copes with either as it did before.
+    if keep.is_some() && (name.is_none() || name.as_deref() == keep) {
+        return Ok(());
+    }
+    let role = name.as_deref().and_then(|n| n.strip_prefix(&format!("{id}-"))?.split_once('-').map(|(role, _)| role.to_owned()));
     let running = copy.is_some().then(|| crate::runs::automation_elsewhere(&ctx.root, id));
-    // `<id>-<role>-<round>`: the role whose copy it is.
-    let role = copy.as_ref().and_then(|c| c.file_name()?.to_str()?.strip_prefix(&format!("{id}-"))?.split_once('-').map(|(role, _)| role.to_owned()));
     let journal = ctx.root.join(Project::journal_rel(id));
-    let by_hand_still = role.as_deref().filter(|role| !crate::journal::launch_ended(&journal, role));
+    let by_hand_still = role.as_deref()
+        .filter(|role| Some(*role) != reporting && !crate::journal::launch_ended(&journal, role));
     match (copy, running, by_hand_still) {
         (_, _, Some(role)) => Err(Fail::refuse(
-            "seal-checked-out",
+            code,
             format!("{held}, and the {role} role launched by hand for {id} hasn't reported, so it may still write there"),
             format!("stop that {role} role if it still runs, then git -C {wt} switch --detach; then {again}"),
         )),
         (Some(copy), Some(Ok(false)), None) => {
-            detach(&copy).map_err(|e| Fail::refuse("seal-checked-out", format!("{held}, and detaching it failed: {e}"), by_hand))?;
+            detach(&copy).map_err(|e| Fail::refuse(code, format!("{held}, and detaching it failed: {e}"), by_hand))?;
             out.say(format!(
-                "detached the copy {}, which a role that no longer runs left with gdd-seal/{id} checked out: its files stay as they were",
+                "detached the copy {}, which a role that no longer runs left with {branch} checked out: its files stay as they were",
                 copy.display()
             ));
             Ok(())
         }
         (_, Some(Ok(true)), _) => Err(Fail::refuse(
-            "seal-checked-out",
+            code,
             format!("{held}, and a run of the layer works on {id}, whose role may still write there"),
             format!("wait for that run to end, then {again}"),
         )),
-        _ => Err(Fail::refuse("seal-checked-out", held, by_hand)),
+        _ => Err(Fail::refuse(code, held, by_hand)),
     }
 }
 

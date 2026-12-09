@@ -4113,6 +4113,54 @@ fn a_seal_comes_back_from_a_clone_past_a_stopped_roles_copy() {
     assert_eq!(git(&copy, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD", "the copy is detached");
 }
 
+/// Each builder round makes its own copy with the change's branch checked out, and git won't check
+/// out a branch twice: the second round of one run worked in a clone, and the layer couldn't bring
+/// the branch back while the first round's copy held it. Before a new round, the copy of an earlier
+/// round that is over lets the branch go.
+#[test]
+fn a_new_round_has_the_branch_an_earlier_rounds_copy_held() {
+    let r = Repo::new();
+    r.write("tests/run.sh", "echo 'app output was empty'; exit 1\n");
+    r.commit("A failing check");
+    checked(&r, "yb");
+    assert_eq!(r.gdd(&["launch", "yb", "build"]).code, 0);
+    let first = r.root.join(".gdd/copies/yb-build-1");
+    r.git(&["worktree", "add", "-q", "-b", "work/yb", first.to_str().unwrap(), "gdd-seal/yb"]);
+    std::fs::write(first.join("src/core/app.txt"), "built\n").unwrap();
+    git(&first, &["commit", "-qam", "Build"]);
+    let b = r.report("yb", "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(r.gdd(&["gates", "yb"]).code, 1);
+    let next = r.gdd(&["launch", "yb", "build"]);
+    assert_eq!(next.code, 0, "{}", next.out);
+    assert!(next.has("detached the copy") && next.has("yb-build-1"), "{}", next.out);
+    assert_eq!(git(&first, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+    let second = r.root.join(".gdd/copies/yb-build-2");
+    r.git(&["worktree", "add", "-q", second.to_str().unwrap(), "work/yb"]);
+}
+
+/// A builder that made its copy and then worked in a clone has its branch brought back: the copy
+/// is its own, and its report is the end of its launch.
+#[test]
+fn a_branch_comes_back_from_a_clone_past_the_rounds_own_copy() {
+    let r = Repo::new();
+    checked(&r, "yb");
+    assert_eq!(r.gdd(&["launch", "yb", "build"]).code, 0);
+    let copy = r.root.join(".gdd/copies/yb-build-1");
+    r.git(&["worktree", "add", "-q", "-b", "work/yb", copy.to_str().unwrap(), "gdd-seal/yb"]);
+    let clone = r.dir.path().join("clone-yb");
+    git(r.dir.path(), &["clone", "-q", r.root.to_str().unwrap(), clone.to_str().unwrap()]);
+    git(&clone, &["checkout", "-q", "-b", "work/yb", "origin/work/yb"]);
+    std::fs::write(clone.join("src/core/app.txt"), "ok, built\n").unwrap();
+    git(&clone, &["commit", "-qam", "Build"]);
+    let head = git(&clone, &["rev-parse", "HEAD"]);
+    let said = format!("caught: none\nclone: {}", clone.display());
+    let b = r.report("yb", "build", &report_block("gdd-build", "done").replace("caught: none", &said), &[]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    assert_eq!(r.git(&["rev-parse", "work/yb"]), head);
+    assert_eq!(git(&copy, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+}
+
 /// A role that stops before it commits in its clone has its stop read: a clone without its branch,
 /// or with a tip the project's branch already holds, brings nothing back.
 #[test]

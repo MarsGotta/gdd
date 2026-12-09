@@ -74,7 +74,7 @@ pub fn report(ctx: &Ctx, id: &str, st: &str, text: &str, a: &ReportArgs) -> Out 
 /// orchestrator copied its files by hand instead, which left a stale seal (decision 220). Only the
 /// role's own branch comes, the seal for the checks role and the change's branch for the builder,
 /// fast-forward only, so a seal still only moves forward; git refuses a branch a worktree holds,
-/// and a copy a stopped checks role left holding the seal lets it go.
+/// and a copy of the change's roles that holds the branch and no longer works lets it go.
 /// A clone with nothing new on it, such as a role that stopped before committing, brings nothing,
 /// and nothing comes into a change that shipped. `again` is the report command the refusal names.
 pub(super) fn bring_back(ctx: &Ctx, id: &str, st: &str, text: &str, from: Option<&str>, again: &str, out: &mut Out) -> R<()> {
@@ -119,9 +119,7 @@ pub(super) fn bring_back(ctx: &Ctx, id: &str, st: &str, text: &str, from: Option
     if before.as_deref().is_some_and(|b| b == tip || git::is_ancestor(&ctx.root, &tip, b)) {
         return Ok(());
     }
-    if st == "checks" {
-        super::sealing::seal_not_checked_out(ctx, id, again, out)?;
-    }
+    super::sealing::free_branch(ctx, id, &branch, (Some(st), None), again, out)?;
     let refspec = format!("{reference}:{reference}");
     git_off(&["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--end-of-options", &clone, &refspec]).map_err(refused)?;
     if let Some(after) = git::commit_of(&ctx.root, &reference).filter(|a| Some(a) != before.as_ref()) {

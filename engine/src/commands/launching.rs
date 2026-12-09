@@ -532,7 +532,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         .clone()
         .unwrap_or_else(|| format!("work/{id}"));
     // Where a role's worktree goes, which the layer removes once the change ships (decision 222).
-    let copy = |round: i64| format!("Use your own worktree, at {}.", root.join(".gdd/copies").join(format!("{id}-{role}-{round}")).display());
+    let copy = || format!("Use your own worktree, at {}.", root.join(".gdd/copies").join(copy_name(p, id, role)).display());
     match role {
         "checks" => {
             if p.nature() == "new" && p.has_brief() {
@@ -540,7 +540,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
             }
             s.push(format!(
                 "{} Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
-                copy(1 + p.checks_runs)
+                copy()
             ));
         }
         "build" => {
@@ -577,7 +577,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
             };
             s.push(format!(
                 "Work on branch {branch} {from} and commit there. {} If git cannot add it, clone the project in your own temporary folder. Copy the project's `user.name` and `user.email` into the clone's git config. If you used a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings {branch} back from it, fast-forward only, so keep {branch} there on top of the project's.",
-                copy(1 + p.builds)
+                copy()
             ));
         }
         "review" => {
@@ -1312,6 +1312,12 @@ fn reading_part(l: &Loaded, role: &str, asked: Option<&str>) -> R<Option<&'stati
     }
 }
 
+/// The copy a round of checks or build works in, `<id>-<role>-<round>` in `.gdd/copies` (decision 222).
+fn copy_name(p: &state::Progress, id: &str, role: &str) -> String {
+    let round = 1 + if role == "checks" { p.checks_runs } else { p.builds };
+    format!("{id}-{role}-{round}")
+}
+
 /// What the state lets start: the same rules as the step this launch will write.
 fn may_launch(ctx: &Ctx, l: &Loaded, id: &str, role: &str) -> R<()> {
     let p = &l.state.progress;
@@ -1844,6 +1850,16 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let template = a.command.as_deref().or_else(|| {
             launch_text.as_deref().filter(|t| launch::is_command(t))
         });
+        // An earlier round's copy that still holds what this round works on lets it go, as git
+        // checks a branch out in one worktree only (decision 351).
+        if matches!(role, "checks" | "build") {
+            let branch = match role {
+                "checks" => format!("gdd-seal/{id}"),
+                _ => l.state.git.branch.clone().unwrap_or_else(|| format!("work/{id}")),
+            };
+            let keep = copy_name(&l.state.progress, id, role);
+            super::sealing::free_branch(ctx, id, &branch, (None, Some(&keep)), "run this command again", out)?;
+        }
         let part = reading_part(&l, role, a.part.as_deref())?;
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
             let checks_retry = role == "checks" && l.state.progress.checks_retry_level.is_some()
