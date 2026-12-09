@@ -88,12 +88,33 @@ a{color:inherit}a:hover{color:inherit}
   <main class="d-main">
     <div class="d-title">
       <h1 class="g-h1">Novedades</h1>
-      <p class="g-lead">Qué cambia en cada versión de las skills y la capa. Desde la 0.15, en cada una tienes que cambiar en tu CI la etiqueta de la capa.</p>
+      <p class="g-lead">Qué cambia en el método, las skills y la capa.</p>
       <p class="d-meta"><span>Consulta, parada 4 de 4</span></p>
     </div>
 
     <div class="d-prose">
-      <p class="g-p">Estas son versiones fechadas del plugin y de la capa. El <a class="g-src" href="Manifiesto.dc.html">borrador 1.0.1 del manifiesto</a> y <a class="g-src" href="Metodo.dc.html">El método</a> describen la metodología, y lo que cambia en ella se apunta también aquí.</p>
+      <p class="g-p">Las skills y la capa llevan su propia versión. El <a class="g-src" href="Manifiesto.dc.html">borrador 1.0.2 del manifiesto</a> y <a class="g-src" href="Metodo.dc.html">El método</a> comparten otra.</p>
+      <h2 class="d-h2">0.24, 9 de diciembre de 2026</h2>
+      <ul>
+        <li>Tu agente puede arrancar un cambio desde su objetivo con <code>gdd run</code>. La capa lleva los pasos, lanza cada papel y se para cuando hace falta una decisión. <code>gdd waiting</code> reúne las que siguen abiertas.</li>
+        <li>El plano nuevo separa las puertas, las rutas protegidas con sus dueños y las que se han ganado la confianza. Lo demás empieza amarillo. Si vienes de un plano anterior, <code>gdd upgrade-blueprint --split</code> convierte tu copia y te enseña qué ha cambiado. Las antiguas zonas verdes quedan como candidatas hasta que les des fecha y motivo.</li>
+        <li>El encargo puede empezar sin una lista de rutas. Después de construir, la capa lee en Git lo que se tocó y elige las puertas de máquina. El color decide quién más mira. Las puertas también pueden correr por calendario o tras la entrega. Para resolver una duda mientras trabajas, <code>gdd gates &lt;id&gt; --only &lt;puerta&gt;</code> prueba una sola sin gastar una ronda.</li>
+        <li>El primer cambio nuevo entrega algo que ya puedes usar y lleva el suelo. Una puerta mira la forma y las fronteras entre piezas. La otra arranca el producto entero y comprueba que enseña datos de verdad. Si el proyecto ya existe, el inventario te enseña cuánto tarda lo que ya corre, qué falla y en qué escalón encaja.</li>
+        <li>Algo nuevo lleva escenarios y un arreglo, una prueba que falla antes de corregirlo. Un texto o una tarea de poner orden pueden ir directos a construir con las puertas que ya hay. Dos cambios pueden tocar el mismo archivo. El que entra después incorpora lo que ya está en la rama principal y vuelve a pasar sus puertas. Si un encargo nuevo supera el tope de escenarios del plano, la capa te pregunta si va entero. Las partes las decides tú.</li>
+        <li>Quien escribe las comprobaciones ve fallar lo nuevo sobre la base. En rojo, el vigilante siembra los fallos en una copia de lo que ya se construyó y comprueba que los tests los cazan. Quien construye puede corregir por dónde mira un test fuera de lo protegido. El vigilante comprueba que sigue exigiendo lo mismo.</li>
+        <li>Cierras el objetivo cuando lo hecho está en uso, aunque haya necesitado varios cambios. El mantenimiento termina al entregar. <code>gdd sitting</code> te trae los objetivos pendientes y lo que han atrapado las puertas, cuánto han tardado y qué se les ha escapado.</li>
+        <li>En el plano nuevo, todos los colores tienen los mismos topes. El tiempo de espera por otro cambio, por ti o por un límite de uso queda fuera del tope de minutos. Si el cambio se para tres veces por el mismo archivo o la misma puerta, la capa avisa. Solo tú o un agente ajeno al cambio que hayas sentado en tu sitio podéis dar más margen.</li>
+        <li>El nivel de razonamiento sale del trabajo. El ligero sirve para lo mecánico, el normal para construir y escribir comprobaciones, y el profundo para leer un encargo en frío, revisar y hacer los juicios. Antes de aprobar el plano, tu agente prueba con qué modelo, permisos y herramientas arranca cada papel.</li>
+        <li>Tu agente instala en <code>.gdd/gdd</code> el binario de la versión de las skills y comprueba su suma SHA-256. Si no puede usarlo, puede compilar esa versión con Rust.</li>
+      </ul>
+
+      <h2 class="d-h2">El método 1.0.2, 6 de diciembre de 2026</h2>
+      <ul>
+        <li>Todo proyecto empieza con un suelo. Una comprobación mira la forma, incluidas las fronteras entre piezas, y otra arranca el producto y comprueba que enseña datos de verdad. Cada pieza usa a las demás por su entrada.</li>
+        <li>Las comprobaciones de máquina van en cuatro escalones: la forma, cada pieza, las piezas juntas y el todo. Cada escenario se comprueba en el escalón más bajo que puede ver su resultado. Si ese escalón falla, los de arriba esperan.</li>
+        <li>Fuera del suelo, añades una comprobación cuando un escenario la pide, cuando algo se cuela y ella lo habría cazado, o cuando algo irreversible o una norma la exige antes de que pueda hacer daño. Lo demás espera con el motivo que lo hará entrar. La mutación pone a prueba las comprobaciones que ya tienes y entra al ajustar.</li>
+      </ul>
+
       <h2 class="d-h2">El método 1.0.1, 5 de diciembre de 2026</h2>
       <ul><li>Cambian el Manifiesto y El método. Las skills y la capa siguen en la 0.23.1 y todavía trabajan como describe la 1.0: pintan las zonas a mano, corren las puertas en dos paradas y piden en el encargo la lista de lo que se puede tocar. La versión siguiente las pone al día.</li><li>Las palabras se mueven un paso. Una puerta es el sistema que comprueba: los tests, la comparación con el diseño, un vigilante, tu aprobación. Una comprobación es cada cosa concreta que una puerta mira. Lo que tiene que ser cierto se escribe en escenarios, y lo que se persigue, en un objetivo, que puede pedir varios cambios.</li><li>Los principios pasan de siete a seis. Quien decide no construye. Primero se escribe qué tiene que ser cierto. Quien construye no pone su puerta ni la toca. Si es cierto lo decide la puerta. Lo que ninguna puerta ha mirado, lo mira alguien. Y pasar las puertas no es acabar. Tres de los demás pasan a ser preguntas para saber si una puerta es buena, y "una puerta que nunca cierra no es una puerta" abre las de puerta válida.</li><li>Las puertas son asíncronas. Cada una se activa cuando cambia lo que mira, y un cambio cruza solo las que le tocan.</li><li>El color decide quién mira además de las puertas, y sale de tres zonas: protegida, provisional y de confianza. La confianza se gana con lo que las puertas demuestran y se pierde cuando algo se cuela.</li><li>El camino de un cambio depende de su naturaleza. Un arreglo, o poner orden, no piden un encargo entero. El encargo ya no lleva la lista de lo que se puede tocar, y varios cambios pueden ir a la vez.</li><li>Quien construye puede corregir por dónde mira una comprobación, y no cuenta hasta que otro lo acepta. Lo que no toca nunca es qué se le exige.</li><li>Se cierra el objetivo, no cada cambio. Y empezar son minutos: lo protegido, un inventario si el proyecto ya existía, y la primera puerta con el primer cambio que la necesita.</li></ul>
 
@@ -119,7 +140,7 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">0.15, 19 de noviembre de 2026</h2>
       <ul><li>La capa rechaza un escenario nuevo o cambiado que no tenga regla, <code>@id</code> y una sola acción.</li><li>La línea de CI compila la capa de la versión de tus skills. Si tu CI es anterior, cámbiala con <code>--tag</code>.</li></ul>
       <h2 class="d-h2">Cómo actualizar</h2>
-      <p class="g-p">Actualiza el plugin con las órdenes de tu agente y abre una sesión nueva. La capa se recompila sola, y en tu CI cambias su etiqueta por la de la versión nueva. Comprueba su versión:</p>
+      <p class="g-p">Actualiza el plugin con las órdenes de tu agente y abre una sesión nueva. Tu agente instala la capa de esa versión. Si tu CI la fija, cambia también la versión de su configuración. Comprueba qué capa tiene tu copia.</p>
       <pre class="d-code">.gdd/gdd --version</pre>
     </div>
 

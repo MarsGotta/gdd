@@ -93,10 +93,10 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <p class="g-p">Las skills y la capa van por la 0.23.1, escritas para la versión anterior del método. Todavía pintan a mano las zonas del plano, pasan las puertas en dos paradas (cada ronda y antes de la revisión) y piden en el encargo la lista de rutas que va a tocar el cambio. El color sigue decidiendo qué puertas corren, y se cierra cada cambio, no su objetivo. En sus archivos y mensajes siguen las palabras de antes: allí una puerta es un <code>check</code>, y una comprobación, un <code>case</code>. La versión siguiente las pondrá al día.</p>
+      <p class="g-p">Las skills y la capa van por la 0.24.0. Si ya usas GDD, la capa sigue leyendo tu plano anterior. Con <code>gdd upgrade-blueprint --split</code> lo conviertes en tu copia y ves qué cambia. Aprueba el plano convertido antes de usarlo.</p>
       <p class="g-p">Comprueba qué puede exigir tu versión instalada. Un riesgo rojo o sujeto a una norma espera a su puerta probada. Lo que todavía no tiene puerta lo revisa otro agente, o tú si es delicado.</p>
       <h2 class="d-h2">Lo que necesitas</h2>
-      <ul><li>Un repositorio con git 2.38 o posterior.</li><li>Un agente con skills: Claude Code 2.1.275 o posterior, Codex o Antigravity.</li><li>Rust 1.89 o posterior, para compilar la capa. La primera vez necesita red.</li><li>macOS o Linux. En Windows no está probado.</li></ul>
+      <ul><li>Un repositorio con git 2.38 o posterior.</li><li>Un agente con skills: Claude Code 2.1.275 o posterior, Codex o Antigravity.</li><li>Red para descargar la capa. Si tu máquina no puede usar el binario, necesitas Rust 1.89 o posterior para compilarla.</li><li>macOS o Linux. En Windows puedes usar WSL.</li></ul>
       <h2 class="d-h2">1. Instala el plugin</h2>
       <p class="g-p">En Claude Code, dentro de una sesión:</p>
       <pre class="d-code">/plugin install gdd --marketplace MarsGotta/gdd</pre>
@@ -111,12 +111,12 @@ agy plugin install gdd</pre>
       <h2 class="d-h2">3. Prepara GDD en tu proyecto</h2>
       <p class="g-p">Abre el agente en la carpeta del proyecto, con su modelo más capaz, y dile:</p>
       <pre class="d-code">Prepara GDD en este proyecto</pre>
-      <p class="g-p">Genera <code>gdd/blueprint.md</code> y <code>gdd/constitution.md</code> y compila la capa en <code>.gdd/gdd</code>. Revísalos, apruébalos y, si tienes plataforma, configura la protección de rama y el CI como te indica. Ningún cambio empieza hasta que están en la rama principal.</p>
+      <p class="g-p">Tu agente instala la capa en <code>.gdd/gdd</code> y prepara <code>gdd/gates.yaml</code>, <code>gdd/protected</code>, <code>gdd/trust.feature</code> y <code>gdd/constitution.md</code>. Si el proyecto ya existe, hace inventario de las puertas que ya tienes. Revisa el plano, apruébalo y, si usas una plataforma, configura la protección de rama y el CI como te indica. El trabajo empieza cuando el plano aprobado está en la rama principal.</p>
       <h2 class="d-h2">4. Pide tu primer cambio</h2>
       <pre class="d-code">Añade un filtro por talla al catálogo</pre>
-      <p class="g-p">Con el primer cambio verde, y con el primero amarillo, antes te hace una pregunta: qué tiene que pasar un cambio de ese color. Después, si es verde, no pregunta. Si es amarillo o rojo, con la plantilla del plano, te manda las reglas antes de construir, en menos de 200 palabras (250 en rojo), salvo que pidas más detalle. Confirmas o corriges.</p>
+      <p class="g-p">Tu agente apunta para qué quieres el filtro y cómo sabrás si sirvió. Si es el primer cambio de un proyecto nuevo, añade el suelo con él: una puerta para la forma y otra para el arranque con datos de verdad. Te pide que apruebes las puertas nuevas con el encargo. Lo que se haya supuesto y lo que quede para después te llega antes de que nadie construya.</p>
       <h2 class="d-h2">5. Míralo pasar las puertas</h2>
-      <p class="g-p">Cuando el cambio entra, tu agente te lo cuenta en dos o tres frases. El detalle de una comprobación solo llega si falló o si lo pides. Si falla el producto, quien lo construyó lo corrige. Si está mal la comprobación, vuelve a quien la escribió o a una persona. En rojo, con la plantilla, la revisión final es tuya, en la pull request de tu plataforma si la tienes, con las pruebas que te deja el vigilante.</p>
+      <p class="g-p">Cuando el cambio entra, tu agente te lo cuenta en dos o tres frases. Si falla el producto, quien lo construyó lo corrige. Si un test mira donde no es, quien construye puede corregirlo fuera de lo protegido, y el vigilante comprueba que sigue exigiendo lo mismo. En rojo, con la plantilla, la revisión final es tuya, en la pull request de tu plataforma si la tienes, con las pruebas que te deja el vigilante.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">

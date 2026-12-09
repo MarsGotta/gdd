@@ -13,7 +13,7 @@ const exigir = (v, que) => {
 };
 
 export const SKILLS = exigir(JSON.parse(leer('.claude-plugin', 'plugin.json')).version, 'la versión de .claude-plugin/plugin.json');
-export const CONTRATO = exigir(leer('skills', 'gdd-prepare', 'assets', 'blueprint.md').match(/^contract: (\S+)/m)?.[1], '"contract:" en la plantilla del plano');
+export const CONTRATO = exigir(leer('skills', 'gdd-prepare', 'assets', 'gates.yaml').match(/^contract: (\S+)/m)?.[1], '"contract:" en la plantilla del plano');
 const VALORES = { skills: SKILLS, contrato: CONTRATO };
 export const conVersiones = (texto) => texto.replace(/{{(\w+)}}/g, (marca, clave) => exigir(VALORES[clave], marca));
 

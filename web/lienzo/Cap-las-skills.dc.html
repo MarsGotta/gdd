@@ -88,23 +88,23 @@ a{color:inherit}a:hover{color:inherit}
   <main class="d-main">
     <div class="d-title">
       <h1 class="g-h1">Las skills</h1>
-      <p class="g-lead">El día a día: pedir un cambio, aprobar qué tiene que ser cierto, cerrarlo y ajustar las puertas.</p>
+      <p class="g-lead">Pedir un cambio, decidir qué tiene que ser cierto, cerrar su objetivo y ajustar las puertas.</p>
       <p class="d-meta"><span>Encargar, parada 1 de 2</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">Las skills de la versión publicada 0.23.1</h2>
-      <p class="g-p">Las skills y la capa van por la 0.23.1, escritas para la versión anterior del método. Todavía pintan a mano las zonas del plano, pasan las puertas en dos paradas (cada ronda y antes de la revisión) y piden en el encargo la lista de rutas que va a tocar el cambio. El color sigue decidiendo qué puertas corren, y se cierra cada cambio, no su objetivo. En sus archivos y mensajes siguen las palabras de antes: allí una puerta es un <code>check</code>, y una comprobación, un <code>case</code>. La versión siguiente las pondrá al día.</p>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Skill</th><th scope="col" class="g-lbl">Qué hace</th></tr></thead><tbody><tr><th scope="row"><code>gdd</code></th><td>El orquestador. Se carga solo cuando pides un cambio.</td></tr><tr><th scope="row"><code>gdd-prepare</code></th><td>Prepara el plano y la constitución del proyecto.</td></tr><tr><th scope="row"><code>gdd-brief</code></th><td>Decide el color y, en amarillo y rojo, escribe reglas y escenarios.</td></tr><tr><th scope="row"><code>gdd-checks</code></th><td>Otro agente, nunca el que construye, monta las puertas del proyecto al preparar y escribe las comprobaciones de cada cambio: un test por escenario.</td></tr><tr><th scope="row"><code>gdd-build</code></th><td>El agente que construye el cambio y aporta los hechos que lo prueban.</td></tr><tr><th scope="row"><code>gdd-review</code></th><td>Un vigilante con contexto limpio. Responde <code>pass</code>, <code>fix</code> o <code>stop</code>.</td></tr><tr><th scope="row"><code>gdd-close</code></th><td>Reúne evidencia de uso para que tú decidas si el cambio sirvió.</td></tr><tr><th scope="row"><code>gdd-adjust</code></th><td>El paso de ajuste, que hasta la 0.22.0 se llamaba <code>gdd-harden</code>. Puedes pedir que explore una zona, proponga una comprobación para algo que se coló, o rebaje o retire una puerta que ya no aporta. Tú apruebas los cambios del plano.</td></tr></tbody></table></div>
+      <h2 class="d-h2">Las skills de la 0.24.0</h2>
+      <p class="g-p">Tú pides el cambio y el asistente te trae las decisiones. La capa lleva el orden, lanza cada papel con el modelo y los permisos del plano y vuelve al asistente cuando necesita que hables tú.</p>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Skill</th><th scope="col" class="g-lbl">Qué hace</th></tr></thead><tbody><tr><th scope="row"><code>gdd</code></th><td>El asistente. Te guía y pone en marcha la capa.</td></tr><tr><th scope="row"><code>gdd-prepare</code></th><td>Prepara el plano y la constitución del proyecto.</td></tr><tr><th scope="row"><code>gdd-brief</code></th><td>Recoge el objetivo y la naturaleza del cambio. Escribe los escenarios que hagan falta.</td></tr><tr><th scope="row"><code>gdd-checks</code></th><td>Otro agente, nunca el que construye, escribe las comprobaciones y añade la puerta que el cambio necesita si aún no la tiene.</td></tr><tr><th scope="row"><code>gdd-build</code></th><td>El agente que construye el cambio y aporta los hechos que lo prueban.</td></tr><tr><th scope="row"><code>gdd-review</code></th><td>Un vigilante con contexto limpio. Responde <code>pass</code>, <code>fix</code> o <code>stop</code>.</td></tr><tr><th scope="row"><code>gdd-close</code></th><td>Reúne lo que se ve en uso para que tú decidas si el objetivo se cumplió.</td></tr><tr><th scope="row"><code>gdd-adjust</code></th><td>El paso de ajuste, que hasta la 0.22.0 se llamaba <code>gdd-harden</code>. Puedes pedir que explore una zona, proponga una comprobación para algo que se coló, o rebaje o retire una puerta que ya no aporta. Tú apruebas los cambios del plano.</td></tr></tbody></table></div>
       <h2 class="d-h2">Pedir un cambio</h2>
-      <p class="g-p">Lo pides con tus palabras. Si tu plano pide tu aprobación, como hace la plantilla en amarillo y rojo, apruebas un mensaje corto con las reglas, lo que el agente ha supuesto, lo que da por cierto sin haberlo visto y lo que queda en pregunta. Quien escribe las comprobaciones trabaja separado de quien construye. Cuando el plano pide un vigilante, revisa con contexto limpio y compara el riesgo con lo que realmente se tocó.</p>
+      <p class="g-p">Lo pides con tus palabras. En lo protegido confirmas los escenarios antes de construir. Fuera de ahí los lee otro agente, con el contexto limpio. Si el plano pide tu aprobación o el encargo añade una puerta, ves primero lo que quedará para después y luego las reglas y lo que el agente ha supuesto. Quien escribe las comprobaciones trabaja separado de quien construye. Cuando el plano pide un vigilante, revisa con contexto limpio y compara el riesgo con lo que realmente se tocó.</p>
       <h2 class="d-h2">La capa</h2>
-      <p class="g-p">El comando <code>gdd</code> lleva el orden y el registro de cada cambio. Necesita Rust 1.89 o posterior y se compila en <code>.gdd/gdd</code>.</p>
+      <p class="g-p">El comando <code>gdd</code> lleva el orden, los topes y el registro de cada cambio. Tu agente instala la capa en <code>.gdd/gdd</code>. Con <code>gdd run &lt;id&gt;</code> arranca desde un objetivo registrado o retoma el cambio por donde iba.</p>
       <pre class="d-code">.gdd/gdd next
 .gdd/gdd waiting
 .gdd/gdd metrics --all --summary</pre>
       <h2 class="d-h2">Cerrar</h2>
-      <p class="g-p">Cuando el cambio llega a sus destinatarios, tú o la persona responsable del producto decidís si sirvió. El mantenimiento sin un resultado prometido puede cerrarse tras el tiempo en uso acordado, si no hay incidencias registradas.</p>
+      <p class="g-p">Cuando lo hecho llega a sus destinatarios, tú o la persona responsable del producto decidís si el objetivo se cumplió. Puede reunir varios cambios. El mantenimiento acaba al entregar y vuelve a ti si se comunica un fallo o se deshace.</p>
       <h2 class="d-h2">Quién controla las puertas</h2>
       <p class="g-p">Comprueba quién puede cambiar lo que se exige, la ejecución y los resultados. La separación entre sesiones organiza el trabajo. Proteger esas tres cosas exige permisos que quien construye no tenga. T-minus sigue en desarrollo.</p>
     </div>
@@ -117,8 +117,8 @@ a{color:inherit}a:hover{color:inherit}
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Sí</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">No es eso. Son agentes separados: uno escribe las comprobaciones, otro construye y un tercero revisa.</p>
-        <p class="g-p when-open" aria-live="polite">Eso es. Son agentes separados: uno escribe las comprobaciones, otro construye y un tercero revisa.</p>
+        <p class="g-p when-wrong" aria-live="polite">No es eso. Son agentes separados. Uno escribe las comprobaciones y otro construye. Si hace falta un vigilante, es un tercero.</p>
+        <p class="g-p when-open" aria-live="polite">Eso es. Son agentes separados. Uno escribe las comprobaciones y otro construye. Si hace falta un vigilante, es un tercero.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-un-caso-delicado.dc.html">Siguiente: Un caso delicado <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-un-caso-delicado.dc.html">Seguir sin responder <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

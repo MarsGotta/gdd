@@ -93,10 +93,10 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <p class="g-p">The skills and the layer are at 0.23.1, written for the previous version of the method. They still color the blueprint's zones by hand, run the gates at two stops (each round and before the review) and ask in the brief for the list of paths the change will touch. The color still decides which gates run, and what gets closed is each change, not its goal. Their files and messages still use the old words: there a gate is a <code>check</code>, and a check is a <code>case</code>. The next version will bring them up to date.</p>
+      <p class="g-p">The skills and the layer are at 0.24.0. If you already use GDD, the layer still reads your old blueprint. Use <code>gdd upgrade-blueprint --split</code> to convert your copy and see what changed. Approve the new blueprint before you use it.</p>
       <p class="g-p">Check which steps your installed version can enforce. For a newly uncovered risk, red or regulatory work waits for its tested gate. Whatever doesn't have a gate yet is reviewed by another agent, or by you if it's delicate.</p>
       <h2 class="d-h2">What you need</h2>
-      <ul><li>A repository with git 2.38 or later.</li><li>An agent with skills: Claude Code 2.1.275 or later, Codex or Antigravity.</li><li>Rust 1.89 or later, to build the layer. The first time, it needs the network.</li><li>macOS or Linux. It hasn't been tested on Windows.</li></ul>
+      <ul><li>A repository with git 2.38 or later.</li><li>An agent with skills: Claude Code 2.1.275 or later, Codex or Antigravity.</li><li>Network access to download the layer. If your machine can't use the release binary, you need Rust 1.89 or later to build it.</li><li>macOS or Linux. On Windows, use WSL.</li></ul>
       <h2 class="d-h2">1. Install the plugin</h2>
       <p class="g-p">On Claude Code, inside a session:</p>
       <pre class="d-code">/plugin install gdd --marketplace MarsGotta/gdd</pre>
@@ -111,12 +111,12 @@ agy plugin install gdd</pre>
       <h2 class="d-h2">3. Set GDD up in your project</h2>
       <p class="g-p">Open the agent in the project's folder, on its most capable model, and tell it:</p>
       <pre class="d-code">Set GDD up in this project</pre>
-      <p class="g-p">It generates <code>gdd/blueprint.md</code> and <code>gdd/constitution.md</code> and builds the layer at <code>.gdd/gdd</code>. Review them, approve them and, if you have a platform, set up branch protection and CI as it tells you. No change starts until they're on the main branch.</p>
+      <p class="g-p">Your agent installs the layer at <code>.gdd/gdd</code> and prepares <code>gdd/gates.yaml</code>, <code>gdd/protected</code>, <code>gdd/trust.feature</code> and <code>gdd/constitution.md</code>. In an existing project it inventories the gates you already have. Review and approve the blueprint, and set up branch protection and CI if you use a platform. Work starts once the approved blueprint is on main.</p>
       <h2 class="d-h2">4. Ask for your first change</h2>
       <pre class="d-code">Add a size filter to the catalog</pre>
-      <p class="g-p">With the first green change, and the first yellow one, it asks you one question first: what a change of that color goes through. After that, if it's green, it doesn't ask. If it's yellow or red, with the blueprint's template, it sends you the rules before building, in under 200 words (250 on red), unless you ask for more detail. You confirm or correct them.</p>
+      <p class="g-p">Your agent records why you want the filter and how you'll tell whether it helped. If it's the first change in a new project, it brings the floor with it: one gate checks form, and another starts the product and looks for real data. You approve the new gates with the brief. You see the assumptions and anything left for later before anyone builds.</p>
       <h2 class="d-h2">5. Watch it go through the gates</h2>
-      <p class="g-p">When the change is in, your agent tells you in two or three sentences. The detail of a check only comes if it failed or you ask. If the product fails, the builder fixes it. If the check is wrong, it goes back to its author or to a person. On red, with the template, the final review is yours, in your platform's pull request if you have one, with the evidence the reviewer leaves you.</p>
+      <p class="g-p">When the change goes in, your agent tells you in a few sentences. If the product fails, the builder fixes it. If a test looks in the wrong place, the builder can correct it outside protected work, and the reviewer checks that it still asks for the same thing. On red, with the template, the final review is yours, in your platform's pull request if you have one, with evidence from the reviewer.</p>
     </div>
 
     <div class="d-gate {{gateCls}}">

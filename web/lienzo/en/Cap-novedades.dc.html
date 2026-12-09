@@ -88,12 +88,33 @@ a{color:inherit}a:hover{color:inherit}
   <main class="d-main">
     <div class="d-title">
       <h1 class="g-h1">What's new</h1>
-      <p class="g-lead">What changes in each version of the skills and the layer. Since 0.15, with each one you have to change the layer's tag in your CI.</p>
+      <p class="g-lead">What changes in the method, the skills and the layer.</p>
       <p class="d-meta"><span>Look up, stop 4 of 4</span></p>
     </div>
 
     <div class="d-prose">
-      <p class="g-p">These are dated releases of the plugin and its layer. The <a class="g-src" href="Manifiesto.dc.html">1.0.1 draft manifesto</a> and <a class="g-src" href="Metodo.dc.html">The method</a> describe the methodology, and what changes in it is noted here too.</p>
+      <p class="g-p">The skills and the layer have their own version. The <a class="g-src" href="Manifiesto.dc.html">1.0.2 draft manifesto</a> and <a class="g-src" href="Metodo.dc.html">The method</a> share a separate one.</p>
+      <h2 class="d-h2">0.24, December 9, 2026</h2>
+      <ul>
+        <li>Your agent can start a change from its goal with <code>gdd run</code>. The layer takes it from step to step, launches each role and pauses for decisions. <code>gdd waiting</code> shows what still needs an answer.</li>
+        <li>The new blueprint keeps gates, protected paths with their owners, and paths that have earned trust in separate files. Everything else starts yellow. If you have an older blueprint, <code>gdd upgrade-blueprint --split</code> converts your copy and shows what changed. Old green zones stay candidates until you give them a date and a reason.</li>
+        <li>You can brief a change before you know which files it will touch. After the build, the layer reads the paths from Git and picks the machine gates. Color decides who else looks. Gates can also run on a schedule or after shipping. While you work, <code>gdd gates &lt;id&gt; --only &lt;gate&gt;</code> lets you ask one gate without using up a round.</li>
+        <li>The first new change gives you something you can use and ships with the floor. One gate checks form and the boundaries between pieces. The other starts the whole product and checks that it shows real data. In an existing project, the inventory shows how long your current checks take, what fails and where each fits in the pyramid.</li>
+        <li>New work gets scenarios and a fix gets a test that fails before the fix. Copy edits and tidying can go straight to build with the gates you already have. Two changes can touch the same file. The one that ships later takes in main and goes through its gates again. If a new brief exceeds the blueprint's scenario cap, the layer asks whether it should go in one piece. You decide whether to split it.</li>
+        <li>Whoever writes the checks sees the new behavior fail on the base version. On red, the reviewer plants faults in a copy of the actual build and makes sure the tests catch them. Outside protected work, the builder can correct where a test looks. The reviewer checks that it still demands the same thing.</li>
+        <li>You close the goal once the work is in use, even if it took several changes. Maintenance ends at ship. <code>gdd sitting</code> brings you the goals awaiting a verdict and what the gates caught, how long they took and what slipped through.</li>
+        <li>In the new blueprint, every color has the same caps. Time spent waiting for another change, for you or for a usage limit is left out of the minute cap. If the change stops three times on the same file or gate, the layer warns you. Only you or an independent agent you put in your seat can give the change more room.</li>
+        <li>The job sets the reasoning level. Light is for mechanical work, standard for building and writing checks, and deep for cold readings, reviews and judgments. Before you approve the blueprint, your agent tests the model, permissions and tools each role launches with.</li>
+        <li>Your agent installs the binary that matches the skills at <code>.gdd/gdd</code> and checks its SHA-256 checksum. If it can't use the binary, it can build that release with Rust.</li>
+      </ul>
+
+      <h2 class="d-h2">The method 1.0.2, December 6, 2026</h2>
+      <ul>
+        <li>Every project starts with a floor. One check looks at form, including the boundaries between pieces. Another starts the product and checks that it shows real data. Each piece uses the others through their declared entrances.</li>
+        <li>Machine checks sit on four rungs: form, one piece, pieces together and the whole product. Put each scenario on the lowest rung that can see its result. If that rung fails, the ones above it wait.</li>
+        <li>Beyond the floor, add a check when a scenario needs it, when it would have caught something that slipped through, or when irreversible work or a rule calls for it before it can do harm. The rest wait with a trigger. Mutation tests the checks you already have and comes in at Adjust.</li>
+      </ul>
+
       <h2 class="d-h2">The method 1.0.1, December 5, 2026</h2>
       <ul><li>The Manifesto and The method change. The skills and the layer stay at 0.23.1 and still work the way 1.0 describes: they paint zones by hand, run the gates in two stops and ask the brief for the list of what may be touched. The next version brings them up to date.</li><li>The words move one step. A gate is the system that checks: the tests, the comparison with the design, a reviewer, your approval. A check is each concrete thing a gate looks at. What must be true is written as scenarios, and what you're after, as a goal, which may take several changes.</li><li>The principles go from seven to six. Whoever decides doesn't build. First you write down what must be true. Whoever builds doesn't set their own gate or touch it. The gate decides whether it's true. If no gate has looked at it, someone does. And passing the gates isn't the end. Three of the others become questions that tell whether a gate is a good one, and "a gate that never closes isn't a gate" opens the ones on whether a gate is valid.</li><li>Gates are asynchronous. Each one is triggered when what it looks at changes, and a change goes only through the ones it has to.</li><li>Color decides who looks besides the gates, and it comes from three zones: protected, provisional and trusted. Trust is earned with what the gates show and lost when something slips through.</li><li>The path of a change depends on its nature. A fix, or tidying up, doesn't need a full brief. The brief no longer carries the list of what may be touched, and several changes can go at once.</li><li>The builder can correct where a check looks, and it doesn't count until someone else accepts it. What the builder never touches is what is required of it.</li><li>You close the goal, not each change. And starting takes minutes: what is protected, an inventory if the project already existed, and the first gate with the first change that needs it.</li></ul>
 
@@ -119,7 +140,7 @@ a{color:inherit}a:hover{color:inherit}
       <h2 class="d-h2">0.15, November 19, 2026</h2>
       <ul><li>The layer rejects a new or changed scenario that lacks a rule, an <code>@id</code> or a single action.</li><li>The CI line builds the layer of your skills' version. If your CI is older, change it with <code>--tag</code>.</li></ul>
       <h2 class="d-h2">How to update</h2>
-      <p class="g-p">Update the plugin with your agent's commands and open a new session. The layer rebuilds itself, and in your CI you change its tag to the new version's. Check its version:</p>
+      <p class="g-p">Update the plugin with your agent's commands and open a new session. Your agent installs the matching layer. If your CI pins a version, update it there too. Check which version your copy has.</p>
       <pre class="d-code">.gdd/gdd --version</pre>
     </div>
 

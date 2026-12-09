@@ -88,23 +88,23 @@ a{color:inherit}a:hover{color:inherit}
   <main class="d-main">
     <div class="d-title">
       <h1 class="g-h1">The skills</h1>
-      <p class="g-lead">Day to day: asking for a change, approving what must be true, closing it and adjusting the gates.</p>
+      <p class="g-lead">Ask for a change, decide what must be true, close its goal and adjust the gates.</p>
       <p class="d-meta"><span>Brief, stop 1 of 2</span></p>
     </div>
 
     <div class="d-prose">
-      <h2 class="d-h2">The skills in release 0.23.1</h2>
-      <p class="g-p">The skills and the layer are at 0.23.1, written for the previous version of the method. They still color the blueprint's zones by hand, run the gates at two stops (each round and before the review) and ask in the brief for the list of paths the change will touch. The color still decides which gates run, and what gets closed is each change, not its goal. Their files and messages still use the old words: there a gate is a <code>check</code>, and a check is a <code>case</code>. The next version will bring them up to date.</p>
-      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Skill</th><th scope="col" class="g-lbl">What it does</th></tr></thead><tbody><tr><th scope="row"><code>gdd</code></th><td>The orchestrator. It loads by itself when you ask for a change.</td></tr><tr><th scope="row"><code>gdd-prepare</code></th><td>Prepares the project's blueprint and constitution.</td></tr><tr><th scope="row"><code>gdd-brief</code></th><td>Decides the color and, on yellow and red, writes rules and scenarios.</td></tr><tr><th scope="row"><code>gdd-checks</code></th><td>Another agent, never the one that builds, sets up the project's gates when preparing and writes the checks of each change: one test per scenario.</td></tr><tr><th scope="row"><code>gdd-build</code></th><td>The agent that builds the change and brings the facts that prove it.</td></tr><tr><th scope="row"><code>gdd-review</code></th><td>A reviewer with a clean context. It answers <code>pass</code>, <code>fix</code> or <code>stop</code>.</td></tr><tr><th scope="row"><code>gdd-close</code></th><td>Gathers evidence from use so you can decide whether the change helped.</td></tr><tr><th scope="row"><code>gdd-adjust</code></th><td>The adjustment step, called <code>gdd-harden</code> up to 0.22.0. Ask it to explore a zone, propose a check for something that slipped through, or relax or retire a gate that no longer earns its place. You approve changes to the blueprint.</td></tr></tbody></table></div>
+      <h2 class="d-h2">The skills in 0.24.0</h2>
+      <p class="g-p">You ask for a change and the assistant brings you the decisions. The layer keeps the work in order and launches each role with the model and permissions in your blueprint. When it needs your answer, it hands back to the assistant.</p>
+      <div class="d-scroll"><table class="g-tbl"><thead><tr><th scope="col" class="g-lbl">Skill</th><th scope="col" class="g-lbl">What it does</th></tr></thead><tbody><tr><th scope="row"><code>gdd</code></th><td>The assistant. It guides you and starts the layer.</td></tr><tr><th scope="row"><code>gdd-prepare</code></th><td>Prepares the project's blueprint and constitution.</td></tr><tr><th scope="row"><code>gdd-brief</code></th><td>Records the goal and nature of the change, and writes the scenarios it needs.</td></tr><tr><th scope="row"><code>gdd-checks</code></th><td>A separate agent writes the checks and adds a gate if the change needs one the project doesn't have.</td></tr><tr><th scope="row"><code>gdd-build</code></th><td>The agent that builds the change and brings the facts that prove it.</td></tr><tr><th scope="row"><code>gdd-review</code></th><td>A reviewer with a clean context. It answers <code>pass</code>, <code>fix</code> or <code>stop</code>.</td></tr><tr><th scope="row"><code>gdd-close</code></th><td>Gathers evidence from use so you can decide whether the goal was met.</td></tr><tr><th scope="row"><code>gdd-adjust</code></th><td>The adjustment step, called <code>gdd-harden</code> up to 0.22.0. Ask it to explore a zone, propose a check for something that slipped through, or relax or retire a gate that no longer earns its place. You approve changes to the blueprint.</td></tr></tbody></table></div>
       <h2 class="d-h2">Asking for a change</h2>
-      <p class="g-p">You ask for it in your own words. If your blueprint asks for your approval, as the template does on yellow and red, you approve a short message with the rules, what the agent assumed, what it took as true without seeing it and what is left as a question. Whoever writes the checks works separately from the builder. When the blueprint calls for a reviewer, it starts with clean context and reassesses risk against what the change actually touched.</p>
+      <p class="g-p">You ask for it in your own words. You confirm protected scenarios before anyone builds. Elsewhere, another agent reads them with fresh context. If your blueprint calls for approval or the brief adds a gate, you see what will wait first, then the rules and what the agent assumed. Whoever writes the checks works separately from the builder. When the blueprint calls for a reviewer, it starts with clean context and reassesses risk against what the change actually touched.</p>
       <h2 class="d-h2">The layer</h2>
-      <p class="g-p">The <code>gdd</code> command keeps the order and the log of every change. It needs Rust 1.89 or later and is built into <code>.gdd/gdd</code>.</p>
+      <p class="g-p">The <code>gdd</code> command keeps the order, limits and log for every change. Your agent installs it at <code>.gdd/gdd</code>. With <code>gdd run &lt;id&gt;</code>, it starts from a recorded goal or picks up an existing change.</p>
       <pre class="d-code">.gdd/gdd next
 .gdd/gdd waiting
 .gdd/gdd metrics --all --summary</pre>
       <h2 class="d-h2">Close</h2>
-      <p class="g-p">Once the change reaches its intended users, you or the person responsible for the product decide whether it helped. Maintenance with no promised outcome may close after the agreed time in use if no incidents were recorded.</p>
+      <p class="g-p">When the work reaches the people it was for, you or the person responsible for the product decide whether it met the goal. That may take several changes. Maintenance ends at ship and comes back to you if someone reports a failure or it is undone.</p>
       <h2 class="d-h2">Who controls the gates</h2>
       <p class="g-p">Check who can change what's required, the run and its results. Separate sessions organize the work. Protecting all three takes permissions the builder does not have. T-minus is still in development.</p>
     </div>
@@ -117,8 +117,8 @@ a{color:inherit}a:hover{color:inherit}
           <button type="button" class="g-pk" aria-pressed="{{isWrong}}" onClick="{{answerWrong}}">Yes</button>
           <button type="button" class="g-pk" aria-pressed="{{isOpen}}" onClick="{{answerRight}}">No</button>
         </div>
-        <p class="g-p when-wrong" aria-live="polite">That's not it. They're separate agents: one writes the checks, another builds and a third reviews.</p>
-        <p class="g-p when-open" aria-live="polite">That's it. They're separate agents: one writes the checks, another builds and a third reviews.</p>
+        <p class="g-p when-wrong" aria-live="polite">That's not it. Separate agents do those jobs. A third reviews the work if the blueprint calls for one.</p>
+        <p class="g-p when-open" aria-live="polite">That's it. Separate agents do those jobs. A third reviews the work if the blueprint calls for one.</p>
         <div class="d-next">
           <a class="g-btn when-open" href="Cap-un-caso-delicado.dc.html">Next: A delicate case <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a class="g-link when-shut" href="Cap-un-caso-delicado.dc.html">Go on without answering <svg class="g-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>

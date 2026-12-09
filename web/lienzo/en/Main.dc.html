@@ -367,7 +367,7 @@ a{color:inherit}a:hover{color:inherit}
         <span><span class="g-lbl">Gate</span><span class="g-chk__st"><span class="lk-idle">closed</span><span class="lk-fail">fails</span><span class="lk-pass">passes</span></span></span>
       </span>
       <span class="g-agent"><span class="g-say">"done"</span><span class="g-dot"></span></span>
-      <span class="g-caj"><span>Manifesto v1.0.1</span><span>Draft for review</span></span>
+      <span class="g-caj"><span>Manifesto v1.0.2</span><span>Draft for review</span></span>
     </div>
     <button type="button" class="g-ghost g-pause" aria-pressed="{{paused}}" onClick="{{togglePause}}">
       <svg class="g-ic when-off" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"></rect><rect x="6" y="4" width="4" height="16" rx="1"></rect></svg>
@@ -555,7 +555,7 @@ a{color:inherit}a:hover{color:inherit}
         <thead><tr><th scope="col" class="g-lbl">Without gates</th><th scope="col" class="g-lbl">With gates</th></tr></thead>
         <tbody>
           <tr><td>You review every diff, or none.</td><td>You review what's red: what can't be undone and what judges everything else. On green, nothing.</td></tr>
-          <tr><td>"Done" is what the agent says.</td><td>"Done" is what got through its gates.</td></tr>
+          <tr><td>"Done" is what the agent says.</td><td>A change has to go through its gates before it ships.</td></tr>
           <tr><td>The rules live in the prompt, and the agent can ignore them.</td><td>A rule only counts if something checks it.</td></tr>
           <tr><td>The same failure comes back in another change.</td><td>A check reproduces the failure and blocks that regression.</td></tr>
           <tr><td>Nobody quite knows who approved what.</td><td>Every change has an author who answers for it. The AI never answers for you.</td></tr>
@@ -643,7 +643,7 @@ a{color:inherit}a:hover{color:inherit}
   <div class="g-in">
   <div class="g-top">
     <h2 class="g-h2">One rule, six principles, five moments.</h2>
-    <p class="g-lead">Every change goes through Brief and Execute, and its goal is closed once it's in use. You return to Prepare and Adjust when the gates themselves need work.</p>
+    <p class="g-lead">Each change goes through Brief and Execute. If it has a goal, you return to it once the work is in use. You return to Prepare and Adjust when the gates themselves need work.</p>
   </div>
   <ol class="g-mom">
     <li><h3 class="g-h3">Prepare</h3><p class="g-p">You mark what is protected. The first gate comes with the first change that needs it, and before you rely on one you try to fool it on purpose.</p><span class="g-part" aria-hidden="true"><i></i><b><svg viewBox="0 0 56 56"><path class="g-arc" d="M0 56A56 56 0 0 0 56 0"></path><path class="g-leaf" d="M0 0V56"></path></svg></b><i></i></span></li>
@@ -707,10 +707,10 @@ a{color:inherit}a:hover{color:inherit}
       <li><a href="Manifiesto.dc.html">Manifesto</a></li>
       <li><a href="Metodo.dc.html">The method</a></li>
       <li><a href="https://signals.marsgotta.com/a-la-ia-no-se-la-convence-con-palabras">Article (in Spanish)</a></li>
-      <li><a href="/manifesto-gdd-v1.0.1.pdf">Manifesto in PDF</a></li>
+      <li><a href="/manifesto-gdd-v1.0.2.pdf">Manifesto in PDF</a></li>
       <li><a href="https://github.com/MarsGotta/t-minus">T-minus, on GitHub</a></li>
     </ul>
-    <p>Manifesto v1.0.1, draft for review. Its engine, T-minus, is in development. Texts under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, code under MIT.</p>
+    <p>Manifesto v1.0.2, draft for review. Its engine, T-minus, is in development. Texts under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, code under MIT.</p>
   </div>
   </div>
 </div>

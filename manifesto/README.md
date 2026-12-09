@@ -6,13 +6,13 @@ The manifesto sets out the principles of GDD. The method explains how to apply t
 
 | Documento / Document | Español | English |
 |---|---|---|
-| Manifiesto / Manifesto | [Leer](manifiesto.md) · [PDF](manifiesto-gdd-v1.0.1.pdf) | [Read](manifesto.en.md) · [PDF](manifesto-gdd-v1.0.1.pdf) |
-| El método / The method | [Leer](metodo.md) · [PDF](metodo-gdd-v1.0.1.pdf) | [Read](method.en.md) · [PDF](method-gdd-v1.0.1.pdf) |
+| Manifiesto / Manifesto | [Leer](manifiesto.md) · [PDF](manifiesto-gdd-v1.0.2.pdf) | [Read](manifesto.en.md) · [PDF](manifesto-gdd-v1.0.2.pdf) |
+| El método / The method | [Leer](metodo.md) · [PDF](metodo-gdd-v1.0.2.pdf) | [Read](method.en.md) · [PDF](method-gdd-v1.0.2.pdf) |
 
 The web pages and downloadable editions are built from these four Markdown files. If another document or tool describes a different rule, the manifesto takes precedence.
 
 ## Earlier editions
 
-The 1.0 draft of 29 November 2026 remains here as PDF: the manifesto in [Spanish](manifiesto-gdd-v1.0.pdf) and [English](manifesto-gdd-v1.0.pdf), and the method in [Spanish](metodo-gdd-v1.0.pdf) and [English](method-gdd-v1.0.pdf). In 1.0.1 a gate is the system that checks and a check is each thing it looks at, the principles go from seven to six, and risk decides who looks rather than which gates run. In 1.0.2 the method adds the floor every project starts with, the pyramid of checks in rungs, pieces with boundaries and the reasons a check goes up a rung; the PDFs above are still those of 1.0.1.
+The 1.0 draft of 29 November 2026 remains here as PDF: the manifesto in [Spanish](manifiesto-gdd-v1.0.pdf) and [English](manifesto-gdd-v1.0.pdf), and the method in [Spanish](metodo-gdd-v1.0.pdf) and [English](method-gdd-v1.0.pdf). In 1.0.1 a gate is the system that checks and a check is each thing it looks at, the principles go from seven to six, and risk decides who looks rather than which gates run. In 1.0.2 the method adds the floor every project starts with, the pyramid of checks in rungs, pieces with boundaries and the reasons a check goes up a rung. The 1.0.1 PDFs remain here too: the manifesto in [Spanish](manifiesto-gdd-v1.0.1.pdf) and [English](manifesto-gdd-v1.0.1.pdf), and the method in [Spanish](metodo-gdd-v1.0.1.pdf) and [English](method-gdd-v1.0.1.pdf).
 
 The 0.12 manifesto remains available in [Spanish](manifiesto-gdd-v0.12.pdf) and [English](manifesto-gdd-v0.12.pdf).

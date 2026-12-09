@@ -2,6 +2,7 @@
 Requires Pandoc 3 and ReportLab 4 (python3 -m pip install reportlab).
 """
 
+import re
 import subprocess
 from pathlib import Path
 from urllib.parse import urljoin
@@ -18,11 +19,13 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
 
 SOURCE = Path(__file__).resolve().parents[2] / "manifesto"
+# The edition the Manifesto's byline names, as the site reads it: the PDFs never carry another.
+VERSION = re.search(r"^Marcela Gotta\. (\d+\.\d+(?:\.\d+)?)", (SOURCE / "manifiesto.md").read_text(encoding="utf-8"), re.M).group(1)
 FILES = [
-    ("manifiesto.md", "manifiesto-gdd-v1.0.1.pdf", "Manifiesto", "es", "/manifiesto/"),
-    ("manifesto.en.md", "manifesto-gdd-v1.0.1.pdf", "Manifesto", "en", "/en/manifesto/"),
-    ("metodo.md", "metodo-gdd-v1.0.1.pdf", "El método", "es", "/metodo/"),
-    ("method.en.md", "method-gdd-v1.0.1.pdf", "The method", "en", "/en/method/"),
+    ("manifiesto.md", f"manifiesto-gdd-v{VERSION}.pdf", "Manifiesto", "es", "/manifiesto/"),
+    ("manifesto.en.md", f"manifesto-gdd-v{VERSION}.pdf", "Manifesto", "en", "/en/manifesto/"),
+    ("metodo.md", f"metodo-gdd-v{VERSION}.pdf", "El método", "es", "/metodo/"),
+    ("method.en.md", f"method-gdd-v{VERSION}.pdf", "The method", "en", "/en/method/"),
 ]
 BASE = "https://gate-driven.dev"
 URLS = {name: BASE + route for name, _, _, _, route in FILES}
@@ -99,7 +102,7 @@ def render(name, output, short_title, language, route):
     nodes = ET.fromstring(f"<article>{html}</article>")
     doc = Document(str(SOURCE / output), pagesize=A4, leftMargin=21*mm, rightMargin=21*mm,
                    topMargin=21*mm, bottomMargin=20*mm, title=nodes[0].text, author="Marcela Gotta",
-                   creator="Gate-Driven Development", invariant=1, lang=language, subject=f"{short_title} · 1.0.1")
+                   creator="Gate-Driven Development", invariant=1, lang=language, subject=f"{short_title} · {VERSION}")
 
     def page(canvas, document):
         left, right = document.leftMargin + 6, A4[0] - document.rightMargin - 6
@@ -107,7 +110,7 @@ def render(name, output, short_title, language, route):
         canvas.setFillColor(MUTED)
         canvas.setFont("Vera", 8)
         canvas.drawString(left, A4[1] - 13*mm, "Gate-Driven Development")
-        canvas.drawRightString(right, A4[1] - 13*mm, f"{short_title}  /  1.0.1")
+        canvas.drawRightString(right, A4[1] - 13*mm, f"{short_title}  /  {VERSION}")
         canvas.setStrokeColor(LINE)
         canvas.line(left, A4[1] - 16*mm, right, A4[1] - 16*mm)
         canvas.drawString(left, 12*mm, "gate-driven.dev")
