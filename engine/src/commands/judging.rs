@@ -1038,8 +1038,9 @@ struct Checkout {
     statuses: std::collections::BTreeMap<String, String>,
     /// Each file read: a log with its bytes, any other regular file with the hash of its bytes.
     files: Settings,
-    /// Each role's copy in `.gdd/copies/`, by its folder: its HEAD, index, status and changes.
-    copies: std::collections::BTreeMap<String, String>,
+    /// Each role's copy in `.gdd/copies/`, by its folder: the commit its HEAD names, or none when
+    /// it isn't a worktree as `git worktree add` leaves one. Its files are in `files`.
+    copies: std::collections::BTreeMap<String, Option<String>>,
     /// The other changes whose run holds their lock, by the process of the layer that holds it and
     /// how long it has run: their own logs and branches go on.
     running: std::collections::BTreeMap<String, (String, u64)>,
@@ -1070,6 +1071,11 @@ fn copy_of(name: &str) -> Option<&str> {
     let (rest, round) = name.rsplit_once('-')?;
     let (change, _) = rest.rsplit_once('-').filter(|_| round.parse::<u32>().is_ok())?;
     crate::valid_id(change).then_some(change)
+}
+
+/// The role's copy a path is in.
+fn copy_holding(path: &str) -> Option<&str> {
+    path.strip_prefix(".gdd/copies/").and_then(|rest| rest.split('/').next())
 }
 
 /// The commands only a person's word lets the orchestrator run: none of them is a run's.
@@ -1144,11 +1150,12 @@ impl Checkout {
                 Self::read_local(&root.join(path).join(".gitignore"), false, &mut files)?;
             }
         }
-        let mut files = Self::hashed(root, files)?;
-        files.extend(Self::logs(root)?);
         let branches = snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"])?;
         let branches: std::collections::BTreeMap<String, String> = branches.lines().filter_map(|line| line.split_once(' '))
             .map(|(name, commit)| (name.to_owned(), commit.to_owned())).collect();
+        let copies = Self::copies(root, &branches, &mut files)?;
+        let mut files = Self::hashed(root, files)?;
+        files.extend(Self::logs(root)?);
         // A run holds its change's lock while it works (decision 351).
         let running = branches.keys().filter_map(|branch| branch_of(branch))
             .chain(files.keys().filter_map(|path| log_of(path.strip_prefix(root).ok()?.to_str()?)))
@@ -1161,29 +1168,48 @@ impl Checkout {
             branches,
             statuses,
             files,
-            copies: Self::copies(root)?,
+            copies,
             running,
             taken: std::time::Instant::now(),
         })
     }
 
-    /// Each role's copy, as git sees it from inside: a copy that won't answer is read as what it says.
-    fn copies(root: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    /// Each role's copy, read without running git in it, which would run what the copy names: its
+    /// files but its `.git` go to `files`, and its HEAD is read from its folder in the common Git
+    /// folder, which its `.git` must name as `git worktree add` writes it.
+    fn copies(root: &Path, branches: &std::collections::BTreeMap<String, String>, files: &mut LocalFiles)
+        -> Result<std::collections::BTreeMap<String, Option<String>>, String> {
         let dir = root.join(".gdd/copies");
         let entries = match std::fs::read_dir(&dir) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
             entries => entries.map_err(|error| format!("{}: {error}", dir.display()))?,
         };
+        let common = PathBuf::from(snapshot_text(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
         let mut copies = std::collections::BTreeMap::new();
         for entry in entries {
             let copy = entry.map_err(|error| format!("{}: {error}", dir.display()))?.path();
-            let seen = [
-                &["rev-parse", "HEAD"][..],
-                &["ls-files", "--stage", "-z"],
-                &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"],
-            ].map(|args| snapshot_text(&copy, args).unwrap_or_else(|error| error));
-            copies.insert(copy.file_name().unwrap_or_default().to_string_lossy().into_owned(), seen.join("\0\0"));
+            if !copy.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            let name = copy.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            for inside in std::fs::read_dir(&copy).map_err(|error| format!("{}: {error}", copy.display()))? {
+                let inside = inside.map_err(|error| format!("{}: {error}", copy.display()))?.path();
+                if inside.file_name().is_some_and(|name| name != ".git") {
+                    Self::read_local(&inside, true, files)?;
+                }
+            }
+            let gitdir = common.join("worktrees").join(&name);
+            let linked = std::fs::symlink_metadata(copy.join(".git")).is_ok_and(|meta| meta.is_file())
+                && std::fs::read_to_string(copy.join(".git")).ok()
+                    .and_then(|text| text.strip_prefix("gitdir: ").map(|path| PathBuf::from(path.trim())))
+                    .and_then(|path| path.canonicalize().ok())
+                    .is_some_and(|path| gitdir.canonicalize().is_ok_and(|own| own == path));
+            let head = std::fs::read_to_string(gitdir.join("HEAD")).ok().filter(|_| linked);
+            let commit = head.and_then(|head| match head.trim().strip_prefix("ref: ") {
+                Some(branch) => branches.get(branch).cloned(),
+                None => Some(head.trim().to_owned()),
+            });
+            copies.insert(name, commit);
         }
         Ok(copies)
     }
@@ -1245,20 +1271,29 @@ impl Checkout {
             self.running.get(c).zip(after.running.get(c))
                 .is_some_and(|((pid, _), (now, age))| pid == now && *pid != ours && *age > since)
         });
+        // A running change's role works in its copy: the copy was there before, and its HEAD only
+        // moves forward. A new copy, or one that isn't a worktree, is no run's.
+        let moves = |copy: &str| running(copy_of(copy)) && match (self.copies.get(copy), after.copies.get(copy)) {
+            (Some(Some(before)), Some(Some(now))) => before == now || git::is_ancestor(root, before, now),
+            _ => false,
+        };
+        let copies: std::collections::BTreeSet<&String> = self.copies.keys().chain(after.copies.keys()).collect();
+        for copy in copies {
+            let (before, now) = (self.copies.get(copy), after.copies.get(copy));
+            if !(before == now && before.is_some_and(Option::is_some) || moves(copy)) {
+                return Some(format!(".gdd/copies/{copy}"));
+            }
+        }
         let relative = |path: &PathBuf| path.strip_prefix(root).unwrap_or(path).display().to_string();
         let paths: std::collections::BTreeSet<String> = self.files.keys().chain(after.files.keys()).map(relative)
             .chain(self.statuses.keys().chain(after.statuses.keys()).cloned()).collect();
         for path in paths {
             let (before, now) = (self.files.get(&root.join(&path)), after.files.get(&root.join(&path)));
             let same = before == now && self.statuses.get(&path) == after.statuses.get(&path);
-            if !same && !(running(log_of(&path)) && appended_by_its_run(&path, before, now)) {
+            if !same && !(running(log_of(&path)) && appended_by_its_run(&path, before, now))
+                && !copy_holding(&path).is_some_and(moves)
+            {
                 return Some(path);
-            }
-        }
-        let copies: std::collections::BTreeSet<&String> = self.copies.keys().chain(after.copies.keys()).collect();
-        for copy in copies {
-            if self.copies.get(copy) != after.copies.get(copy) && !running(copy_of(copy)) {
-                return Some(format!(".gdd/copies/{copy}"));
             }
         }
         if self.head != after.head {
