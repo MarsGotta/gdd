@@ -175,7 +175,7 @@ pub fn argv(
 /// Prepare writes the settings into the plan. Look for its switches on direct launches and
 /// warn about older commands without changing their arguments (decision 379).
 pub(crate) fn config_warning(argv: &[String]) -> Option<String> {
-    let (program, args) = argv.split_first()?;
+    let (program, args) = argv.get(through_env(argv).1..)?.split_first()?;
     let adapter = Adapter::of_program(program);
     let args = &args[..args.iter().position(|word| word == "--").unwrap_or(args.len())];
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
@@ -325,18 +325,45 @@ pub fn local_offset() -> i64 {
 /// The program a command runs: the first word, or past `env`, its options and its `NAME=value`
 /// settings, the word after them.
 pub fn program(words: &[String]) -> &str {
-    let mut rest = words.iter().map(String::as_str);
-    let first = rest.next().unwrap_or_default();
-    if Path::new(first).file_name().is_some_and(|name| name == "env") {
-        return rest.find(|word| !word.starts_with('-') && !word.contains('=')).unwrap_or_default();
+    words.get(through_env(words).1).map_or("", String::as_str)
+}
+
+/// For a command run through `env`: the `NAME=value` settings it gives the program, and where the
+/// program's words start. An option that takes a value skips it; `-S` hides the program inside a
+/// string, so the command reads as no program the layer knows.
+fn through_env(words: &[String]) -> (Vec<(&str, &str)>, usize) {
+    if !words.first().is_some_and(|first| Path::new(first).file_name().is_some_and(|name| name == "env")) {
+        return (vec![], 0);
     }
-    first
+    let (mut settings, mut at) = (vec![], 1);
+    while let Some(word) = words.get(at).map(String::as_str) {
+        match word {
+            "--" => return (settings, at + 1),
+            _ if word.starts_with("-S") || word.starts_with("--split-string") => return (settings, words.len()),
+            "-u" | "-C" | "-P" | "--unset" | "--chdir" => at += 2,
+            _ if word.starts_with('-') => at += 1,
+            _ => match word.split_once('=') {
+                Some(pair) => {
+                    settings.push(pair);
+                    at += 1;
+                }
+                None => break,
+            },
+        }
+    }
+    (settings, at)
 }
 
 /// The sandbox a Codex command runs its role in: `danger-full-access` for no sandbox, also for a
 /// profile, which the layer can't read and trusts; the mode it names; or with none, the user's Codex
 /// configuration's (decision 372).
 pub fn codex_sandbox(words: &[String]) -> Option<String> {
+    // Codex reads the environment `env` gives it: its settings, and the layer's own unless cleared.
+    let (settings, at) = through_env(words);
+    let cleared = words[..at.min(words.len())].iter().any(|word| matches!(word.as_str(), "-i" | "--ignore-environment" | "-"));
+    let var = |name: &str| settings.iter().rev().find(|(key, _)| *key == name).map(|(_, value)| std::ffi::OsString::from(value))
+        .or_else(|| (!cleared).then(|| std::env::var_os(name)).flatten());
+    let words = &words[at.min(words.len())..];
     let mode = |setting: &str| {
         let setting = setting.split('#').next().unwrap_or_default().replace([' ', '\t'], "");
         setting.strip_prefix("sandbox_mode=").map(|v| v.trim_matches(['"', '\'']).to_owned())
@@ -360,8 +387,8 @@ pub fn codex_sandbox(words: &[String]) -> Option<String> {
         }
     }
     let configured = || {
-        let home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".codex")))?;
+        let home = var("CODEX_HOME").map(std::path::PathBuf::from)
+            .or_else(|| var("HOME").map(|h| std::path::Path::new(&h).join(".codex")))?;
         let text = std::fs::read_to_string(home.join("config.toml")).ok()?;
         text.lines().take_while(|line| !line.trim_start().starts_with('['))
             .find_map(mode)
@@ -1003,6 +1030,26 @@ mod tests {
         assert_eq!(Adapter::of_command(&words("/usr/bin/env -i CODEX_HOME=/y codex exec -m m")), Adapter::Codex);
         assert_eq!(Adapter::of_command(&words("claude -p --model m")), Adapter::Claude);
         assert_eq!(Adapter::of_command(&words("sh role.sh")), Adapter::Plain);
+        assert_eq!(Adapter::of_command(&words("env -u OPENAI_BASE_URL -C /tmp codex exec -s read-only")), Adapter::Codex);
+        assert_eq!(Adapter::of_command(&words("env --unset=X -- claude -p")), Adapter::Claude);
+        assert_eq!(Adapter::of_command(&words("env -S 'codex exec'")), Adapter::Plain);
+        assert_eq!(program(&words("env")), "");
+    }
+
+    /// Codex launched through `env` reads the configuration `env` points it to (decision 390).
+    #[test]
+    fn a_codex_home_given_through_env_is_the_configuration_read() {
+        let theirs = tempfile::tempdir().unwrap();
+        std::fs::write(theirs.path().join("config.toml"), "sandbox_mode = \"workspace-write\"\n").unwrap();
+        let words: Vec<String> = format!("env CODEX_HOME={} codex exec --json -m m <prompt>", theirs.path().display())
+            .split_whitespace().map(str::to_owned).collect();
+        assert_eq!(codex_sandbox(&words).as_deref(), Some("workspace-write"));
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".codex")).unwrap();
+        std::fs::write(home.path().join(".codex/config.toml"), "sandbox_mode = \"read-only\"\n").unwrap();
+        let words: Vec<String> = format!("env -i HOME={} codex exec -m m <prompt>", home.path().display())
+            .split_whitespace().map(str::to_owned).collect();
+        assert_eq!(codex_sandbox(&words).as_deref(), Some("read-only"));
     }
 
     /// The sandbox a Codex command asks for, as the layer reads it (decision 372).
