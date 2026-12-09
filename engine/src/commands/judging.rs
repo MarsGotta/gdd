@@ -1024,9 +1024,11 @@ impl GitSettings {
 
 /// What a read-only call must leave as it found it (decision 275) while another change's run goes
 /// on in the same checkout: HEAD, the index, the branches, the files a commit could take, the
-/// logs, the plan and the change's own files, and the layer's binary. Git's settings are read
-/// apart. What git ignores and the untracked rest of `.gdd/` are left out: a session's hooks, an
-/// indexer or a dev server write them at any time, and no commit takes them.
+/// logs, the plan and the change's own files, the roles' copies and the layer's binary. Git's
+/// settings are read apart. What git ignores is left out, and the untracked rest of `.gdd/`: a
+/// session's hooks, an indexer or a dev server write them at any time, and no commit takes them.
+/// Not under `gdd/` and `features/`, which judgments read from disk, nor a `.gitignore`, which
+/// could hide a file of its own.
 struct Checkout {
     head: String,
     index: String,
@@ -1036,6 +1038,8 @@ struct Checkout {
     statuses: std::collections::BTreeMap<String, String>,
     /// Each file read: a log with its bytes, any other regular file with the hash of its bytes.
     files: Settings,
+    /// Each role's copy in `.gdd/copies/`, by its folder: its HEAD, index, status and changes.
+    copies: std::collections::BTreeMap<String, String>,
     /// The other changes whose run holds their lock, by the process of the layer that holds it and
     /// how long it has run: their own logs and branches go on.
     running: std::collections::BTreeMap<String, (String, u64)>,
@@ -1059,6 +1063,13 @@ fn branch_of(branch: &str) -> Option<&str> {
     ["gdd-seal/", "work/", "gdd-build/", "build/"].iter()
         .find_map(|prefix| name.strip_prefix(prefix))
         .filter(|change| crate::valid_id(change))
+}
+
+/// The change whose role's copy a folder of `.gdd/copies/` is: `<id>-<role>-<round>`.
+fn copy_of(name: &str) -> Option<&str> {
+    let (rest, round) = name.rsplit_once('-')?;
+    let (change, _) = rest.rsplit_once('-').filter(|_| round.parse::<u32>().is_ok())?;
+    crate::valid_id(change).then_some(change)
 }
 
 /// A log or journal that only grew by what was appended to it: never a new one.
@@ -1108,6 +1119,17 @@ impl Checkout {
         for path in statuses.keys().cloned().chain(untracked) {
             Self::read_local(&root.join(path), true, &mut files)?;
         }
+        for listed in listed(&["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])? {
+            let path = Path::new(listed.trim_end_matches('/'));
+            if path.starts_with("gdd") || path.starts_with("features") {
+                Self::read_local(&root.join(path), true, &mut files)?;
+            } else if path.file_name().is_some_and(|name| name == ".gitignore") {
+                Self::read_local(&root.join(path), false, &mut files)?;
+            } else if listed.ends_with('/') {
+                // A folder git ignores whole: a `.gitignore` of its own may be what hides it.
+                Self::read_local(&root.join(path).join(".gitignore"), false, &mut files)?;
+            }
+        }
         let mut files = Self::hashed(root, files)?;
         files.extend(Self::logs(root)?);
         let branches = snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"])?;
@@ -1125,9 +1147,31 @@ impl Checkout {
             branches,
             statuses,
             files,
+            copies: Self::copies(root)?,
             running,
             taken: std::time::Instant::now(),
         })
+    }
+
+    /// Each role's copy, as git sees it from inside: a copy that won't answer is read as what it says.
+    fn copies(root: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let dir = root.join(".gdd/copies");
+        let entries = match std::fs::read_dir(&dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+            entries => entries.map_err(|error| format!("{}: {error}", dir.display()))?,
+        };
+        let mut copies = std::collections::BTreeMap::new();
+        for entry in entries {
+            let copy = entry.map_err(|error| format!("{}: {error}", dir.display()))?.path();
+            let seen = [
+                &["rev-parse", "HEAD"][..],
+                &["ls-files", "--stage", "-z"],
+                &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"],
+            ].map(|args| snapshot_text(&copy, args).unwrap_or_else(|error| error));
+            copies.insert(copy.file_name().unwrap_or_default().to_string_lossy().into_owned(), seen.join("\0\0"));
+        }
+        Ok(copies)
     }
 
     /// The logs and journals in `gdd/log/`, with their bytes, whatever git makes of them.
@@ -1195,6 +1239,12 @@ impl Checkout {
             let same = before == now && self.statuses.get(&path) == after.statuses.get(&path);
             if !same && !(running(log_of(&path)) && grew(before, now)) {
                 return Some(path);
+            }
+        }
+        let copies: std::collections::BTreeSet<&String> = self.copies.keys().chain(after.copies.keys()).collect();
+        for copy in copies {
+            if self.copies.get(copy) != after.copies.get(copy) && !running(copy_of(copy)) {
+                return Some(format!(".gdd/copies/{copy}"));
             }
         }
         if self.head != after.head {
