@@ -1,7 +1,7 @@
 //! The seal: what judges a change, kept on its own branch.
 
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether a path is one of the files that judge every change, which the team always approves:
 /// the blueprint, the constitution, the project's gates, its runner and its counter, the
@@ -31,24 +31,79 @@ pub(crate) fn judges_every_change(path: &str) -> bool {
 /// What the blueprint's `seal` command protects, as its template names them.
 pub(super) const SEALED_ROOTS: [&str; 7] = ["gdd", "features", "AGENTS.md", "CLAUDE.md", ".agents", ".claude", crate::blueprint::CODEOWNERS];
 
-/// A seal merge records its parents in Git, with the incoming main commit last.
-pub(super) fn seal_main(l: &Loaded, tip: &str) -> Option<String> {
-    let root = &l.project.root;
-    log::events(&l.entries).into_iter().rev().find_map(|(_, event)| {
-        let merged = event["to"].as_str().filter(|_| {
+fn seal_merges(l: &Loaded) -> impl Iterator<Item = &str> {
+    log::events(&l.entries).into_iter().rev().filter_map(|(_, event)| {
+        event["to"].as_str().filter(|_| {
             log::kind(event) == "seal" && str_of(event, "why").starts_with("merged ")
-        })?;
-        if merged != tip && !git::is_ancestor(root, merged, tip) {
-            return None;
-        }
-        git::parents(root, merged).pop()
+        })
     })
 }
 
-pub(super) fn own_seal_paths(l: &Loaded, tip: &str) -> R<Option<Vec<String>>> {
-    seal_main(l, tip).map(|main| git::diff_names(&l.project.root, &main, tip)
-        .map_err(|why| Fail::missing(format!("the changes from {main} to {tip}"), why)))
-        .transpose()
+/// A seal merge records its parents in Git, with the incoming main commit second.
+pub(super) fn seal_main(l: &Loaded, tip: &str) -> Option<String> {
+    let root = &l.project.root;
+    seal_merges(l).find_map(|merged| {
+        if merged != tip && !git::is_ancestor(root, merged, tip) {
+            return None;
+        }
+        git::parents(root, merged).into_iter().nth(1)
+    })
+}
+
+/// A path is main's alone if a merge took it from main and the change never named or edited it.
+pub(super) fn incoming_seal_paths(l: &Loaded, tip: &str) -> R<BTreeSet<String>> {
+    let merges: BTreeSet<_> = seal_merges(l).collect();
+    let Some(base) = l.state.progress.base.as_deref().filter(|_| !merges.is_empty()) else {
+        return Ok(BTreeSet::new());
+    };
+    let root = &l.project.root;
+    let exclude_base = format!("^{base}");
+    let history = git::out(root, &["rev-list", "--first-parent", "--parents",
+        "--end-of-options", tip, &exclude_base])
+        .map_err(|why| Fail::missing(format!("the seal history from {base} to {tip}"), why))?;
+    let history: Vec<_> = history.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>()).collect();
+    let main_tips: Vec<_> = history.iter().filter_map(|row| match row.as_slice() {
+        [commit, _, main] if merges.contains(commit) => Some(*main),
+        _ => None,
+    }).collect();
+    if main_tips.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+
+    // A hand merge can precede a recorded one. Its incoming parent is on the same main history.
+    let mut args = vec!["rev-list", "--first-parent", "--end-of-options", &exclude_base];
+    args.extend(main_tips);
+    let main = git::out(root, &args)
+        .map_err(|why| Fail::missing(format!("the main history merged into {tip}"), why))?;
+    let main: BTreeSet<_> = main.lines().collect();
+    let diff = |a, b| git::diff_names(root, a, b)
+        .map_err(|why| Fail::missing(format!("the changes from {a} to {b}"), why));
+    let mut incoming = BTreeSet::new();
+    let mut own = BTreeSet::new();
+    for row in history {
+        let [commit, parent, rest @ ..] = row.as_slice() else { continue };
+        let changed = diff(parent, commit)?;
+        if let [other] = rest
+            && main.contains(other)
+        {
+            let differs_from_main: BTreeSet<_> = diff(other, commit)?.into_iter().collect();
+            for path in changed {
+                if differs_from_main.contains(&path) {
+                    own.insert(path);
+                } else {
+                    incoming.insert(path);
+                }
+            }
+        } else {
+            own.extend(changed);
+        }
+    }
+    for (_, event) in log::events(&l.entries).into_iter().filter(|(_, v)| log::kind(v) == "seal") {
+        own.extend(event["files"].as_object().into_iter().flat_map(|files| files.keys().cloned()));
+    }
+    incoming.retain(|path| !own.contains(path));
+    Ok(incoming)
 }
 
 pub(super) fn test_files(l: &Loaded, bp: &Blueprint, paths: Vec<String>) -> R<Vec<String>> {
@@ -57,17 +112,16 @@ pub(super) fn test_files(l: &Loaded, bp: &Blueprint, paths: Vec<String>) -> R<Ve
     })?;
     let p = &l.state.progress;
     let named_test = |path: &String| crate::judged::test_path(path) || declared.contains(path);
-    let sealed = if paths.iter().any(|path| p.checks_sealed.contains_key(path) && !named_test(path))
+    let incoming = if paths.iter().any(|path| p.checks_sealed.contains_key(path) && !named_test(path))
         && let Some(tip) = &p.start
     {
-        own_seal_paths(l, tip)?
+        incoming_seal_paths(l, tip)?
     } else {
-        None
+        BTreeSet::new()
     };
     Ok(paths.into_iter().filter(|path| {
         !path.ends_with(".feature") && !p.brief_files.contains_key(path) && !judges_every_change(path)
-            && (named_test(path) || p.checks_sealed.contains_key(path)
-                && sealed.as_ref().is_none_or(|own| own.contains(path)))
+            && (named_test(path) || p.checks_sealed.contains_key(path) && !incoming.contains(path))
     }).collect())
 }
 
@@ -342,13 +396,13 @@ pub(super) fn check_build_test_edits(ctx: &Ctx, l: &Loaded, edits: &[String], he
 
 pub(super) fn sealed_paths(l: &Loaded, protects_tests: bool, touched: &[String]) -> R<Vec<String>> {
     let p = &l.state.progress;
-    let own = p.start.as_deref().map(|tip| own_seal_paths(l, tip)).transpose()?.flatten();
+    let incoming = p.start.as_deref().map(|tip| incoming_seal_paths(l, tip)).transpose()?.unwrap_or_default();
     let mut sealed: Vec<_> = p.sealed.keys().filter(|path| {
-        p.brief_files.contains_key(*path) || own.as_ref().is_none_or(|paths| paths.contains(path))
+        p.brief_files.contains_key(*path) || !incoming.contains(*path)
     }).cloned().collect();
-    let candidates = sealed.iter().chain(touched.iter()).cloned().collect();
-    let tests = test_files(l, &l.bp, candidates)?;
     if !protects_tests {
+        let candidates = sealed.iter().chain(touched.iter()).cloned().collect();
+        let tests = test_files(l, &l.bp, candidates)?;
         sealed.retain(|path| !tests.contains(path));
         // The template also names entire roots. Let a test within one change without
         // dropping protection for the rest of that root.

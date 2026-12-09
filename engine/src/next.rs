@@ -816,6 +816,8 @@ fn from_the_build_on(
                 "build",
                 if p.build_merge.is_some() {
                     "resume the builder to resolve the conflict with the new seal"
+                } else if p.checks_fix.as_ref().is_some_and(|f| f.kept_seal) {
+                    "resume the builder with the person's answer and the existing seal"
                 } else if p.checks_fix.as_ref().is_some_and(|f| !f.tests_only) {
                     "resume the builder to merge the corrected seal and address the remaining findings"
                 } else if p.checks_fix.is_some() {

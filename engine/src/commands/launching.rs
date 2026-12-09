@@ -1064,6 +1064,8 @@ pub(super) fn checks_stop(l: &Loaded, report: &report::RoleReport, asked: bool) 
         || report::blocker_checks(&text).any(|gate| l.bp.check(gate).is_some());
     if !names_blocker && p.checks_stopped == 0 && p.checks_retry_level.is_none() {
         stop["retry"] = json!(true);
+    } else if p.needs_checks_fix() && p.checks_fix.as_ref().is_some_and(|f| f.from_answer) {
+        stop["kept_seal"] = json!(true);
     }
     stop
 }
@@ -1165,7 +1167,7 @@ fn prompt_for(
         && let Some(event) = l.entries.get(fix.line - 1).and_then(Entry::event)
     {
         if fix.from_answer {
-            s.push(format!("The builder asked about a correction to {}. Judge it against the scenarios and the person's answer. If the answer permits the correction and it preserves the scenarios, apply, prove and seal it yourself.", fix.paths.iter().cloned().collect::<Vec<_>>().join(", ")));
+            s.push(format!("The builder asked about a correction to {}. Judge it against the scenarios and the person's answer. If the answer permits the correction and it preserves the scenarios, apply, prove and seal it yourself. Otherwise keep the seal and report `stopped` with `CANNOT: <file:line> <reason>` so the builder can continue.", fix.paths.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
         if let Some(diff) = event["proposes"].as_str() {
             s.push(format!("The builder proposes a test correction. Judge it against the scenarios and any recorded decision before applying, proving and sealing it yourself. Proposed diff (quoted): {}", json!(diff)));
@@ -1189,6 +1191,12 @@ fn prompt_for(
                 s.push(format!("The reviewer found that these tests no longer demand what their scenarios say: {}. Restore those demands on the seal.", files.join(", ")));
             }
         }
+    }
+    if role == "build" && p.merging_checks_fix()
+        && p.checks_fix.as_ref().is_some_and(|f| f.kept_seal)
+        && let Some(stop) = p.checks_line.and_then(|line| l.entries.get(line - 1)).and_then(Entry::event).map(|v| &v["stop"])
+    {
+        s.push(format!("The checks role kept the seal and gave this reason (quoted): {}.", stop["reason"]));
     }
     if role == "checks" && super::sealing::hidden_examples(l).unwrap_or(false) {
         s.push("Write hidden examples of the same scenarios in the plan's location outside the builder's reach. Run them only when judging. Give their commit with `hidden: <commit>` in your gdd-report block.".into());

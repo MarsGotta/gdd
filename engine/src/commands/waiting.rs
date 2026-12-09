@@ -213,7 +213,7 @@ pub(super) fn role_answers(entries: &[Entry], role: &str) -> Vec<String> {
     role_questions(entries)
         .filter_map(|(line, q, answer)| {
             let (answered, answer) = answer?;
-            (str_of(q, "role") == role && answered > since && answer["test_correction"].is_null()).then(|| {
+            (str_of(q, "role") == role && answered > since).then(|| {
                 format!(
                     "Answer to question {line} from {}. Question: {}. Answer: {}",
                     str_of(answer, "by"),

@@ -596,10 +596,9 @@ fn report_checks(
             }
         }
     }
-    if p.kind == Some(LogKind::Change)
-        && let Some(own) = super::sealing::own_seal_paths(l, &tip)?
-    {
-        changed.retain(|path| own.contains(path));
+    if p.kind == Some(LogKind::Change) {
+        let incoming = super::sealing::incoming_seal_paths(l, &tip)?;
+        changed.retain(|path| !incoming.contains(path));
     }
     if changed.iter().any(|file| file.eq_ignore_ascii_case("gdd/debt.md")) {
         super::sealing::check_debt_seal(&ctx.root, &git::branch_ref(&main), &tip)?;

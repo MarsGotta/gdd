@@ -151,6 +151,7 @@ pub struct ChecksFix {
     /// It came from a check of the gates, such as one of planted faults, and not from a review.
     pub from_gates: bool,
     pub from_answer: bool,
+    pub kept_seal: bool,
     pub line: usize,
     pub head: Option<String>,
     pub paths: BTreeSet<String>,
@@ -530,7 +531,7 @@ impl Progress {
             if f.from_gates {
                 self.last_gates.as_ref().is_some_and(|g| g.line == f.line)
             } else if f.from_answer {
-                self.checked.as_ref().is_none_or(|(checked, _)| *checked < f.line)
+                !f.kept_seal && self.checked.as_ref().is_none_or(|(checked, _)| *checked < f.line)
             } else {
                 self.last_review.as_ref().is_some_and(|r| r.verdict != "stop" || self.stop_told)
                     || self.built_since_seal && self.last_build.is_some_and(|(line, _)| line == f.line)
@@ -883,6 +884,7 @@ impl Progress {
                     tests_only: false,
                     from_gates: false,
                     from_answer: true,
+                    kept_seal: false,
                     head: None,
                     paths: strings(&v["test_correction"]).into_iter().collect(),
                 });
@@ -1214,7 +1216,17 @@ impl Progress {
                             .filter(|level| ["light", "standard", "deep"].contains(level)).map(str::to_owned);
                         self.checks_retry_environment = v["report"]["environment"].as_str().map(str::to_owned);
                     } else if self.needs_checks_fix() {
-                        self.checks_fix = None;
+                        if let Some(fix) = self.checks_fix.as_mut()
+                            .filter(|f| f.from_answer && v["stop"]["kept_seal"] == true)
+                        {
+                            fix.kept_seal = true;
+                            self.built_since_seal = false;
+                            self.build_stop = None;
+                            self.last_gates = None;
+                            self.last_review = None;
+                        } else {
+                            self.checks_fix = None;
+                        }
                         self.checks_stopped = 0;
                     } else {
                         self.checks_stopped += 1;
@@ -1316,7 +1328,7 @@ impl Progress {
                 self.set_aside = None;
                 self.last_review = None;
                 if v["proposes"].is_string() {
-                    self.checks_fix = Some(ChecksFix { line, tests_only: false, from_gates: false, from_answer: false, head: None, paths: Default::default() });
+                    self.checks_fix = Some(ChecksFix { line, tests_only: false, from_gates: false, from_answer: false, kept_seal: false, head: None, paths: Default::default() });
                 }
                 self.stop_told = false;
                 self.seal_told = false;
@@ -1371,6 +1383,7 @@ impl Progress {
                         tests_only: v["fix_role"] == "checks",
                         from_gates: true,
                         from_answer: false,
+                        kept_seal: false,
                         head: head.clone(),
                         paths: self.checks_sealed.keys().cloned().collect(),
                     });
@@ -1394,6 +1407,7 @@ impl Progress {
                             tests_only: v["fix_role"] == "checks",
                             from_gates: false,
                             from_answer: false,
+                            kept_seal: false,
                             head: self.last_gates.as_ref().and_then(|g| g.head.clone()),
                             paths: self.checks_sealed.keys().cloned().chain(
                                 v["test_edits"].as_object().into_iter().flatten()
@@ -1673,6 +1687,12 @@ impl Progress {
             ));
         }
         if st == "gates" && self.merging_checks_fix() && !self.skips_build() {
+            if self.checks_fix.as_ref().is_some_and(|f| f.from_answer) {
+                return Err((
+                    "out-of-order",
+                    "the builder reports a new round with the person's answer before its gates".into(),
+                ));
+            }
             return Err((
                 "out-of-order",
                 "the builder reports the merge of the corrected seal before its gates".into(),

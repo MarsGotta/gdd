@@ -143,6 +143,77 @@ fn a_seal_merge_keeps_shipped_product_files_out_of_test_corrections() {
     assert!(refused.has(&format!("no scenario explains the correction of {helper}")), "{}", refused.out);
 }
 
+fn seal_protects_unchanged_fixture(id: &str, merges: usize) {
+    let r = repo(false);
+    let fixture = "src/ui/fixtures/users.json";
+    r.write(fixture, "[\"ana\"]\n");
+    r.commit("Add an existing fixture to main");
+    let seal = format!("gdd-seal/{id}");
+    let brief = brief_md(&r, id);
+    let feature = format!("features/{id}.feature");
+    r.write(&feature, &ok_feature(id));
+    assert_ok(r.gdd(&["seal", id, &brief, &feature, fixture]));
+    assert!(r.log_lines(id).last().unwrap()["files"][fixture].is_string());
+    assert_ok(r.gdd(&["brief", id, &brief, &feature, "--goal", r.fixture_goal(), "--paths", "src/ui/editor.js"]));
+    assert_ok(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]));
+    r.commit_on(&seal, None, &[
+        (&format!("tests/{id}.sh"), &format!("grep -q ok src/ui/editor.js # gdd:{id}-1\n")),
+    ], "Seal the checks");
+    for merge in 0..merges {
+        r.write(&format!("src/ui/shipped-{merge}.js"), "// another shipped change\n");
+        r.commit("Advance main");
+        assert_ok(r.gdd(&["seal", id, "--merge-main"]));
+    }
+    assert_ok(r.report(id, "checks", &sealed_case(id), &[]));
+    r.commit_on(&format!("work/{id}"), Some(&seal), &[
+        ("src/ui/editor.js", "// ok\n"),
+        (fixture, "[]\n"),
+    ], "Build, and empty the sealed fixture");
+    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]));
+    let gates = r.gdd(&["gates", id]);
+    assert!(gates.has("the seal failed"), "{}", gates.out);
+}
+
+#[test]
+fn without_a_merge_the_seal_protects_an_unchanged_fixture() {
+    seal_protects_unchanged_fixture("plain", 0);
+}
+
+#[test]
+fn after_several_main_merges_the_seal_still_protects_an_unchanged_fixture() {
+    seal_protects_unchanged_fixture("merged", 2);
+}
+
+#[test]
+fn a_helper_stays_a_check_when_main_ships_its_identical_copy() {
+    let r = repo(false);
+    let id = "shared-helper";
+    let seal = "gdd-seal/shared-helper";
+    let helper = "src/ui/window-helper.js";
+    let contents = "// a helper for the sealed check\n";
+    assert_ok(r.gdd(&["brief", id, "--nature", "around", "--paths", "src/ui/page.txt"]));
+    r.commit_on(seal, Some("main"), &[(helper, contents)], "Write the check helper");
+    assert_ok(r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]));
+    r.write("src/ui/first.js", "// first sibling's product code\n");
+    r.commit("Ship the first sibling");
+    assert_ok(r.gdd(&["seal", id, "--merge-main"]));
+    r.write(helper, contents);
+    r.write("src/ui/second.js", "// second sibling's product code\n");
+    r.commit("Ship the second sibling with the same helper");
+    assert_ok(r.gdd(&["seal", id, "--merge-main"]));
+
+    r.commit_on("work/shared-helper", Some(seal), &[
+        ("src/ui/first.js", "// update the first product file\n"),
+        ("src/ui/second.js", "// update the second product file\n"),
+    ], "Build on both siblings");
+    let report = report_block("gdd-build", "done");
+    assert_ok(r.report(id, "build", &report, &["--check"]));
+    r.commit_on("work/shared-helper", None, &[(helper, "// changed helper\n")], "Edit the sealed helper");
+    let refused = r.report(id, "build", &report, &["--check"]);
+    assert_eq!(refused.facts["refused"], "test-edit-scenario", "{}", refused.out);
+    assert!(refused.has(&format!("no scenario explains the correction of {helper}")), "{}", refused.out);
+}
+
 #[test]
 fn a_review_of_an_edited_earlier_seal_resumes_the_reviewer_for_an_answer() {
     let r = repo(false);
@@ -508,11 +579,12 @@ fn a_gate_runner_correction_goes_to_the_checks_role_as_a_patch() {
     assert_ok(r.report("runner", "checks", &report_block("gdd-checks", "sealed"), &[]));
 }
 
-#[test]
-fn a_persons_answer_about_a_sealed_check_goes_to_checks_before_the_gates() {
-    let r = repo(false);
-    let id = "quiet-gate-windows";
-    let screen = "tests/whole/support/screen.mjs";
+const WINDOW_CHANGE: &str = "quiet-gate-windows";
+const SCREEN_CHECK: &str = "tests/whole/support/screen.mjs";
+
+fn answer_about_a_sealed_check(r: &Repo, answer: &str) -> String {
+    let id = WINDOW_CHANGE;
+    let screen = SCREEN_CHECK;
     let plan = r.read("gdd/gates.yaml")
         .replace("sh tests/run.sh", &format!("sh tests/run.sh {screen}"))
         .replace("    checks: each change\n", "");
@@ -536,27 +608,76 @@ fn a_persons_answer_about_a_sealed_check_goes_to_checks_before_the_gates() {
     ));
     let reported = assert_ok(r.report(id, "build", &message, &[]));
     let line = reported.facts["question_line"].to_string();
-    let answer = "Yes: find the window without its onscreen flag and keep checking that it lies outside every screen.";
     let answered = assert_ok(r.gdd(&["--no-journal", "answer", id, "--question", &line, "--by", "person", answer]));
     assert_eq!(answered.facts["next"], "checks", "{}", answered.out);
     assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
+    question
+}
+
+#[test]
+fn a_persons_answer_about_a_sealed_check_goes_to_checks_then_build_before_the_gates() {
+    let r = repo(false);
+    let id = WINDOW_CHANGE;
+    let answer = "Yes: find the window without its onscreen flag and keep checking that it lies outside every screen.";
+    let question = answer_about_a_sealed_check(&r, answer);
     let launch = assert_ok(r.gdd(&["launch", id, "checks"]));
     for words in [question.as_str(), answer, "0 of 3 as sealed, 5 of 5 with the correction"] {
         assert!(launch.has(words), "{}", launch.out);
     }
 
     r.commit_on("gdd-seal/quiet-gate-windows", None, &[
-        (screen, "const windows = allWindows;\n"),
+        (SCREEN_CHECK, "const windows = allWindows;\n"),
     ], "Seal the corrected window lookup");
     let sealed = assert_ok(r.report(id, "checks", &report_block("gdd-checks", "sealed"), &[]));
     assert_eq!(sealed.facts["next"], "build", "{}", sealed.out);
+    assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
     let build = assert_ok(r.gdd(&["launch", id, "build"]));
-    for words in ["proposes:", "proof:", "unapplied", "checks role", "seals"] {
+    for words in [answer, "proposes:", "proof:", "unapplied", "checks role", "seals"] {
         assert!(build.has(words), "{}", build.out);
     }
+    let report = report_block("gdd-build", "done");
+    assert_eq!(r.report(id, "build", &report, &["--check"]).facts["refused"], "start-missing");
     r.git(&["switch", "work/quiet-gate-windows"]);
     r.git(&["merge", "--no-edit", "gdd-seal/quiet-gate-windows"]);
-    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]));
+    assert_ok(r.report(id, "build", &report, &[]));
     let gates = assert_ok(r.gdd(&["gates", id]));
     assert!(gates.has("seal"), "{}", gates.out);
+}
+
+fn declining_a_test_correction_resumes_the_builder(answer: &str, reason: &str) {
+    let r = repo(false);
+    let id = WINDOW_CHANGE;
+    answer_about_a_sealed_check(&r, answer);
+    let seal = r.git(&["rev-parse", "gdd-seal/quiet-gate-windows"]);
+    let stopped = report_block("gdd-checks", "stopped");
+    let retry = assert_ok(r.report(id, "checks", &stopped, &[]));
+    assert_eq!(retry.facts["next"], "checks", "{}", retry.out);
+    let stopped = assert_ok(r.report(id, "checks", &format!("CANNOT: {SCREEN_CHECK}:1 {reason}\n{stopped}"), &[]));
+    assert_eq!(stopped.facts["next"], "build", "{}", stopped.out);
+    assert_eq!(r.gdd(&["gates", id]).facts["refused"], "out-of-order");
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/quiet-gate-windows"]), seal);
+    let build = assert_ok(r.gdd(&["launch", id, "build"]));
+    let prompt = build.facts["prompt"].as_str().unwrap();
+    assert!(prompt.contains(answer) && prompt.contains(reason), "{prompt}");
+    r.commit_on("work/quiet-gate-windows", None, &[
+        ("src/ui/page.txt", "Use the existing window lookup on the main screen\n"),
+    ], "Build with the existing check");
+    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]));
+    assert_ok(r.gdd(&["gates", id]));
+}
+
+#[test]
+fn a_no_about_a_sealed_check_reaches_the_builder() {
+    declining_a_test_correction_resumes_the_builder(
+        "No: keep the onscreen flag and open the window on the main screen in src/ui/page.txt instead.",
+        "the person kept the onscreen flag, so the helper stays as sealed",
+    );
+}
+
+#[test]
+fn a_correction_that_breaks_the_scenario_goes_back_to_build_with_the_answer() {
+    declining_a_test_correction_resumes_the_builder(
+        "Yes: find the window without its onscreen flag if it still identifies the active window.",
+        "the lookup would include inactive windows and break the scenario, so the helper stays as sealed",
+    );
 }
