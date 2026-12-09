@@ -282,6 +282,26 @@ fn attempts(journal: &str) -> impl Iterator<Item = Value> + '_ {
         })
 }
 
+/// Whether the last launch of `role` the journal knows is over: the layer ran it itself (`--run`),
+/// and its call ended with it, or a step of that role came after it. A role launched by hand
+/// holds no lock and ends only with its report, so until then it may still be at work. A run the
+/// layer was stopped in left no line, and what the journal holds before it says the same.
+pub(crate) fn launch_ended(path: &Path, role: &str) -> bool {
+    if disabled() {
+        return false;
+    }
+    let journal = std::fs::read_to_string(path).unwrap_or_default();
+    for j in journal.lines().rev().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        if j["wrote"]["step"] == role {
+            return true;
+        }
+        if j["command"] == "launch" && j["launch"]["role"] == role {
+            return j["launch"]["ran"] == true;
+        }
+    }
+    true
+}
+
 /// Read past status calls but stop at the first other attempt or recorded decision.
 pub(crate) fn tool_outages(path: &Path, role: &str) -> usize {
     let Ok(journal) = std::fs::read_to_string(path) else { return 0 };

@@ -423,9 +423,10 @@ pub(super) fn restore_from_seal(root: &Path, id: &str, tip: &str, file: &str) ->
 /// The seal moves its ref without a checkout, so a worktree that has the branch checked out would
 /// fall behind it without a word, and a commit made there would undo what the seal added. Only the
 /// worktree running the command may hold it, and the engine never removes one (decision 209). A
-/// copy of the change's roles that holds it while no other run works on the change is what a
-/// stopped role left: the layer detaches it, its files and commits kept, and goes on. `again` is
-/// the command to run once the worktree lets it go.
+/// copy of the change's roles that holds it is what a stopped role left when no other run works on
+/// the change and its role's last launch is over, which one launched by hand is only once it
+/// reported: the layer detaches it, its files and commits kept, and goes on (decision 351).
+/// `again` is the command to run once the worktree lets it go.
 pub(super) fn seal_not_checked_out(ctx: &Ctx, id: &str, again: &str, out: &mut Out) -> R<()> {
     // Where git can't tell, the seal doesn't move blind.
     let dir = match git::checked_out_in(&ctx.root, &format!("gdd-seal/{id}")) {
@@ -452,8 +453,17 @@ pub(super) fn seal_not_checked_out(ctx: &Ctx, id: &str, again: &str, out: &mut O
     let ours = here.as_ref().and_then(|project| super::shipping::role_copies(&ctx.root, project, id));
     let copy = std::fs::canonicalize(&dir).ok().filter(|dir| ours.is_some_and(|ours| ours(dir)));
     let running = copy.is_some().then(|| crate::runs::automation_elsewhere(&ctx.root, id));
-    match (copy, running) {
-        (Some(copy), Some(Ok(false))) => {
+    // `<id>-<role>-<round>`: the role whose copy it is.
+    let role = copy.as_ref().and_then(|c| c.file_name()?.to_str()?.strip_prefix(&format!("{id}-"))?.split_once('-').map(|(role, _)| role.to_owned()));
+    let journal = ctx.root.join(Project::journal_rel(id));
+    let by_hand_still = role.as_deref().filter(|role| !crate::journal::launch_ended(&journal, role));
+    match (copy, running, by_hand_still) {
+        (_, _, Some(role)) => Err(Fail::refuse(
+            "seal-checked-out",
+            format!("{held}, and the {role} role launched by hand for {id} hasn't reported, so it may still write there"),
+            format!("stop that {role} role if it still runs, then git -C {wt} switch --detach; then {again}"),
+        )),
+        (Some(copy), Some(Ok(false)), None) => {
             detach(&copy).map_err(|e| Fail::refuse("seal-checked-out", format!("{held}, and detaching it failed: {e}"), by_hand))?;
             out.say(format!(
                 "detached the copy {}, which a role that no longer runs left with gdd-seal/{id} checked out: its files stay as they were",
@@ -461,7 +471,7 @@ pub(super) fn seal_not_checked_out(ctx: &Ctx, id: &str, again: &str, out: &mut O
             ));
             Ok(())
         }
-        (_, Some(Ok(true))) => Err(Fail::refuse(
+        (_, Some(Ok(true)), _) => Err(Fail::refuse(
             "seal-checked-out",
             format!("{held}, and a run of the layer works on {id}, whose role may still write there"),
             format!("wait for that run to end, then {again}"),

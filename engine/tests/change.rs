@@ -867,6 +867,38 @@ fn a_copy_a_stopped_role_left_lets_the_seal_move() {
     assert!(r.read("features/sw.feature").contains("plainly"));
 }
 
+/// A role launched by hand holds no lock, so a copy free of any run may still be its role's at
+/// work: while the journal shows that launch and no report after it, the copy keeps the seal and
+/// the refusal says how to stop the role. Once the round reports, the copy is what it left.
+#[test]
+fn a_copy_of_a_role_launched_by_hand_keeps_the_seal_until_it_reports() {
+    let r = Repo::new();
+    yellow_brief(&r, "yc", "src/core/app.txt");
+    approved(&r, "yc");
+    let hand = r.gdd(&["launch", "yc", "checks"]);
+    assert_eq!(hand.code, 0, "{}", hand.out);
+    let copy = r.root.join(".gdd/copies/yc-checks-1");
+    r.git(&["worktree", "add", "-q", copy.to_str().unwrap(), "gdd-seal/yc"]);
+    let tip = r.git(&["rev-parse", "gdd-seal/yc"]);
+    let merge = r.gdd(&["seal", "yc", "--merge-main"]);
+    assert_eq!(merge.facts["refused"], "seal-checked-out", "{}", merge.out);
+    assert!(merge.has("launched by hand"), "{}", merge.out);
+    assert!(merge.has("instead: stop that checks role"), "{}", merge.out);
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/yc"]), tip);
+    assert_eq!(git(&copy, &["rev-parse", "--abbrev-ref", "HEAD"]), "gdd-seal/yc");
+    // The role seals its test in its copy and reports, but leaves the branch checked out.
+    std::fs::create_dir_all(copy.join("tests")).unwrap();
+    std::fs::write(copy.join("tests/yc.sh"), "true\n").unwrap();
+    git(&copy, &["add", "-A"]);
+    git(&copy, &["commit", "-qm", "Seal the test"]);
+    let c = r.report("yc", "checks", &sealed_case("yc"), &[]);
+    assert_eq!(c.code, 0, "{}", c.out);
+    let merge = r.gdd(&["seal", "yc", "--merge-main"]);
+    assert_eq!(merge.code, 0, "{}", merge.out);
+    assert!(merge.has("detached the copy"), "{}", merge.out);
+    assert_eq!(git(&copy, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+}
+
 /// While another run of the layer works on the change, the copy may be its role's, which still
 /// writes there: the seal stays where it is.
 #[test]
