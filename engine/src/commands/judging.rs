@@ -1032,7 +1032,7 @@ impl GitSettings {
 struct Checkout {
     head: String,
     index: String,
-    /// Each branch with its commit.
+    /// Each ref with its commit: branches, tags, remotes and the rest.
     branches: std::collections::BTreeMap<String, String>,
     /// Each tracked path that differs from HEAD, with how: a file deleted has no bytes to compare.
     statuses: std::collections::BTreeMap<String, String>,
@@ -1150,7 +1150,7 @@ impl Checkout {
                 Self::read_local(&root.join(path).join(".gitignore"), false, &mut files)?;
             }
         }
-        let branches = snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"])?;
+        let branches = snapshot_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"])?;
         let branches: std::collections::BTreeMap<String, String> = branches.lines().filter_map(|line| line.split_once(' '))
             .map(|(name, commit)| (name.to_owned(), commit.to_owned())).collect();
         let copies = Self::copies(root, &branches, &mut files)?;
@@ -1163,7 +1163,9 @@ impl Checkout {
             .filter_map(|change| Some((change.to_owned(), crate::runs::automation_holder(root, change)?)))
             .collect();
         Ok(Self {
-            head: snapshot_text(root, &["rev-parse", "HEAD"])?,
+            // The branch HEAD names, or that it names none, and its commit.
+            head: format!("{} {}", snapshot_text(root, &["rev-parse", "--symbolic-full-name", "HEAD"])?,
+                snapshot_text(root, &["rev-parse", "HEAD"])?),
             index: snapshot_text(root, &["ls-files", "--stage", "-z"])?,
             branches,
             statuses,

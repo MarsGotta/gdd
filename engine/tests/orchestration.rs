@@ -802,6 +802,22 @@ fn refused_naming(write: &str, named: &str, held: bool) {
     assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"), "{write}");
 }
 
+/// HEAD is more than its commit, and the refs more than the branches: a judgment that detaches
+/// HEAD, switches to another branch at the same commit, or writes a tag, a remote's seal or a note
+/// is refused naming it.
+#[test]
+fn a_judgment_that_moves_head_or_writes_any_ref_is_refused() {
+    for (write, named) in [
+        ("git checkout -q --detach", "HEAD"),
+        ("git branch same-commit && git switch -q same-commit", "HEAD"),
+        ("git tag judged", "refs/tags/judged"),
+        ("git update-ref refs/remotes/origin/gdd-seal/search HEAD", "refs/remotes/origin/gdd-seal/search"),
+        ("git update-ref refs/notes/commits HEAD", "refs/notes/commits"),
+    ] {
+        refused_naming(write, named, false);
+    }
+}
+
 /// A role's copy is read without running git in it, which would run what the copy's attributes
 /// name: a clean filter a role set there runs nothing while the layer checks the copy.
 #[test]
