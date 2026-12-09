@@ -377,7 +377,7 @@ impl Tally {
         let layer = if step == "gates" {
             seconds
         } else {
-            v["ts"].as_str().and_then(|at| self.layer_seconds.get(at)).copied()
+            v["ts"].as_str().and_then(|at| self.layer_seconds.get(&format!("{at} {step}"))).copied()
         };
         self.measured_seconds += layer.or(elapsed).unwrap_or_default();
         *self.step_seconds.entry(step.into()).or_default() += seconds.or(elapsed).unwrap_or_default();
@@ -515,10 +515,18 @@ fn count_with_journal(
         .map(|c| c.id)
         .collect();
     let mut l = Limits::default();
-    let layer_seconds = journal.iter()
-        .filter(|call| call["wrote"]["step"].is_string())
-        .filter_map(|call| Some((call["wrote"]["ts"].as_str()?.to_owned(), call["launch"]["seconds"].as_f64().filter(|s| *s >= 0.0)?)))
-        .collect();
+    // Only the layer's own receipt of a launch that wrote a step of this change, its role that
+    // step's, counts; the first for a step stands, and a later line can't replace it.
+    let mut layer_seconds = BTreeMap::new();
+    for call in journal {
+        let (launch, wrote) = (&call["launch"], &call["wrote"]);
+        let own = call["schema"] == crate::journal::SCHEMA && call["brief"] == id && call["command"] == "launch"
+            && call["exit"] == 0 && call["refused"].is_null() && launch["ran"] == true
+            && wrote["event"] == "step" && wrote["step"].is_string() && launch["role"] == wrote["step"];
+        if let (true, Some(at), Some(seconds)) = (own, wrote["ts"].as_str(), launch["seconds"].as_f64().filter(|s| *s >= 0.0)) {
+            layer_seconds.entry(format!("{at} {}", str_of(wrote, "step"))).or_insert(seconds);
+        }
+    }
     let mut t = Tally { layer_seconds, ..Tally::default() };
     for v in events {
         t.take(v, &late);
