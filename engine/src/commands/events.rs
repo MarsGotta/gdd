@@ -671,6 +671,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
         }
         let l = load(ctx, id)?;
         check_question(&l, id, of)?;
+        super::judging::show_asked_draft(&l, id, of, what.trim())?;
         let gate_context = (of == "before-checks").then(|| ask_before_checks(ctx, &l, id)).transpose()?;
         // The first approval of the blueprint, which nothing approved before: its message is
         // counted, and what the blueprint is warned about waits for a later look.

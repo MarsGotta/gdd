@@ -483,6 +483,15 @@ esac
     assert!(text.contains("## features/payments.feature") && text.contains("it says ready"), "{text}");
     assert!(text.contains("gdd answer payments yes") && text.contains("gdd brief payments"), "{text}");
     assert_eq!(pending["apply"], "gdd brief payments", "{pending}");
+    // The question names the hash of that very file, which is written once, as it is asked:
+    // commands that only look never write it.
+    let hash = r.git(&["hash-object", shown]);
+    assert!(pending["what"].as_str().unwrap().contains(&hash), "{pending}");
+    std::fs::remove_file(r.path(shown)).unwrap();
+    for look in [&["waiting"][..], &["next", "payments"]] {
+        r.gdd(look);
+        assert!(!r.path(shown).exists(), "{look:?} wrote the draft");
+    }
     let feature = "gdd-seal/payments:features/payments.feature";
     assert!(r.git(&["show", feature]).contains("it says ok"));
 
@@ -511,9 +520,17 @@ esac
     r.gdd(&["run", "payments"]);
     assert!(r.git(&["show", feature]).contains("it says ok"));
 
-    // The question as an older layer asked it, naming no file, is still this one.
-    let (asked_before, _) = revised_question.split_once(", in ").unwrap();
-    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", &format!("{asked_before}?")]).code, 0);
+    // The question as an older layer asked it, by a hash of the draft and its base files, is still
+    // this one.
+    let base: std::collections::BTreeMap<String, serde_json::Value> = r.log_lines("payments").iter()
+        .rfind(|v| v["step"] == "brief").unwrap()["files"].as_object().unwrap().clone().into_iter().collect();
+    let evidence = serde_json::json!({"draft": judged.facts["judgment"], "base_files": base}).to_string();
+    let mut hashing = std::process::Command::new("git").args(["hash-object", "--stdin"]).current_dir(&r.root)
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(hashing.stdin.as_mut().unwrap(), evidence.as_bytes()).unwrap();
+    let earlier = String::from_utf8(hashing.wait_with_output().unwrap().stdout).unwrap();
+    let asked_before = format!("Judgment line {}. Approve scenario draft {}?", judged.facts["line"], earlier.trim());
+    assert_eq!(r.gdd(&["ask", "payments", "--of", "decision", &asked_before]).code, 0);
     assert_eq!(r.gdd(&["answer", "payments", "yes"]).code, 0);
     let run = r.gdd(&["run", "payments"]);
     assert_eq!(events(&run).last().unwrap()["event"], "waiting", "{}", run.err);
