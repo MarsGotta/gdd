@@ -462,6 +462,16 @@ esac
 "#));
     let goal = r.gdd(&["goal", "payments", "Keep a payment receipt.", "--know", "People find their receipts", "--where", "Support inbox"]);
     assert_eq!(goal.code, 0, "{}", goal.out);
+    // Red and the project's first change: the split judgment's "one" is not the person's word
+    // (decision 368). The run stops, saying how many scenarios it holds, until they answer.
+    let first = r.gdd(&["run", "payments"]);
+    let stopped = events(&first);
+    let stopped = stopped.last().unwrap();
+    assert_eq!(stopped["event"], "stopped", "{}", first.err);
+    assert!(stopped["why"].as_str().unwrap().contains("red with 1 scenario and the project's first change"), "{stopped}");
+    assert!(stopped["instead"].as_str().unwrap().contains("gdd ask payments --of parts \"1 scenario, red: "), "{stopped}");
+    assert_eq!(r.gdd(&["ask", "payments", "--of", "parts", "1 scenario, red: one change?"]).code, 0);
+    assert_eq!(r.gdd(&["answer", "payments", "Yes, one change"]).code, 0);
     let output = r.gdd(&["run", "payments"]);
     let stream = events(&output);
     let waiting = stream.last().unwrap();

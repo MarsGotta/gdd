@@ -767,6 +767,8 @@ fn on_red_each_finding_of_a_fix_names_the_run_that_shows_it() {
         text.contains("| ran: <the command of that json block"),
         "{text}"
     );
+    // The citation is said before the finding is written, as the command is (decision 370).
+    assert!(text.contains("end it with | and its citation: @id:<scenario>"), "{text}");
     let block =
         "```json\n[{\"command\":\"sh tests/r1.sh\",\"exit\":1,\"tail\":\"charged twice\"}]\n```";
     let fix = |findings: &str| review_text("fix", "red", &format!("{findings}\n{block}"));

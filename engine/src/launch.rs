@@ -393,6 +393,11 @@ pub(crate) fn read_round<'a>(
             let mut text: Option<String> = None;
             let mut last_assistant = None;
             for ev in &events {
+                // Every event of the stream names its session: a role stopped before its result
+                // can still be resumed (decision 369).
+                if said.session_id.is_none() {
+                    said.session_id = session_id(&ev["session_id"]);
+                }
                 match ev.get("type").and_then(Value::as_str) {
                     Some("assistant")
                         if ev.get("parent_tool_use_id").is_none_or(Value::is_null) =>
@@ -781,6 +786,15 @@ mod tests {
         assert_eq!(s.session_id.as_deref(), Some("s1"));
         assert_eq!(s.tokens(), Some(35));
         assert_eq!(s.usage["model-a"].cache_read, 1000);
+    }
+
+    /// A role stopped before its result still named its session in its first event (decision 369).
+    #[test]
+    fn a_claude_stream_cut_before_its_result_keeps_its_session() {
+        let raw = r#"{"type":"system","subtype":"init","session_id":"s-cut"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"working"}]},"session_id":"s-cut"}
+"#;
+        assert_eq!(read_output(Adapter::Claude, raw, "model-a").session_id.as_deref(), Some("s-cut"));
     }
 
     #[test]

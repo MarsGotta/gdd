@@ -336,7 +336,32 @@ impl Repo {
     /// Use `run_gdd` to exercise a repository before its plan is approved.
     pub fn gdd(&self, args: &[&str]) -> Run {
         let given = self.as_tests_give(args);
-        self.gdd_as_is(&given.iter().map(String::as_str).collect::<Vec<_>>())
+        let run = self.gdd_as_is(&given.iter().map(String::as_str).collect::<Vec<_>>());
+        self.whole_on_the_persons_word(args, &given, run, &[])
+    }
+
+    /// On red, the project's first change goes whole only on the person's word (decision 368): the
+    /// fixture person says so, and the brief goes again without the test's own reason.
+    fn whole_on_the_persons_word(&self, args: &[&str], given: &[String], run: Run, env: &[(&str, &str)]) -> Run {
+        let refused = run.facts["refused"] == "parts-undecided" && run.out.contains("is the person's to say");
+        let ["brief", id, ..] = args else { return run };
+        if !refused || args.contains(&"--one-thing") {
+            return run;
+        }
+        for asked in [
+            self.gdd_as_is(&["ask", *id, "--of", "parts", "Red, its scenarios in one change: one change, or parts?"]),
+            self.gdd_as_is(&["answer", *id, "One change"]),
+        ] {
+            assert_eq!(asked.code, 0, "{}", asked.out);
+        }
+        let mut again: Vec<&str> = given.iter().map(String::as_str).collect();
+        if let Some(at) = again.iter().position(|a| *a == "--one-thing") {
+            again.drain(at..at + 2);
+        }
+        let runs = self.runs.path().to_string_lossy().to_string();
+        let mut e = vec![("GDD_RUNS_DIR", runs.as_str())];
+        e.extend_from_slice(env);
+        run_gdd(&self.root, &again, &e)
     }
 
     pub fn gdd_as_is(&self, args: &[&str]) -> Run {
@@ -426,7 +451,8 @@ impl Repo {
         let mut e = vec![("GDD_RUNS_DIR", runs.as_str())];
         e.extend_from_slice(env);
         let given = self.as_tests_give(args);
-        run_gdd(&self.root, &given.iter().map(String::as_str).collect::<Vec<_>>(), &e)
+        let run = run_gdd(&self.root, &given.iter().map(String::as_str).collect::<Vec<_>>(), &e);
+        self.whole_on_the_persons_word(args, &given, run, env)
     }
 
     /// Commit files on a branch through a worktree outside the project, as a role would.

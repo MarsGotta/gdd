@@ -1689,3 +1689,59 @@ fn a_fresh_session_after_a_refused_report_is_given_the_report_and_its_proofs() {
     assert!(prompt.contains(&format!("Your list of proofs is {}.", list.display())), "{prompt}");
     assert_eq!(prompt.matches("Your list of proofs is").count(), 1, "{prompt}");
 }
+
+/// A round the tool's usage limit cut goes on in its own session, which only the journal names
+/// (decision 369): on one project the next round started over and took 68 minutes.
+#[test]
+fn a_round_the_usage_limit_cut_resumes_its_session() {
+    let r = Repo::new();
+    let codex = r.dir.path().join("codex");
+    let args = r.dir.path().join("codex-args");
+    let limit = "You've hit your usage limit. Try again at 17:00.";
+    std::fs::write(&codex, format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-cut\"}}'\ncat >&2 <<'END'\n{limit}\nEND\nexit 1\n",
+        args.display()
+    )).unwrap();
+    assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
+    let launch = format!("{} exec --sandbox danger-full-access --json -m <model>", codex.display());
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
+    r.write("tests/run.sh", "grep -q page-ok src/ui/page.txt\n");
+    r.commit("Launch with codex");
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.commit_on("work/l1", Some("main"), &[("src/ui/page.txt", "page-ok\n")], "Build");
+    let cut = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(cut.facts["refused"], "tool-unavailable", "{}", cut.out);
+
+    let reply = serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": report_block("gdd-build", "done")}});
+    std::fs::write(&codex, format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat <<'END'\n{{\"type\":\"thread.started\",\"thread_id\":\"s-cut\"}}\n{reply}\n{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}}}\nEND\n",
+        args.display()
+    )).unwrap();
+    let resumed = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(resumed.code, 0, "{}", resumed.out);
+    assert!(resumed.has("resuming the session of the last build: s-cut"), "{}", resumed.out);
+    assert!(resumed.facts["prompt"].as_str().unwrap().contains("the tool's usage limit stopped you"), "{}", resumed.out);
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert!(runs.lines().last().unwrap().contains("resume s-cut"), "{runs}");
+    assert_eq!(r.log_lines("l1").last().unwrap()["report"]["session"], "s-cut");
+}
+
+/// A later round the usage limit cut resumes its own session, not the last step's (decision 369).
+#[test]
+fn a_later_round_the_usage_limit_cut_resumes_its_own_session() {
+    let (r, args) = returned_codex_builder();
+    let codex = args.with_file_name("codex");
+    let success = std::fs::read_to_string(&codex).unwrap();
+    std::fs::write(&codex, format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '{{\"type\":\"thread.started\",\"thread_id\":\"s-cut2\"}}'\ncat >&2 <<'END'\nYou've hit your usage limit. Try again at 17:00.\nEND\nexit 1\n",
+        args.display()
+    )).unwrap();
+    let cut = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(cut.facts["refused"], "tool-unavailable", "{}", cut.out);
+    std::fs::write(&codex, success.replace("s-build", "s-cut2")).unwrap();
+    let resumed = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(resumed.code, 0, "{}", resumed.out);
+    assert!(resumed.has("resuming the session of the last build: s-cut2"), "{}", resumed.out);
+    assert!(resumed.facts["prompt"].as_str().unwrap().contains("the tool's usage limit stopped you"), "{}", resumed.out);
+    assert_eq!(resumed.facts["round"], 2);
+}

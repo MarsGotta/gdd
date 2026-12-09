@@ -13,7 +13,7 @@ metadata:
 
 Brief one goal and one nature. Keep the person's request in their words. If it mixes goals or natures, or they ask for parts, use `references/proposing-parts.md`. Keep the request whole until they agree to a split. For a ticket, open `references/from-a-ticket.md`.
 
-For a first manual `new` or `debt` brief above green, the layer requires a recorded answer about parts, an agreed part named with `--part-of`, or `gdd brief <id> --one-thing "<why it is one thing>"`. Give a reason of at least three words, such as what the parts need from each other to be usable. The layer exempts retirements and fixes linked to shipped changes.
+For a first manual `new` or `debt` brief above green, the layer requires a recorded answer about parts, an agreed part named with `--part-of`, or `gdd brief <id> --one-thing "<why it is one thing>"`. Give a reason of at least three words, such as what the parts need from each other to be usable. The layer exempts retirements and fixes linked to shipped changes. On red, before the project ships its first `new` change, only the person's answer can say a `new` request is one thing: ask with how many scenarios it holds.
 
 Ask one question at a time. State the decision and your proposed answer in words the person can answer with a yes. Record the question when you send it and keep their answer. Resolve detail within the agreed goal yourself when it is yours to decide. Ask the person when it would change the goal, an agreed rule or a protected decision.
 

@@ -94,6 +94,15 @@ fn spent_cap_names_repeated_work_and_each_of_the_three_commands() {
         event
     });
     r.write_as_it_is("gdd/log/page.jsonl", &evidence.chain(entries).map(|event| format!("{event}\n")).collect::<String>());
+    // A review the layer refused left no step: its two minutes show apart (decision 371).
+    let refused = serde_json::json!({"schema": "gdd-engine/1", "ts": "2026-12-06T09:40:00Z", "brief": "page",
+        "command": "launch", "args": ["page", "review", "--run"], "exit": 1, "ms": 120000, "refused": "unbacked-fix",
+        "launch": {"ran": true, "role": "review", "seconds": 120.0}});
+    let journal = format!("{}{refused}\n", r.read("gdd/log/page.engine.jsonl"));
+    r.write_as_it_is("gdd/log/page.engine.jsonl", &journal);
+    let next = r.gdd(&["next", "page"]);
+    assert_eq!(next.facts["minutes_without_step"]["review"], 2.0, "{}", next.out);
+    assert!(next.has("Minutes of launches that left no step, refused or cut: review 2.00."), "{}", next.out);
     for args in [vec!["next", "page"], vec!["run", "page"], vec!["waiting"]] {
         let out = r.gdd(&args);
         let run_event = || -> serde_json::Value {

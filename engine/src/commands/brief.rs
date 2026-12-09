@@ -100,9 +100,10 @@ fn stop_message(id: &str, path: Option<&str>, needed: bool) -> R<Option<usize>> 
 /// How the first brief of a change took its request, one thing or parts (decision 178): the
 /// person's answer to a question of parts in its log, whatever it was, `--one-thing` with why, or
 /// `--part-of` the change whose log holds that answer. Above green and when it fixes nothing, one
-/// of them is needed; elsewhere what is given is kept. A later version decides nothing of it.
-/// `retry` is the brief again, without either flag.
-fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, color: &str, retry: &str, out: &mut Out) -> R<Option<Value>> {
+/// of them is needed; elsewhere what is given is kept. On red, while the project has shipped no
+/// new change, only the person's answer says it is one thing (decision 368). A later version
+/// decides nothing of it. `retry` is the brief again, without either flag.
+fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), retry: &str, out: &mut Out) -> R<Option<Value>> {
     let p = &l.state.progress;
     if log_kind(id) != LogKind::Change || p.brief_line.is_some() {
         if a.one_thing.or(a.part_of).is_some() {
@@ -124,6 +125,13 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, color: &str, retry: &str, out: 
     }
     let kept = match (super::events::parts_answer(l), one_thing, a.part_of) {
         (Some((line, _)), _, _) => json!({"asked": line}),
+        // With no brief yet there is nothing to count: a new change is refused for its brief first.
+        (None, Some(_), None)
+            if new && color == "red" && !a.files.is_empty() && a.fixes.is_none_or(|f| f == "none")
+                && !crate::ship::has_shipped_new(&l.project, Some(id)) =>
+        {
+            return Err(first_on_red(l, id, a.files, retry));
+        }
         (None, Some(why), _) => json!({"one_thing": why}),
         (None, None, Some(other)) => json!({"part_of": other}),
         (None, None, None) if color == "green" || a.fixes.is_some_and(|f| f != "none") => return Ok(None),
@@ -136,6 +144,26 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, color: &str, retry: &str, out: 
         }
     };
     Ok(Some(kept))
+}
+
+/// The project's first new change on red goes whole only on the person's word, given with how many
+/// scenarios it holds (decision 368): a judgment's or the orchestrator's reason is not enough.
+fn first_on_red(l: &Loaded, id: &str, files: &[String], retry: &str) -> Fail {
+    let read = |f: &str| std::fs::read_to_string(l.project.root.join(f)).ok();
+    let count = scenarios(&l.state.progress, id, read).map(|s| s.len()).filter(|n| *n > 0).or_else(|| {
+        let n: usize = files.iter().filter(|f| f.ends_with(".feature")).filter_map(|f| read(f))
+            .map(|text| feature(&text, true).scenarios.iter().filter(|s| s.for_brief(id) == Some(true)).count())
+            .sum();
+        (n > 0).then_some(n)
+    });
+    let scenarios = count.map(|n| format!("{n} scenario{}", if n == 1 { "" } else { "s" }));
+    let held = scenarios.as_ref().map_or_else(String::new, |s| format!(" with {s}"));
+    let said = scenarios.map_or_else(|| "red".to_owned(), |s| format!("{s}, red"));
+    Fail::refuse(
+        "parts-undecided",
+        format!("{id} is red{held} and the project's first change: whether it goes whole or in parts is the person's to say, and a reason of the orchestrator's or a judgment's is not their answer"),
+        format!("ask them, saying how many scenarios it holds and proposing first the smallest piece someone can use, as gdd-brief's references/proposing-parts.md says: gdd ask {id} --of parts \"{said}: <the proposal, in a line>\", record their answer, whatever it is, with gdd answer {id} \"<their words>\", with --part <id> for each agreed part only on a clear yes, then: {retry}"),
+    )
 }
 
 /// The three ways a first brief says how it took its request.
@@ -1665,7 +1693,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             ));
         }
         let parts_color = if matches!(nature, "new" | "debt") && !retires { &c.color } else { "green" };
-        let parts = parts_of(&l, id, a, parts_color, &retry_base().1, out)?;
+        let parts = parts_of(&l, id, a, (parts_color, nature == "new"), &retry_base().1, out)?;
         // A file the log already holds with this content stays valid: only what is new is checked.
         let logged = |f: &String| {
             let held = &l.state.progress.brief_files;

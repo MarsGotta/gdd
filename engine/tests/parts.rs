@@ -285,3 +285,29 @@ fn a_legacy_parts_answer_names_its_correction_before_briefing_a_child() {
     assert_eq!(r.gdd(&["answer", "texts", words, "--part", "header", "--part", "footer"]).code, 0);
     assert_eq!(child().code, 0);
 }
+
+#[test]
+fn on_red_the_projects_first_change_goes_whole_only_on_the_persons_word() {
+    // Decision 368: before the project ships a new change, a red first brief needs the person's
+    // answer, asked with how many scenarios it holds; a reason of the orchestrator's is not enough.
+    let r = Repo::new();
+    let files = sealed_brief(&r, "r1");
+    let refused = brief(&r, "r1", &files, PAY, &["--one-thing", "the person asked for it whole"]);
+    assert_eq!(refused.code, 1, "{}", refused.out);
+    assert_eq!(refused.facts["refused"], "parts-undecided", "{}", refused.out);
+    assert!(refused.has("r1 is red with 1 scenario and the project's first change"), "{}", refused.out);
+    assert!(refused.has("gdd ask r1 --of parts \"1 scenario, red: <the proposal, in a line>\""), "{}", refused.out);
+    assert!(r.log_lines("r1").iter().all(|l| l["step"] != "brief"));
+    // So does red work of another nature, and yellow.
+    let tidy = sealed_brief(&r, "t1");
+    let other = brief(&r, "t1", &tidy, PAY, &["--nature", "tidy", "--one-thing", "the person asked for it whole"]);
+    assert_ne!(other.facts["refused"], "parts-undecided", "{}", other.out);
+    let yellow = sealed_brief(&r, "y1");
+    let kept = brief(&r, "y1", &yellow, CORE, &["--one-thing", "the person asked for it whole"]);
+    assert_eq!(kept.code, 0, "{}", kept.out);
+    // Their answer, whatever it says, lets the red one go.
+    let asked = parts_answered(&r, "r1", "No, all of it at once");
+    let briefed = brief(&r, "r1", &files, PAY, &[]);
+    assert_eq!(briefed.code, 0, "{}", briefed.out);
+    assert_eq!(last_brief(&r, "r1")["parts"], json!({"asked": asked.facts["line"]}));
+}

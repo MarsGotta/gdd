@@ -1256,12 +1256,16 @@ fn prompt_for(
                     .into(),
             );
             s.extend(super::reports::fault_rules(l, id));
-            // Where the reviewer runs the change, a finding it sends back shows how it fails.
-            if !setup
-                && p.color.as_deref() == Some("red")
-                && sent_back.is_none_or(|(why, _)| why != "unbacked-fix")
-            {
-                s.push("In a fix, end each numbered finding after its citation with | ran: <the command of that json block that shows it fail>.".into());
+            // What a finding is held to, said before it is written (decision 370): on one project
+            // three of four reviews were refused for a missing citation or command. Where the
+            // reviewer runs the change, a finding it sends back also shows how it fails.
+            if !setup && sent_back.is_none_or(|(why, _)| why != "unbacked-fix") {
+                let ran = if p.color.as_deref() == Some("red") {
+                    ", then | ran: <the command of that json block that shows it fail>"
+                } else {
+                    ""
+                };
+                s.push(format!("In a fix, number each finding f1, f2 and so on, and end it with | and its citation: @id:<scenario>, zone <name>: <rule>, constitution: <rule>, request: <words> or gate <id>{ran}. The layer refuses a fix whose findings lack them."));
             }
         }
         _ => {}
@@ -1507,6 +1511,9 @@ fn run_role(
         .line("minutes_per_change", "minutes")
         .and_then(|m| m.cap.map(|c| (c - m.used as i64) * 60))
         .filter(|s| *s > 0);
+    // What is left of the change's minutes is the role's time: past it, the cap ran out, not the
+    // environment (decision 369).
+    let capped = a.timeout.is_none() && left.is_some();
     let timeout = a
         .timeout
         .unwrap_or(Duration::from_secs(left.unwrap_or(15 * 60) as u64));
@@ -1592,6 +1599,18 @@ fn run_role(
             "resume-failed",
             format!("the tool could not resume the {role} session. It reported {line:?}"),
             "retry with a clean session",
+        ));
+    }
+    if seen.timed_out && capped {
+        let kept = if said.session_id.is_some() {
+            format!(". Its session is kept: once the cap has room, gdd launch {id} {role} --run resumes it")
+        } else {
+            String::new()
+        };
+        return Err(Fail::refuse(
+            "timeout",
+            format!("the {role} worked the {} min left in the change's minutes cap and was stopped: the cap ran out, not the environment", timeout.as_secs().div_ceil(60)),
+            format!("more room is the person's, as for any spent cap: gdd next {id} says how{kept}"),
         ));
     }
     if seen.timed_out {
@@ -1834,6 +1853,14 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             _ => vec![],
         };
         let returned = returned_role(&l.state.progress, role, sent_back.is_some() || !refused.is_empty());
+        // A round a time limit or the tool's usage limit cut goes on in its own session, in any
+        // round; a report the layer refused since then comes first (decision 369).
+        let cut: Vec<Value> = match role {
+            "checks" | "build" if refused.is_empty() && a.command.is_none() => {
+                crate::journal::cut_launch(&l.project.journal_path(id), role).into_iter().collect()
+            }
+            _ => vec![],
+        };
         let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
         let fresh_after_repeat = fresh.is_some() && l.state.limits.repetition_notice.is_some();
         let floor = role == "checks" && super::reports::floor_due(&l, id);
@@ -1864,7 +1891,10 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
             let checks_retry = role == "checks" && l.state.progress.checks_retry_level.is_some()
                 && (resuming || !a.run && fresh.is_none());
-            let (mut prompt, reviewed) = if checks_retry {
+            let (mut prompt, reviewed) = if resuming && !cut.is_empty() {
+                let why = if cut[0]["refused"] == "timeout" { "your time ran out" } else { "the tool's usage limit stopped you" };
+                (format!("You were stopped before you finished ({why}). What you did is in your copy and in this session. Carry on from where you stopped and end with your whole report."), None)
+            } else if checks_retry {
                 (format!("The checks are still unfinished. Continue writing and sealing them now. {CHECKS_CANNOT}"), None)
             } else {
                 prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some())?
@@ -1909,12 +1939,13 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         if let Some(why) = fresh {
             return start(template, Some(why), false, out);
         }
-        if !(a.run && returned && (a.command.is_none() || role == "checks" && l.state.progress.checks_retry_level.is_some())) {
+        let returned_run = returned && (a.command.is_none() || role == "checks" && l.state.progress.checks_retry_level.is_some());
+        if !(a.run && (returned_run || !cut.is_empty())) {
             return start(template, None, false, out);
         }
         let resume = template
             .ok_or_else(|| format!("the blueprint gives the layer no command to resume {role}"))
-            .and_then(|t| resume_launch(&l, id, role, a.adapter.as_deref(), t, &refused));
+            .and_then(|t| resume_launch(&l, id, role, a.adapter.as_deref(), t, if cut.is_empty() { &refused } else { &cut }));
         let why = match resume {
             Ok((session, resuming)) => {
                 out.say(format!("resuming the session of the last {role}: {session}"));

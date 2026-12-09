@@ -305,6 +305,12 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
             let minutes = json!(minutes);
             out.say(super::counting::minutes_line(&minutes));
             out.fact("step_minutes", minutes);
+            let without = super::counting::minutes_without_step(&l, id);
+            if !without.is_empty() {
+                let parts: Vec<_> = without.iter().map(|(role, m)| format!("{role} {m:.2}")).collect();
+                out.say(format!("Minutes of launches that left no step, refused or cut: {}.", parts.join(", ")));
+                out.fact("minutes_without_step", json!(without));
+            }
         }
         if s.progress.shipped.is_none()
             && let Some(warning) = &s.limits.repetition_notice

@@ -351,6 +351,17 @@ pub(crate) fn refused_reports(path: &Path, role: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The last launch of `role` since a step was written, when a time limit or the tool's usage limit
+/// stopped it after its session started: what it did is in that session, to resume (decision 369).
+pub(crate) fn cut_launch(path: &Path, role: &str) -> Option<Value> {
+    let journal = std::fs::read_to_string(path).ok()?;
+    let last = attempts(&journal)
+        .take_while(|j| j["wrote"]["event"] != "step")
+        .find(|j| j["command"] == "launch" && j["launch"]["role"] == role)?;
+    (matches!(last["refused"].as_str(), Some("timeout" | "tool-unavailable")) && last["launch"]["session"].is_string())
+        .then_some(last)
+}
+
 /// The same refusal twice in a row, at the same refs: the attempt and its reason.
 pub(crate) fn repeated_refusal(path: &Path) -> Option<(Value, String)> {
     let journal = std::fs::read_to_string(path).ok()?;
