@@ -1244,11 +1244,22 @@ impl Checkout {
                     .is_some_and(|path| gitdir.canonicalize().is_ok_and(|own| own == path));
             if linked {
                 let (git_dir, work_tree) = (format!("--git-dir={}", gitdir.display()), format!("--work-tree={}", copy.display()));
-                let listed = snapshot_git(root, &[&git_dir, &work_tree, "-c", "core.attributesFile=/dev/null",
-                    "-c", &format!("core.excludesFile={excludes}"),
-                    "ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
-                for path in String::from_utf8_lossy(&listed).split_terminator('\0') {
+                let excluded = format!("core.excludesFile={excludes}");
+                let git = [&git_dir[..], &work_tree, "-c", "core.attributesFile=/dev/null", "-c", &excluded, "ls-files", "-z", "--others"];
+                // What it holds, and every `.gitignore` in it, an ignored one too: one that hides
+                // itself would hide what it ignores.
+                let held = snapshot_git(root, &[&git[..], &["--cached", "--exclude-standard"]].concat())?;
+                let hiding = snapshot_git(root, &[&git[..], &["--ignored", "--exclude-standard", "--", ".gitignore", ":(glob)**/.gitignore"]].concat())?;
+                for path in String::from_utf8_lossy(&[held, hiding].concat()).split_terminator('\0') {
                     Self::read_local(&copy.join(path), false, files)?;
+                }
+            } else {
+                // No worktree git can vouch for: all of it, which is rare.
+                for inside in std::fs::read_dir(&copy).map_err(|error| format!("{}: {error}", copy.display()))? {
+                    let inside = inside.map_err(|error| format!("{}: {error}", copy.display()))?.path();
+                    if inside.file_name().is_some_and(|name| name != ".git") {
+                        Self::read_local(&inside, true, files)?;
+                    }
                 }
             }
             let head = std::fs::read_to_string(gitdir.join("HEAD")).ok().filter(|_| linked);

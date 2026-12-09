@@ -882,6 +882,19 @@ fn a_roles_copy_is_checked_without_what_git_ignores_in_it() {
     assert_eq!(run.code, 0, "{}", run.out);
 }
 
+/// A folder in `.gdd/copies/` that isn't a worktree is no role's copy git can vouch for: it is read
+/// whole, and a judgment beside it is refused naming it.
+#[test]
+fn a_folder_in_the_copies_that_isnt_a_worktree_refuses_the_judgment() {
+    let r = judgment_repo();
+    r.write(".gdd/copies/plain/notes.txt", "not a worktree\n");
+    brief(&r, "search");
+    reply(&r, serde_json::json!({"decision":"one","text":"One behavior."}));
+    let run = r.gdd(&["judge", "search", "split"]);
+    assert_eq!(run.facts["refused"], "judgment-wrote-product", "{}", run.out);
+    assert!(run.facts["why"].as_str().unwrap().ends_with(".gdd/copies/plain"), "{}", run.out);
+}
+
 /// What git ignores still counts where a judgment would hide something: a file under `gdd/` that
 /// a later judgment loads from disk, a `.gitignore` that hides itself and a file beside it, and
 /// another change's role copy, which nothing of its own run changed.
@@ -890,6 +903,7 @@ fn a_judgment_that_hides_files_or_edits_a_role_copy_is_refused_naming_it() {
     for (write, named) in [
         ("printf 'weakened\\n' > .gdd/copies/other-checks-1/src/core/app.txt", ".gdd/copies/other-checks-1/src/core/app.txt"),
         ("printf 'x\\n' > .gdd/copies/other-checks-1/new.txt", ".gdd/copies/other-checks-1/new.txt"),
+        ("printf '*\\n' > .gdd/copies/other-checks-1/src/.gitignore && printf 'x\\n' > .gdd/copies/other-checks-1/src/hidden.txt", ".gdd/copies/other-checks-1/src/.gitignore"),
         ("mkdir -p gdd/context/a/b && printf '*\\n' > gdd/context/a/b/.gitignore && printf 'x\\n' > gdd/context/a/b/notes.md", "gdd/context"),
         ("git -C .gdd/copies/other-checks-1 update-index --chmod=+x src/core/app.txt", ".git/worktrees/other-checks-1/index"),
         ("ln -s /tmp .gdd/copies/elsewhere", ".gdd/copies/elsewhere"),
