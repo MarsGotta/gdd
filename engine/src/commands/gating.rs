@@ -2111,9 +2111,14 @@ fn main_with_approved_gates(root: &Path, (sealed, main, approved): (&str, &str, 
     let (Some(mut sealed), Some(mut main), Some(approved)) = (read(sealed), read(main), read(approved)) else {
         return false;
     };
-    let ours = |row: &Value| row["id"].as_str().is_some_and(|id| added.contains(id));
+    // A gate the main branch's plan also names is the main branch's: only one it doesn't have
+    // counts as the brief's, so the brief's version can never replace one approved through Adjust.
+    let on_main: std::collections::BTreeSet<String> = main["gates"].as_array().into_iter().flatten()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned)).collect();
+    let ours = |row: &Value| row["id"].as_str().is_some_and(|id| added.contains(id) && !on_main.contains(id));
     let rows = |config: &Value| -> Vec<Value> { config["gates"].as_array().into_iter().flatten().filter(|row| ours(row)).cloned().collect() };
-    if added.is_empty() || rows(&sealed) != rows(&approved) || rows(&sealed).len() != added.len() {
+    let new = added.iter().filter(|id| !on_main.contains(id.as_str())).count();
+    if new == 0 || rows(&sealed) != rows(&approved) || rows(&sealed).len() != new {
         return false;
     }
     let install = sealed.get("install").cloned();
