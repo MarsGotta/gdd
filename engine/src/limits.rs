@@ -198,6 +198,9 @@ struct Tally {
     previous: Option<i64>,
     step_seconds: BTreeMap<String, f64>,
     measured_seconds: f64,
+    /// The seconds the layer itself measured for each step it wrote from a launch, by the step's
+    /// time: the cap trusts these, never seconds a report states (decision 384).
+    layer_seconds: BTreeMap<String, f64>,
     asked: i64,
     waiting: bool,
     waited: i64,
@@ -368,9 +371,15 @@ impl Tally {
         } else {
             measured(&v["report"]["seconds"])
         };
-        // A step that measured nothing, a role launched by hand, counts the time since the event
-        // before it, less a wait for the person: otherwise such a change would never fill its cap.
-        self.measured_seconds += seconds.or(elapsed).unwrap_or_default();
+        // The cap counts what the layer measured: the gates it ran, or the launch that wrote the
+        // step. A step it didn't measure, such as a role launched by hand whose report states its
+        // own seconds, counts the time since the event before it, less a wait for the person.
+        let layer = if step == "gates" {
+            seconds
+        } else {
+            v["ts"].as_str().and_then(|at| self.layer_seconds.get(at)).copied()
+        };
+        self.measured_seconds += layer.or(elapsed).unwrap_or_default();
         *self.step_seconds.entry(step.into()).or_default() += seconds.or(elapsed).unwrap_or_default();
     }
 
@@ -506,7 +515,11 @@ fn count_with_journal(
         .map(|c| c.id)
         .collect();
     let mut l = Limits::default();
-    let mut t = Tally::default();
+    let layer_seconds = journal.iter()
+        .filter(|call| call["wrote"]["step"].is_string())
+        .filter_map(|call| Some((call["wrote"]["ts"].as_str()?.to_owned(), call["launch"]["seconds"].as_f64().filter(|s| *s >= 0.0)?)))
+        .collect();
+    let mut t = Tally { layer_seconds, ..Tally::default() };
     for v in events {
         t.take(v, &late);
     }
@@ -756,10 +769,12 @@ mod tests {
         let checks = r#""event":"step","step":"checks","report":{"result":"sealed","seconds":120}"#;
         let answer = r#""event":"answer","of":"decision","ask":1,"what":"Yes""#;
         let part = format!(r#"{BRIEF},"parts":{{"part_of":"parent"}}"#);
-        for mut events in [vec![ev(0, ASK), ev(1, answer), ev(50, BRIEF)], vec![ev(0, &part)]] {
+        // What a report states counts for nothing: with no launch the layer measured, the checks
+        // step counts the minutes since the event before it, not the wait before the brief.
+        for (mut events, since) in [(vec![ev(0, ASK), ev(1, answer), ev(50, BRIEF)], 7), (vec![ev(0, &part)], 57)] {
             assert_eq!(run(&events, 55).minutes, 0);
             events.push(ev(57, checks));
-            assert_eq!(run(&events, 58).minutes, 2);
+            assert_eq!(run(&events, 58).minutes, since);
         }
     }
 

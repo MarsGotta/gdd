@@ -55,12 +55,18 @@ fn waiting_between_steps_spends_none_of_the_changes_minutes() {
     let stop = report_text("gdd-build", "stopped", "CANNOT: src/ui/page.txt:1 needs a fixture.");
     let reported = r.report("page", "build", &stop, &["--seconds", "75"]);
     assert_eq!(reported.code, 0, "{}", reported.out);
+    // The cap counts what the layer measured, never seconds a report states: here the launch that
+    // wrote the step measured 75.
+    let built = r.log_lines("page").last().unwrap()["ts"].clone();
+    let measured = serde_json::json!({"schema": "gdd-engine/1", "brief": "page", "ts": built, "command": "launch",
+        "exit": 0, "wrote": {"line": 2, "ts": built, "event": "step", "step": "build"}, "launch": {"ran": true, "role": "build", "seconds": 75.0}});
+    let journal = "gdd/log/page.engine.jsonl";
+    r.write_as_it_is(journal, &format!("{}{measured}\n", r.read(journal)));
 
     // Both launches ran out of time. The seat was deciding for the person.
     let receipt = serde_json::json!({"schema": "gdd-engine/1", "brief": "page",
         "ts": r.log_lines("page").last().unwrap()["ts"], "command": "launch", "exit": 1,
         "refused": "timeout", "launch": {"ran": true, "role": "build", "seconds": 105.0}});
-    let journal = "gdd/log/page.engine.jsonl";
     let mut seat = receipt.clone();
     seat["launch"]["role"] = "seat".into();
     r.write_as_it_is(journal, &format!("{}{seat}\n", r.read(journal)));

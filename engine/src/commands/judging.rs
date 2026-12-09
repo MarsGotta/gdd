@@ -1229,7 +1229,7 @@ fn allowed_append(path: &str, before: Option<&SettingsEntry>, after: Option<&Set
     let journal = path.ends_with(".engine.jsonl");
     let old = match before {
         Some((p, LocalFile::Regular, Some(old))) if p == permissions && (old.is_empty() || old.ends_with(b"\n")) => old.as_slice(),
-        None if journal => &[],
+        // A journal the reading began without is never taken as a look's receipt.
         _ => return false,
     };
     let Some(added) = new.strip_prefix(old).filter(|added| added.ends_with(b"\n")) else { return false };
@@ -1241,6 +1241,7 @@ fn allowed_append(path: &str, before: Option<&SettingsEntry>, after: Option<&Set
             let command = str_of(&v, "command");
             let query = journal && v["schema"] == crate::journal::SCHEMA && v["brief"] == change
                 && matches!(command, "next" | "waiting" | "limits")
+                && v["exit"] == 0 && v["refused"].is_null()
                 && v.as_object().is_some_and(|fields| fields.keys().all(|key| RECEIPT.contains(&key.as_str())));
             query || running && before.is_some() && if journal {
                 !command.is_empty() && !PERSON_COMMANDS.contains(&command)
