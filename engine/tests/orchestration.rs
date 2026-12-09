@@ -855,6 +855,33 @@ fn the_check_runs_no_git_inside_a_roles_copy() {
     assert!(!ran.exists(), "the copy's filter ran");
 }
 
+/// Inside a role's copy, what git ignores isn't read: nothing ships from it and a gate never reads
+/// it. A copy with thousands of installed files, one of them unreadable, is checked without them.
+#[cfg(unix)]
+#[test]
+fn a_roles_copy_is_checked_without_what_git_ignores_in_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = judgment_repo();
+    r.write(".gitignore", "gdd/log/\nnode_modules/\n");
+    r.commit("Ignore the installed dependencies");
+    r.git(&["branch", "work/other"]);
+    let copy = r.path(".gdd/copies/other-build-1");
+    r.git(&["worktree", "add", "-q", "--detach", copy.to_str().unwrap(), "work/other"]);
+    let installed = copy.join("node_modules/dep");
+    std::fs::create_dir_all(&installed).unwrap();
+    for n in 0..5000 {
+        std::fs::write(installed.join(format!("{n}.js")), "module.exports = 1;\n").unwrap();
+    }
+    let locked = installed.join("locked.js");
+    std::fs::write(&locked, "secret\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    brief(&r, "search");
+    reply(&r, serde_json::json!({"decision":"one","text":"One behavior."}));
+    let run = r.gdd(&["judge", "search", "split"]);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(run.code, 0, "{}", run.out);
+}
+
 /// What git ignores still counts where a judgment would hide something: a file under `gdd/` that
 /// a later judgment loads from disk, a `.gitignore` that hides itself and a file beside it, and
 /// another change's role copy, which nothing of its own run changed.
@@ -863,7 +890,6 @@ fn a_judgment_that_hides_files_or_edits_a_role_copy_is_refused_naming_it() {
     for (write, named) in [
         ("printf 'weakened\\n' > .gdd/copies/other-checks-1/src/core/app.txt", ".gdd/copies/other-checks-1/src/core/app.txt"),
         ("printf 'x\\n' > .gdd/copies/other-checks-1/new.txt", ".gdd/copies/other-checks-1/new.txt"),
-        ("mkdir -p .gdd/copies/other-checks-1/gdd/log && printf 'x\\n' > .gdd/copies/other-checks-1/gdd/log/x.jsonl", ".gdd/copies/other-checks-1/gdd/log"),
         ("mkdir -p gdd/context/a/b && printf '*\\n' > gdd/context/a/b/.gitignore && printf 'x\\n' > gdd/context/a/b/notes.md", "gdd/context"),
         ("git -C .gdd/copies/other-checks-1 update-index --chmod=+x src/core/app.txt", ".git/worktrees/other-checks-1/index"),
         ("ln -s /tmp .gdd/copies/elsewhere", ".gdd/copies/elsewhere"),

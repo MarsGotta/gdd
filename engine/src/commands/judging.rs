@@ -1211,9 +1211,11 @@ impl Checkout {
         })
     }
 
-    /// Each role's copy, read without running git in it, which would run what the copy names: its
-    /// files but its `.git` go to `files`, and its HEAD is read from its folder in the common Git
-    /// folder, which its `.git` must name as `git worktree add` writes it.
+    /// Each role's copy, read without running git in it, which would run what the copy names: the
+    /// files git lists there, tracked or untracked and not ignored, go to `files`, listed from the
+    /// project with git pointed at the copy, which runs no filter; what it ignores, such as
+    /// installed dependencies, nothing ships and no gate reads. Its HEAD is read from its folder
+    /// in the common Git folder, which its `.git` must name as `git worktree add` writes it.
     fn copies(root: &Path, common: &Path, branches: &std::collections::BTreeMap<String, String>, files: &mut LocalFiles)
         -> Result<std::collections::BTreeMap<String, Option<String>>, String> {
         let dir = root.join(".gdd/copies");
@@ -1221,6 +1223,8 @@ impl Checkout {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
             entries => entries.map_err(|error| format!("{}: {error}", dir.display()))?,
         };
+        // The project's own excludes, which a role can't set.
+        let excludes = snapshot_text(root, &["config", "--path", "--get", "core.excludesFile"]).unwrap_or_else(|_| "/dev/null".into());
         let mut copies = std::collections::BTreeMap::new();
         for entry in entries {
             let copy = entry.map_err(|error| format!("{}: {error}", dir.display()))?.path();
@@ -1230,12 +1234,6 @@ impl Checkout {
                 continue;
             }
             let name = copy.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            for inside in std::fs::read_dir(&copy).map_err(|error| format!("{}: {error}", copy.display()))? {
-                let inside = inside.map_err(|error| format!("{}: {error}", copy.display()))?.path();
-                if inside.file_name().is_some_and(|name| name != ".git") {
-                    Self::read_local(&inside, true, files)?;
-                }
-            }
             let gitdir = common.join("worktrees").join(&name);
             // Its own Git folder too: its index, HEAD, config and logs, staged or set inside it.
             Self::read_local(&gitdir, true, files)?;
@@ -1244,6 +1242,15 @@ impl Checkout {
                     .and_then(|text| text.strip_prefix("gitdir: ").map(|path| PathBuf::from(path.trim())))
                     .and_then(|path| path.canonicalize().ok())
                     .is_some_and(|path| gitdir.canonicalize().is_ok_and(|own| own == path));
+            if linked {
+                let (git_dir, work_tree) = (format!("--git-dir={}", gitdir.display()), format!("--work-tree={}", copy.display()));
+                let listed = snapshot_git(root, &[&git_dir, &work_tree, "-c", "core.attributesFile=/dev/null",
+                    "-c", &format!("core.excludesFile={excludes}"),
+                    "ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+                for path in String::from_utf8_lossy(&listed).split_terminator('\0') {
+                    Self::read_local(&copy.join(path), false, files)?;
+                }
+            }
             let head = std::fs::read_to_string(gitdir.join("HEAD")).ok().filter(|_| linked);
             let commit = head.and_then(|head| match head.trim().strip_prefix("ref: ") {
                 Some(branch) => branches.get(branch).cloned(),
