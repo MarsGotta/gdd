@@ -435,6 +435,11 @@ fn what_the_main_branch_brought_to_the_seal_is_not_what_the_change_touched() {
     let c = r.gdd(&["color", "y1"]);
     assert_eq!((c.facts["color"].as_str(), c.facts["rose"].as_bool()), (Some("yellow"), Some(false)), "{}", c.out);
     assert_eq!(c.facts["paths"], json!(["src/core/app.txt"]), "{}", c.out);
+    let stale = r.report("y1", "review", &launch.with_reviewed(&review_text("pass", "yellow", "")), &[]);
+    assert_eq!(stale.facts["refused"], "stale-review", "{}", stale.out);
+    let gates = r.gdd(&["gates", "y1"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let launch = r.gdd(&["launch", "y1", "review"]);
     // The review's color is counted on the same: what the change itself touched.
     let pass = r.report("y1", "review", &launch.with_reviewed(&review_text("pass", "yellow", "")), &[]);
     assert_eq!(pass.code, 0, "{}", pass.out);

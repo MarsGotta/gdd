@@ -366,7 +366,7 @@ enum Cmd {
     Seal {
         id: String,
         files: Vec<String>,
-        /// Merge the main branch into the seal instead.
+        /// Merge main into the seal and bring the change branch up to date if it merges cleanly.
         #[arg(long)]
         merge_main: bool,
     },

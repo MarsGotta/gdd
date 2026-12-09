@@ -586,7 +586,7 @@ fn detach(dir: &Path) -> Result<(), String> {
 }
 
 pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out {
-    run_change(ctx, id, "seal", |out| {
+    let mut out = run("seal", |out| {
         if log_kind(id) != LogKind::Setup {
             check_product_id(id)?;
         }
@@ -630,34 +630,7 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
         seal_not_checked_out(ctx, id, "run this command again", out)?;
         let main = git::main_branch(&ctx.root);
         if merge_main {
-            let old = l.state.git.seal_tip.clone();
-            let start = l.state.progress.start.as_deref();
-            let tip = seal::merge_main_from(&ctx.root, id, &main, start)
-                .map_err(|e| {
-                    Fail::refuse(
-                        "conflict",
-                        e,
-                        format!("settle it on gdd-seal/{id}: the orchestrator its brief and scenarios, the checks role its checks; then gdd seal {id} --merge-main again"),
-                    )
-                })?;
-            if old.as_deref() == Some(tip.as_str()) {
-                out.say(format!("gdd-seal/{id} already holds {main}: nothing moved"));
-            } else {
-                let conflict = l.state.git.head.as_deref().filter(|_| !l.state.progress.skips_build())
-                    .and_then(|head| seal::merged_tree(&ctx.root, head, &tip).err())
-                    .filter(|error| error.starts_with("conflicts in"));
-                let line = log_seal_move(&l, id, old.as_deref().or(start), &tip,
-                    &format!("merged {main}"), None, conflict.as_deref())?;
-                let next = if let Some(conflict) = conflict {
-                    format!("taking the seal into the change branch {conflict}. Return it to its builder with gdd launch {id} build")
-                } else {
-                    "merge it into the change's branch, and the next gdd gates judges from it".into()
-                };
-                out.say(format!("gdd-seal/{id} is at {} with {main} merged in, written to the log, line {line}: {next}", git::short(&tip)));
-                out.fact("line", line);
-            }
-            out.fact("commit", json!(tip));
-            return Ok(());
+            return merge_main_and_join(ctx, &l, id, &main, out);
         }
         let parent = match &l.state.git.seal_tip {
             Some(t) => t.clone(),
@@ -766,7 +739,71 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
             ),
         );
         Ok(())
-    })
+    });
+    if out.code == 0 && out.facts.contains_key("line") {
+        handoff(ctx, id, "seal", &mut out);
+    }
+    out
+}
+
+fn merge_main_and_join(ctx: &Ctx, l: &Loaded, id: &str, main: &str, out: &mut Out) -> R<()> {
+    let root = &ctx.root;
+    let old = l.state.git.seal_tip.as_deref();
+    let start = l.state.progress.start.as_deref();
+    let retry = || format!("gdd seal {id} --merge-main");
+    let tip = seal::merge_main_from(root, id, main, start).map_err(|why| Fail::refuse(
+        "conflict", why,
+        format!("settle it on gdd-seal/{id}: the orchestrator its brief and scenarios, the checks role its checks; then {}", retry()),
+    ))?;
+    out.fact("commit", tip.as_str());
+    let moved = old != Some(tip.as_str());
+    let branch = l.state.git.branch.as_deref();
+    let change = branch.filter(|_| log_kind(id) == LogKind::Change && (moved || start == old));
+    let local = change.and_then(|branch| {
+        let reference = git::branch_ref(branch);
+        let name = reference.strip_prefix("refs/heads/")?;
+        if reference == git::branch_ref(main) || name.starts_with("gdd-seal/") {
+            return None;
+        }
+        git::out(root, &["show-ref", "--verify", "--hash", &reference]).ok().map(|head| (name.to_owned(), head))
+    });
+    let join = local.as_ref().map(|(_, head)| seal::seal_merged_into(root, id, head, &tip));
+    let conflict = join.as_ref().and_then(|join| join.as_ref().err()).filter(|why| why.starts_with("conflicts in "));
+    let builder_conflict = conflict.filter(|_| !l.state.progress.skips_build());
+    if moved || builder_conflict.is_some() && l.state.progress.build_merge.is_none() {
+        let line = log_seal_move(l, id, old.or(start), &tip, &format!("merged {main}"), None, builder_conflict.map(String::as_str))?;
+        out.fact("line", line);
+        out.say(format!("gdd-seal/{id} is at {} with {main} merged in, written to the log, line {line}", git::short(&tip)));
+    } else {
+        out.say(format!("gdd-seal/{id} already holds {main}"));
+    }
+    if let Some((why, (branch, _))) = conflict.zip(local.as_ref()) {
+        if builder_conflict.is_none() {
+            return Err(Fail::refuse("conflict", why, format!("on {branch}, run git merge gdd-seal/{id}")));
+        }
+        out.say(format!("taking the seal into {branch} {why}"));
+        if !out.facts.contains_key("line") {
+            out.act(format!("gdd launch {id} build"));
+        }
+    } else if let (Some((branch, head)), Some(join)) = (local, join) {
+        let refuse = |why| Fail::refuse("cannot-join-seal", why, retry());
+        let new = join.map_err(refuse)?;
+        if new != head {
+            git::fast_forward(root, &branch, &head, &new, true).map_err(refuse)?;
+            if !out.facts.contains_key("line") {
+                let line = log_seal_move(l, id, Some(&tip), &tip, &format!("joined into {branch}"), None, None)?;
+                out.fact("line", line);
+            }
+            out.say(format!("joined gdd-seal/{id} into {branch} as {}", git::short(&new)));
+        }
+    } else if log_kind(id) == LogKind::Change && (moved || start == old) {
+        let why = branch.map_or_else(|| "no change branch exists".into(), |branch| format!("{branch} is not a local change branch"));
+        out.say(format!("{why} for {id}"));
+        if !out.facts.contains_key("line") {
+            out.act(format!("gdd next {id}"));
+        }
+    }
+    Ok(())
 }
 
 /// Write that the seal moved: its ref, the commit it was at (or was cut from), the new one and why.

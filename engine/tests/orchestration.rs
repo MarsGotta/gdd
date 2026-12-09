@@ -1241,7 +1241,11 @@ fn merge_main_returns_the_conflict_to_the_builder_and_keeps_its_accounting_out()
     let refused = r.gdd(&["ship", id, "--merge"]);
     assert!(refused.facts["instead"].as_str().unwrap_or_default().contains("gdd seal second --merge-main"), "{}", refused.out);
     assert!(r.git(&["ls-tree", "-r", "--name-only", "main", "--", "gdd/log"]).contains("second.jsonl"));
-    assert_eq!(r.gdd(&["seal", id, "--merge-main"]).code, 0);
+    let built = r.git(&["rev-parse", "work/second"]);
+    let merged = r.gdd(&["seal", id, "--merge-main"]);
+    assert_eq!(merged.code, 0, "{}", merged.out);
+    assert!(merged.has("conflicts in src/ui/page.txt") && merged.has("gdd launch second build"), "{}", merged.out);
+    assert_eq!(r.git(&["rev-parse", "work/second"]), built);
 
     let launch = r.gdd(&["launch", id, "build"]);
     assert_eq!(launch.code, 0, "{}", launch.out);

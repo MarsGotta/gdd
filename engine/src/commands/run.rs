@@ -172,7 +172,7 @@ fn runnable<'a>(
         ("brief", []) => Box::new(move || judging::draft_brief(ctx, l, id)),
         ("ship", ["--merge"]) => Box::new(move || ship_merge(ctx, id)),
         ("gates", []) => Box::new(move || gates_cmd(ctx, id, None, None, false, false)),
-        ("seal", ["--merge-main"]) => Box::new(move || shipping::merge_main_for_run(ctx, id)),
+        ("seal", ["--merge-main"]) => Box::new(move || seal_cmd(ctx, id, &[], true)),
         ("seal", files)
             if !files.is_empty()
                 && files

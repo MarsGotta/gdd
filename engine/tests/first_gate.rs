@@ -773,6 +773,11 @@ fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added
     assert_eq!(r.gdd(&["ask", ID, "--of", "context", "Is there a design for the gate to read?"]).code, 0);
     assert_eq!(r.gdd(&["answer", ID, "There is no design yet."]).code, 0);
     approve(&r, &files, "Mars");
+    let seal = format!("gdd-seal/{ID}");
+    let branch = format!("work/{ID}");
+    build(&r, "new page\n", Some(&seal));
+    let built = r.git(&["rev-parse", &branch]);
+    assert!(r.git(&["ls-tree", "main", "--", &files[1]]).is_empty());
     // The person approves a plan edit on the main branch through Adjust, and the seal takes it in.
     let adjust = |plan: &str| {
         r.write(PLAN, plan);
@@ -785,15 +790,17 @@ fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added
         assert_eq!(merged.code, 0, "{}", merged.out);
     };
     adjust(&r.read(PLAN).replacen("levels:", "install: 'true'\nlevels:", 1));
-    build(&r, "new page\n", Some(&format!("gdd-seal/{ID}")));
-    // Its plan is now the main branch's with the gate the person approved with the brief: both
-    // halves were approved, so its gates run (decision 389).
+    adjust(&r.read(PLAN).replace("deep: model-c", "deep: model-d"));
+    // As in quiet-gate-windows, main changed after the build and the approved gate cites a
+    // scenario only this change holds. Neither Adjust nor a second brief approval is needed.
+    assert_eq!(r.git(&["merge-base", &branch, &seal]), r.git(&["rev-parse", &seal]));
+    assert_eq!(r.git(&["merge-base", &branch, &built]), built);
+    assert_eq!(r.log_lines(ID).iter().filter(|e| e["event"] == "approval").count(), 1);
     let merged = r.gdd(&["gates", ID]);
-    assert_ne!(merged.facts["refused"], "needs-approval", "{}", merged.out);
-    assert!(merged.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page"), "{}", merged.out);
+    assert_eq!(merged.code, 0, "{}", merged.out);
+    assert!(merged.facts["gates"].as_array().unwrap().iter().any(|g| g["gate"] == "page" && g["result"] == "pass"));
     // The person approves on the main branch the plan with the change's gate, as the seal holds it.
-    adjust(&format!("{}\n", r.git(&["show", &format!("gdd-seal/{ID}:{PLAN}")])));
-    r.merge_into(&format!("work/{ID}"), &[&format!("gdd-seal/{ID}")]);
+    adjust(&format!("{}\n", r.git(&["show", &format!("{seal}:{PLAN}")])));
     let report = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
     assert_eq!(report.code, 0, "{}", report.out);
     let gates = r.gdd(&["gates", ID]);
@@ -933,10 +940,8 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     assert_eq!(back.facts["refused"], "missing-proofs", "{}", back.out);
 }
 
-/// The main branch's plan with the approved gates runs, and nothing beyond them: a gate the person
-/// approved nowhere still stops the seal (decision 389).
 #[test]
-fn the_main_branchs_plan_with_the_approved_gates_runs_and_nothing_more() {
+fn a_gate_edited_after_brief_approval_returns_to_the_change() {
     let r = project("");
     r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: boundaries, type: machine, command: 'true', scope: form, why: floor}}\n  - {{id: startup, type: machine, command: 'true', scope: whole, why: floor}}\n"));
     r.commit("Prepare the floor");
@@ -955,11 +960,36 @@ fn the_main_branchs_plan_with_the_approved_gates_runs_and_nothing_more() {
     r.git(&["commit", "-q", "-m", "Adjust the plan"]);
     assert_eq!(r.gdd(&["approve", "blueprint", "--of", "blueprint", "--who", "Mars", "--where", "conversation", PLAN, "gdd/protected"]).code, 0);
     assert_eq!(r.gdd(&["seal", ID, "--merge-main"]).code, 0);
-    // A gate nobody approved, added to the seal's plan after the merge, stops it.
+    // A later merge records an edit to the brief's own gate that nobody approved.
     let seal = format!("gdd-seal/{ID}");
     let plan = r.git(&["show", &format!("{seal}:{PLAN}")]);
-    r.commit_on(&seal, None, &[(PLAN, &format!("{plan}  - {{id: extra, type: machine, command: 'true', scope: piece, why: floor}}\n"))], "A gate nobody approved");
+    r.commit_on(&seal, None, &[(PLAN, &format!("{}\n", plan.replace(&format!("command: sh {TEST}"), "command: 'true'")))], "An edit nobody approved");
+    r.write("README.md", "Other work on main\n");
+    r.commit("Advance main again");
+    assert_eq!(r.gdd(&["seal", ID, "--merge-main"]).code, 0);
     build(&r, "new page\n", Some(&seal));
     let refused = r.gdd(&["gates", ID]);
-    assert!(matches!(refused.facts["refused"].as_str(), Some("needs-approval" | "seal-moved")), "{}", refused.out);
+    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
+    assert!(refused.facts["instead"].as_str().unwrap().contains(&format!("gdd brief {ID}")), "{}", refused.out);
+
+    let main = r.git(&["rev-parse", "main"]);
+    r.commit_on(&seal, None, &[(PLAN, &format!("{plan}\n"))], "Restore the approved gate on the seal");
+    r.write(&files[0], &r.read(&files[0]).replace("version: 1", "version: 2"));
+    let sealed = r.gdd(&["seal", ID, &files[0]]);
+    assert_eq!(sealed.code, 0, "{}", sealed.out);
+    let brief = r.gdd(&["brief", ID, &files[0], &files[1], "--paths", PAGE]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let next = r.gdd(&["next", ID]);
+    assert!(next.has(&format!("gdd launch {ID} checks")), "{}", next.out);
+    let test = r.git(&["show", &format!("{seal}:{TEST}")]);
+    r.commit_on(&seal, None, &[(TEST, &format!("# Checks for the revised brief\n{test}\n"))], "Recheck the sealed scenario");
+    let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &["--proofs", r.path("proofs.json").to_str().unwrap()]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    let merged = r.gdd(&["seal", ID, "--merge-main"]);
+    assert_eq!(merged.code, 0, "{}", merged.out);
+    let built = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(built.code, 0, "{}", built.out);
+    let gates = r.gdd(&["gates", ID]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert_eq!(r.git(&["rev-parse", "main"]), main);
 }

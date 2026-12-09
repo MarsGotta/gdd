@@ -723,18 +723,29 @@ pub fn guarded<'a>(args: &[&'a str]) -> Vec<&'a str> {
     ["-c", "core.fsmonitor=false"].into_iter().chain(args.iter().copied()).collect()
 }
 
-/// Move a branch by fast-forward, including its worktree when it has no tracked changes.
-pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str) -> Result<(), String> {
+/// Move a branch by fast-forward, including its worktree when clean. Some callers also
+/// require the worktree to have no untracked files.
+pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str, require_clean: bool) -> Result<(), String> {
+    let reference = branch_ref(branch);
     let Some(dir) = checked_out_in(root, branch)? else {
-        return out(root, &guarded(&["update-ref", &branch_ref(branch), new, old])).map(|_| ());
+        return out(root, &guarded(&["update-ref", &reference, new, old])).map(|_| ());
     };
-    if commit_of(&dir, "HEAD").as_deref() != Some(old) {
-        return Err(format!("{} has {branch} at another commit", dir.display()));
+    let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    if out(&dir, &common).ok().as_deref() != Some(out(root, &common)?.as_str()) {
+        return Err(format!("{} is no longer a worktree of this repository", dir.display()));
     }
-    if !out(&dir, &guarded(&["status", "--porcelain", "--untracked-files=no"]))?.is_empty() {
-        return Err(format!("{} has changes of its own on {branch}", dir.display()));
+    if out(&dir, &["symbolic-ref", "-q", "HEAD"]).ok().as_deref() != Some(&reference)
+        || commit_of(&dir, "HEAD").as_deref() != Some(old)
+    {
+        return Err(format!("{branch} moved or is no longer checked out in {}", dir.display()));
     }
-    out(&dir, &guarded(&["merge", "--ff-only", "--quiet", new])).map(|_| ())
+    let untracked = if require_clean { "--untracked-files=normal" } else { "--untracked-files=no" };
+    if !out(&dir, &guarded(&["status", "--porcelain", untracked, "--ignore-submodules=none"]))?.is_empty() {
+        let changes = if require_clean { "uncommitted changes" } else { "changes of its own" };
+        return Err(format!("{} has {changes} on {branch}; save them before retrying", dir.display()));
+    }
+    out(&dir, &guarded(&["merge", "--ff-only", "--no-squash", "--quiet", "--no-autostash", "--no-overwrite-ignore", new]))
+        .map(|_| ()).map_err(|why| format!("{}: {why}", dir.display()))
 }
 
 /// The worktree that has a branch checked out, the project's own checkout included, if one has.
@@ -742,11 +753,15 @@ pub fn fast_forward(root: &Path, branch: &str, old: &str, new: &str) -> Result<(
 pub fn checked_out_in(root: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
     let line = format!("branch {}", branch_ref(branch));
     let list = out(root, &["worktree", "list", "--porcelain", "-z"])?;
-    Ok(list
+    let mut dirs = list
         .split("\0\0")
-        .find(|block| block.split('\0').any(|l| l == line))
-        .and_then(|block| block.split('\0').find_map(|l| l.strip_prefix("worktree ")))
-        .map(PathBuf::from))
+        .filter(|block| block.split('\0').any(|l| l == line))
+        .filter_map(|block| block.split('\0').find_map(|l| l.strip_prefix("worktree ")));
+    let dir = dirs.next();
+    if let Some((first, second)) = dir.zip(dirs.next()) {
+        return Err(format!("{branch} is checked out in both {first} and {second}; leave it checked out in only one before retrying"));
+    }
+    Ok(dir.map(PathBuf::from))
 }
 
 /// The first branch of a change that exists: `work/<id>`, `gdd-build/<id>` or `build/<id>`.

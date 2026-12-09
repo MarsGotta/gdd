@@ -697,47 +697,6 @@ fn merge_judged(
     Ok(())
 }
 
-/// The loop can join a clean seal without spending a builder round. A conflict was already
-/// recorded by seal --merge-main and goes back to the builder.
-pub(super) fn merge_main_for_run(ctx: &Ctx, id: &str) -> Out {
-    let mut out = seal_cmd(ctx, id, &[], true);
-    if out.code != 0 {
-        return out;
-    }
-    let join = (|| -> R<()> {
-        let l = load(ctx, id)?;
-        if l.state.progress.build_merge.is_some() {
-            return Ok(());
-        }
-        let (Some(branch), Some(head), Some(tip)) =
-            (&l.state.git.branch, &l.state.git.head, &l.state.git.seal_tip) else { return Ok(()) };
-        let retry = || format!("merge gdd-seal/{id} into {branch}, then gdd run {id}");
-        let commit = seal::seal_merged_into(&ctx.root, id, head, tip)
-            .map_err(|why| Fail::refuse("conflict", why, retry()))?;
-        if commit == *head {
-            return Ok(());
-        }
-        git::fast_forward(&ctx.root, branch, head, &commit)
-            .map_err(|why| Fail::refuse("cannot-join-seal", why, retry()))?;
-        if !out.facts.contains_key("line") {
-            let line = write(&l, id, &new_event(id, "seal", &time::now_string(),
-                obj(vec![("ref", json!(format!("gdd-seal/{id}"))), ("from", json!(tip)),
-                    ("to", json!(tip)), ("why", json!(format!("joined into {branch}")))])))?;
-            out.fact("line", line);
-        }
-        out.say(format!("joined gdd-seal/{id} into {branch} as {}", git::short(&commit)));
-        let next = next::load_next(ctx, id)?.state.next;
-        out.fact("next", next.step.as_str());
-        out.fact("next_command", next.command.as_str());
-        out.next = Some(next);
-        Ok(())
-    })();
-    if let Err(fail) = join {
-        out = out.with_fail(fail);
-    }
-    out
-}
-
 pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
     run_change(ctx, id, "ship", |out| {
         let l = load_attempt(ctx, id, "ship", out)?;

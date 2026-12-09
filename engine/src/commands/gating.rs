@@ -360,24 +360,16 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
         let l = judged_from_start(l, &start, out)?;
-        // The seal runs the gates approved with the brief, or the main branch's plan once it took
-        // that plan in: the person approved it there, as this step's plan guard checked, and a
-        // plan edit reaches a seal only from there.
-        if let Some((file, hash)) = l.state.progress.gate_plan() {
-            let sealed = git::blob_at(&ctx.root, &start, file);
-            let on_main = l.state.git.main_tip.as_deref().and_then(|tip| git::blob_at(&ctx.root, tip, file));
-            let added = &l.state.progress.setup_gates;
-            let both = |sealed: &str, main: &str| main_with_approved_gates(&ctx.root, (sealed, main, hash), added);
-            if sealed.as_deref() != Some(hash) && (sealed.is_none() || sealed != on_main)
-                && !sealed.as_deref().zip(on_main.as_deref()).is_some_and(|(s, m)| both(s, m))
-            {
-                let main = &l.state.git.main;
-                return Err(Fail::refuse(
-                    "needs-approval",
-                    format!("the seal's {file} is neither the version approved with the brief nor {main}'s"),
-                    format!("a plan edit reaches the seal only from {main}: show the person the plan the seal holds, git show gdd-seal/{id}:{file}, and once they approve it on {main} through Adjust, gdd seal {id} --merge-main"),
-                ));
-            }
+        // The plan guard already checked main's approval, and `allowed` the brief's approval.
+        if let Some((file, hash)) = l.state.progress.gate_plan()
+            && !approved_gate_plan_at(&l, &start, file, hash)
+        {
+            let main = &l.state.git.main;
+            return Err(Fail::refuse(
+                "needs-approval",
+                format!("the seal's {file} differs from the plans approved on {main} and with the brief"),
+                format!("on gdd-seal/{id}, restore {main}'s approved {file} and keep the unchanged brief-approved gates that {main} lacks (git show {hash}). Keep the approved scenarios, seal a new version of the brief with gdd seal {id} <brief files>, log it with gdd brief {id} <brief files>, and follow gdd next {id}"),
+            ));
         }
         let edits = super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, &head)?;
         super::sealing::check_build_test_edits(ctx, &l, &edits, &head)?;
@@ -2102,6 +2094,16 @@ pub(super) fn show_skipped(
         }
     }
     skipped
+}
+
+/// The configuration can be either approved file or their approved combination.
+pub(super) fn approved_gate_plan_at(l: &Loaded, start: &str, file: &str, approved: &str) -> bool {
+    let root = &l.project.root;
+    let Some(sealed) = git::blob_at(root, start, file) else { return false };
+    sealed == approved || l.state.git.main_tip.as_deref()
+        .and_then(|tip| git::blob_at(root, tip, file))
+        .is_some_and(|main| sealed == main
+            || main_with_approved_gates(root, (&sealed, &main, approved), &l.state.progress.setup_gates))
 }
 
 /// Whether a seal's gate configuration is the main branch's with the gates the person approved

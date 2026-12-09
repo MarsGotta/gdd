@@ -144,9 +144,12 @@ pub(crate) fn merged_tree(root: &Path, ours: &str, theirs: &str) -> Result<Strin
         &["merge-tree", "--write-tree", "--name-only", ours, theirs],
     )?;
     let text = String::from_utf8_lossy(&o.stdout).to_string();
-    if !o.status.success() {
+    if o.status.code() == Some(1) {
         let conflicts: Vec<&str> = text.lines().skip(1).filter(|l| !l.is_empty()).collect();
         return Err(format!("conflicts in {}", conflicts.join(", ")));
+    }
+    if !o.status.success() {
+        return Err(format!("git merge-tree: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
     Ok(text.lines().next().unwrap_or("").trim().to_string())
 }

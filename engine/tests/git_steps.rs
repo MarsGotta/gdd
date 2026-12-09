@@ -4,6 +4,68 @@ mod common;
 use common::*;
 
 #[test]
+fn merge_main_updates_the_builder_worktree_after_its_changes_are_saved() {
+    let r = Repo::new();
+    let brief = r.gdd(&["brief", "c1", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    let built = r.commit_on("work/c1", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+    let worktree = r.path("../builder's copy");
+    let path = worktree.to_str().unwrap();
+    r.git(&["worktree", "add", "-q", path, "work/c1"]);
+    r.write("README.md", "from main\n");
+    r.commit("Advance main");
+
+    let merge = || r.gdd(&["seal", "c1", "--merge-main"]);
+    let page = worktree.join("src/ui/page.txt");
+    std::fs::write(&page, "uncommitted edit\n").unwrap();
+    let dirty = merge();
+    assert!(dirty.has("builder's copy") && dirty.has("uncommitted"), "{}", dirty.out);
+    assert_eq!(dirty.facts["instead"], "gdd seal c1 --merge-main", "{}", dirty.out);
+    assert!(dirty.facts["next_command"].is_null(), "{}", dirty.out);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), built);
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), "uncommitted edit\n");
+    let seal = r.git(&["rev-parse", "gdd-seal/c1"]);
+
+    std::fs::write(&page, "built\n").unwrap();
+    let new_file = worktree.join("untracked.txt");
+    std::fs::write(&new_file, "keep this too\n").unwrap();
+    let dirty = merge();
+    assert!(dirty.has("uncommitted"), "{}", dirty.out);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), built);
+    git(&worktree, &["add", "untracked.txt"]);
+    git(&worktree, &["commit", "-qm", "Save the builder's notes"]);
+    let saved = git(&worktree, &["rev-parse", "HEAD"]);
+
+    let joined = merge();
+    assert_eq!(joined.code, 0, "{}", joined.out);
+    assert_eq!(r.git(&["rev-parse", "gdd-seal/c1"]), seal);
+    assert_eq!(r.git(&["merge-base", "work/c1", &seal]), seal);
+    assert_eq!(r.git(&["merge-base", "work/c1", &saved]), saved);
+    assert_eq!(std::fs::read_to_string(worktree.join("README.md")).unwrap(), "from main\n");
+    assert_eq!(std::fs::read_to_string(new_file).unwrap(), "keep this too\n");
+    assert!(git(&worktree, &["status", "--porcelain"]).is_empty());
+    let head = r.git(&["rev-parse", "work/c1"]);
+    assert_eq!(merge().code, 0);
+    assert_eq!(r.git(&["rev-parse", "work/c1"]), head);
+}
+
+#[test]
+fn merge_main_without_a_builder_leaves_the_new_seal_ready_for_one() {
+    let r = Repo::new();
+    let brief = r.gdd(&["brief", "c1", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+    r.write("README.md", "from main\n");
+    r.commit("Advance main");
+    let merged = r.gdd(&["seal", "c1", "--merge-main"]);
+    assert_eq!(merged.code, 0, "{}", merged.out);
+    assert!(merged.has("no change branch"), "{}", merged.out);
+    assert_eq!(merged.facts["next_command"], "gdd launch c1 build", "{}", merged.out);
+    let main = r.git(&["rev-parse", "main"]);
+    assert_eq!(r.git(&["merge-base", "gdd-seal/c1", "main"]), main);
+    assert!(r.git(&["branch", "--list", "work/c1"]).is_empty());
+}
+
+#[test]
 fn color_rises_and_what_no_zone_covers_is_never_green() {
     let r = Repo::new();
     let c = r.gdd(&["color", "--paths", "src/ui/page.txt"]);

@@ -1785,7 +1785,7 @@ fn merged_tests_only(ctx: &Ctx, l: &Loaded, id: &str, out: &mut Out) -> R<bool> 
         }
     };
     if merged != head
-        && let Err(e) = git::fast_forward(&ctx.root, branch, head, &merged)
+        && let Err(e) = git::fast_forward(&ctx.root, branch, head, &merged, false)
     {
         out.say(format!("{e}: the builder merges the corrected seal"));
         return Ok(false);

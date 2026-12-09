@@ -600,6 +600,15 @@ fn report_checks(
         let incoming = super::sealing::incoming_seal_paths(l, &tip)?;
         changed.retain(|path| !incoming.contains(path));
     }
+    // Restoring an approved plan on the seal before rebriefing is not a new checks proposal.
+    if let Some((file, hash)) = p.gate_plan()
+        && changed.iter().any(|path| path == file)
+        && p.gate_plan_approved()
+        && git::blob_at(&ctx.root, &tip, file) == git::blob_at(&ctx.root, &start, file)
+        && super::gating::approved_gate_plan_at(l, &start, file, hash)
+    {
+        changed.retain(|path| path != file);
+    }
     if changed.iter().any(|file| file.eq_ignore_ascii_case("gdd/debt.md")) {
         super::sealing::check_debt_seal(&ctx.root, &git::branch_ref(&main), &tip)?;
     }
