@@ -751,7 +751,7 @@ pub fn project_gates_cmd(ctx: &Ctx, trigger: &str, at: Option<&Path>) -> Out {
             format!("bring the approved blueprint to {main}, then run {command}"),
         ))?;
         let entries = project.read_log(id);
-        let state = state::derive(id, &bp, &entries, GitView::default(), &Default::default(), None, Default::default(), time::now());
+        let state = state::derive(id, &bp, &entries, &[], GitView::default(), &Default::default(), None, Default::default(), time::now());
         let l = Loaded { project, bp, entries, state, fresh_launch: None };
         let mut plan = vec![];
         for mut gate in l.bp.checks().into_iter().filter(|c| {

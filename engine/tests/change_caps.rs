@@ -39,6 +39,41 @@ fn waive(r: &Repo, who: &str) -> Run {
 }
 
 #[test]
+fn waiting_between_steps_spends_none_of_the_changes_minutes() {
+    let r = project(&PLAN.replace("minutes_per_change: 600", "minutes_per_change: 3"));
+    brief(&r, "page", "src/ui/page.txt");
+    let path = "gdd/log/page.jsonl";
+    let mut entries = r.log_lines("page");
+    entries[0]["ts"] = "2026-01-01T10:00:00Z".into();
+    r.write_as_it_is(path, &format!("{}\n", entries[0]));
+
+    let next = r.gdd(&["next", "page"]);
+    assert_ne!(next.facts["state"]["next"]["blocked"], "cap-spent", "{}", next.out);
+    assert_eq!(r.log_lines("page"), entries);
+    assert_eq!(r.gdd(&["limits", "page"]).facts["minutes"], 0);
+
+    let stop = report_text("gdd-build", "stopped", "CANNOT: src/ui/page.txt:1 needs a fixture.");
+    let reported = r.report("page", "build", &stop, &["--seconds", "75"]);
+    assert_eq!(reported.code, 0, "{}", reported.out);
+
+    // Both launches ran out of time. The seat was deciding for the person.
+    let receipt = serde_json::json!({"schema": "gdd-engine/1", "brief": "page",
+        "ts": r.log_lines("page").last().unwrap()["ts"], "command": "launch", "exit": 1,
+        "refused": "timeout", "launch": {"ran": true, "role": "build", "seconds": 105.0}});
+    let journal = "gdd/log/page.engine.jsonl";
+    let mut seat = receipt.clone();
+    seat["launch"]["role"] = "seat".into();
+    r.write_as_it_is(journal, &format!("{}{seat}\n", r.read(journal)));
+    assert_eq!(r.gdd(&["limits", "page"]).facts["minutes"], 1);
+    r.write_as_it_is(journal, &format!("{}{receipt}\n", r.read(journal)));
+    let limits = r.gdd(&["limits", "page"]);
+    assert_eq!(limits.facts["minutes"], 3, "{}", limits.out);
+    assert_eq!(limits.facts["stop"], serde_json::json!(["minutes"]), "{}", limits.out);
+    let next = r.gdd(&["next", "page"]);
+    assert_eq!(next.facts["state"]["next"]["blocked"], "cap-spent", "{}", next.out);
+}
+
+#[test]
 fn new_caps_are_shared_and_old_color_caps_keep_their_values() {
     for (plan, green, red) in [
         (PLAN.to_string(), 3, 3),
@@ -150,6 +185,9 @@ fn spent_cap_names_repeated_work_and_each_of_the_three_commands() {
         "page-tidy",
     ]);
     assert_eq!(decided.code, 0, "{}", decided.out);
+    let next = r.gdd(&["next", "page"]);
+    assert!(!next.has("Propose parts"), "{}", next.out);
+    assert!(next.has("brief the agreed parts with --part-of page"), "{}", next.out);
     let part = r.gdd(&[
         "brief",
         "page-tidy",

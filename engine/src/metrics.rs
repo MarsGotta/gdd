@@ -202,6 +202,7 @@ pub(crate) fn tables_in(
             id,
             bp,
             input.entries,
+            input.journal,
             GitView::default(),
             named,
             input.git.reverted.clone().flatten(),
@@ -765,7 +766,12 @@ fn change_row(
     let p = &state.progress;
     let last_ts = events.iter().rev().find_map(|(_, v)| ts(v));
     let first_ts = events.iter().find_map(|(_, v)| ts(v));
-    let lim = limits::count_entries(bp, id, input.entries, last_ts.unwrap_or(now));
+    let until = if limits::uses_measured_minutes(bp, id, events.iter().map(|(_, v)| *v)) {
+        now
+    } else {
+        last_ts.unwrap_or(now)
+    };
+    let lim = limits::count_entries(bp, id, input.entries, input.journal, until);
     let after_gates = limits::minutes_after_gates_passed(events, last_ts.unwrap_or(now));
     // A review the layer did itself launched no reviewer: it is counted apart, and says nothing
     // of how a reviewer's first try went.

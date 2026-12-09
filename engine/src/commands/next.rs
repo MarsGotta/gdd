@@ -554,6 +554,7 @@ fn show_work_under_way(ctx: &Ctx, project: &Project, bp: &Blueprint, out: &mut O
                 &lid,
                 bp,
                 &e,
+                &crate::journal::read(&project.journal_path(&lid)),
                 GitView::for_log(&ctx.root, &lid, None, None, &e),
                 &named,
                 None,

@@ -36,6 +36,18 @@ fn scenario_words(l: &Loaded, id: &str, p: &state::Progress) -> Vec<String> {
     .collect()
 }
 
+fn clash_side(l: &Loaded, id: &str, p: &state::Progress) -> Value {
+    json!({"id": id, "goal": goal_words(l, id, p), "scenarios": scenario_words(l, id, p)})
+}
+
+fn has_clash_evidence(side: &Value) -> bool {
+    side["goal"].is_string() || side["scenarios"].as_array().is_some_and(|scenarios| !scenarios.is_empty())
+}
+
+fn clash_hash(l: &Loaded, mine: &Value, other: &Value) -> Result<String, String> {
+    git::hash_bytes(&l.project.root, json!([mine, other]).to_string().as_bytes())
+}
+
 fn question(l: &Loaded) -> Option<(usize, &Value)> {
     waiting::role_questions(&l.entries)
         .find_map(|(line, q, answer)| answer.is_none().then_some((line, q)))
@@ -275,22 +287,31 @@ pub(super) fn agreed_parts(l: &Loaded) -> Option<&[String]> {
         .map(|ask| ask.agreed_parts.as_slice())
 }
 
-pub(super) fn part_of(l: &Loaded, id: &str) -> Option<(String, String)> {
+fn part_agreements<'a>(l: &'a Loaded, id: &'a str) -> impl Iterator<Item = (String, Vec<Entry>, usize)> + 'a {
     l.project.log_ids().into_iter()
-        .filter_map(|parent| {
+        .filter_map(move |parent| {
             let entries = l.project.read_log(&parent);
             let p = state::Progress::of(&parent, &entries);
             let ask = p.asks.iter().rev().find(|ask| ask.of == "parts" && ask.answered)?;
-            if !ask.agreed_parts.iter().any(|part| part == id) {
-                return None;
-            }
-            let (_, proposal) = log::events(&entries).into_iter().rev().find(|(line, v)| {
-                *line < ask.line && step(v) == "judgment" && v["kind"] == "split"
-            })?;
-            let part = proposal["judgment"]["parts"].as_array()?.iter().find(|part| part["id"] == id)?;
-            Some((parent, str_of(part, "goal").to_owned()))
+            ask.agreed_parts.iter().any(|part| part == id).then_some((parent, entries, ask.line))
         })
-        .next()
+}
+
+pub(super) fn part_of(l: &Loaded, id: &str) -> Option<(String, String)> {
+    part_agreements(l, id).find_map(|(parent, entries, ask)| {
+        let (_, proposal) = log::events(&entries).into_iter().rev().find(|(line, v)| {
+            *line < ask && step(v) == "judgment" && v["kind"] == "split"
+        })?;
+        let part = proposal["judgment"]["parts"].as_array()?.iter().find(|part| part["id"] == id)?;
+        Some((parent, str_of(part, "goal").to_owned()))
+    })
+}
+
+fn scenario_id_prefix(l: &Loaded, id: &str) -> Option<String> {
+    let recorded_part = log::events(&l.entries).iter().any(|(_, v)| {
+        step(v) == "brief" && v["parts"]["part_of"].is_string()
+    });
+    (recorded_part || part_agreements(l, id).next().is_some()).then(|| format!("{id}-"))
 }
 
 pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Next> {
@@ -335,18 +356,36 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
             return Some(draft_step(id));
         }
     }
-    if p.brief_line.is_some() && !p.built_since_brief()
-        && (goal_words(l, id, p).is_some() || !scenario_words(l, id, p).is_empty())
-    {
+    if p.brief_line.is_some() && !p.built_since_brief() {
+        let mine = clash_side(l, id, p);
+        if !has_clash_evidence(&mine) {
+            return None;
+        }
+        let events = log::events(&l.entries);
+        // A part and the change it was split from hold the same scenarios by the person's choice
+        // until the parent is briefed again without them: no clash to judge before (decision 386).
+        let split = |p: &state::Progress, part: &str| p.asks.iter().any(|ask| {
+            ask.of == "parts" && ask.answered && ask.agreed_parts.iter().any(|a| a == part)
+                && p.brief_line.is_none_or(|brief| brief < ask.line)
+        });
         for other in super::alongside::open_changes(ctx, Some(id)) {
             let op = state::Progress::of(&other.id, &l.project.read_log(&other.id));
-            if goal_words(l, &other.id, &op).is_none() && scenario_words(l, &other.id, &op).is_empty() {
+            if split(&op, id) || split(&l.state.progress, &other.id) {
                 continue;
             }
-            if log::events(&l.entries).into_iter().any(|(_, v)| {
+            let theirs = clash_side(l, &other.id, &op);
+            if !has_clash_evidence(&theirs) {
+                continue;
+            }
+            if events.iter().rev().find(|(_, v)| {
                 step(v) == "judgment" && v["kind"] == "clash" && v["with"] == other.id
-                    && v["judgment"]["decision"] == "clear" && v["person_reason"].is_null()
-                    && same_brief(l, v) && v["other_brief_line"].as_u64() == op.brief_line.map(|n| n as u64)
+            }).is_some_and(|(line, v)| {
+                let same = v["clash_evidence"].as_str().map_or_else(
+                    || same_brief(l, v) && v["other_brief_line"].as_u64() == op.brief_line.map(|n| n as u64),
+                    |hash| clash_hash(l, &mine, &theirs).is_ok_and(|current| current == hash),
+                );
+                same && (v["judgment"]["decision"] == "clear" && v["person_reason"].is_null()
+                    || v["person_reason"].is_string() && decision_answer(&events, *line).is_some())
             }) {
                 continue;
             }
@@ -392,7 +431,7 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
     }
     let p = &l.state.progress;
     let nature = judgment(l, "nature");
-    brief::record_brief(ctx, id, &BriefArgs {
+    let mut out = brief::record_brief(ctx, id, &BriefArgs {
         orchestrator: None,
         paths: &paths,
         goal: goal.as_deref(),
@@ -414,7 +453,15 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
         one_thing: (p.brief_line.is_none() && parent.is_none()).then_some("the split judgment and any answer are in the log"),
         part_of: parent.as_deref().filter(|parent| *parent != id),
         message: None,
-    }, true)
+    }, true);
+    if out.code == 0
+        && let Some((_, event)) = judgment_event(l, "scenarios")
+        && event["judgment"]["decision"] == "draft" && event["scenario_id_prefix"].is_null()
+        && let Some(prefix) = scenario_id_prefix(l, id)
+    {
+        out.say(format!("Warning. This draft predates reserved part ids. Use @id:{prefix}<number> for new scenarios."));
+    }
+    out
 }
 
 fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
@@ -434,7 +481,9 @@ fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
         require_draft_confirmation(l, id, line, event)?;
     }
     let scenarios = proposal.map(|(_, event)| &event["judgment"]);
-    let mut features = scenarios.map(|draft| draft_features(l, id, draft)).transpose()?.unwrap_or_default();
+    let mut features = proposal.map(|(_, event)| {
+        draft_features(l, id, &event["judgment"], event["scenario_id_prefix"].as_str())
+    }).transpose()?.unwrap_or_default();
     // The brief's header follows its scenarios: the version this step records and the list it owes.
     let brief_file = format!("gdd/briefs/{id}.md");
     if !features.is_empty()
@@ -523,7 +572,7 @@ fn draft_targets<'a>(l: &Loaded, id: &str, draft: &'a Value) -> Vec<(String, &'a
     }
 }
 
-fn draft_features(l: &Loaded, id: &str, draft: &Value) -> R<Vec<(String, String)>> {
+fn draft_features(l: &Loaded, id: &str, draft: &Value, prefix: Option<&str>) -> R<Vec<(String, String)>> {
     check_brief_draft(draft, id)?;
     let default = format!("features/{id}.feature");
     let current = current_features(l);
@@ -539,6 +588,9 @@ fn draft_features(l: &Loaded, id: &str, draft: &Value) -> R<Vec<(String, String)
         brief::validate_draft(id, text)?;
         edits.push((file, format!("{}\n", text.trim_end())));
     }
+    if let Some(prefix) = prefix {
+        check_part_scenario_ids(l, id, prefix, &edits)?;
+    }
     if l.state.progress.gaps_open() && edits.iter().all(|(file, text)| {
         l.state.progress.brief_files.get(file)
             .and_then(|blob| git::blob_text(&l.project.root, blob))
@@ -551,6 +603,25 @@ fn draft_features(l: &Loaded, id: &str, draft: &Value) -> R<Vec<(String, String)
         ));
     }
     Ok(edits)
+}
+
+fn check_part_scenario_ids(l: &Loaded, id: &str, prefix: &str, edits: &[(String, String)]) -> R<()> {
+    let existing = brief::scenarios(&l.state.progress, id, |file| {
+        git::blob_text(&l.project.root, l.state.progress.brief_files.get(file)?)
+    }).unwrap_or_default();
+    let mut draft = state::Progress::default();
+    // The scenario reader also accepts draft text in place of sealed blobs.
+    for (index, (_, text)) in edits.iter().enumerate() {
+        draft.brief_files.insert(format!("features/{index}.feature"), text.clone());
+    }
+    let drafted = brief::scenarios(&draft, id, |file| draft.brief_files.get(file).cloned()).unwrap_or_default();
+    if let Some(case) = drafted.keys().filter(|case| !existing.contains_key(*case)).find(|case| {
+        !case.strip_prefix(prefix).is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        return Err(Fail::refuse("scenario-id-prefix", format!("new scenario {case} is outside this part's reserved ids"),
+            format!("use @id:{prefix}<digits> for new scenarios and rerun gdd judge {id} scenarios")));
+    }
+    Ok(())
 }
 
 fn one_line(text: &str) -> String {
@@ -627,11 +698,14 @@ fn last_decision_answer<'a>(l: &'a Loaded, kind: &str, with: Option<&str>) -> Op
     let (line, _) = events.iter().rev().find(|(_, v)| {
         step(v) == "judgment" && v["kind"] == kind && with.is_none_or(|id| v["with"] == id)
     })?;
+    decision_answer(&events, *line)
+}
+
+fn decision_answer<'a>(events: &[(usize, &'a Value)], line: usize) -> Option<&'a str> {
     let prefix = format!("Judgment line {line}. ");
     let (ask, _) = events.iter().find(|(_, v)| log::kind(v) == "ask" && str_of(v, "what").starts_with(&prefix))?;
-    let ask = *ask;
-    events.into_iter().find_map(|(_, v)| {
-        (log::kind(v) == "answer" && v["ask"].as_u64() == Some(ask as u64))
+    events.iter().find_map(|(_, v)| {
+        (log::kind(v) == "answer" && v["ask"].as_u64() == Some(*ask as u64))
             .then(|| str_of(v, "what"))
     })
 }
@@ -684,10 +758,10 @@ fn goals_evidence(project: &Project, stories: Option<&str>) -> R<Value> {
 
 fn prompt(
     l: &Loaded,
-    ctx: &Ctx,
     id: &str,
     kind: &str,
-    with: Option<&str>,
+    clash: Option<&Value>,
+    scenario_prefix: Option<&str>,
     q: Option<&Value>,
     stories: Option<&str>,
 ) -> R<String> {
@@ -719,8 +793,8 @@ fn prompt(
                 .map(|(file, blob)| (file.clone(), json!(git::blob_text(&l.project.root, blob))))
                 .collect();
             (
-                "Use decision draft. For a first draft put one complete Gherkin Feature in text. For an existing brief, use features, an object mapping only the affected feature paths to their complete revised contents, and explain the edits in text. Change only what the reading gaps or the person's correction require. Keep the existing brief, its decisions, and unrelated rules, scenarios and tags. Leave the brief's prose to the orchestrator if it needs an edit. Use named Rules and concrete scenarios with one When each, each tagged with @brief:<change id> and a unique @id:<id>. Use person if the goal leaves a decision open. For a first brief, state how to undo it in undoing (one line starting Undo: or No way back:).",
-                json!({"goal": goal.ok_or_else(no_goal)?, "id": id, "nature": judgment(l, "nature").map(|v| &v["nature"]), "person_answer": last_decision_answer(l, "scenarios", None).or_else(|| correction_words(l).map(|(_, words)| words)), "previous_scenarios": scenario_words(l, id, p), "reading_gaps": p.gaps, "current_files": files}),
+                "Use decision draft. For a first draft put one complete Gherkin Feature in text. For an existing brief, use features, an object mapping only the affected feature paths to their complete revised contents, and explain the edits in text. Change only what the reading gaps or the person's correction require. Keep the existing brief, its decisions, and unrelated rules, scenarios and tags. Leave the brief's prose to the orchestrator if it needs an edit. Use named Rules and concrete scenarios with one When each, each tagged with @brief:<change id> and a unique @id:<id>. When scenario_id_prefix is set, give each new id that prefix followed only by digits. Keep existing scenario ids. Use person if the goal leaves a decision open. For a first brief, state how to undo it in undoing (one line starting Undo: or No way back:).",
+                json!({"goal": goal.ok_or_else(no_goal)?, "id": id, "nature": judgment(l, "nature").map(|v| &v["nature"]), "person_answer": last_decision_answer(l, "scenarios", None).or_else(|| correction_words(l).map(|(_, words)| words)), "previous_scenarios": scenario_words(l, id, p), "reading_gaps": p.gaps, "current_files": files, "scenario_id_prefix": scenario_prefix}),
             )
         }
         "answer" => {
@@ -731,30 +805,10 @@ fn prompt(
             )
         }
         "clash" => {
-            let mine = json!({"goal": goal, "scenarios": scenario_words(l, id, p)});
-            let other = super::alongside::open_changes(ctx, Some(id))
-                .into_iter()
-                .filter(|o| with.is_none_or(|id| id == o.id))
-                .find_map(|o| {
-                    let p = state::Progress::of(&o.id, &l.project.read_log(&o.id));
-                    let goal = goal_words(l, &o.id, &p);
-                    let scenarios = scenario_words(l, &o.id, &p);
-                    (goal.is_some() || !scenarios.is_empty())
-                        .then(|| json!({"id": o.id, "goal": goal, "scenarios": scenarios}))
-                })
-                .ok_or_else(|| {
-                    Fail::refuse(
-                        "no-clash-pair",
-                        "there is no other open change with a goal or scenarios to compare",
-                        format!("gdd judge {id} clash --with <other open change>"),
-                    )
-                })?;
-            if mine["goal"].is_null() && mine["scenarios"].as_array().is_some_and(Vec::is_empty) {
-                return Err(no_goal());
-            }
+            let input = clash.expect("a clash has two sides");
             (
-                "Compare these two open changes and any decision the person recorded about them. Use decision clash if their goals or scenarios still contradict and clear if they can proceed as recorded. If the person chose to stop or change one, use person and say which change needs a stop or a new goal in text. Explain the result in text.",
-                json!({"change": mine, "other": other, "person_answer": last_decision_answer(l, "clash", other["id"].as_str())}),
+                "Compare these two open changes and any earlier decision the person recorded about them. Use decision clash if their goals or scenarios contradict and clear if they can proceed as recorded. A later change that adds what the other says isn't there yet, or makes available what it shows as unavailable, is the product growing and no clash: use clear and name in text the earlier scenario the later change's checks role corrects, citing its new scenario (decision 386). If the person's earlier decision calls for a stop or a new goal that still applies, use person and say which change needs it in text. Explain the result in text.",
+                input.clone(),
             )
         }
         _ => unreachable!("the kind was validated"),
@@ -773,14 +827,67 @@ fn prompt(
     ))
 }
 
+fn clash_input(ctx: &Ctx, l: &Loaded, id: &str, with: Option<&str>) -> R<(Value, Option<usize>)> {
+    let (other, brief_line) = super::alongside::open_changes(ctx, Some(id)).into_iter()
+        .filter(|o| with.is_none_or(|id| id == o.id))
+        .find_map(|o| {
+            let p = state::Progress::of(&o.id, &l.project.read_log(&o.id));
+            let side = clash_side(l, &o.id, &p);
+            has_clash_evidence(&side).then_some((side, p.brief_line))
+        }).ok_or_else(|| Fail::refuse(
+            "no-clash-pair", "there is no other open change with a goal or scenarios to compare",
+            format!("gdd judge {id} clash --with <other open change>"),
+        ))?;
+    let mine = clash_side(l, id, &l.state.progress);
+    if !has_clash_evidence(&mine) {
+        return Err(Fail::refuse("no-goal", "the change has no recorded request or goal",
+            format!("record the person's words in gdd goal {id} or in the brief, then retry")));
+    }
+    let answer = last_decision_answer(l, "clash", other["id"].as_str());
+    Ok((json!({"change": mine, "other": other, "person_answer": answer}), brief_line))
+}
+
+fn judgment_object(raw: &str) -> Option<Value> {
+    if let Ok(value) = serde_json::from_str(raw) {
+        return Some(value);
+    }
+    let mut result = None;
+    let mut fence = None;
+    let mut end = 0;
+    for line in raw.split_inclusive('\n') {
+        let start = end;
+        end += line.len();
+        let mark = line.trim();
+        let ticks = mark.bytes().take_while(|b| *b == b'`').count();
+        match fence {
+            Some((width, body)) if ticks >= width && ticks == mark.len() => {
+                if let Some(body) = body {
+                    if result.is_some() {
+                        return None;
+                    }
+                    result = Some(serde_json::from_str(&raw[body..start]).ok()?);
+                }
+                fence = None;
+            }
+            None if ticks >= 3 => {
+                fence = Some((ticks, mark[ticks..].trim().eq_ignore_ascii_case("json").then_some(end)));
+            }
+            // A standalone bare object alongside a fenced answer is a second candidate.
+            None if mark.starts_with('{')
+                && serde_json::Deserializer::from_str(&raw[start..]).into_iter::<Value>()
+                    .next().is_some_and(|value| value.is_ok())
+                => return None,
+            _ => {}
+        }
+    }
+    if fence.is_some_and(|(_, body)| body.is_some()) {
+        return None;
+    }
+    result
+}
+
 fn parse(kind: &str, raw: &str) -> Result<Value, &'static str> {
-    let raw = raw.trim();
-    let raw = raw
-        .strip_prefix("```json\n")
-        .and_then(|s| s.strip_suffix("```"))
-        .unwrap_or(raw);
-    let mut result: Value =
-        serde_json::from_str(raw).map_err(|_| "the judgment returned no single JSON object")?;
+    let mut result = judgment_object(raw).ok_or("the judgment returned no single JSON object")?;
     let decision = str_of(&result, "decision");
     let text = str_of(&result, "text");
     let valid = match (kind, decision) {
@@ -1114,20 +1221,34 @@ fn copy_holding<'a>(path: &'a str, worktrees: &str) -> Option<&'a str> {
 /// The commands only a person's word lets the orchestrator run: none of them is a run's.
 const PERSON_COMMANDS: [&str; 10] = ["approve", "answer", "waiver", "seat", "lower", "confirm", "correct", "close", "release", "goal"];
 
-/// What a run of the layer appends to its change's log or journal: never a new one, and only
-/// whole lines of its own steps, or of the commands it ran, never a person's decision or a seal.
-fn appended_by_its_run(path: &str, before: Option<&SettingsEntry>, after: Option<&SettingsEntry>) -> bool {
-    let (Some((p, k, Some(old))), Some((q, l, Some(new)))) = (before, after) else { return false };
-    let Some(added) = new.strip_prefix(old.as_slice()).filter(|_| p == q && k == l) else { return false };
+/// A query can leave a receipt even without a run lock. A live run can also append its own
+/// steps to existing files. Both must leave earlier lines and file permissions intact.
+fn allowed_append(path: &str, before: Option<&SettingsEntry>, after: Option<&SettingsEntry>, running: bool) -> bool {
+    let Some(change) = log_of(path) else { return false };
+    let Some((permissions, LocalFile::Regular, Some(new))) = after else { return false };
     let journal = path.ends_with(".engine.jsonl");
-    (added.is_empty() || added.ends_with(b"\n"))
-        && String::from_utf8_lossy(added).lines().filter(|line| !line.trim().is_empty()).all(|line| {
-            serde_json::from_str::<Value>(line).is_ok_and(|v| if journal {
-                !PERSON_COMMANDS.contains(&str_of(&v, "command"))
+    let old = match before {
+        Some((p, LocalFile::Regular, Some(old))) if p == permissions && (old.is_empty() || old.ends_with(b"\n")) => old.as_slice(),
+        None if journal => &[],
+        _ => return false,
+    };
+    let Some(added) = new.strip_prefix(old).filter(|added| added.ends_with(b"\n")) else { return false };
+    // A query's receipt holds these fields and no other: nothing a later command reads, such as a
+    // launch's session, can ride on one (decision 380).
+    const RECEIPT: [&str; 8] = ["schema", "ts", "brief", "command", "args", "exit", "ms", "refused"];
+    std::str::from_utf8(added).is_ok_and(|text| text.lines().filter(|line| !line.trim().is_empty()).all(|line| {
+        serde_json::from_str::<Value>(line).is_ok_and(|v| {
+            let command = str_of(&v, "command");
+            let query = journal && v["schema"] == crate::journal::SCHEMA && v["brief"] == change
+                && matches!(command, "next" | "waiting" | "limits")
+                && v.as_object().is_some_and(|fields| fields.keys().all(|key| RECEIPT.contains(&key.as_str())));
+            query || running && before.is_some() && if journal {
+                !command.is_empty() && !PERSON_COMMANDS.contains(&command)
             } else {
                 log::kind(&v) == "step"
-            })
+            }
         })
+    }))
 }
 
 /// The first record only one of two readings has, the records split by `sep`.
@@ -1351,7 +1472,7 @@ impl Checkout {
         for path in paths {
             let (before, now) = (self.files.get(&root.join(&path)), after.files.get(&root.join(&path)));
             let same = before == now && self.statuses.get(&path) == after.statuses.get(&path);
-            if !same && !(running(log_of(&path)) && appended_by_its_run(&path, before, now))
+            if !same && !allowed_append(&path, before, now, running(log_of(&path)))
                 && !copy_holding(&path, &worktrees).is_some_and(moves)
             {
                 return Some(path);
@@ -1511,7 +1632,13 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
             let stop = crate::next::cap_spent(id, &l.state.limits);
             return Err(Fail::refuse("cap-spent", stop.say, stop.command));
         }
-        let prompt = prompt(&l, ctx, id, kind, with, q.map(|(_, q)| q), stories)?;
+        let clash = (kind == "clash").then(|| clash_input(ctx, &l, id, with)).transpose()?;
+        let evidence = clash.as_ref().map(|(input, _)| input);
+        let with = evidence.and_then(|input| input["other"]["id"].as_str());
+        let hash = evidence.map(|input| clash_hash(&l, &input["change"], &input["other"]))
+            .transpose().map_err(Fail::usage)?;
+        let prefix = (kind == "scenarios").then(|| scenario_id_prefix(&l, id)).flatten();
+        let prompt = prompt(&l, id, kind, evidence, prefix.as_deref(), q.map(|(_, q)| q), stories)?;
         let level = if goals {
             "deep".into()
         } else {
@@ -1542,11 +1669,11 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
         let person = person_reason(&l, kind, &result, q.map(|(_, q)| q))?;
         if kind == "scenarios" && result["decision"] == "draft" {
             check_brief_draft(&result, id)?;
-            if l.state.progress.drafted || l.state.progress.brief_line.is_none()
+            if prefix.is_some() || l.state.progress.drafted || l.state.progress.brief_line.is_none()
                 || l.state.progress.gaps_open() && l.bp.gate_key() == "gates"
                 || result["features"].is_object()
             {
-                draft_features(&l, id, &result)?;
+                draft_features(&l, id, &result, prefix.as_deref())?;
             }
         }
         if person.is_none() && let Some(correction) = result.get("correction") {
@@ -1567,8 +1694,9 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
                     ("person_reason", json!(person)),
                     ("brief_line", json!(l.state.progress.brief_line)),
                     ("with", json!(with)),
-                    ("other_brief_line", json!(with.and_then(|other|
-                        state::Progress::of(other, &l.project.read_log(other)).brief_line))),
+                    ("other_brief_line", json!(clash.as_ref().and_then(|(_, line)| *line))),
+                    ("clash_evidence", json!(hash)),
+                    ("scenario_id_prefix", json!(prefix)),
                     (
                         "report",
                         brief::report_obj(

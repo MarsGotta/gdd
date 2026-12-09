@@ -1,6 +1,6 @@
 //! What the blueprint's limits still allow one change, counted from its log.
 //!
-//! The events, time of the count and the log's id determine what the change spent.
+//! The change log and the journal of launches determine what the change spent.
 
 use crate::blueprint::Blueprint;
 use crate::log::{any_kv, kind, number_like, result, step, str_of, tokens_in, ts};
@@ -9,6 +9,21 @@ use std::collections::BTreeMap;
 
 pub(crate) fn is_cap_waiver(event: &Value) -> bool {
     crate::log::decision_kind(event) == "waiver" && event["limit"].is_string()
+}
+
+pub(crate) fn uses_measured_minutes<'a>(bp: &Blueprint, id: &str, events: impl IntoIterator<Item = &'a Value>) -> bool {
+    if crate::state::log_kind(id) != crate::state::LogKind::Change {
+        return false;
+    }
+    let mut events = events.into_iter().peekable();
+    bp.counts_judged_rounds()
+        || bp.parallel().is_some() && events.peek().is_some_and(|v| step(v) != "brief")
+        || events.any(|v| match kind(v) {
+            "step" if step(v) == "brief" => v["waits_for"].is_string() || v["parts"]["part_of"].is_string(),
+            "answer" if v["of"] == "parts" => v["parts"].as_array()
+                .is_some_and(|parts| parts.iter().skip(1).any(|part| part == id)),
+            _ => false,
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,7 +51,8 @@ pub struct Limits {
     /// A cap has no room left while a finished build waits to be judged.
     pub spent: bool,
     pub minutes: i64,
-    /// Seconds spent waiting for a person, from each ask to the event after it.
+    pub(crate) measured_minutes: bool,
+    /// Seconds recorded waiting for a person or a tool's usage limit.
     pub waited: i64,
     pub step_minutes: BTreeMap<String, f64>,
     pub builds: i64,
@@ -181,6 +197,7 @@ struct Tally {
     first: Option<i64>,
     previous: Option<i64>,
     step_seconds: BTreeMap<String, f64>,
+    measured_seconds: f64,
     asked: i64,
     waiting: bool,
     waited: i64,
@@ -256,7 +273,9 @@ impl Tally {
             self.raised.insert(cap.to_string(), to);
         }
         let st = counted_step(v);
-        self.time_step(v, elapsed);
+        if self.shipped.is_none() {
+            self.time_step(v, elapsed);
+        }
         if st == "ship"
             && let Some(t) = t
         {
@@ -328,13 +347,15 @@ impl Tally {
         if let Some(t) = ts(v) {
             self.first = Some(self.first.map_or(t, |f| f.min(t)));
         }
-        self.time_step(v, None);
+        if self.shipped.is_none_or(|end| ts(v).is_some_and(|at| at <= end)) {
+            self.time_step(v, None);
+        }
         self.used(v, late);
     }
 
     fn time_step(&mut self, v: &Value, elapsed: Option<f64>) {
         let step = counted_step(v);
-        if self.shipped.is_some() || !matches!(step, "judgment" | "reading" | "checks" | "build" | "gates" | "review") {
+        if !matches!(step, "judgment" | "reading" | "checks" | "build" | "gates" | "review") {
             return;
         }
         let measured = |value: &Value| value.as_f64().filter(|s| *s >= 0.0);
@@ -347,6 +368,9 @@ impl Tally {
         } else {
             measured(&v["report"]["seconds"])
         };
+        // A step that measured nothing, a role launched by hand, counts the time since the event
+        // before it, less a wait for the person: otherwise such a change would never fill its cap.
+        self.measured_seconds += seconds.or(elapsed).unwrap_or_default();
         *self.step_seconds.entry(step.into()).or_default() += seconds.or(elapsed).unwrap_or_default();
     }
 
@@ -427,13 +451,27 @@ pub fn count(bp: &Blueprint, events: &[&Value], now: i64) -> Limits {
     count_with(bp, "a-change", events, &[], now)
 }
 
-/// Count a log's entries up to `now`: the events that count, and what the voided ones used.
-pub fn count_entries(bp: &Blueprint, id: &str, entries: &[crate::log::Entry], now: i64) -> Limits {
+/// A refused or cut launch can have run for minutes without leaving a step.
+pub(crate) fn launches_without_step(journal: &[Value]) -> impl Iterator<Item = (&Value, &str, f64)> {
+    journal.iter().filter_map(|call| {
+        let launch = &call["launch"];
+        if call["command"] != "launch" || call["exit"].as_i64() == Some(0)
+            || launch["ran"] != true || call["wrote"]["step"].is_string()
+        {
+            return None;
+        }
+        let seconds = launch["seconds"].as_f64().filter(|s| *s >= 0.0)?;
+        Some((call, launch["role"].as_str()?, seconds))
+    })
+}
+
+/// Count a log's entries up to `now`, with the launches that never reached the log.
+pub fn count_entries(bp: &Blueprint, id: &str, entries: &[crate::log::Entry], journal: &[Value], now: i64) -> Limits {
     let events = crate::log::events(entries);
     let values: Vec<&Value> = events.iter().map(|(_, v)| *v).collect();
     let void = crate::log::voided_events(entries);
     let void: Vec<&Value> = void.iter().map(|(_, v)| *v).collect();
-    let mut limits = count_with(bp, id, &values, &void, now);
+    let mut limits = count_with_journal(bp, id, &values, &void, journal, now);
     limits.repetitions = crate::report::repeated_obstacles(id, entries, bp);
     limits.repetition_notice = crate::report::repeats(id, entries, None, bp);
     limits
@@ -450,6 +488,17 @@ pub fn count_with(
     void: &[&Value],
     now: i64,
 ) -> Limits {
+    count_with_journal(bp, id, events, void, &[], now)
+}
+
+fn count_with_journal(
+    bp: &Blueprint,
+    id: &str,
+    events: &[&Value],
+    void: &[&Value],
+    journal: &[Value],
+    now: i64,
+) -> Limits {
     let late: Vec<String> = bp
         .checks()
         .into_iter()
@@ -464,7 +513,18 @@ pub fn count_with(
     for v in void {
         t.take_void(v, &late);
     }
-    let minutes = t.minutes(now);
+    let judged_rounds = bp.counts_judged_rounds();
+    let measured_minutes = uses_measured_minutes(bp, id, events.iter().copied());
+    let minutes = if measured_minutes {
+        let end = t.shipped.unwrap_or(now);
+        let without_step = launches_without_step(journal)
+            .filter(|(call, role, _)| *role != "seat" && ts(call).is_some_and(|at| at <= end))
+            .map(|(_, _, seconds)| seconds)
+            .sum::<f64>();
+        ((t.measured_seconds + without_step) / 60.0) as i64
+    } else {
+        t.minutes(now)
+    };
     let Tally {
         waited,
         step_seconds,
@@ -520,7 +580,6 @@ pub fn count_with(
             });
         };
     // Older plans count retries by whoever builds. In setup, that is the checks role.
-    let judged_rounds = bp.counts_judged_rounds();
     let rounds = if judged_rounds {
         t.judged_rounds
     } else if crate::state::log_kind(id) == crate::state::LogKind::Setup {
@@ -609,6 +668,7 @@ pub fn count_with(
     l.judge = next_up;
     l.spent = spent;
     l.minutes = minutes;
+    l.measured_minutes = measured_minutes;
     l.waited = waited;
     l.step_minutes = step_seconds.into_iter()
         .map(|(step, seconds)| (step, (seconds / 0.6).round() / 100.0))
@@ -689,6 +749,18 @@ mod tests {
         let pause = r#""event":"pause","from":"2026-11-10T10:10:00Z","why":"usage limit""#;
         let l = run(&[ev(0, BRIEF), ev(5, CHECKS), ev(70, pause), ev(75, BUILD)], 80);
         assert!(l.text().contains(&"minutes 20 of 45".to_string()), "{:?}", l.text());
+    }
+
+    #[test]
+    fn older_changes_can_wait_for_admission_or_an_earlier_part() {
+        let checks = r#""event":"step","step":"checks","report":{"result":"sealed","seconds":120}"#;
+        let answer = r#""event":"answer","of":"decision","ask":1,"what":"Yes""#;
+        let part = format!(r#"{BRIEF},"parts":{{"part_of":"parent"}}"#);
+        for mut events in [vec![ev(0, ASK), ev(1, answer), ev(50, BRIEF)], vec![ev(0, &part)]] {
+            assert_eq!(run(&events, 55).minutes, 0);
+            events.push(ev(57, checks));
+            assert_eq!(run(&events, 58).minutes, 2);
+        }
     }
 
     #[test]

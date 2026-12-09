@@ -54,6 +54,8 @@ pub struct Ask {
     pub ended_at: Option<i64>,
     /// Whether what answered it was the answer it asked for: its approval, a waiver, an answer.
     pub answered: bool,
+    /// Whether the change already had a brief when this question was asked.
+    pub(crate) after_brief: bool,
     /// The agreed change ids, empty for a whole request or an answer written before decision 184.
     pub agreed_parts: Vec<String>,
     /// The answer to correct when it predates named parts.
@@ -736,6 +738,16 @@ impl Progress {
         self.asks.last().filter(|a| a.ended_by.is_none())
     }
 
+    pub(crate) fn parts_answer(&self) -> Option<&Ask> {
+        self.asks.iter().rev().find(|ask| ask.of == "parts" && ask.answered)
+    }
+
+    /// An agreement to split a written brief calls for a revision of that brief.
+    pub(crate) fn parts_revision(&self) -> Option<&Ask> {
+        let brief = self.brief_line?;
+        self.parts_answer().filter(|ask| ask.after_brief && ask.line > brief && !ask.agreed_parts.is_empty())
+    }
+
     /// The color its last review found, or what a person lowered that to since. Above the
     /// change's own, it sends the change back to Brief.
     pub fn found(&self) -> Option<&str> {
@@ -895,6 +907,7 @@ impl Progress {
                     ended_by: None,
                     ended_at: None,
                     answered: false,
+                    after_brief: self.brief_line.is_some(),
                     agreed_parts: vec![],
                     legacy_parts_line: None,
                     spent_limit: v["limits"].is_array() && str_of(v, "of") == "waiver",
@@ -1959,6 +1972,7 @@ pub fn derive(
     id: &str,
     bp: &Blueprint,
     entries: &[Entry],
+    journal: &[Value],
     git: GitView,
     named: &BTreeMap<String, Vec<i64>>,
     undone: Option<Undone>,
@@ -1991,7 +2005,7 @@ pub fn derive(
     } else {
         now
     };
-    let mut lim = limits::count_entries(bp, id, entries, until);
+    let mut lim = limits::count_entries(bp, id, entries, journal, until);
     if git.merge_changes_product
         && lim
             .line("rounds_per_change", "rounds")

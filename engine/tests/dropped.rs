@@ -96,7 +96,13 @@ fn a_gate_the_person_dropped_releases_nothing_a_change_waited_for() {
     let waits = ["brief", "g1", "--paths", "src/ui/page.txt", "--waits-for", "gates-ui"];
     assert_eq!(r.gdd(&waits).code, 0);
     r.commit_on("work/g1", Some("main"), &[("src/ui/page.txt", "a better page\n")], "Build");
-    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
+    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &["--seconds", "120"]).code, 0);
+    let mut entries = r.log_lines("g1");
+    for (event, at) in entries.iter_mut().zip(["2026-01-01T10:00:00Z", "2026-01-01T10:02:00Z"]) {
+        event["ts"] = at.into();
+    }
+    r.write_as_it_is("gdd/log/g1.jsonl", &entries.iter().map(|event| format!("{event}\n")).collect::<String>());
+    assert_eq!(r.gdd(&["limits", "g1"]).facts["minutes"], 2);
     assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "waits-for");
     assert_eq!(drop_item(&r, "gates-ui", &[]).code, 0);
     let dropped = "gates-ui, the gate g1 waited for, was dropped by Person, in their words: we sell no gift cards any more";
@@ -112,6 +118,7 @@ fn a_gate_the_person_dropped_releases_nothing_a_change_waited_for() {
     // Not red, it may go on without the gate, in a new version of its brief.
     let on = r.gdd(&["brief", "g1", "--paths", "src/ui/page.txt", "--waits-for", "none"]);
     assert_eq!(on.code, 0, "{}", on.out);
+    assert_eq!(r.gdd(&["limits", "g1"]).facts["minutes"], 2);
     assert_ne!(r.gdd(&["next", "g1"]).facts["state"]["next"]["step"], "brief");
     // And no new change is told to wait for it, or that it goes ahead of it.
     let wrong = r.gdd(&["brief", "g2", "--paths", "src/ui/page.txt", "--waits-for", "gates-ui"]);

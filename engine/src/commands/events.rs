@@ -533,7 +533,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
 
 /// The question of parts the person answered in a log, its line and their words.
 pub(super) fn parts_answer(l: &Loaded) -> Option<(usize, &str)> {
-    let asked = l.state.progress.asks.iter().rev().find(|a| a.of == "parts" && a.answered)?;
+    let asked = l.state.progress.parts_answer()?;
     let words = log::events(&l.entries).into_iter().find_map(|(_, v)| {
         (log::kind(v) == "answer" && v["ask"].as_u64() == Some(asked.line as u64)).then(|| str_of(v, "what"))
     });
@@ -545,21 +545,20 @@ fn parts_question(l: &Loaded, id: &str, kind: LogKind) -> R<()> {
     if kind != LogKind::Change {
         return Err(Fail::refuse(
             "out-of-order",
-            format!("{id} is no change: a question of parts goes in the log of the change whose request it would split, before its first brief"),
+            format!("{id} is no change: a question of parts goes in the log of the change whose request it would split"),
             "gdd ask <the change's id> --of parts \"<the proposal, in a line>\"",
         ));
     }
-    if let Some(line) = l.state.progress.brief_line
-        && l.state.next.blocked.as_deref() != Some("cap-spent")
-    {
+    let p = &l.state.progress;
+    if p.shipped.is_some() {
         return Err(Fail::refuse(
             "out-of-order",
-            format!("{id} is briefed (line {line}): a question of parts comes before the first brief. A change under way is cut only when its builder stopped on something it learned, as gdd-brief's references/brief-versions.md says"),
+            format!("{id} already shipped: a question of parts belongs to a change still under way"),
             way_on(l, id),
         ));
     }
-    let already_answered = parts_answer(l).filter(|(line, _)| {
-        l.state.progress.brief_line.is_none_or(|brief| *line > brief)
+    let already_answered = parts_answer(l).filter(|_| {
+        p.brief_line.is_none() || p.parts_answer().is_some_and(|ask| ask.after_brief)
     });
     match already_answered {
         Some((line, words)) => Err(Fail::refuse(
@@ -751,7 +750,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
 }
 
 pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> Out {
-    run_change(ctx, id, "answer", |out| {
+    let mut out = run_change(ctx, id, "answer", |out| {
         let l = load(ctx, id)?;
         let Some(a) = l.state.progress.open_ask().cloned() else {
             return Err(Fail::refuse(
@@ -786,7 +785,7 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> 
         if yes && a.of != "before-checks" {
             return Err(Fail::usage("--yes belongs to the answer to a question before checks"));
         }
-        if a.of == "parts" && !parts.is_empty()
+        if a.of == "parts" && !a.after_brief && !parts.is_empty()
             && let Some(proposed) = super::judging::judgment(&l, "split").and_then(|v| v["parts"].as_array())
             && let Some(part) = parts.iter().find(|id| !proposed.iter().any(|p| p["id"] == id.as_str()))
         {
@@ -804,7 +803,18 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> 
             ]),
         );
         if a.of == "parts" {
-            ev["parts"] = json!(parts);
+            ev["parts"] = match parts {
+                [child] if a.after_brief && child != id => json!([id, child]),
+                _ => json!(parts),
+            };
+            if !log::agreed_parts(&ev["parts"]) {
+                let way = if a.after_brief {
+                    format!("gdd answer {id} \"<their words>\" --part <new-id> keeps {id} first. For more parts, name each agreed id once. Omit --part if they kept the whole change")
+                } else {
+                    format!("gdd answer {id} \"<their words>\" --part <first-id> --part <second-id>. Omit --part if they kept the whole change")
+                };
+                return Err(Fail::refuse("bad-parts", "a split names at least two distinct product changes", way));
+            }
         }
         if yes {
             ev["yes"] = json!(true);
@@ -819,7 +829,18 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> 
         out.fact("line", line);
         out.fact("waited_seconds", waited);
         Ok(())
-    })
+    });
+    if out.next.as_ref().is_some_and(|n| n.blocked.is_none())
+        && let Ok(l) = super::next::load_next(ctx, id)
+    {
+        let next = super::next::for_run(ctx, &l, id);
+        if next.command.starts_with(&format!("gdd judge {id} clash --with ")) {
+            out.fact("next", next.step.as_str());
+            out.fact("next_command", next.command.as_str());
+            out.next = Some(next);
+        }
+    }
+    out
 }
 
 /// Whether the review passed on what the last gates judged, or the trial of a setup log passed:

@@ -33,6 +33,8 @@ fn script(r: &Repo, name: &str, body: &str) -> String {
 
 const PASS: &str = "printf 'pass\\nCOLOR: green\\n```gdd-report\\nskill: gdd-review 0.10.1\\nresult: pass\\ncaught: none\\n```\\n'";
 
+const CODEX_CONFIG: &str = r#"--ignore-user-config --disable hooks --disable apps --disable remote_plugin -c 'plugins={"gdd@gdd"={enabled=true}}'"#;
+
 fn journal(r: &Repo) -> Vec<serde_json::Value> {
     r.read("gdd/log/l1.engine.jsonl")
         .lines()
@@ -846,7 +848,7 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":%s,"cached_input_toke
     let codex = script(
         &r,
         "codex",
-        "test \"$1 $2 $3 $4 $5\" = 'exec --sandbox danger-full-access --json -m' || exit 1\nmodel=$6\ntest \"$7\" = resume || exit 1\nshift 7\nexec sh role.sh \"$model\" \"$@\"",
+        "test \"$1 $2 $4 $5 $6 $7\" = 'exec --add-dir --sandbox workspace-write --json -m' || exit 1\nmodel=$8\ntest \"$9\" = resume || exit 1\nshift 9\nexec sh role.sh \"$model\" \"$@\"",
     );
     assert!(
         std::process::Command::new("chmod")
@@ -1269,7 +1271,7 @@ fn returned_codex_builder() -> (Repo, std::path::PathBuf) {
     assert!(std::process::Command::new("chmod").arg("+x").arg(&codex).status().unwrap().success());
     // The settings of the launch go with the resume: one night's hand-made resumes dropped the
     // sandbox, and the resumed role couldn't write.
-    let launch = format!("{} exec --sandbox danger-full-access --json -m <model>", codex.display());
+    let launch = format!("{} exec --sandbox danger-full-access --json {CODEX_CONFIG} -m <model>", codex.display());
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("the Agent tool, with its model field", &launch));
     r.write("tests/run.sh", "grep -q page-ok src/ui/page.txt\n");
     r.commit("Launch with codex");
@@ -1292,11 +1294,12 @@ fn a_returned_builder_resumes_the_session_its_log_names() {
     assert_eq!(fixed.code, 0, "{}", fixed.out);
     assert!(fixed.has("resuming the session of the last build: s-build"), "{}", fixed.out);
     assert_eq!(fixed.facts["round"], 2);
+    assert!(fixed.facts["launch_config_warning"].is_null(), "{}", fixed.out);
     // The first launch started the session; the second went back to it with every setting.
     let runs = std::fs::read_to_string(&args).unwrap();
-    assert!(runs.starts_with("exec --sandbox danger-full-access --json -m model-a "), "{runs}");
-    let resumed = "exec --sandbox danger-full-access --json -m model-a resume s-build ";
-    assert_eq!(runs.matches(resumed).count(), 1, "{runs}");
+    let command = format!("exec --sandbox danger-full-access --json {} -m model-a ", CODEX_CONFIG.replace('\'', ""));
+    assert!(runs.starts_with(&command), "{runs}");
+    assert_eq!(runs.matches(&format!("{command}resume s-build ")).count(), 1, "{runs}");
 }
 
 #[test]
@@ -1330,7 +1333,7 @@ fn a_session_the_adapter_cannot_open_falls_back_to_a_clean_start() {
     let path = args.with_file_name("codex");
     let codex = std::fs::read_to_string(&path).unwrap().replace(
         "cat <<'END'",
-        "if test \"$7\" = resume; then\n  echo 'Error: no session found for s-build' >&2\n  exit 1\nfi\ncat <<'END'",
+        "for arg do\n  if test \"$arg\" = resume; then\n    echo 'Error: no session found for s-build' >&2\n    exit 1\n  fi\ndone\ncat <<'END'",
     ).replace("\"thread_id\":\"s-build\"", "\"thread_id\":\"new-build\"");
     std::fs::write(path, codex).unwrap();
     let fix = r.gdd(&["launch", "l1", "build", "--run"]);
@@ -1761,8 +1764,22 @@ fn a_codex_role_in_a_sandbox_that_keeps_git_read_only_is_refused_before_it_start
     assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
     let refused = r.gdd(&["launch", "l1", "build", "--run"]);
     assert_eq!(refused.facts["refused"], "sandbox", "{}", refused.out);
-    assert!(refused.has("add --sandbox danger-full-access to that launch in the plan"), "{}", refused.out);
+    assert!(refused.has("give that launch in the plan --sandbox workspace-write"), "{}", refused.out);
     assert!(!args.exists(), "the role never started");
+}
+
+/// In Codex's workspace-write sandbox, which keeps .git read-only, the layer adds the project's git
+/// folder as the one more folder the role may write (decision 372).
+#[test]
+fn a_codex_role_in_workspace_write_gets_the_projects_git_folder() {
+    let (r, args) = returned_codex_builder();
+    let codex = args.with_file_name("codex");
+    let launch = format!("{} exec --sandbox workspace-write --json -m <model>", codex.display());
+    let fixed = r.gdd(&["launch", "l1", "build", "--run", "--command", &launch]);
+    assert_eq!(fixed.code, 0, "{}", fixed.out);
+    let git = r.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert!(runs.contains(&format!("exec --add-dir {} --sandbox workspace-write", git.trim())), "{runs}");
 }
 
 /// A usage limit that says when it lifts is waited for, the wait goes in the log as a pause that
@@ -1800,4 +1817,85 @@ fn a_role_gets_the_plans_env() {
     let l = r.gdd(&["launch", "l1", "review", "--run", "--command", &format!("sh {s} <model>")]);
     assert_eq!(l.code, 0, "{}", l.out);
     assert_eq!(std::fs::read_to_string(seen).unwrap().trim(), "shared");
+}
+
+#[test]
+fn a_claude_role_uses_the_plans_plugin_and_mcp_config() {
+    let r = Repo::new();
+    let claude = script(&r, "claude", &format!(r#"
+test "$1" = -p && test "$2" = --setting-sources && test -z "$3" || exit 7
+test "$4" = --strict-mcp-config && test "$5" = --plugin-dir && test "$6" = 'GDD plugin' || exit 8
+test "$7" = --mcp-config && test "$8" = checks-mcp.json && test "$9" = --model || exit 9
+shift 9
+case "$2" in *'gdd:gdd-review'*) ;; *) exit 10 ;; esac
+{PASS}
+"#));
+    assert!(std::process::Command::new("chmod").args(["+x", &claude]).status().unwrap().success());
+    let template = format!("'{claude}' -p --setting-sources '' --strict-mcp-config --plugin-dir 'GDD plugin' --mcp-config checks-mcp.json --model <model>");
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace(
+        "the Agent tool, with its model field", &serde_json::to_string(&template).unwrap(),
+    ));
+    r.commit("Name GDD and the checks server in the plan");
+    let r = ready(r);
+    let run = r.gdd(&["launch", "l1", "review", "--run", "--adapter", "plain"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.has("--setting-sources '' --strict-mcp-config --plugin-dir 'GDD plugin' --mcp-config checks-mcp.json"), "{}", run.out);
+    assert!(run.facts["launch_config_warning"].is_null(), "{}", run.out);
+}
+
+#[test]
+fn a_legacy_claude_role_warns_about_its_config_and_still_runs() {
+    let r = ready_for_review();
+    let claude = script(&r, "claude", &format!("test $# -eq 7 || exit 7\n{PASS}"));
+    assert!(std::process::Command::new("chmod").args(["+x", &claude]).status().unwrap().success());
+    let run = r.gdd(&[
+        "launch", "l1", "review", "--run", "--adapter", "plain", "--command",
+        &format!("'{claude}' -p --setting-sources=user --plugin-dir gdd --model <model>"),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    assert!(run.has("warning:") && run.has("references/levels.md"), "{}", run.out);
+    let entries = journal(&r);
+    let warning = &entries.last().unwrap()["launch_config_warning"];
+    assert!(warning.as_str().unwrap_or_default().contains("--strict-mcp-config"), "{warning}");
+    assert_eq!(warning, &run.facts["launch_config_warning"]);
+}
+
+#[test]
+fn a_codex_judgment_uses_the_plans_config_or_warns_about_a_legacy_launch() {
+    for isolated in [false, true] {
+        let r = Repo::new();
+        let settings = if isolated {
+            format!(r#"{CODEX_CONFIG} -c 'mcp_servers.checks.command="checks-server"'"#)
+        } else {
+            String::new()
+        };
+        let expected = if isolated { 17 } else { 6 };
+        let codex = script(&r, "codex", &format!(r#"
+test "$GDD_SHARED_BUILD" = shared && test "$#" -eq {expected} || exit 7
+if [ "$2" = --ignore-user-config ]; then
+    test "$3 $4 $5 $6 $7 $8 $9" = '--disable hooks --disable apps --disable remote_plugin -c' || exit 8
+    test "${{10}}" = 'plugins={{"gdd@gdd"={{enabled=true}}}}' && test "${{12}}" = 'mcp_servers.checks.command="checks-server"' || exit 9
+    shift 12
+fi
+case "$*" in *'-s read-only -m model-a '*) ;; *) exit 10 ;; esac
+printf '%s\n' '{{"type":"item.completed","item":{{"type":"agent_message","text":"{{\"decision\":\"nature\",\"nature\":\"text\",\"text\":\"Words only.\"}}"}}}}'
+"#));
+        assert!(std::process::Command::new("chmod").args(["+x", &codex]).status().unwrap().success());
+        let template = format!("'{codex}' exec {settings} -s read-only -m <model> <prompt>");
+        let blueprint = with_read_only().replace(
+            "sh reader.sh <model> <prompt file>", &serde_json::to_string(&template).unwrap(),
+        )
+            .replace("context: []", "env:\n  GDD_SHARED_BUILD: shared\ncontext: []");
+        r.write("gdd/blueprint.md", &blueprint);
+        r.commit("Set the judgment launch");
+        let brief = r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]);
+        assert_eq!(brief.code, 0, "{}", brief.out);
+        let run = r.gdd(&["judge", "l1", "nature"]);
+        assert_eq!(run.code, 0, "{}", run.out);
+        assert!(run.has("command:") && run.has("-s read-only"), "{}", run.out);
+        let entries = journal(&r);
+        let warning = &entries.last().unwrap()["launch_config_warning"];
+        assert_eq!(warning.is_null(), isolated, "{}", run.out);
+        assert_eq!(warning, &run.facts["launch_config_warning"]);
+    }
 }

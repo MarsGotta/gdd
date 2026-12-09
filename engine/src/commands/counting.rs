@@ -15,14 +15,10 @@ pub(super) fn cap_minutes(l: &Loaded) -> Option<&std::collections::BTreeMap<Stri
 /// hour the minutes by step didn't show (decision 371).
 pub(super) fn minutes_without_step(l: &Loaded, id: &str) -> std::collections::BTreeMap<String, f64> {
     let mut by_role = std::collections::BTreeMap::new();
-    for call in crate::journal::read(&l.project.journal_path(id)) {
-        let launch = &call["launch"];
-        if call["command"] != "launch" || call["exit"].as_i64() == Some(0) || launch["ran"] != true {
-            continue;
-        }
-        if let (Some(role), Some(seconds)) = (launch["role"].as_str(), launch["seconds"].as_f64()) {
-            *by_role.entry(role.to_owned()).or_insert(0.0) += seconds / 60.0;
-        }
+    let journal = crate::journal::read(&l.project.journal_path(id));
+    // As the cap counts them: the seat's launches are the person's, not the change's work.
+    for (_, role, seconds) in limits::launches_without_step(&journal).filter(|(_, role, _)| *role != "seat") {
+        *by_role.entry(role.to_owned()).or_insert(0.0) += seconds / 60.0;
     }
     by_role.into_iter().map(|(role, m)| (role, (m * 100.0).round() / 100.0)).collect()
 }
@@ -81,7 +77,8 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
             Some(obeyed) => obeyed,
             None => copy?,
         };
-        let lim = limits::count_entries(&bp, id, &entries, time::now());
+        let journal = crate::journal::read(&project.journal_path(id));
+        let lim = limits::count_entries(&bp, id, &entries, &journal, time::now());
         for t in lim.text() {
             out.say(t);
         }

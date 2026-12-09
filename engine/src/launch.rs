@@ -172,6 +172,75 @@ pub fn argv(
     Ok((out, stdin || !placed && long))
 }
 
+/// Prepare writes the settings into the plan. Look for its switches on direct launches and
+/// warn about older commands without changing their arguments (decision 379).
+pub(crate) fn config_warning(argv: &[String]) -> Option<String> {
+    let (program, args) = argv.split_first()?;
+    let adapter = Adapter::of_program(program);
+    let args = &args[..args.iter().position(|word| word == "--").unwrap_or(args.len())];
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    let values = |flags: &'static [&str]| {
+        args.iter().enumerate().filter_map(move |(i, arg)| {
+            let (name, value) = arg.split_once('=')
+                .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)));
+            flags.contains(&name).then_some(())?;
+            value.or_else(|| args.get(i + 1).map(String::as_str))
+        })
+    };
+    let mut missing = vec![];
+    match adapter {
+        Adapter::Claude => {
+            if values(&["--setting-sources"]).next_back() != Some("") {
+                missing.push("--setting-sources=");
+            }
+            if !has("--strict-mcp-config") {
+                missing.push("--strict-mcp-config");
+            }
+            if !values(&["--plugin-dir"]).any(|path| !path.is_empty() && !path.starts_with("--")) {
+                missing.push("--plugin-dir <GDD plugin directory>");
+            }
+        }
+        Adapter::Codex => {
+            if !has("--ignore-user-config") {
+                missing.push("--ignore-user-config");
+            }
+            let config = |key: &str| {
+                values(&["-c", "--config"]).filter_map(|arg| {
+                    let (name, value) = arg.split_once('=')?;
+                    (name.trim() == key).then_some(value.trim())
+                }).next_back()
+            };
+            for (feature, switch) in [
+                ("hooks", "--disable hooks"),
+                ("apps", "--disable apps"),
+                ("remote_plugin", "--disable remote_plugin"),
+            ] {
+                let name = format!("features.{feature}");
+                let setting = config(&name);
+                if values(&["--enable"]).any(|v| v == feature)
+                    || !(values(&["--disable"]).any(|v| v == feature) || setting == Some("false"))
+                {
+                    missing.push(switch);
+                }
+            }
+            // Codex splits dotted override paths literally. The quoted plugin ID belongs in
+            // the TOML value, where it is parsed as a key.
+            if !config("plugins").is_some_and(|table| {
+                table.replace([' ', '\t'], "").contains(r#""gdd@gdd"={enabled=true}"#)
+            }) {
+                missing.push(r#"-c 'plugins={"gdd@gdd"={enabled=true}}'"#);
+            }
+        }
+        _ => return None,
+    }
+    (!missing.is_empty()).then(|| {
+        format!(
+            "this {} launch may load personal configuration or miss GDD's skills. Check {} in the plan with gdd-prepare's references/levels.md",
+            adapter.name(), missing.join(", ")
+        )
+    })
+}
+
 /// How many seconds until a tool's usage limit lifts, from the line it reported, with a margin:
 /// an epoch after `|`, as Claude writes it; a span, "try again in 2h 13m"; or a clock time, "try
 /// again at 17:00", "resets 3:30pm", the next one in local time, `offset` seconds east of UTC.
@@ -253,11 +322,10 @@ pub fn local_offset() -> i64 {
     }
 }
 
-/// Whether a Codex command lets its role write the project's git, as building, sealing checks and
-/// planting a fault with `gdd prove` do: its `read-only` and `workspace-write` sandboxes both keep
-/// `.git` read-only, so only `danger-full-access` or no sandbox lets it commit or add a worktree
-/// (decision 372). With no sandbox in the command, the user's Codex configuration decides.
-pub fn codex_writes_git(words: &[String]) -> bool {
+/// The sandbox a Codex command runs its role in: `danger-full-access` for no sandbox, also for a
+/// profile, which the layer can't read and trusts; the mode it names; or with none, the user's Codex
+/// configuration's (decision 372).
+pub fn codex_sandbox(words: &[String]) -> Option<String> {
     let mode = |setting: &str| {
         let setting = setting.split('#').next().unwrap_or_default().replace([' ', '\t'], "");
         setting.strip_prefix("sandbox_mode=").map(|v| v.trim_matches(['"', '\'']).to_owned())
@@ -266,10 +334,10 @@ pub fn codex_writes_git(words: &[String]) -> bool {
     let mut words = words.iter().map(String::as_str);
     while let Some(word) = words.next() {
         match word {
-            "--dangerously-bypass-approvals-and-sandbox" => return true,
+            "--dangerously-bypass-approvals-and-sandbox" => return Some("danger-full-access".into()),
             "--ignore-user-config" => own_config = false,
             // A profile can set the sandbox, and the layer doesn't read profiles: trust it.
-            "-p" | "--profile" => return true,
+            "-p" | "--profile" => return Some("danger-full-access".into()),
             "--full-auto" => said = Some("workspace-write".to_owned()),
             "-s" | "--sandbox" => said = words.next().map(str::to_owned),
             "-c" | "--config" => said = words.next().and_then(mode).or(said),
@@ -287,7 +355,7 @@ pub fn codex_writes_git(words: &[String]) -> bool {
         text.lines().take_while(|line| !line.trim_start().starts_with('['))
             .find_map(mode)
     };
-    said.or_else(|| own_config.then(configured).flatten()).as_deref() == Some("danger-full-access")
+    said.or_else(|| own_config.then(configured).flatten())
 }
 
 /// The words that resume a session instead of starting one: the launch as it is, its model, sandbox
@@ -909,32 +977,25 @@ mod tests {
         assert_eq!(s.usage["model-a"].cache_read, 1000);
     }
 
-    /// Only a Codex command with no sandbox, or `danger-full-access`, lets a role write git (decision 372).
+    /// The sandbox a Codex command asks for, as the layer reads it (decision 372).
     #[test]
-    fn a_codex_role_writes_git_only_outside_its_sandboxes() {
-        let says = |command: &str| codex_writes_git(&command.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
-        for writes in [
-            "codex exec --ignore-user-config --sandbox danger-full-access --json -m m",
-            "codex exec --ignore-user-config -s danger-full-access -m m",
-            "codex exec --ignore-user-config --sandbox=danger-full-access -m m",
-            "codex exec --ignore-user-config -c sandbox_mode=\"danger-full-access\" -m m",
-            "codex exec --dangerously-bypass-approvals-and-sandbox -m m",
-            "codex exec -p work -m m",
+    fn a_codex_command_says_its_sandbox() {
+        let mode = |command: &str| codex_sandbox(&command.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        for (command, said) in [
+            ("codex exec --ignore-user-config --sandbox danger-full-access --json -m m", Some("danger-full-access")),
+            ("codex exec --ignore-user-config -s workspace-write -m m", Some("workspace-write")),
+            ("codex exec --ignore-user-config --sandbox=read-only -m m", Some("read-only")),
+            ("codex exec --ignore-user-config -c sandbox_mode=\"danger-full-access\" -m m", Some("danger-full-access")),
+            ("codex exec --ignore-user-config --full-auto -m m", Some("workspace-write")),
+            ("codex exec --dangerously-bypass-approvals-and-sandbox -m m", Some("danger-full-access")),
+            ("codex exec -p work -m m", Some("danger-full-access")),
+            ("codex exec --ignore-user-config -c model_reasoning_effort=xhigh -m m", None),
         ] {
-            assert!(says(writes), "{writes}");
+            assert_eq!(mode(command).as_deref(), said, "{command}");
         }
-        // One word in the shell, with its spaces: -c 'sandbox_mode = "danger-full-access"'.
-        let spaced = ["codex", "exec", "--ignore-user-config", "-c", "sandbox_mode = \"danger-full-access\""];
-        assert!(codex_writes_git(&spaced.map(str::to_owned)));
-        for keeps in [
-            "codex exec --ignore-user-config --json -m m",
-            "codex exec --ignore-user-config -s read-only -m m",
-            "codex exec --ignore-user-config --sandbox workspace-write -m m",
-            "codex exec --ignore-user-config --full-auto -m m",
-            "codex exec --ignore-user-config -c model_reasoning_effort=xhigh -m m",
-        ] {
-            assert!(!says(keeps), "{keeps}");
-        }
+        // One word in the shell, with its spaces: -c 'sandbox_mode = "workspace-write"'.
+        let spaced = ["codex", "exec", "--ignore-user-config", "-c", "sandbox_mode = \"workspace-write\""];
+        assert_eq!(codex_sandbox(&spaced.map(str::to_owned)).as_deref(), Some("workspace-write"));
     }
 
     /// When a usage limit lifts, from the line the tool wrote (decision 375).

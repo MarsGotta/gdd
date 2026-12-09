@@ -436,9 +436,8 @@ fn cap_history(
     let mut usage = std::collections::BTreeMap::new();
     for (at, id) in &shipped {
         let entries = project.read_log(id);
-        let active = log::events(&entries).into_iter().map(|(_, v)| v).collect::<Vec<_>>();
-        let voided = log::voided_events(&entries).into_iter().map(|(_, v)| v).collect::<Vec<_>>();
-        let limits = limits::count_with(bp, id, &active, &voided, *at);
+        let journal = crate::journal::read(&project.journal_path(id));
+        let limits = limits::count_entries(bp, id, &entries, &journal, *at);
         let mut used = std::collections::BTreeMap::new();
         for line in limits.lines {
             if bp.cap_own(&limits.color, line.key).is_some()

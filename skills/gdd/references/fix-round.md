@@ -7,5 +7,5 @@ For an interactive launch, give the printed prompt to the session for that chang
 If the layer asks for a resume command to recover a known session, use its exact id. For Codex, `resume SESSION_ID` follows the options to `codex exec`.
 
 ```sh
-gdd launch <id> build --run --command 'codex exec --sandbox danger-full-access --json -m <model> resume SESSION_ID <prompt>'
+gdd launch <id> build --run --command 'codex exec --sandbox workspace-write --json -m <model> resume SESSION_ID <prompt>'
 ```

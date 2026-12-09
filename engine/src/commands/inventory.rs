@@ -680,6 +680,7 @@ pub fn inventory(ctx: &Ctx, given: &[String]) -> Out {
             "blueprint",
             &bp,
             &entries,
+            &[],
             GitView::default(),
             &Default::default(),
             None,

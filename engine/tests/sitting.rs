@@ -10,7 +10,7 @@ fn sitting_uses_shipped_changes_to_propose_more_or_less_room() {
     for (index, rounds) in [1, 2, 2, 3, 5, 9].into_iter().enumerate() {
         let id = format!("caps-{index}");
         let mut events = vec![json!({"event": "step", "step": "brief", "ts": "2026-12-01T10:00:00Z"})];
-        events.extend((0..rounds).map(|_| json!({"event": "step", "step": "gates", "ts": "2026-12-01T10:05:00Z"})));
+        events.extend((0..rounds).map(|_| json!({"event": "step", "step": "gates", "ts": "2026-12-01T10:05:00Z", "gates": [{"seconds": 240}]})));
         if index < 5 {
             events.push(json!({"event": "step", "step": "ship", "where": "main", "ts": "2026-12-01T10:20:00Z"}));
         }

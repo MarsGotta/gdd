@@ -2063,33 +2063,33 @@ fn launch_once(
         }
         return said;
     };
-    let (argv, stdin) = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
+    let (mut argv, stdin) = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
         .map_err(Fail::usage)?;
-    // A role that commits, seals or plants a fault needs the project's git (decision 372). A
-    // wrapper sets its own sandbox: only Codex named as the program is read.
-    if matches!(role, "checks" | "build" | "review")
-        && Adapter::of_program(&argv[0]) == Adapter::Codex
-        && !launch::codex_writes_git(&argv)
-    {
-        return Err(Fail::refuse(
-            "sandbox",
-            format!("the launch for {env} runs Codex in a sandbox that keeps the project's .git read-only, where the {role} can't commit, seal or plant a fault with gdd prove: on one project a review worked 7 minutes and its proofs list stayed empty"),
-            format!("add --sandbox danger-full-access to that launch in the plan, as gdd-prepare's references/levels.md says, and keep -s read-only for read_only. The plan is the person's to change, through gdd-adjust. Then: gdd launch {id} {role} --run"),
-        ));
-    }
-    let shown: Vec<String> = argv
-        .iter()
-        .map(|w| {
-            if w == &prompt {
-                "<prompt>".to_string()
-            } else {
-                gates::quote(w)
+    // A role that commits, seals or plants a fault needs the project's git (decision 372). In
+    // Codex's workspace-write sandbox, which keeps `.git` read-only, the layer adds the project's
+    // git folder as the one more folder it may write, the narrowest access that works. A wrapper
+    // sets its own sandbox: only Codex named as the program is read.
+    if matches!(role, "checks" | "build" | "review") && Adapter::of_program(&argv[0]) == Adapter::Codex {
+        match launch::codex_sandbox(&argv).as_deref() {
+            Some("danger-full-access") => {}
+            Some("workspace-write") => {
+                let git = git::out(&ctx.root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                    .map_err(|e| Fail::missing("the project's git folder", e))?;
+                let at = argv.iter().position(|w| w == "exec").map_or(1, |i| i + 1);
+                argv.splice(at..at, ["--add-dir".to_owned(), git.trim().to_owned()]);
             }
-        })
-        .collect();
-    out.say(format!("command: {}", shown.join(" ")));
+            _ => {
+                return Err(Fail::refuse(
+                    "sandbox",
+                    format!("the launch for {env} runs Codex read-only, where the {role} can't commit, seal or plant a fault with gdd prove: on one project a review worked 7 minutes and its proofs list stayed empty"),
+                    format!("give that launch in the plan --sandbox workspace-write, as gdd-prepare's references/levels.md says: the layer adds the project's git folder with --add-dir. Keep -s read-only for read_only. The plan is the person's to change, through gdd-adjust. Then: gdd launch {id} {role} --run"),
+                ));
+            }
+        }
+    }
+    warn_launch_config(out, &argv);
+    show_launch(out, &argv, &prompt);
     out.say(format!("prompt: {}", prompt_file.display()));
-    out.fact("argv", json!(shown));
     let stdin = stdin.then(|| on_stdin(out, &prompt, &prompt_file));
     if !a.run {
         if resume_by_hand {
@@ -2100,6 +2100,24 @@ fn launch_once(
         return Ok(());
     }
     run_role(ctx, l, who, a, (&argv, stdin), &runs, out)
+}
+
+fn warn_launch_config(out: &mut Out, argv: &[String]) {
+    if let Some(warning) = launch::config_warning(argv)
+        && out.facts.get("launch_config_warning").and_then(Value::as_str) != Some(warning.as_str())
+    {
+        out.say(format!("warning: {warning}"));
+        out.fact("launch_config_warning", warning.as_str());
+        out.journal.get_or_insert_with(|| json!({}))["launch_config_warning"] = json!(warning);
+    }
+}
+
+fn show_launch(out: &mut Out, argv: &[String], prompt: &str) {
+    let shown: Vec<String> = argv.iter().map(|word| {
+        if word == prompt { "<prompt>".into() } else { gates::quote(word) }
+    }).collect();
+    out.say(format!("command: {}", shown.join(" ")));
+    out.fact("argv", json!(shown));
 }
 
 /// A prompt too long for an argument goes on standard input, from its file, and the command says
@@ -2156,13 +2174,15 @@ fn launch_read_only(
         out.fact("agent", agent);
         out.fact("prompt", prompt);
         out.fact("prompt_file", prompt_file.to_string_lossy().as_ref());
-        out.journal = Some(json!({"launch": {
+        out.journal.get_or_insert_with(|| json!({}))["launch"] = json!({
             "ran": false, "role": role, "environment": env, "level": level, "model": model,
             "agent": agent, "fresh": true,
-        }}));
+        });
     }
     let (mut argv, stdin) = launch::argv(template, &model, prompt, &prompt_file.to_string_lossy())
         .map_err(|e| Fail::refuse("bad-launch", e, &retry))?;
+    let direct = matches!(Adapter::of_program(&argv[0]), Adapter::Claude | Adapter::Codex);
+    warn_launch_config(out, &argv);
     let root = ctx.root.canonicalize().map_err(|e| crate::out::io(&ctx.root, e))?;
     let program = Path::new(&argv[0]);
     if program.is_relative() && program.components().count() > 1 {
@@ -2181,12 +2201,10 @@ fn launch_read_only(
         }
     }
     let stdin = stdin.then(|| on_stdin(out, prompt, &prompt_file));
+    if direct || preview {
+        show_launch(out, &argv, prompt);
+    }
     if preview {
-        let shown = argv.iter().map(|word| {
-            if word == prompt { "<prompt>".into() } else { gates::quote(word) }
-        }).collect::<Vec<_>>();
-        out.fact("argv", json!(shown));
-        out.say(format!("command: {}", shown.join(" ")));
         out.say(format!("Run {next} to start the seat."));
         return Ok(None);
     }
@@ -2219,11 +2237,11 @@ fn launch_read_only(
         serde_json::from_str::<Value>(json_reply(&said.text)).ok()
             .and_then(|value| value["agent"].as_str().map(str::to_owned))
     };
-    out.journal = Some(json!({"launch": {
+    out.journal.get_or_insert_with(|| json!({}))["launch"] = json!({
         "ran": true, "role": role, "environment": env, "level": level, "model": model,
         "adapter": adapter.name(), "started": seen.started, "first_output": seen.first_output,
         "seconds": seen.seconds, "exit": seen.exit, "timed_out": seen.timed_out, "tokens": said.tokens(), "agent": agent,
-    }}));
+    });
     if seat.is_some() {
         out.journal.as_mut().unwrap()["launch"]["fresh"] = json!(true);
     } else if let Some(agent) = agent.as_deref() {

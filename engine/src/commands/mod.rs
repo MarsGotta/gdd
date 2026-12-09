@@ -471,7 +471,8 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
     let now = time::now();
-    let state = state::derive(id, &bp, &entries, gv, &named, undone, released, now);
+    let journal = crate::journal::read(&project.journal_path(id));
+    let state = state::derive(id, &bp, &entries, &journal, gv, &named, undone, released, now);
     let mut l = Loaded { project, bp, entries, state, fresh_launch: None };
     l.state.git.tests_only = crate::judged::only_tests(&ctx.root, &l.bp, id, &l.state.progress, &l.state.git);
     let p = &l.state.progress;
@@ -643,6 +644,13 @@ fn main_blueprint(ctx: &Ctx) -> Option<Blueprint> {
 /// Refuse a step the state doesn't allow yet, with what moves the work instead. `head` is the
 /// commit a gates step would judge.
 fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
+    if matches!(step, "reading" | "checks" | "build" | "gates" | "review" | "ship")
+        && (l.state.progress.parts_revision().is_some()
+            || l.state.progress.open_ask().is_some_and(|ask| ask.of == "parts"))
+    {
+        let next = &l.state.next;
+        return Err(Fail::refuse(next.blocked.as_deref().unwrap_or("out-of-order"), &next.say, &next.command));
+    }
     if l.state.git.tests_only && matches!(step, "build" | "gates" | "review" | "ship") {
         return Err(Fail::refuse("checks-only", format!("{id} only edits tests, which belong to the checks role"),
             format!("gdd brief {id} --nature checks")));

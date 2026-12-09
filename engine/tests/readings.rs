@@ -595,3 +595,56 @@ fn the_reading_can_check_next_without_changing_the_project_journal() {
     assert!(!r.read("gdd/log/read-only.engine.jsonl").lines().any(|line|
         serde_json::from_str::<serde_json::Value>(line).unwrap()["command"] == "next"));
 }
+
+#[test]
+fn a_concurrent_next_keeps_its_receipt_and_does_not_cancel_a_reading() {
+    let bp = BLUEPRINT.replace("    light: model-a", "    read_only: sh reader.sh <model> <prompt>\n    light: model-a");
+    let r = Repo::with(&bp);
+    let id = "read-only";
+    yellow_brief(&r, id, "src/core/app.txt");
+    let ready = r.dir.path().join("reader-ready");
+    let resume = r.dir.path().join("reader-resume");
+    r.write("reader.sh", &format!(
+        "touch {ready}\nwhile [ ! -f {resume} ]; do sleep 0.05; done\ncat <<'REPORT'\n{report}\nREPORT\n",
+        ready = gdd::gates::quote(ready.to_str().unwrap()),
+        resume = gdd::gates::quote(resume.to_str().unwrap()),
+        report = review_text("pass", "yellow", ""),
+    ));
+    let journal = format!("gdd/log/{id}.engine.jsonl");
+    let before = r.read(&journal);
+    let read = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| r.gdd(&["launch", id, "reading", "--run"]));
+        let started = std::time::Instant::now();
+        while !ready.exists() && !reader.is_finished() && started.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let next = ready.exists().then(|| r.gdd(&["next", id]));
+        std::fs::write(&resume, "").unwrap();
+        let read = reader.join().unwrap();
+        let next = next.unwrap_or_else(|| panic!("the reader never started: {}", read.out));
+        assert_eq!(next.code, 0, "{}", next.out);
+        read
+    });
+    assert_eq!(read.code, 0, "{}", read.out);
+    assert_eq!(r.log_lines(id).last().unwrap()["step"], "reading");
+    assert!(r.read(&journal).strip_prefix(&before).unwrap().lines().any(|line|
+        serde_json::from_str::<serde_json::Value>(line).unwrap()["command"] == "next"));
+}
+
+#[test]
+fn a_reading_that_rewrites_earlier_journal_lines_is_refused() {
+    let bp = BLUEPRINT.replace("    light: model-a", "    read_only: sh reader.sh <model> <prompt>\n    light: model-a");
+    let r = Repo::with(&bp);
+    let id = "read-only";
+    yellow_brief(&r, id, "src/core/app.txt");
+    let journal = format!("gdd/log/{id}.engine.jsonl");
+    assert!(!r.read(&journal).is_empty());
+    r.write("reader.sh", &format!(
+        "printf '%s\\n' '{{\"schema\":\"gdd-engine/1\",\"brief\":\"{id}\",\"command\":\"next\"}}' > {}\ncat <<'REPORT'\n{}\nREPORT\n",
+        gdd::gates::quote(r.path(&journal).to_str().unwrap()), review_text("pass", "yellow", ""),
+    ));
+    let read = r.gdd(&["launch", id, "reading", "--run"]);
+    assert_eq!(read.facts["refused"], "reading-wrote-product", "{}", read.out);
+    assert!(read.has(&journal), "{}", read.out);
+    assert!(r.log_lines(id).iter().all(|line| line["step"] != "reading"));
+}

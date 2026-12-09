@@ -228,7 +228,7 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
         work.push_str(&format!(". Repeated obstacles include {}", lim.repetitions.join(", ")));
     }
     let options = format!(
-        "Propose parts for the person with gdd ask {id} --of parts \"<proposed parts and what each delivers>\". Ask whoever decides with gdd ask {id} --of waiver \"<what is blocked and what would help>\". To continue, the person or their seated agent records the reason with {}",
+        "Ask whoever decides with gdd ask {id} --of waiver \"<what is blocked and what would help>\". To continue, the person or their seated agent records the reason with {}",
         waivers.join(", then ")
     );
     if lim.judged_rounds {
@@ -437,12 +437,26 @@ pub(crate) fn next_step(
             "",
         );
     }
-    if lim.judged_rounds && !lim.stop.is_empty() && !p.limit_deferred {
-        return cap_spent(id, lim);
+    if let Some(ask) = p.parts_revision() {
+        let agreed = ask.agreed_parts.join(", ");
+        if !ask.agreed_parts.iter().any(|part| part == id) {
+            return blocked(
+                "stopped", "part-not-agreed",
+                format!("the person agreed to {agreed}. Stop {id} and brief the agreed parts with --part-of {id}"),
+                format!("gdd brief {id} --stop \"<their words>\""),
+            );
+        }
+        return blocked(
+            "brief", "parts-revision",
+            format!("the person agreed to {agreed}. Revise {id} and keep only its scenarios, as gdd-brief's references/proposing-parts.md says"),
+            format!("gdd seal {id} <revised files>, then gdd brief {id} <revised files>"),
+        );
     }
     let color = p.color.clone().unwrap_or_default();
     let asks = |c: &str| !color.is_empty() && bp.color_asks(&color, c);
-    let next = if kind == LogKind::Setup {
+    let mut next = if lim.judged_rounds && !lim.stop.is_empty() && !p.limit_deferred {
+        cap_spent(id, lim)
+    } else if kind == LogKind::Setup {
         next_in_setup(id, p, lim, git, asks("person-review"), now)
     } else {
         let legacy = bp.gate_key() == "checks";
@@ -455,7 +469,10 @@ pub(crate) fn next_step(
                 from_the_build_on(id, p, lim, git, color, bp, now)
             })
     };
-    if next.blocked.as_deref() == Some("cap-spent") && p.limit_deferred {
+    if next.blocked.as_deref() != Some("cap-spent") {
+        return next;
+    }
+    if p.limit_deferred {
         let say = format!(
             "The person left this for later. Keep it in the backlog. When they want to resume, ask about the extra attempt: {}",
             next.command
@@ -466,6 +483,9 @@ pub(crate) fn next_step(
             next.command
         };
         return blocked("stopped", "cap-spent", say, command);
+    }
+    if kind == LogKind::Change && p.parts_answer().is_none() {
+        next.say.push_str(&format!(". Propose parts for the person with gdd ask {id} --of parts \"<proposed parts and what each delivers>\""));
     }
     next
 }

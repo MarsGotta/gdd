@@ -243,12 +243,18 @@ pub(super) fn write_report(
             .and_then(|h| changed_tests(l, h))
             .is_some();
     // A round `gdd launch` would not have started isn't written either: a role run without it, with
-    // a cap already spent. What counts is how the caps stood at the log's last line, which is when
-    // the round began, so a build that ended after its time ran out is still written and judged.
+    // a cap already spent. The elapsed clock of an older plan is read at the last log line, so a
+    // round that ran past its time can still be written and judged.
     if (st == "checks" || st == "build")
         && let Some(then) = l.state.progress.last_ts
     {
-        let lim = limits::count_entries(&l.bp, id, &l.entries, then);
+        let legacy;
+        let lim = if l.state.limits.measured_minutes {
+            &l.state.limits
+        } else {
+            legacy = limits::count_entries(&l.bp, id, &l.entries, &[], then);
+            &legacy
+        };
         let full = lim.no_room_for(st == "checks" && p.correcting_tests() || seal_only);
         if !full.is_empty() {
             return Err(Fail::refuse(

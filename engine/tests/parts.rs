@@ -71,7 +71,7 @@ fn the_persons_answer_to_a_question_of_parts_is_enough_whatever_it_says() {
 }
 
 #[test]
-fn a_question_of_parts_goes_in_a_change_before_its_first_brief_and_once() {
+fn a_question_of_parts_goes_in_a_change_and_is_asked_once_before_its_first_brief() {
     let r = Repo::new();
     for id in ["blueprint", "standing-checks"] {
         let refused = r.gdd(&["ask", id, "--of", "parts", "Two parts?"]);
@@ -81,11 +81,48 @@ fn a_question_of_parts_goes_in_a_change_before_its_first_brief_and_once() {
     let again = r.gdd(&["ask", "y1", "--of", "parts", "Three parts, then?"]);
     assert_eq!(again.facts["refused"], "already-answered", "{}", again.out);
     assert!(again.has("Yes, those two"), "{}", again.out);
-    let files = sealed_brief(&r, "y2");
-    assert_eq!(brief(&r, "y2", &files, CORE, &["--one-thing", "a detail it can't be used without"]).code, 0);
-    let late = r.gdd(&["ask", "y2", "--of", "parts", "Two parts?"]);
-    assert_eq!(late.facts["refused"], "out-of-order", "{}", late.out);
-    assert!(late.has("brief-versions.md"), "{}", late.out);
+}
+
+#[test]
+fn a_sealed_brief_can_keep_its_id_and_agree_to_one_new_part() {
+    let r = Repo::new();
+    let id = "search";
+    let files = sealed_brief(&r, id);
+    let original = format!("{}\n    @brief:{id} @id:{id}-2\n    Scenario: It also returns filters\n      Given the app\n      When I open search\n      Then filters appear\n", ok_feature(id));
+    r.write(&files[1], &original);
+    assert_eq!(r.gdd(&["seal", id, &files[1]]).code, 0);
+    parts_answered(&r, id, "Keep it whole for now");
+    assert_eq!(brief(&r, id, &files, CORE, &[]).code, 0);
+
+    let asked = r.gdd(&["ask", id, "--of", "parts", "Keep search and deliver filters later?"]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let waiting = brief(&r, id, &files, CORE, &[]);
+    assert_eq!(waiting.facts["refused"], "needs-person", "{}", waiting.out);
+    let decided = r.gdd(&["answer", id, "Yes, search first", "--part", "filters"]);
+    assert_eq!(decided.code, 0, "{}", decided.out);
+    assert_eq!(r.log_lines(id).last().unwrap()["parts"], json!([id, "filters"]));
+    assert_eq!(r.read(&files[1]), original);
+
+    let next = r.gdd(&["next", id]);
+    assert_eq!(next.facts["state"]["next"]["step"], "brief", "{}", next.out);
+    assert!(next.has("gdd seal search") && next.has("gdd brief search"), "{}", next.out);
+    assert!(!next.has("Propose parts"), "{}", next.out);
+    let checks = r.gdd(&["launch", id, "checks"]);
+    assert_eq!(checks.facts["refused"], "parts-revision", "{}", checks.out);
+
+    r.write(&files[1], &ok_feature(id));
+    assert_eq!(r.gdd(&["seal", id, &files[1]]).code, 0);
+    let revised = brief(&r, id, &files, CORE, &[]);
+    assert_eq!(revised.code, 0, "{}", revised.out);
+    assert_eq!(last_brief(&r, id)["version"], 2);
+    assert_eq!(last_brief(&r, id)["parts"], json!({"asked": asked.facts["line"]}));
+    let again = r.gdd(&["ask", id, "--of", "parts", "Split again?"]);
+    assert_eq!(again.facts["refused"], "already-answered", "{}", again.out);
+    let child = [brief_md(&r, "filters"), "features/filters.feature".into()];
+    r.write(&child[1], &format!("Feature: Filters\n  Rule: Search returns filters\n{}", original.strip_prefix(&ok_feature(id)).unwrap().trim_start_matches('\n').replace("@brief:search", "@brief:filters")));
+    assert_eq!(r.gdd(&["seal", "filters", &child[0], &child[1]]).code, 0);
+    assert_eq!(brief(&r, "filters", &child, CORE, &["--part-of", id]).code, 0);
+    assert_eq!(r.gdd(&["verify", id, "filters"]).facts["errors"], 0);
 }
 
 #[test]

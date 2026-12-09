@@ -1284,6 +1284,43 @@ esac
 }
 
 #[test]
+fn a_part_draft_reserves_its_ids_without_a_sibling_log() {
+    let r = judgment_repo();
+    let accepted = r.gdd(&["goal", "parent", "Keep both ways to resume.", "--know", "Both resume", "--where", "History"]);
+    assert_eq!(accepted.code, 0, "{}", accepted.out);
+    reply(&r, serde_json::json!({"decision":"split","text":"Two ways to resume.","parts":[
+        {"id":"resume","goal":"Resume the latest session."},
+        {"id":"resume-1","goal":"Resume an older session."}
+    ]}));
+    let split = r.gdd(&["judge", "parent", "split"]);
+    assert_eq!(split.code, 0, "{}", split.out);
+    let answer = r.gdd(&["answer", "parent", "Both, in that order.", "--part", "resume", "--part", "resume-1"]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    assert!(!r.path("gdd/log/resume-1.jsonl").exists());
+
+    reply(&r, serde_json::json!({"decision":"nature","nature":"new","text":"Add resume.","paths":["src/ui/page.txt"]}));
+    let nature = r.gdd(&["judge", "resume", "nature"]);
+    assert_eq!(nature.code, 0, "{}", nature.out);
+    let feature = ok_feature("resume");
+    let collision = feature.replace("@id:resume-1", "@id:resume-1-1");
+    reply(&r, serde_json::json!({"decision":"draft","text":collision}));
+    let rejected = r.gdd(&["judge", "resume", "scenarios"]);
+    assert_eq!(rejected.facts["refused"], "scenario-id-prefix", "{}", rejected.out);
+    assert!(rejected.has("resume-1-1") && rejected.has("gdd judge resume scenarios"), "{}", rejected.out);
+    assert!(!r.path("features/resume.feature").exists());
+    let prompt = std::fs::read_to_string(r.dir.path().join("prompt.txt")).unwrap();
+    assert!(prompt.contains("scenario_id_prefix") && prompt.contains("digits"), "{prompt}");
+
+    reply(&r, serde_json::json!({"decision":"draft","text":feature}));
+    let valid = r.gdd(&["judge", "resume", "scenarios"]);
+    assert_eq!(valid.code, 0, "{}", valid.out);
+    let applied = r.gdd(&["run", "resume", "--max-steps", "1"]);
+    assert_eq!(events(&applied)[0]["command"], "gdd brief resume", "{}", applied.out);
+    assert_eq!(r.read("features/resume.feature"), feature);
+    assert!(r.git(&["show", "gdd-seal/resume:features/resume.feature"]).contains("@id:resume-1\n"));
+}
+
+#[test]
 fn the_loop_raises_a_clash_before_the_checks_or_build() {
     let r = judgment_repo();
     brief(&r, "old-search");
@@ -1309,6 +1346,81 @@ esac
     let records = r.log_lines("search");
     assert!(records.iter().any(|entry| entry["kind"] == "clash" && entry["with"] == "old-search"));
     assert!(records.iter().all(|entry| !matches!(entry["step"].as_str(), Some("checks" | "build"))));
+}
+
+#[test]
+fn a_clash_decision_holds_across_versions_until_the_compared_scenarios_change() {
+    let r = judgment_repo();
+    let path = "src/ui/page.txt";
+    for id in ["parent", "resume"] {
+        let [brief, feature] = sealed_brief(&r, id);
+        let started = r.gdd(&["brief", id, &brief, &feature, "--paths", path, "--request", "Show the opening status."]);
+        assert_eq!(started.code, 0, "{}", started.out);
+    }
+    let revise = |id, prose| {
+        let brief = format!("gdd/briefs/{id}.md");
+        let feature = format!("features/{id}.feature");
+        r.write(&brief, &format!("{}\n{prose}\n", r.read(&brief)));
+        let seal = r.gdd(&["seal", id, &brief, &feature]);
+        assert_eq!(seal.code, 0, "{}", seal.out);
+        let revised = r.gdd(&["brief", id, &brief, &feature, "--paths", path]);
+        assert_eq!(revised.code, 0, "{}", revised.out);
+    };
+    let clash = "gdd judge resume clash --with parent";
+    assert_eq!(r.gdd(&["next", "resume"]).facts["state"]["next"]["command"], clash);
+    reply(&r, serde_json::json!({"decision":"clash","text":"Both name the opening status."}));
+    let judged = r.gdd(&["judge", "resume", "clash", "--with", "parent"]);
+    assert_eq!(judged.code, 0, "{}", judged.out);
+    let answer = r.gdd(&["answer", "resume", "These can proceed together as written."]);
+    assert_eq!(answer.code, 0, "{}", answer.out);
+    let next = r.gdd(&["next", "resume"]);
+    assert_eq!(next.facts["state"]["next"]["command"], answer.facts["next_command"], "{}", next.out);
+    assert_ne!(answer.facts["next_command"], clash, "{}", answer.out);
+    revise("resume", "Clarify the wording.");
+    revise("parent", "Explain how to undo it.");
+    assert_ne!(r.gdd(&["next", "resume"]).facts["state"]["next"]["command"], clash);
+
+    let feature = "features/parent.feature";
+    r.write(feature, &ok_feature("parent").replace("Then it says ok", "Then it says waiting"));
+    revise("parent", "Use waiting as the opening status.");
+    let ask = r.gdd(&["ask", "resume", "--of", "decision", "Any other notes?"]);
+    assert_eq!(ask.code, 0, "{}", ask.out);
+    let answer = r.gdd(&["answer", "resume", "Proceed to the next step."]);
+    assert_eq!(answer.facts["next_command"], clash, "{}", answer.out);
+    assert_eq!(r.gdd(&["next", "resume"]).facts["state"]["next"]["command"], clash);
+    reply(&r, serde_json::json!({"decision":"clear","text":"Each change has its own status."}));
+    let clear = r.gdd(&["judge", "resume", "clash"]);
+    assert_eq!(clear.code, 0, "{}", clear.out);
+    revise("resume", "Mention where to see it.");
+    assert_ne!(r.gdd(&["next", "resume"]).facts["state"]["next"]["command"], clash);
+}
+
+#[test]
+fn a_judgment_reads_one_json_block_surrounded_by_prose() {
+    let r = judgment_repo();
+    brief(&r, "quiet-gate-windows");
+    brief(&r, "other");
+    let clear = r#"{"decision":"clear","text":"The windows can run together."}"#;
+    let clash = r#"{"decision":"clash","text":"The windows overlap."}"#;
+    let fenced = |result| format!("```json\n{result}\n```");
+    let write = |message| r.write(".gdd/judge", &format!("cat <<'JUDGMENT'\n{message}\nJUDGMENT\n"));
+    let judge = || r.gdd(&["judge", "quiet-gate-windows", "clash", "--with", "other"]);
+    write(format!("I compared the agreed windows.\n\n{}\n\n- Both can proceed.", fenced(clear)));
+    let judged = judge();
+    assert_eq!(judged.facts["judgment"]["decision"], "clear", "{}", judged.out);
+
+    for ambiguous in [
+        format!("{}\n\n{}", fenced(clear), fenced(clash)),
+        format!("{clear}\n{clash}"),
+        format!("{}\n\n{clash}", fenced(clear)),
+        format!("```json\n{clear}"),
+    ] {
+        write(ambiguous);
+        let refused = judge();
+        assert_eq!(refused.facts["refused"], "judgment-format", "{}", refused.out);
+        assert!(refused.has("no single JSON object"), "{}", refused.out);
+    }
+    assert_eq!(r.log_lines("quiet-gate-windows").iter().filter(|v| v["kind"] == "clash").count(), 1);
 }
 
 #[test]
@@ -1378,4 +1490,29 @@ fn ask_help_lists_the_goals_question() {
     let help = r.gdd(&["ask", "--help"]);
     assert_eq!(help.code, 0, "{}", help.out);
     assert!(help.has("goals"), "{}", help.out);
+}
+
+/// A part and the change it was split from hold the same scenarios by the person's choice: no clash
+/// judgment between them (decision 386).
+#[test]
+fn a_part_is_not_judged_for_clashes_against_the_change_it_was_split_from() {
+    let r = judgment_repo();
+    brief(&r, "old-search");
+    assert_eq!(r.gdd(&["ask", "old-search", "--of", "parts", "Search first, then its filters?"]).code, 0);
+    let agreed = r.gdd(&["answer", "old-search", "Yes", "--part", "search"]);
+    assert_eq!(agreed.code, 0, "{}", agreed.out);
+    let goal = r.gdd(&["goal", "search", "Show the search field.", "--know", "People search", "--where", "Support inbox"]);
+    assert_eq!(goal.code, 0, "{}", goal.out);
+    r.write(".gdd/judge", r#"
+case "$(head -1 "$2")" in
+    *"(split)"*) printf '%s\n' '{"decision":"one","text":"One behavior."}' ;;
+    *"(nature)"*) printf '%s\n' '{"decision":"nature","nature":"new","paths":["src/ui/page.txt"],"text":"Search."}' ;;
+    *"(scenarios)"*) printf '%s\n' '{"decision":"draft","text":"Feature: Search\n  Rule: Search shows\n    @brief:search @id:search-1\n    Scenario: The field is there\n      When I open the page\n      Then the search field is there"}' ;;
+    *"(clash)"*) exit 9 ;;
+esac
+"#);
+    let _ = r.gdd(&["run", "search", "--max-steps", "4"]);
+    let next = r.gdd(&["next", "search"]);
+    assert_ne!(next.facts["state"]["next"]["command"], "gdd judge search clash --with old-search", "{}", next.out);
+    assert!(r.log_lines("search").iter().all(|entry| entry["kind"] != "clash"));
 }

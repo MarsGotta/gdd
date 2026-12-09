@@ -102,23 +102,30 @@ fn stop_message(id: &str, path: Option<&str>, needed: bool) -> R<Option<usize>> 
 /// `--part-of` the change whose log holds that answer. Above green and when it fixes nothing, one
 /// of them is needed; elsewhere what is given is kept. On red while the project has shipped no
 /// new change, or past the plan's scenarios per change, only the person's answer says a new change
-/// is one thing (decisions 368 and 373). A later version decides nothing of it. `retry` is the brief again, without either flag.
+/// is one thing (decisions 368 and 373). A later version can carry the agreement that split it.
+/// `retry` is the brief again, without either flag.
 fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), retry: &str, out: &mut Out) -> R<Option<Value>> {
     let p = &l.state.progress;
+    if let Some(open) = p.open_ask().filter(|q| q.of == "parts") {
+        return Err(parts_wait(id, open, retry));
+    }
+    if let Some(ask) = p.parts_revision() {
+        if !ask.agreed_parts.iter().any(|part| part == id) {
+            return Err(part_not_agreed(id, id, ask));
+        }
+        return Ok(Some(json!({"asked": ask.line})));
+    }
     if log_kind(id) != LogKind::Change || p.brief_line.is_some() {
         if a.one_thing.or(a.part_of).is_some() {
             out.say(format!("--one-thing and --part-of are for the first brief of a change, and {id} is briefed: nothing of them was kept"));
         }
         return Ok(None);
     }
-    if let Some(open) = p.open_ask().filter(|q| q.of == "parts") {
-        return Err(parts_wait(id, open, retry));
-    }
     let one_thing = a.one_thing.map(|why| why_one_thing(why, retry)).transpose()?;
     if let Some(other) = a.part_of {
         part_of(l, id, other, retry)?;
     }
-    if let Some(ask) = p.asks.iter().find(|ask| ask.of == "parts" && !ask.agreed_parts.is_empty())
+    if let Some(ask) = p.parts_answer().filter(|ask| !ask.agreed_parts.is_empty())
         && !ask.agreed_parts.iter().any(|part| part == id)
     {
         return Err(part_not_agreed(id, id, ask));
@@ -223,7 +230,7 @@ fn part_of(l: &Loaded, id: &str, other: &str, retry: &str) -> R<()> {
         if let Some(open) = q.open_ask().filter(|a| a.of == "parts") {
             return Err(parts_wait(other, open, &format!("{retry} --part-of {other}")));
         }
-        if let Some(ask) = q.asks.iter().rev().find(|ask| ask.of == "parts" && ask.answered) {
+        if let Some(ask) = q.parts_answer() {
             return if ask.agreed_parts.iter().any(|part| part == id) {
                 Ok(())
             } else {
