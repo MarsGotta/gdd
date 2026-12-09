@@ -631,7 +631,7 @@ Each gate's `folders` counts runs and product failures for the top folders of it
 
 ## The gates of the project
 
-In `gdd/2` the gates step records `unwatched` with the paths no machine gate looked at. If only the seal ran, `crossed_no_gate` is true. The reviewer looks at the unwatched paths. Red product paths wait for a touch gate, except the repository's `.gitignore` and `.editorconfig`, which ship nothing. The person reviews changes to the CI, the plan and the gates' configuration and tools. Metrics and the sitting count changes that crossed no gate and list the paths so you can see where coverage is missing.
+In `gdd/2` the gates step records `unwatched` with the paths no machine gate looked at. If only the seal ran, `crossed_no_gate` is true. The reviewer looks at the unwatched paths. Red product paths wait for a touch gate, except the `.gitignore` and `.editorconfig` at the repository's root, which ship nothing. The person reviews changes to the CI, the plan and the gates' configuration and tools. Metrics and the sitting count changes that crossed no gate and list the paths so you can see where coverage is missing.
 
 When a run takes longer than usual, the gates step records an entry keyed by gate in `slow_gates`, with the recent `median_seconds` and number of timed `runs` behind it. Metrics can list the recorded runs. See [when a run is flagged](../engine/METRICS.md#gates).
 

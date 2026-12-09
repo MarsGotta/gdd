@@ -457,6 +457,13 @@ fn the_repository_s_plumbing_needs_no_touch_gate_on_red() {
     let gates = r.gdd(&["gates", ID]);
     assert_eq!(gates.code, 0, "{}", gates.out);
     assert_ne!(gates.facts["refused"], "gate-coverage", "{}", gates.out);
+    // A .gitignore below the root is the product's, and on red it still waits for a gate.
+    r.commit_on(&format!("work/{ID}"), None, &[("lib/.gitignore", "build/\n")], "Ignore a product folder");
+    let report = r.report(ID, "build", &report_block("gdd-build", "done"), &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let nested = r.gdd(&["gates", ID]);
+    assert_eq!(nested.facts["refused"], "gate-coverage", "{}", nested.out);
+    assert!(nested.has("lib/.gitignore"), "{}", nested.out);
 }
 
 #[test]

@@ -1438,11 +1438,11 @@ pub(super) fn gate_touch_paths(l: &Loaded, touched: &[String]) -> R<Vec<String>>
     Ok(selected)
 }
 
-/// The repository's own plumbing, which tells git what to ignore and editors how to indent: it ships
-/// nothing, so no touch gate has to watch it, even on red. Vivarium's first builder ignored `target/`
+/// The repository's own plumbing at its root, which tells git what to ignore and editors how to indent:
+/// it ships nothing, so no touch gate has to watch it, even on red. Vivarium's first builder ignored `target/`
 /// and `node_modules/`, and the layer asked for another checks round for it.
 fn plumbing(path: &str) -> bool {
-    matches!(path.rsplit('/').next(), Some(".gitignore" | ".editorconfig"))
+    matches!(path, ".gitignore" | ".editorconfig")
 }
 
 pub(super) fn uncovered_red_paths(l: &Loaded, paths: &[String]) -> R<Vec<String>> {
