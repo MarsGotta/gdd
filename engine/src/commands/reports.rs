@@ -449,10 +449,18 @@ fn checked(st: &str, out: &mut Out) -> Option<usize> {
     None
 }
 
+/// The refusals of what a checks or build report says, which the role that wrote it fixes in its
+/// report. The others ask for work, such as a build that built nothing or a seal that didn't move,
+/// and the next launch does it as their own advice says.
+const REPORT_REFUSALS: [&str; 6] =
+    ["bad-proofs", "missing-proofs", "hidden-examples-missing", "unbacked-contest", "contest-upheld", "test-edit-scenario"];
+
 /// A checks or build report refused for what it holds writes no step: the journal keeps why, for
 /// the next launch of the same round.
 fn keep_refusal(out: &mut Out, f: &Fail) {
-    out.journal.get_or_insert_with(|| json!({}))["refusal"] = json!(f.why);
+    if REPORT_REFUSALS.contains(&f.reason.as_str()) {
+        out.journal.get_or_insert_with(|| json!({}))["refusal"] = json!(f.why);
+    }
 }
 
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.

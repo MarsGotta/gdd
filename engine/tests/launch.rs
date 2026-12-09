@@ -1646,3 +1646,22 @@ fn a_missing_block_after_a_blank_line_still_reaches_the_builder() {
     assert!(prompt.contains("- \"pnpm 12 wants allowBuilds\""), "{prompt}");
     assert!(!prompt.contains("a helper written twice"), "{prompt}");
 }
+
+/// A refusal that asks for work, such as a build that built nothing, is no report to fix: the next
+/// launch does what the refusal advised, from <start> and in its own session, and never hears
+/// "fix the report, never the round".
+#[test]
+fn a_refusal_that_asks_for_work_starts_no_round_of_fixing_the_report() {
+    let r = Repo::new();
+    codex_saying(&r, "s-build", &report_block("gdd-build", "done"));
+    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
+    r.git(&["branch", "work/l1", "main"]);
+    let first = r.gdd(&["launch", "l1", "build", "--run"]);
+    assert_eq!(first.facts["refused"], "nothing-built", "{}", first.out);
+    let again = r.gdd(&["launch", "l1", "build"]);
+    assert_eq!(again.code, 0, "{}", again.out);
+    let prompt = again.facts["prompt"].as_str().unwrap();
+    assert!(!prompt.contains("Fix the report, never the round"), "{prompt}");
+    assert!(prompt.contains("from <start>"), "{prompt}");
+    assert!(!again.has("resumes the last build session"), "{}", again.out);
+}
