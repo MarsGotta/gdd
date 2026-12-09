@@ -1072,9 +1072,23 @@ fn copy_of(name: &str) -> Option<&str> {
     crate::valid_id(change).then_some(change)
 }
 
-/// A log or journal that only grew by what was appended to it: never a new one.
-fn grew(before: Option<&SettingsEntry>, after: Option<&SettingsEntry>) -> bool {
-    matches!((before, after), (Some((p, k, Some(b))), Some((q, l, Some(a)))) if p == q && k == l && a.starts_with(b))
+/// The commands only a person's word lets the orchestrator run: none of them is a run's.
+const PERSON_COMMANDS: [&str; 10] = ["approve", "answer", "waiver", "seat", "lower", "confirm", "correct", "close", "release", "goal"];
+
+/// What a run of the layer appends to its change's log or journal: never a new one, and only
+/// whole lines of its own steps, or of the commands it ran, never a person's decision or a seal.
+fn appended_by_its_run(path: &str, before: Option<&SettingsEntry>, after: Option<&SettingsEntry>) -> bool {
+    let (Some((p, k, Some(old))), Some((q, l, Some(new)))) = (before, after) else { return false };
+    let Some(added) = new.strip_prefix(old.as_slice()).filter(|_| p == q && k == l) else { return false };
+    let journal = path.ends_with(".engine.jsonl");
+    (added.is_empty() || added.ends_with(b"\n"))
+        && String::from_utf8_lossy(added).lines().filter(|line| !line.trim().is_empty()).all(|line| {
+            serde_json::from_str::<Value>(line).is_ok_and(|v| if journal {
+                !PERSON_COMMANDS.contains(&str_of(&v, "command"))
+            } else {
+                log::kind(&v) == "step"
+            })
+        })
 }
 
 /// The first record only one of two readings has, the records split by `sep`.
@@ -1237,7 +1251,7 @@ impl Checkout {
         for path in paths {
             let (before, now) = (self.files.get(&root.join(&path)), after.files.get(&root.join(&path)));
             let same = before == now && self.statuses.get(&path) == after.statuses.get(&path);
-            if !same && !(running(log_of(&path)) && grew(before, now)) {
+            if !same && !(running(log_of(&path)) && appended_by_its_run(&path, before, now)) {
                 return Some(path);
             }
         }

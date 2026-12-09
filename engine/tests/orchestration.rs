@@ -647,11 +647,9 @@ printf '%s\n' '{{"decision":"one","text":"One behavior."}}'
 "#));
 }
 
-/// Several changes advance from one checkout: while a judgment runs, another change's judgment,
-/// started before it in its own run of the layer, appends to its log and journal and moves its
-/// branch on, and a session's hooks write what git ignores. The judgment stands.
-#[test]
-fn a_judgment_is_kept_while_another_changes_run_goes_on() {
+/// A judgment of `search` whose judge runs `then` while another change's judgment, started before
+/// it in its own run of the layer, works on `other`, which has a branch, a log and a role's copy.
+fn judged_while_other_runs(then: &str) -> (Repo, Run) {
     let r = judgment_repo();
     r.write(".gitignore", "gdd/log/\n.remember/\n");
     r.commit("Ignore the session's notes");
@@ -660,13 +658,7 @@ fn a_judgment_is_kept_while_another_changes_run_goes_on() {
     brief(&r, "search");
     let other = r.gdd(&["brief", "other", "--paths", "src/ui/page.txt", "--request", "Hide the other field."]);
     assert_eq!(other.code, 0, "{}", other.out);
-    judges_both(&r, &format!(r#"
-mkdir -p '{0}/.remember' && printf 'now\n' > '{0}/.remember/now.md'
-printf 'built\n' > '{0}/.gdd/copies/other-build-1/src/core/app.txt'
-printf '\n' >> '{0}/gdd/log/other.jsonl'
-printf '\n' >> '{0}/gdd/log/other.engine.jsonl'
-git -C '{0}' branch -f work/other "$(git -C '{0}' commit-tree 'work/other^{{tree}}' -p work/other -m 'Another change goes on')"
-"#, r.root.display()));
+    judges_both(&r, &format!("cd '{}' && {then}", r.root.display()));
     let mut running = own_config(&mut std::process::Command::new(BIN)).current_dir(&r.root)
         .env("GDD_RUNS_DIR", r.runs.path()).args(["judge", "other", "split"])
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
@@ -680,8 +672,37 @@ git -C '{0}' branch -f work/other "$(git -C '{0}' commit-tree 'work/other^{{tree
     let run = r.gdd(&["judge", "search", "split"]);
     let _ = running.kill();
     let _ = running.wait();
+    (r, run)
+}
+
+/// Several changes advance from one checkout: while a judgment runs, another change's run appends
+/// its steps to its log and the commands it ran to its journal, moves its branch on and works in
+/// its role's copy, and a session's hooks write what git ignores. The judgment stands.
+#[test]
+fn a_judgment_is_kept_while_another_changes_run_goes_on() {
+    let (r, run) = judged_while_other_runs(r#"mkdir -p .remember && printf 'now\n' > .remember/now.md
+printf 'built\n' > .gdd/copies/other-build-1/src/core/app.txt
+printf '%s\n' '{"contract":"gdd/2","brief":"other","ts":"2026-12-09T00:00:00Z","event":"step","step":"judgment"}' >> gdd/log/other.jsonl
+printf '%s\n' '{"command":"judge","exit":0}' >> gdd/log/other.engine.jsonl
+git branch -f work/other "$(git commit-tree 'work/other^{tree}' -p work/other -m 'Another change goes on')""#);
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"));
+}
+
+/// Another change's run appends only its own steps: a person's decision or a seal in its log, or
+/// a person's command in its journal, is no step of a run, and the judgment is refused naming it.
+#[test]
+fn a_judgment_that_writes_a_decision_into_a_running_changes_log_is_refused() {
+    for (write, named) in [
+        (r#"printf '%s\n' '{"contract":"gdd/2","brief":"other","ts":"2026-12-09T00:00:00Z","event":"approval","who":"Person","of":"brief","version":1,"files":{},"where":"conversation"}' >> gdd/log/other.jsonl"#, "gdd/log/other.jsonl"),
+        (r#"printf '%s\n' '{"contract":"gdd/2","brief":"other","ts":"2026-12-09T00:00:00Z","event":"seal","ref":"gdd-seal/other","from":null,"to":"abc"}' >> gdd/log/other.jsonl"#, "gdd/log/other.jsonl"),
+        (r#"printf '%s\n' '{"command":"approve","exit":0}' >> gdd/log/other.engine.jsonl"#, "gdd/log/other.engine.jsonl"),
+    ] {
+        let (r, run) = judged_while_other_runs(write);
+        assert_eq!(run.facts["refused"], "judgment-wrote-product", "{write}: {}", run.out);
+        assert!(run.facts["why"].as_str().unwrap().ends_with(named), "{write}: {}", run.out);
+        assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "judgment"), "{write}");
+    }
 }
 
 /// A judgment can't make another change's movement look like its run: it takes that change's
