@@ -1,7 +1,7 @@
 {
   "name": "gdd",
   "displayName": "Gate-Driven Development",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "description": "The eight skills of Gate-Driven Development (GDD). Approve a small plan, brief changes and add each gate with the first change that needs it. Run the gates for the paths you touched, bring protected decisions to the person and close each goal in use. Adjust the gates when something slips through.",
   "suggestedPrompts": [
     "Set GDD up in this project",

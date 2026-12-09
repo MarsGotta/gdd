@@ -4,7 +4,7 @@ description: Writes and seals a check for each scenario of a Gate-Driven Develop
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.24.0"
+  version: "0.24.1"
   contract: gdd/2
 ---
 
@@ -63,7 +63,7 @@ Give the seal ref and commit. Use `sealed` when done. Write and seal checks one 
 If a person's answer keeps the test or the proposed correction would break the scenario, keep the seal and report `stopped` with `CANNOT: kept <file:line> <reason>` so the builder can continue.
 
 ```gdd-report
-skill: gdd-checks 0.24.0
+skill: gdd-checks 0.24.1
 result: <what it leaves, in a word or two>
 caught: <what it caught that others missed, or none>
 ```

@@ -4,7 +4,7 @@ description: Builds one Gate-Driven Development (GDD) change and corrects eligib
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.24.0"
+  version: "0.24.1"
   contract: gdd/2
 ---
 
@@ -27,7 +27,7 @@ Ask with `question:` and `proof:` in your report and keep working where you can.
 Read `references/evidence.md` before reporting a failure, question or completed build. Repeat `decision:` for each open product choice you made.
 
 ```gdd-report
-skill: gdd-build 0.24.0
+skill: gdd-build 0.24.1
 result: <done or stopped>
 caught: <what it caught that others missed, or none>
 decision: <a product choice the brief or request left open, or none. Include numbers, order, limits, defaults and what an outside service can or cannot do>

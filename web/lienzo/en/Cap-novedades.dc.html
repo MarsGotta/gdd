@@ -106,6 +106,7 @@ a{color:inherit}a:hover{color:inherit}
         <li>In the new blueprint, every color has the same caps. Time spent waiting for another change, for you or for a usage limit is left out of the minute cap. If the change stops three times on the same file or gate, the layer warns you. Only you or an independent agent you put in your seat can give the change more room.</li>
         <li>The job sets the reasoning level. Light is for mechanical work, standard for building and writing checks, and deep for cold readings, reviews and judgments. Before you approve the blueprint, your agent tests the model, permissions and tools each role launches with.</li>
         <li>Your agent installs the binary that matches the skills at <code>.gdd/gdd</code> and checks its SHA-256 checksum. If it can't use the binary, it can build that release with Rust.</li>
+        <li>Since 0.24.1, when <code>gdd seal &lt;id&gt; --merge-main</code> brings main into a change, the layer also brings the builder's branch up to date if Git can merge it cleanly, and what main brought no longer counts as sealed for that change. No <code>gdd seal</code> takes in a seal someone moved without the layer recording it. If you approve correcting a sealed test, whoever writes the checks seals the correction before the gates, and the builder gets your answer. The seal gate runs before anything is installed, and the layer reads a role launched with <code>env</code> in front of it, such as opencode.</li>
       </ul>
 
       <h2 class="d-h2">The method 1.0.2, December 6, 2026</h2>

@@ -11,7 +11,7 @@ When you start with `CANNOT:`, name the file and line or `gate <id>`, what would
 Use the gates' evidence before you claim the change is done. Close with three lines giving the work, the evidence for each gate, and anything unchecked. Give the commands and results you actually saw. Use `result: done` when the build is ready for judgment. The layer judges the committed change with its applicable gates.
 
 ```gdd-report
-skill: gdd-build 0.24.0
+skill: gdd-build 0.24.1
 result: done
 caught: none
 decision: none
