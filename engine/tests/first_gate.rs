@@ -108,8 +108,6 @@ fn a_split_plan_adds_its_first_gate_in_the_change_and_approves_it_with_the_brief
     let r = project("");
     approve_plan_without_context(&r);
     let files = start(&r, true);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     setup(&r);
     r.write("proofs.json", &json!([reject_proof()]).to_string());
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
@@ -283,8 +281,6 @@ fn the_first_checks_launch_names_the_gate_gap_and_rejects_an_unknown_gate() {
     let r = project("");
     approve_plan_without_context(&r);
     start(&r, false);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let early = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(early.facts["refused"], "before-checks-unasked", "{}", early.out);
     assert!(early.has(&format!("gdd ask {ID} --of before-checks")), "{}", early.out);
@@ -320,8 +316,6 @@ fn earlier_gate_context_is_reused_before_checks() {
         let answer = r.gdd(&["answer", log, words]);
         assert_eq!(answer.code, 0, "{}", answer.out);
         start(&r, true);
-        let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-        assert_eq!(reading.code, 0, "{}", reading.out);
         let next = r.gdd(&["next", ID]);
         assert_eq!(next.facts["state"]["next"]["step"], "checks", "{log}: {}", next.out);
         let launch = r.gdd(&["launch", ID, "checks"]);
@@ -374,12 +368,7 @@ fn one_yellow_brief_question_covers_proposed_values_and_new_gate_context() {
         assert_eq!(sealed.code, 0, "{}", sealed.out);
         let recorded = r.gdd(&["brief", ID, &brief, &feature, "--paths", PAGE]);
         assert_eq!(recorded.code, 0, "{}", recorded.out);
-        // One reading per brief: a later version of the same request after a pass is not read again.
-        assert_eq!(recorded.has("gdd launch first-page reading"), number == 1, "{}", recorded.out);
-        if number == 1 {
-            let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-            assert_eq!(reading.code, 0, "{}", reading.out);
-        }
+        assert!(!recorded.has("gdd launch first-page reading"), "{}", recorded.out);
     };
     write_version(1, &proposed);
     let next = r.gdd(&["next", ID]);
@@ -429,8 +418,6 @@ fn a_new_brief_without_paths_still_needs_proof_for_its_scenario() {
     r.write(PLAN, &format!("{CONFIG}gates:\n  - id: tests\n    type: machine\n    command: sh {TEST}\n    looks_at: [':(glob)tests/**']\n    checks: each change\n"));
     r.commit("Install a touch gate for tests");
     start(&r, false);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "true\n")], "Seal a test with no proof");
     let refused = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
@@ -477,8 +464,6 @@ fn a_gate_watching_only_the_sealed_tests_runs_on_the_first_judged_pass() {
     r.write(PLAN, &format!("{CONFIG}gates:\n  - id: tests\n    type: machine\n    command: sh {TEST}\n    looks_at: [':(glob)tests/**']\n"));
     r.commit("Install a touch gate for tests");
     start(&r, false);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let seal = format!("gdd-seal/{ID}");
     r.commit_on(&seal, None, &[(TEST, "grep -qx 'new page' src/ui/page.txt\n")], "Seal the check");
     let mut reject = reject_proof();
@@ -579,8 +564,6 @@ fn a_new_gate_may_go_before_the_reviewer_but_the_approved_ones_stay_as_they_were
     r.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
     r.commit("Prepare the existing reviewer gate");
     start(&r, false);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     // Before the reviewer is where a machine gate reads naturally: in 0.54 a role told only to
     // append moved it to the end and dropped the install it had set with it.
     let new = format!("  - id: page\n    type: machine\n    scope: piece\n    why: scenario:{ID}-1\n    command: sh {TEST}\n");
@@ -604,8 +587,6 @@ fn a_new_gate_may_go_before_the_reviewer_but_the_approved_ones_stay_as_they_were
 fn a_new_gate_at_the_seal_needs_scope_and_a_scenario_in_its_own_brief() {
     let r = project("");
     start(&r, true);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     for (fields, wanted) in [("", "scope"), ("    scope: piece\n    why: scenario:another-99\n", "another-99")] {
         let config = format!("{CONFIG}gates:\n  - id: page\n    type: machine\n{fields}    command: sh {TEST}\n");
         r.commit_on(&format!("gdd-seal/{ID}"), None, &[(PLAN, &config), (TEST, "exit 1\n")],
@@ -686,8 +667,6 @@ fn the_build_handoff_names_the_plans_guarantee() {
 }
 
 fn launch_checks(r: &Repo) -> Run {
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let next = r.gdd(&["next", ID]);
     if next.facts["state"]["next"]["blocked"] == "before-checks-unasked" {
         assert_eq!(r.gdd(&["ask", ID, "--of", "before-checks", "What should the gates read?"]).code, 0);
@@ -763,8 +742,6 @@ fn a_gate_brought_to_the_main_branch_through_adjust_judges_the_change_that_added
     r.commit("Prepare the floor");
     approve_plan_without_context(&r);
     let files = start(&r, true);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     setup(&r);
     r.write("proofs.json", &json!([reject_proof()]).to_string());
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"),
@@ -859,8 +836,6 @@ fn the_checks_launch_says_what_its_color_takes_as_a_rejecting_run() {
     // Below red a run on the base takes.
     let r = floor_project("");
     start(&r, true);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let launch = r.gdd(&["launch", ID, "checks"]);
     assert_eq!(launch.code, 0, "{}", launch.out);
     let prompt = launch.facts["prompt"].as_str().unwrap();
@@ -885,8 +860,6 @@ fn a_yes_before_checks_gives_the_checks_role_the_context_of_the_question_it_acce
         assert_eq!(r.gdd(&["seal", ID, &brief, &feature]).code, 0);
         let recorded = r.gdd(&["brief", ID, &brief, &feature, "--paths", PAGE]);
         assert_eq!(recorded.code, 0, "{}", recorded.out);
-        let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-        assert_eq!(reading.code, 0, "{}", reading.out);
         let question = "I propose at most the stock, and the gate reads the design sheets in docs/design/. Is that fine?";
         let asked = r.gdd(&["ask", ID, "--of", "before-checks", question]);
         assert_eq!(asked.code, 0, "{}", asked.out);
@@ -911,8 +884,6 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     r.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
     r.commit("Prepare the existing reviewer gate");
     start(&r, false);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let new = format!("  - id: page\n    type: machine\n    scope: piece\n    why: scenario:{ID}-1\n    command: sh {TEST}\n");
     r.commit_on(&format!("gdd-seal/{ID}"), None,
         &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")],
@@ -929,7 +900,6 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     r2.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
     r2.commit("Prepare the existing reviewer gate");
     start(&r2, false);
-    assert_eq!(r2.report(ID, "reading", &review_text("pass", "yellow", ""), &[]).code, 0);
     r2.commit_on(&format!("gdd-seal/{ID}"), None,
         &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")], "Seal a gate");
     r2.write("README.md", "Something else on the main branch\n");
@@ -947,7 +917,6 @@ fn a_gate_edited_on_the_seal_without_a_record_is_never_taken_in() {
     r.commit("Prepare the floor");
     approve_plan_without_context(&r);
     let files = start(&r, true);
-    assert_eq!(r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]).code, 0);
     setup(&r);
     r.write("proofs.json", &json!([reject_proof()]).to_string());
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &["--proofs", r.path("proofs.json").to_str().unwrap()]);

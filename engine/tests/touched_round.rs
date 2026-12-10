@@ -55,9 +55,6 @@ fn a_new_brief_without_paths_is_provisional_and_needs_its_checks() {
         r.fixture_goal(),
     ]);
     assert_eq!(brief.facts["color"], "yellow", "{}", brief.out);
-    step(&r, "page", "reading");
-    let reading = r.report("page", "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     step(&r, "page", "checks");
     assert_ne!(r.gdd(&["launch", "page", "build"]).code, 0);
 }
@@ -182,13 +179,6 @@ fn checked_new_change(r: &Repo, id: &str, paths: &[&str]) -> [String; 2] {
     }
     let brief = r.gdd(&args);
     assert_eq!(brief.code, 0, "{}", brief.out);
-    let reading = r.report(
-        id,
-        "reading",
-        &review_text("pass", brief.facts["color"].as_str().unwrap(), ""),
-        &[],
-    );
-    assert_eq!(reading.code, 0, "{}", reading.out);
     r.commit_on(
         &format!("gdd-seal/{id}"),
         None,
@@ -348,10 +338,8 @@ fn a_plan_can_still_require_the_person_to_approve_a_yellow_brief() {
     r.commit("Require approval on yellow");
     let files = sealed_brief(&r, "page");
     let brief = r.gdd(&["brief", "page", &files[0], &files[1]]);
-    assert_eq!(brief.facts["next"], "reading", "{}", brief.out);
-    let reading = r.report("page", "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.facts["next"], "ask", "{}", reading.out);
-    assert!(reading.has("--of brief"), "{}", reading.out);
+    assert_eq!(brief.facts["next"], "ask", "{}", brief.out);
+    assert!(brief.has("--of brief"), "{}", brief.out);
 }
 
 #[test]

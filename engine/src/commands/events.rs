@@ -458,6 +458,9 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
     let p = &l.state.progress;
     match of {
         "brief" | "change" if kind == LogKind::Blueprint => check_product_id(id),
+        "review-limit" if l.state.next.blocked.as_deref() != Some("review-limit")
+            && !p.open_ask().is_some_and(|ask| ask.of == "review-limit") => Err(Fail::refuse(
+                "out-of-order", "the review is not waiting for a decision at its limit", way_on(l, id))),
         "levels" => check_levels_question(l, id),
         "goals" if kind != LogKind::Blueprint => Err(Fail::usage(
             "first-version goals belong to the blueprint: gdd ask blueprint --of goals \"Do you approve these goals for the first version? <proposed goals>\"",
@@ -779,7 +782,27 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> 
                 "For an extra attempt, use gdd waiver {id}. To defer, record the person's choice to wait."
             )));
         }
-        if !parts.is_empty() && a.of != "parts" {
+        let review_choice = if a.of == "review-limit" {
+            let reply = crate::next::follow_up(id, &a.of, 1, a.line);
+            let choice = state::Progress::review_choice(words.trim()).ok_or_else(||
+                Fail::refuse("review-choice", "record the person's decision and their words", &reply))?;
+            let p = &l.state.progress;
+            if choice == "ship" && !p.last_review.as_ref().is_some_and(|r| r.verdict != "pass"
+                && (!r.findings.is_empty() || p.needs_checks_fix())
+                && r.head.is_some() && p.last_gates.as_ref().is_some_and(|g| g.passed && g.head == r.head)
+                && r.head.as_deref().zip(l.state.git.head.as_deref()).is_some_and(|(reviewed, head)| l.state.git.stands_for(reviewed, head)))
+            {
+                return Err(Fail::refuse("review-choice", "shipping with an open finding needs the commit the review and passing gates judged", reply));
+            }
+            if choice == "split" && parts.is_empty() {
+                return Err(Fail::refuse("review-choice", "the split needs the agreed new change id", reply));
+            }
+            Some(choice)
+        } else {
+            None
+        };
+        let split = a.of == "parts" || review_choice == Some("split");
+        if !parts.is_empty() && !split {
             return Err(Fail::usage("--part belongs to the answer to a question of parts"));
         }
         if yes && a.of != "before-checks" {
@@ -802,7 +825,7 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> 
                 ("ask", json!(a.line)),
             ]),
         );
-        if a.of == "parts" {
+        if split {
             ev["parts"] = match parts {
                 [child] if a.after_brief && child != id => json!([id, child]),
                 _ => json!(parts),
@@ -847,7 +870,7 @@ pub fn answer(ctx: &Ctx, id: &str, words: &str, parts: &[String], yes: bool) -> 
 /// what a person reviews is what the review passed.
 fn review_passed(l: &Loaded) -> bool {
     let p = &l.state.progress;
-    let Some(r) = p.last_review.as_ref().filter(|r| r.verdict == "pass") else {
+    let Some(r) = p.last_review.as_ref().filter(|r| r.verdict == "pass" || p.kept_review()) else {
         return false;
     };
     let on_the_judged = |g: &state::GatesRun| match (&r.head, &g.head) {

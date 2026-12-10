@@ -136,7 +136,7 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), ret
     let count = scenario_count(l, id, a.files);
     let cap = l.bp.cap(color, "scenarios_per_change");
     let fixes_nothing = a.fixes.is_none_or(|f| f == "none");
-    let first_red = color == "red" && !crate::ship::has_shipped_new(&l.project, Some(id));
+    let first_red = l.bp.gate_key() == "checks" && color == "red" && !crate::ship::has_shipped_new(&l.project, Some(id));
     let over = count.zip(cap).filter(|(n, cap)| *n as i64 > *cap);
     let persons = new && fixes_nothing && !a.files.is_empty() && (first_red || over.is_some());
     let kept = match (super::events::parts_answer(l), one_thing, a.part_of) {
@@ -144,7 +144,7 @@ fn parts_of(l: &Loaded, id: &str, a: &BriefArgs, (color, new): (&str, bool), ret
         (None, _, None) if persons => return Err(persons_word(id, color, count, over.map(|(_, cap)| cap), retry)),
         (None, Some(why), _) => json!({"one_thing": why}),
         (None, None, Some(other)) => json!({"part_of": other}),
-        (None, None, None) if color == "green" || !fixes_nothing => return Ok(None),
+        (None, None, None) if l.bp.gate_key() == "gates" || color == "green" || !fixes_nothing => return Ok(None),
         (None, None, None) => {
             return Err(Fail::refuse(
                 "parts-undecided",
@@ -1380,6 +1380,11 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
         if let Some(why) = a.stop {
             return brief_stopped(&l, id, why, a, out);
         }
+        if l.state.next.blocked.as_deref() == Some("review-limit")
+            || l.state.progress.open_ask().is_some_and(|ask| ask.of == "review-limit")
+        {
+            return Err(Fail::refuse("review-limit", &l.state.next.say, &l.state.next.command));
+        }
         goals_answered(&l.project.read_log("blueprint"))?;
         let from_file = a.request_file
             .map(|file| std::fs::read_to_string(file).map_err(|e| crate::out::io(Path::new(file), e)))
@@ -2000,6 +2005,11 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                 ev["branch_start"] = json!(start);
             }
         }
+        if l.state.progress.checks_read_brief
+            || l.state.progress.brief_line.is_none() && l.bp.gate_key() == "gates"
+        {
+            ev["checks_read_brief"] = json!(true);
+        }
         if drafted {
             ev["drafted"] = json!(true);
         }
@@ -2324,20 +2334,49 @@ pub(super) fn scenario_ids(root: &Path, files: &BTreeMap<String, String>) -> BTr
     ids
 }
 
+pub(super) fn clash_scope(root: &Path, id: &str, files: &BTreeMap<String, String>) -> BTreeSet<(&'static str, String)> {
+    let read = |file: &str| git::blob_text(root, files.get(file)?);
+    let listed = read(&format!("gdd/briefs/{id}.md"))
+        .and_then(|text| crate::blueprint::split_front_matter(&text)
+            .and_then(|(front, _)| crate::blueprint::read_yaml(front).ok()))
+        .map(|front| front["scenarios"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut scope: BTreeSet<_> = listed.iter().cloned().map(|name| ("scenarios", name)).collect();
+    for path in files.keys().filter(|path| path.ends_with(".feature")) {
+        scope.insert(("features", path.trim_start_matches("./").to_owned()));
+        let Some(text) = read(path) else { continue };
+        let parsed = feature(&text, true);
+        for scenario in parsed.scenarios {
+            let case = scenario.tags().find_map(|tag| tag.strip_prefix("@id:"));
+            if !scenario.for_brief(id).unwrap_or_else(|| case.is_some_and(|case| listed.iter().any(|id| id == case))) {
+                continue;
+            }
+            if let Some(case) = case {
+                scope.insert(("scenarios", case.to_owned()));
+            }
+            if let Some(rule) = scenario.rule.and_then(|line| parsed.rules.get(&line)) {
+                scope.insert(("rules", rule.heading.trim_start_matches("Rule:").trim().to_owned()));
+                if let Some(source) = rule.from {
+                    scope.insert(("rules", format!("@from:{source}")));
+                }
+            }
+        }
+    }
+    scope
+}
+
 fn show_clashes(ctx: &Ctx, project: &Project, id: &str, brief: &Value, out: &mut Out) {
     let files = state::hashes(&brief["files"]);
-    let ids = scenario_ids(&ctx.root, &files);
+    let mine = clash_scope(&ctx.root, id, &files);
     let mut clashes = vec![];
     let mut open_goals = vec![];
     for other in super::alongside::open_changes(ctx, Some(id)) {
         let p = state::Progress::of(&other.id, &project.read_log(&other.id));
-        let shared_files: Vec<_> = p.brief_files.keys().filter(|f| f.ends_with(".feature")
-            && files.keys().any(|mine| mine.trim_start_matches("./") == f.trim_start_matches("./"))
-        ).collect();
-        let other_ids = scenario_ids(&ctx.root, &p.brief_files);
-        let shared_ids: Vec<_> = ids.intersection(&other_ids).collect();
+        let theirs = clash_scope(&ctx.root, &other.id, &p.brief_files);
+        let shared: Vec<_> = mine.intersection(&theirs).collect();
         let goal = p.goal.as_ref();
-        if shared_files.is_empty() && shared_ids.is_empty() {
+        if shared.is_empty() {
             if let Some(goal) = goal.filter(|goal| goal["id"] != brief["goal"]["id"]) {
                 out.say(format!("also open: {} serves goal {}. {}", other.id, goal["id"], str_of(goal, "what")));
                 open_goals.push(json!({"id": other.id, "goal": goal}));
@@ -2346,11 +2385,12 @@ fn show_clashes(ctx: &Ctx, project: &Project, id: &str, brief: &Value, out: &mut
         }
         let goal_line = goal.map(|g| format!("goal {}. {}", str_of(g, "id"), str_of(g, "what")))
             .unwrap_or_else(|| "no recorded goal".into());
-        let overlap = shared_files.iter().chain(&shared_ids).map(|s| s.as_str()).collect::<Vec<_>>();
+        let overlap = shared.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>();
         out.say(format!("open change {} overlaps with {id} on {} ({goal_line})", other.id, overlap.join(", ")));
-        clashes.push(json!({"id": other.id, "goal": goal, "features": shared_files, "scenarios": shared_ids}));
+        let of = |kind| shared.iter().filter(|(k, _)| *k == kind).map(|(_, name)| name).collect::<Vec<_>>();
+        clashes.push(json!({"id": other.id, "goal": goal, "features": of("features"), "scenarios": of("scenarios"), "rules": of("rules")}));
     }
-    if !clashes.is_empty() || !open_goals.is_empty() {
+    if !clashes.is_empty() {
         out.act("compare the open changes' scenarios and goals. If they contradict, raise them with whoever decides before building");
     }
     out.fact("clashes", json!(clashes));

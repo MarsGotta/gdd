@@ -158,6 +158,14 @@ fn review_sent_back(id: &str, p: &Progress, lim: &Limits, verdict: &str) -> Next
     round_needs_room(id, lim, n("build", say, format!("gdd launch {id} build")))
 }
 
+fn review_limit(id: &str, p: &Progress) -> Next {
+    let findings = p.last_review.as_ref().filter(|r| r.verdict != "pass" && !r.findings.is_empty())
+        .map_or_else(String::new, |r| format!(" Open findings: {}.", r.findings.join("; ")));
+    blocked("stopped", "review-limit",
+        format!("Review rounds recorded: {}.{findings} Ask the person whether to ship the reviewed commit with the finding in the backlog, split it into a new change, or give a written reason for one more round.", p.reviews),
+        format!("gdd ask {id} --of review-limit \"<the finding and the three choices>\""))
+}
+
 /// What comes after the gates found what judges the change touched: the person is told, and then
 /// a fix round puts it back as it was sealed.
 fn seal_broken(id: &str, p: &Progress, lim: &Limits) -> Next {
@@ -356,6 +364,7 @@ pub fn follow_up(id: &str, of: &str, version: i64, asked: usize) -> String {
         ),
         "close" => crate::closing::verdict_command(id),
         "parts" => format!("gdd answer {id} \"<their words>\"; only for a clear yes, add --part <id> for each agreed part"),
+        "review-limit" => format!("Record the person's choice with gdd answer {id} ship, gdd answer {id} split --part <new-id>, or gdd answer {id} \"review: <their written reason>\""),
         "waiver" => format!(
             "gdd waiver {id} --who <person> --gate <gate or limit> --why \"<reason>\" --backlog <item> [--limit <cap> --to <n>], only if they chose what the question would loosen. To keep the limit or gate: gdd answer {id} \"<their words>\""
         ),
@@ -455,6 +464,9 @@ pub(crate) fn next_step(
     }
     let color = p.color.clone().unwrap_or_default();
     let asks = |c: &str| !color.is_empty() && bp.color_asks(&color, c);
+    if p.review_exhausted(bp) && p.last_review.as_ref().is_some_and(|r| r.verdict != "pass") && !p.kept_review() {
+        return review_limit(id, p);
+    }
     let mut next = if lim.judged_rounds && !lim.stop.is_empty() && !p.limit_deferred {
         cap_spent(id, lim)
     } else if kind == LogKind::Setup {
@@ -614,7 +626,9 @@ fn before_the_build(
         ));
     }
     let asks_approval = p.asks_brief_approval(bp);
-    let reads = if legacy {
+    let reads = if p.checks_read_brief {
+        false
+    } else if legacy {
         color == "red" && p.brief_approval_applies() && p.has_brief()
     } else {
         p.has_scenarios() && !p.protected_scenarios()
@@ -651,6 +665,11 @@ fn before_the_build(
         return Some(n("reading", say, format!("gdd launch {id} reading")));
     }
     if p.gaps_open() {
+        if p.checks_read_brief {
+            return Some(n("brief",
+                format!("the checks role could not write a check because of {}. Settle it against the goal and record the answer in a revised brief", gaps_said(&p.gaps)),
+                format!("gdd brief {id} <files of the new version>")));
+        }
         if limited && p.request_readings == 2 {
             return Some(n(
                 "brief",
@@ -711,7 +730,7 @@ pub(crate) fn gaps_said(gaps: &[String]) -> String {
 
 /// The person approves what has to pass, before anyone builds.
 fn approval_step(id: &str, p: &Progress, color: &str, now: i64) -> Next {
-    let read = if color == "yellow" {
+    let read = if color == "yellow" && !p.checks_read_brief {
         format!(
             " (if it changes data another zone owns, have it read first: gdd launch {id} reading)"
         )
@@ -844,7 +863,7 @@ fn from_the_build_on(
     // What sent the change back stands whatever the branch holds now. A build step answers it;
     // commits nobody logged don't, and before this the gates were named for them and the stop was
     // forgotten.
-    if let Some(r) = p.last_review.as_ref().filter(|r| r.verdict != "pass") {
+    if let Some(r) = p.last_review.as_ref().filter(|r| r.verdict != "pass" && !p.kept_review()) {
         return review_sent_back(id, p, lim, &r.verdict);
     }
     if p.last_gates.as_ref().is_some_and(GatesRun::seal_failed) {
@@ -931,13 +950,16 @@ fn from_the_build_on(
         _ => r.line > g.line,
     });
     let Some(r) = review_on_head else {
+        if p.review_exhausted(bp) {
+            return review_limit(id, p);
+        }
         return n(
             "review",
             "launch gdd-review with a clean context",
             format!("gdd launch {id} review"),
         );
     };
-    match r.verdict.as_str() {
+    match if p.kept_review() { "pass" } else { r.verdict.as_str() } {
         v @ ("stop" | "fix") => review_sent_back(id, p, lim, v),
         _ => {
             if p.needs_person_review(bp) && !p.person_reviewed() {

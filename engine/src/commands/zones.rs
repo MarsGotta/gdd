@@ -515,7 +515,7 @@ pub fn color_cmd(ctx: &Ctx, id: Option<&str>, paths: &[String], draft: bool) -> 
                 if let Some(open) = p.open_ask().filter(|a| a.of == "parts") {
                     out.act(format!("the question of parts of line {} waits for the person: record their answer, whatever it is, before you write its brief: gdd answer {i} \"<their words>\"", open.line));
                     out.fact("parts", "waiting");
-                } else if !p.asks.iter().any(|a| a.of == "parts" && a.answered) {
+                } else if bp.gate_key() == "checks" && !p.asks.iter().any(|a| a.of == "parts" && a.answered) {
                     out.act(super::brief::parts_first(i));
                     out.fact("parts", "undecided");
                 }

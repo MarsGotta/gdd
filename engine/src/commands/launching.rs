@@ -492,6 +492,9 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         s.push(format!("What stops being true: \"{what}\""));
     }
     if role == "checks" {
+        if p.reads_in_checks() {
+            s.push("Read the brief against the goal before writing checks. Continue in this launch. Stop for a contradiction or a missing value only if it makes a check impossible. To ask for an answer within the goal, report result: question, question-scope: brief, one question: line and a proof: line citing the brief. If the scenario needs changing, report result: stopped with CANNOT: brief and name the gap under MISSING:. On a completed report, put small doubts under MISSING: for the builder.".into());
+        }
         if !p.scenario_checks.is_empty() {
             s.push(format!("Redo the tests and proof for these corrected scenarios: {}. Keep the other scenarios' checks.",
                 p.scenario_checks.iter().cloned().collect::<Vec<_>>().join(", ")));
@@ -1305,7 +1308,12 @@ fn prompt_for(
             // What a finding is held to, said before it is written (decision 370): on one project
             // three of four reviews were refused for a missing citation or command. Where the
             // reviewer runs the change, a finding it sends back also shows how it fails.
-            if !setup && sent_back.is_none_or(|(why, _)| why != "unbacked-fix") {
+            if let Some(max) = p.review_limit(&l.bp) {
+                s.push(format!("Review round {} of {max} planned. A numbered finding blocks only if it breaks a scenario, loses or changes the person's data, or exposes credentials. Red also keeps the plan's requirements. Cite the broken scenario as | @id:<scenario>, or mark the harm as | data-loss, | data-change, or | credentials. Say what the person would see. Use LATER: for other findings so they go to the backlog with their origin. Give the reviewed: line for every verdict.", p.reviews + 1));
+                if p.color_now() == Some("red") {
+                    s.push("For a red plan requirement, cite its zone, constitution, request or gate. End each blocker with | ran: <the command of your JSON block that shows it fail>.".into());
+                }
+            } else if !setup && sent_back.is_none_or(|(why, _)| why != "unbacked-fix") {
                 let ran = if p.color.as_deref() == Some("red") {
                     ", then | ran: <the command of that json block that shows it fail>"
                 } else {
@@ -1316,7 +1324,8 @@ fn prompt_for(
         }
         _ => {}
     }
-    s.push(format!("If you need a decision, continue the work that can proceed. In the gdd-report block give one question: line and a proof: line in this form: {}. Add question-scope: goal if it changes the goal or question-scope: protected if it concerns a protected zone.", super::measuring::PROOF));
+    let decision = if role == "checks" && p.reads_in_checks() { "For decisions other than the brief reading" } else { "If you need a decision" };
+    s.push(format!("{decision}, continue the work that can proceed. In the gdd-report block give one question: line and a proof: line in this form: {}. Add question-scope: goal if it changes the goal or question-scope: protected if it concerns a protected zone.", super::measuring::PROOF));
     s.push("End your last message with its gdd-report block, filled in.".into());
     Ok((s.join("\n"), reviewed))
 }

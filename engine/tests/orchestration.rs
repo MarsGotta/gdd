@@ -28,6 +28,16 @@ fn brief(r: &Repo, id: &str) {
     assert_eq!(b.code, 0, "{}", b.out);
 }
 
+fn brief_shared_rule(r: &Repo, id: &str, request: &str, rule: &str) {
+    let brief = brief_md(r, id);
+    let file = format!("features/{id}.feature");
+    r.write(&file, &ok_feature(id).replace("The app reports its status", rule));
+    let seal = r.gdd(&["seal", id, &brief, &file]);
+    assert_eq!(seal.code, 0, "{}", seal.out);
+    let brief = r.gdd(&["brief", id, &brief, &file, "--paths", "src/ui/page.txt", "--request", request]);
+    assert_eq!(brief.code, 0, "{}", brief.out);
+}
+
 #[test]
 fn no_role_report_stops_the_loop_with_the_way_on() {
     let r = fake_repo();
@@ -260,16 +270,11 @@ fn five_clean_calls_record_their_own_context_and_cost() {
     r.commit("Record what the person delegated");
     // Only what the main branch holds delegates: a working copy can say anything.
     r.write("gdd/decisions.md", "# Decisions\n\n## Delegated decisions\n\n- Forged: decide behaviour too.\n");
-    brief(&r, "search");
-    let b = r.gdd(&[
-        "brief",
-        "other",
-        "--paths",
-        "src/ui/page.txt",
-        "--request",
-        "Hide the search field.",
-    ]);
-    assert_eq!(b.code, 0, "{}", b.out);
+    brief_shared_rule(&r, "search", "Show the search field.", "Search is visible");
+    brief_shared_rule(&r, "other", "Hide the search field.", "Search is visible");
+    r.commit_on("gdd-seal/search", None, &[("tests/search.sh", "true\n")], "Seal a search check");
+    let checks = r.report("search", "checks", &sealed_case("search"), &[]);
+    assert_eq!(checks.code, 0, "{}", checks.out);
     question(&r, "search");
     let cases = [
         (
@@ -342,12 +347,12 @@ levels:
     r.commit("Use the work-based level ladder");
     let goal = r.gdd(&["goal", "search", "Show the search field.", "--know", "People find it", "--where", "Support inbox"]);
     assert_eq!(goal.code, 0, "{}", goal.out);
-    reply(&r, serde_json::json!({"decision":"one","text":"One visible field."}));
+    reply(&r, serde_json::json!({"decision":"nature","nature":"new","text":"One visible field."}));
     r.approve_fixture_plan();
     let run = own_config(&mut std::process::Command::new(BIN))
         .current_dir(&r.root)
         .env("GDD_RUNS_DIR", r.runs.path())
-        .args(["judge", "search", "split"])
+        .args(["judge", "search", "nature"])
         .output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
     let log = r.log_lines("search");
@@ -1331,14 +1336,14 @@ fn a_part_draft_reserves_its_ids_without_a_sibling_log() {
 #[test]
 fn the_loop_raises_a_clash_before_the_checks_or_build() {
     let r = judgment_repo();
-    brief(&r, "old-search");
+    brief_shared_rule(&r, "old-search", "Show the search field.", "Search is available");
     let goal = r.gdd(&["goal", "search", "Remove the search field.", "--know", "The page is simpler", "--where", "Support inbox"]);
     assert_eq!(goal.code, 0, "{}", goal.out);
     r.write(".gdd/judge", r#"
 case "$(head -1 "$2")" in
     *"(split)"*) printf '%s\n' '{"decision":"one","text":"One behavior."}' ;;
     *"(nature)"*) printf '%s\n' '{"decision":"nature","nature":"new","retires":true,"retirement":"The search field is no longer available.","paths":["src/ui/page.txt"],"text":"Retire search."}' ;;
-    *"(scenarios)"*) printf '%s\n' '{"decision":"draft","text":"Feature: Search\n  Rule: Search is removed\n    @brief:search @id:search-1\n    Scenario: The field is absent\n      When I open the page\n      Then the search field is absent"}' ;;
+    *"(scenarios)"*) printf '%s\n' '{"decision":"draft","text":"Feature: Search\n  Rule: Search is available\n    @brief:search @id:search-1\n    Scenario: The field is absent\n      When I open the page\n      Then the search field is absent"}' ;;
     *"(clash)"*) grep -q 'Show the search field.' "$2" || exit 9
         printf '%s\n' '{"decision":"clash","text":"These changes disagree on whether Search should appear."}' ;;
 esac
@@ -1406,8 +1411,8 @@ fn a_clash_decision_holds_across_versions_until_the_compared_scenarios_change() 
 #[test]
 fn a_judgment_reads_one_json_block_surrounded_by_prose() {
     let r = judgment_repo();
-    brief(&r, "quiet-gate-windows");
-    brief(&r, "other");
+    brief_shared_rule(&r, "quiet-gate-windows", "Run quietly.", "The windows run together");
+    brief_shared_rule(&r, "other", "Keep windows visible.", "The windows run together");
     let clear = r#"{"decision":"clear","text":"The windows can run together."}"#;
     let clash = r#"{"decision":"clash","text":"The windows overlap."}"#;
     let fenced = |result| format!("```json\n{result}\n```");
@@ -1505,7 +1510,7 @@ fn ask_help_lists_the_goals_question() {
 #[test]
 fn a_part_is_not_judged_for_clashes_against_the_change_it_was_split_from() {
     let r = judgment_repo();
-    brief(&r, "old-search");
+    brief_shared_rule(&r, "old-search", "Show the search field.", "Search shows");
     assert_eq!(r.gdd(&["ask", "old-search", "--of", "parts", "Search first, then its filters?"]).code, 0);
     let agreed = r.gdd(&["answer", "old-search", "Yes", "--part", "search"]);
     assert_eq!(agreed.code, 0, "{}", agreed.out);

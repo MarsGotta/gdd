@@ -36,7 +36,6 @@ fn merge_main_refuses_a_seal_the_builder_moved() {
     r.write(&feature, &ok_feature(id));
     assert_ok(r.gdd(&["seal", id, &brief, &feature]));
     assert_ok(r.gdd(&["brief", id, &brief, &feature, "--goal", r.fixture_goal(), "--paths", "src/ui/editor.js"]));
-    assert_ok(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]));
     let check = format!("tests/{id}.sh");
     r.commit_on(&seal, None, &[(&check, &format!("grep -q ok src/ui/editor.js # gdd:{id}-1\n"))], "Seal the checks");
     assert_ok(r.report(id, "checks", &sealed_case(id), &[]));

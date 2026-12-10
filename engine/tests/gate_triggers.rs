@@ -80,8 +80,10 @@ fn the_same_paths_get_the_same_machine_gates_in_green_and_red() {
         ]);
         assert_eq!(brief.code, 0, "{}", brief.out);
         assert_eq!(brief.facts["color"], color);
-        let reading = r.report(ID, "reading", &review_text("pass", color, ""), &[]);
-        assert_eq!(reading.code, 0, "{}", reading.out);
+        if color == "red" {
+            let approval = r.gdd(&["approve", ID, "--of", "brief", "--who", "Owner", "--where", "conversation", &files[0], &files[1]]);
+            assert_eq!(approval.code, 0, "{}", approval.out);
+        }
         r.commit_on(
             &format!("gdd-seal/{ID}"),
             None,

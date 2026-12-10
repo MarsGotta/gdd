@@ -547,6 +547,15 @@ impl Repo {
             .collect()
     }
 
+    /// Fixture for a change that was already briefed when reading moved into checks.
+    pub fn keep_separate_reading(&self, id: &str) {
+        let log = self.log_lines(id).into_iter().map(|mut event| {
+            event.as_object_mut().unwrap().remove("checks_read_brief");
+            format!("{event}\n")
+        }).collect::<String>();
+        self.write_as_it_is(&format!("gdd/log/{id}.jsonl"), &log);
+    }
+
     pub fn review_pass(&self, id: &str, color: &str, extra: &str) -> String {
         let launch = self.gdd(&["launch", id, "review"]);
         launch.with_reviewed(&review_text("pass", color, extra))

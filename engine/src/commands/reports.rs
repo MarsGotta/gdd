@@ -346,7 +346,12 @@ pub(super) fn write_report(
     if let Some(session) = a.session.as_ref().filter(|s| launch::valid_session(s)) {
         m["report"]["session"] = json!(session);
     }
-    if st == "checks" && stopped {
+    if st == "checks" && stopped && p.reads_in_checks()
+        && r.cannot.as_ref().is_some_and(|(reason, _)| reason == "brief") && !r.missing.is_empty()
+    {
+        m.insert("stop".into(), json!({"reason": "brief", "needs": r.missing.join("; "), "brief": true}));
+        m.insert("missing".into(), json!(r.missing));
+    } else if st == "checks" && stopped {
         m.insert("stop".into(), super::launching::checks_stop(l, &r, question.is_some()));
     } else if stopped && let Some((reason, needs)) = &r.cannot {
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
@@ -371,15 +376,15 @@ pub(super) fn write_report(
         }
         "review" => {
             report_review(ctx, l, id, a, &r, out, &mut m)?;
-            if result == "pass" && m["verdict"] == "fix" {
-                result = "fix".into();
+            if !stopped && let Some(verdict) = m.get("verdict").and_then(Value::as_str) {
+                result = verdict.to_owned();
                 m["report"]["result"] = json!(result);
             }
         }
         "reading" => report_reading(ctx, l, a, &r, out, &mut m)?,
         _ => {}
     }
-    if matches!(st, "review" | "reading") && !r.later.is_empty() {
+    if st == "reading" && !r.later.is_empty() {
         m.insert("later".into(), json!(r.later));
     }
     // What the checks role left under MISSING reaches the builder's launch.
@@ -1739,7 +1744,7 @@ fn unbacked(l: &Loaded, id: &str, r: &RoleReport) -> Vec<String> {
     }
     for f in &r.findings {
         let mut what = vec![];
-        if r.uncited.contains(&f.id) {
+        if r.uncited.contains(&f.id) && !(l.state.progress.checks_read_brief && review_harm(&f.what)) {
             what.push("no citation".to_string());
         }
         match report::ran_of(&f.what).map(|(_, c)| report::plain_command(c)) {
@@ -1756,6 +1761,17 @@ fn unbacked(l: &Loaded, id: &str, r: &RoleReport) -> Vec<String> {
         }
     }
     lacks
+}
+
+fn review_harm(what: &str) -> bool {
+    let finding = report::ran_of(what).map_or(what, |(finding, _)| finding);
+    finding.split('|').skip(1).map(str::trim).any(|source| matches!(source, "data-loss" | "data-change" | "credentials"))
+}
+
+fn scenario_finding(what: &str) -> bool {
+    let finding = report::ran_of(what).map_or(what, |(finding, _)| finding);
+    finding.split_whitespace().map(|word| word.trim_matches(['`', '(', ')', '[', ']', ',', '.']))
+        .any(|source| source.strip_prefix("@id:").is_some_and(crate::valid_id))
 }
 
 /// The command of the json block that shares the most words with the one a finding named.
@@ -1791,6 +1807,39 @@ fn report_review(
             format!("launch it again, once: gdd launch {id} review"),
         ));
     };
+    let mut later = r.later.clone();
+    let mut r = r.clone();
+    if p.checks_read_brief && p.color_now() != Some("red") && !r.color.as_ref().is_some_and(|(color, _)| color == "red") {
+        r.findings.retain(|finding| {
+            if scenario_finding(&finding.what) || review_harm(&finding.what) {
+                true
+            } else {
+                later.push(format!("{} {}", finding.place, finding.what));
+                false
+            }
+        });
+        if !stopped && r.findings.is_empty() {
+            verdict = "pass".into();
+        } else if verdict == "pass" && !r.findings.is_empty() {
+            verdict = "fix".into();
+        }
+    }
+    let r = &r;
+    let previous = log::events(&l.entries).into_iter().rev()
+        .find(|(_, v)| step(v) == "review").map(|(_, v)| v);
+    let old_findings = previous.and_then(|v| v["findings"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    let closed = a.closed.as_deref().or(r.closed.as_deref()).unwrap_or("");
+    let outcomes = closed_findings(closed, old_findings).unwrap_or_else(|| {
+        out.say(format!("no previous findings were closed because the layer could not read closed: {closed}"));
+        m.insert("unparsed_closed".into(), json!(closed));
+        Vec::new()
+    });
+    let carried = old_findings.iter().filter(|old| p.checks_read_brief
+        && previous.is_some_and(|v| v["verdict"] != "pass")
+        && !outcomes.iter().any(|outcome| outcome["id"] == old["id"])
+        && !r.findings.iter().any(|finding| old["id"] == finding.id));
+    let findings: Vec<_> = r.findings.iter().map(|f| json!({"id": f.id, "where": f.place, "what": f.what}))
+        .chain(carried.cloned()).collect();
     let launch_review = || {
         if l.state.next.step == "gates" {
             format!("gdd gates {id}, then gdd launch {id} review")
@@ -1872,7 +1921,7 @@ fn report_review(
     }
     let loosened = edits.values().any(|answer| *answer == "loosened");
     let passed_in_report = verdict == "pass";
-    if loosened && passed_in_report {
+    if passed_in_report && (loosened || p.checks_read_brief && !findings.is_empty()) {
         verdict = "fix".into();
     }
     if !edits.is_empty() {
@@ -1922,7 +1971,8 @@ fn report_review(
     let ran_one = ran
         .iter()
         .any(|x| !str_of(x, "command").trim().is_empty() && x["exit"].is_i64());
-    let back = if verdict == "fix" && !rose && (!loosened || !r.findings.is_empty()) {
+    let validating_findings = !r.findings.is_empty() || !loosened && findings.is_empty();
+    let back = if verdict == "fix" && !rose && validating_findings {
         Some(("unbacked-fix", unbacked(l, id, r)))
     } else if passed_in_report {
         let mut lacks = vec![];
@@ -1948,37 +1998,26 @@ fn report_review(
     if !planted.is_empty() {
         m.insert("planted".into(), json!(planted));
     }
-    m.insert(
-        "findings".into(),
-        json!(
-            r.findings
-                .iter()
-                .map(|f| json!({"id": f.id, "where": f.place, "what": f.what}))
-                .collect::<Vec<_>>()
-        ),
-    );
+    m.insert("findings".into(), json!(findings));
     if log_kind(id) == LogKind::Change && (verdict == "fix" || loosened) {
         let role = p.fix_role(&m["findings"]);
-        let role = if loosened && r.findings.is_empty() { "checks" }
+        let role = if loosened && findings.is_empty() { "checks" }
             else if loosened && role == "build" { "checks-then-build" }
             else { role };
         m.insert("fix_role".into(), json!(role));
     }
-    let previous = log::events(&l.entries)
-        .into_iter()
-        .rev()
-        .find(|(_, v)| step(v) == "review")
-        .and_then(|(_, v)| v["findings"].as_array())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let closed = a.closed.as_deref().or(r.closed.as_deref()).unwrap_or("");
-    let outcomes = closed_findings(closed, previous).unwrap_or_else(|| {
-        out.say(format!(
-            "no previous findings were closed because the layer could not read closed: {closed}"
-        ));
-        m.insert("unparsed_closed".into(), json!(closed));
-        Vec::new()
-    });
+    if p.checks_read_brief {
+        later.extend(outcomes.iter().filter(|v| v["outcome"] == "minor").filter_map(|outcome| {
+            let finding = old_findings.iter().find(|f| f["id"] == outcome["id"])?;
+            Some(format!("{} {}", str_of(finding, "where"), str_of(finding, "what")))
+        }));
+        for line in &mut later {
+            *line = format!("{} (review of {id})", line.trim());
+        }
+    }
+    if !later.is_empty() {
+        m.insert("later".into(), json!(later));
+    }
     m.insert("closed".into(), json!(outcomes));
     if !r.notes.is_empty() {
         m.insert("notes".into(), json!(r.notes));

@@ -372,7 +372,7 @@ pub const STEPS: [&str; 15] = [
     "explore", "release", "research", "inventory", "judgment",
 ];
 pub const APPROVAL_OF: [&str; 5] = ["brief", "change", "blueprint", "gates", "debt"];
-pub const ASK_OF: [&str; 14] = [
+pub const ASK_OF: [&str; 15] = [
     "brief",
     "change",
     "blueprint",
@@ -385,6 +385,7 @@ pub const ASK_OF: [&str; 14] = [
     "before-checks",
     "goals",
     "parts",
+    "review-limit",
     "stop",
     "close",
 ];
@@ -541,6 +542,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("orchestrator", Str, May),
             ("waits_for", StrOrNull, May),
             ("parts", Obj, May),
+            ("checks_read_brief", Bool, May),
             // The machine gates its color and the paths it planned ask for.
             ("gates", Arr, May),
             // Of a change set aside with a message to the person: how many words it had.
@@ -881,7 +883,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
         }
     }
     if event == "answer" && let Some(parts) = obj.get("parts")
-        && (str_of(v, "of") != "parts" || !agreed_parts(parts))
+        && (!matches!(str_of(v, "of"), "parts" | "review-limit") || !agreed_parts(parts))
     {
         a.errors.push("only an answer of parts takes --part: name each agreed change once, at least two, or omit it to keep the request whole".into());
     }

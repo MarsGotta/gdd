@@ -6,6 +6,7 @@ pub(super) fn role_questions(
     entries: &[Entry],
 ) -> impl Iterator<Item = (usize, &Value, Option<(usize, &Value)>)> {
     let events = log::events(entries);
+    let brief = events.iter().rev().find(|(_, event)| step(event) == "brief").map(|(line, _)| *line);
     let answers: std::collections::BTreeMap<_, _> = events
         .iter()
         .filter_map(|(line, event)| {
@@ -22,6 +23,7 @@ pub(super) fn role_questions(
                 event.get("role_question").map(|question| (line, question))
             }
         })
+        .filter(move |(line, event)| event["brief_reading"] != true || brief.is_none_or(|brief| brief < *line))
         .map(move |(line, event)| (line, event, answers.get(&line).copied()))
 }
 
@@ -134,9 +136,13 @@ pub(super) fn question_fields(
     let real = |text: &str| {
         !text.trim().is_empty() && !text.starts_with('<') && !text.eq_ignore_ascii_case("none")
     };
-    let again = format!(
-        "have the role resend one `question:` line and a `proof:` with the measurement, commit, result, repeat command and output path: gdd report {id} {role} <file>"
-    );
+    let reading = role == "checks" && standalone && l.state.progress.reads_in_checks()
+        && r.question_scope.as_deref() == Some("brief");
+    let again = if reading {
+        format!("have the checks role send one `question:` and cite the brief in `proof:`: gdd report {id} checks <file>")
+    } else {
+        format!("have the role resend one `question:` line and a `proof:` with the measurement, commit, result, repeat command and output path: gdd report {id} {role} <file>")
+    };
     let what = r
         .question
         .as_deref()
@@ -150,11 +156,12 @@ pub(super) fn question_fields(
             Fail::refuse(
                 "question-without-proof",
                 "a role's question needs proof",
-                format!("{again}. Use {}", super::measuring::PROOF),
+                if reading { again.clone() } else { format!("{again}. Use {}", super::measuring::PROOF) },
             )
         })?;
-    let measurement = super::measuring::proof(&l.project.root, Some(proof), &again)?;
+    let measurement = if reading { Value::Null } else { super::measuring::proof(&l.project.root, Some(proof), &again)? };
     let person = match r.question_scope.as_deref() {
+        Some("brief") if reading => question_needs_person(l, &json!({"what": what, "proof": proof}))?,
         None => question_needs_person(l, &json!({"what": what, "proof": proof}))?,
         Some("goal" | "protected") => true,
         Some(_) => {
@@ -165,7 +172,7 @@ pub(super) fn question_fields(
             ));
         }
     };
-    Ok(obj(vec![
+    let mut fields = obj(vec![
         ("role", json!(role)),
         ("what", json!(what)),
         ("proof", json!(proof)),
@@ -176,7 +183,11 @@ pub(super) fn question_fields(
         ("agent", json!(r.agent)),
         ("seconds", json!(standalone.then_some(a.seconds).flatten())),
         ("tokens", json!(standalone.then_some(a.tokens).flatten())),
-    ]))
+    ]);
+    if reading {
+        fields.insert("brief_reading".into(), json!(true));
+    }
+    Ok(fields)
 }
 
 pub(super) fn show_recorded_question(line: usize, question: &Value, out: &mut Out) {

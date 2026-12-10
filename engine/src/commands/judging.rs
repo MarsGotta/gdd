@@ -40,12 +40,15 @@ fn clash_side(l: &Loaded, id: &str, p: &state::Progress) -> Value {
     json!({"id": id, "goal": goal_words(l, id, p), "scenarios": scenario_words(l, id, p)})
 }
 
-fn has_clash_evidence(side: &Value) -> bool {
-    side["goal"].is_string() || side["scenarios"].as_array().is_some_and(|scenarios| !scenarios.is_empty())
+fn awaiting_split(parent: &state::Progress, part: &str) -> bool {
+    parent.asks.iter().any(|ask| ask.of == "parts" && ask.answered
+        && ask.agreed_parts.iter().any(|id| id == part)
+        && parent.brief_line.is_none_or(|brief| brief < ask.line))
 }
 
-fn clash_hash(l: &Loaded, mine: &Value, other: &Value) -> Result<String, String> {
-    git::hash_bytes(&l.project.root, json!([mine, other]).to_string().as_bytes())
+fn clash_hash(l: &Loaded, mine: &Value, other: &Value, shared: Option<&Value>) -> Result<String, String> {
+    let evidence = shared.map_or_else(|| json!([mine, other]), |shared| json!([mine, other, shared]));
+    git::hash_bytes(&l.project.root, evidence.to_string().as_bytes())
 }
 
 fn question(l: &Loaded) -> Option<(usize, &Value)> {
@@ -337,7 +340,7 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
         && !p.built_since_brief() && goal_words(l, id, p).is_some()
     {
         let first = p.brief_line.is_none();
-        if first && part_of(l, id).is_none() && judgment(l, "split").is_none() {
+        if first && l.bp.gate_key() == "checks" && part_of(l, id).is_none() && judgment(l, "split").is_none() {
             return Some(judge("split", "", "decide whether the goal needs more than one change"));
         }
         let nature = if first {
@@ -357,32 +360,26 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
         }
     }
     if p.brief_line.is_some() && !p.built_since_brief() {
+        let scope = brief::clash_scope(&l.project.root, id, &p.brief_files);
         let mine = clash_side(l, id, p);
-        if !has_clash_evidence(&mine) {
-            return None;
-        }
         let events = log::events(&l.entries);
         // A part and the change it was split from hold the same scenarios by the person's choice
         // until the parent is briefed again without them: no clash to judge before (decision 386).
-        let split = |p: &state::Progress, part: &str| p.asks.iter().any(|ask| {
-            ask.of == "parts" && ask.answered && ask.agreed_parts.iter().any(|a| a == part)
-                && p.brief_line.is_none_or(|brief| brief < ask.line)
-        });
         for other in super::alongside::open_changes(ctx, Some(id)) {
             let op = state::Progress::of(&other.id, &l.project.read_log(&other.id));
-            if split(&op, id) || split(&l.state.progress, &other.id) {
+            let other_scope = brief::clash_scope(&l.project.root, &other.id, &op.brief_files);
+            let shared: Vec<_> = scope.intersection(&other_scope).collect();
+            if awaiting_split(&op, id) || awaiting_split(p, &other.id) || shared.is_empty() {
                 continue;
             }
             let theirs = clash_side(l, &other.id, &op);
-            if !has_clash_evidence(&theirs) {
-                continue;
-            }
             if events.iter().rev().find(|(_, v)| {
                 step(v) == "judgment" && v["kind"] == "clash" && v["with"] == other.id
             }).is_some_and(|(line, v)| {
                 let same = v["clash_evidence"].as_str().map_or_else(
                     || same_brief(l, v) && v["other_brief_line"].as_u64() == op.brief_line.map(|n| n as u64),
-                    |hash| clash_hash(l, &mine, &theirs).is_ok_and(|current| current == hash),
+                    |hash| clash_hash(l, &mine, &theirs, v["clash_scope"].is_array().then(|| json!(shared)).as_ref())
+                        .is_ok_and(|current| current == hash),
                 );
                 same && (v["judgment"]["decision"] == "clear" && v["person_reason"].is_null()
                     || v["person_reason"].is_string() && decision_answer(&events, *line).is_some())
@@ -450,7 +447,8 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
         undoes: nature.and_then(|v| v["undoes"].as_str()),
         waits_for: None,
         promise: [None; 3],
-        one_thing: (p.brief_line.is_none() && parent.is_none()).then_some("the split judgment and any answer are in the log"),
+        one_thing: (p.brief_line.is_none() && parent.is_none() && judgment(l, "split").is_some())
+            .then_some("the split judgment and any answer are in the log"),
         part_of: parent.as_deref().filter(|parent| *parent != id),
         message: None,
     }, true);
@@ -834,23 +832,23 @@ fn prompt(
 }
 
 fn clash_input(ctx: &Ctx, l: &Loaded, id: &str, with: Option<&str>) -> R<(Value, Option<usize>)> {
-    let (other, brief_line) = super::alongside::open_changes(ctx, Some(id)).into_iter()
+    let mine = &l.state.progress;
+    let scope = brief::clash_scope(&l.project.root, id, &mine.brief_files);
+    let (other, brief_line, shared) = super::alongside::open_changes(ctx, Some(id)).into_iter()
         .filter(|o| with.is_none_or(|id| id == o.id))
         .find_map(|o| {
             let p = state::Progress::of(&o.id, &l.project.read_log(&o.id));
-            let side = clash_side(l, &o.id, &p);
-            has_clash_evidence(&side).then_some((side, p.brief_line))
+            let other_scope = brief::clash_scope(&l.project.root, &o.id, &p.brief_files);
+            let shared: Vec<_> = scope.intersection(&other_scope).collect();
+            (!awaiting_split(&p, id) && !awaiting_split(mine, &o.id) && !shared.is_empty())
+                .then(|| (clash_side(l, &o.id, &p), p.brief_line, json!(shared)))
         }).ok_or_else(|| Fail::refuse(
-            "no-clash-pair", "there is no other open change with a goal or scenarios to compare",
-            format!("gdd judge {id} clash --with <other open change>"),
+            "no-clash-pair", "no eligible open change shares a scenario id, feature file or rule with this brief",
+            format!("gdd next {id}"),
         ))?;
-    let mine = clash_side(l, id, &l.state.progress);
-    if !has_clash_evidence(&mine) {
-        return Err(Fail::refuse("no-goal", "the change has no recorded request or goal",
-            format!("record the person's words in gdd goal {id} or in the brief, then retry")));
-    }
+    let mine = clash_side(l, id, mine);
     let answer = last_decision_answer(l, "clash", other["id"].as_str());
-    Ok((json!({"change": mine, "other": other, "person_answer": answer}), brief_line))
+    Ok((json!({"change": mine, "other": other, "shared": shared, "person_answer": answer}), brief_line))
 }
 
 fn judgment_object(raw: &str) -> Option<Value> {
@@ -1613,6 +1611,12 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
                 ),
             ));
         }
+        if kind == "split" && l.bp.gate_key() == "gates"
+            && (l.state.progress.checks_read_brief || l.state.progress.brief_line.is_none() && judgment(&l, "split").is_none())
+        {
+            return Err(Fail::refuse("split-in-brief", "the orchestrator proposes parts while briefing the request",
+                format!("gdd brief {id} <files>, or gdd ask {id} --of parts \"<what each part delivers>\"")));
+        }
         let q = if kind == "answer" {
             let (line, q) = question(&l).ok_or_else(|| {
                 Fail::refuse(
@@ -1642,7 +1646,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
         let clash = (kind == "clash").then(|| clash_input(ctx, &l, id, with)).transpose()?;
         let evidence = clash.as_ref().map(|(input, _)| input);
         let with = evidence.and_then(|input| input["other"]["id"].as_str());
-        let hash = evidence.map(|input| clash_hash(&l, &input["change"], &input["other"]))
+        let hash = evidence.map(|input| clash_hash(&l, &input["change"], &input["other"], Some(&input["shared"])))
             .transpose().map_err(Fail::usage)?;
         let prefix = (kind == "scenarios").then(|| scenario_id_prefix(&l, id)).flatten();
         let prompt = prompt(&l, id, kind, evidence, prefix.as_deref(), q.map(|(_, q)| q), stories)?;
@@ -1703,6 +1707,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
                     ("with", json!(with)),
                     ("other_brief_line", json!(clash.as_ref().and_then(|(_, line)| *line))),
                     ("clash_evidence", json!(hash)),
+                    ("clash_scope", evidence.map_or(Value::Null, |input| input["shared"].clone())),
                     ("scenario_id_prefix", json!(prefix)),
                     (
                         "report",

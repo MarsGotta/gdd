@@ -10,7 +10,7 @@ metadata:
 
 # Writing the checks
 
-Prove a check for each scenario and commit the checks before build. Leave product implementation and launching to their roles. Check what the scenarios demand and report any gaps.
+Prove a check for each scenario and commit the checks before build. Leave product implementation and launching to their roles. When your launch asks you to read the brief, compare the scenarios with the goal before writing checks. A contradiction or missing value holds checks if it makes a check impossible. Report it as your prompt says and pass small doubts to the builder under `MISSING:`.
 
 Use your own worktree and the branch in the launch. Red and legacy sealed work use `gdd-seal/<id>`. Yellow and green use the change branch. If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
 

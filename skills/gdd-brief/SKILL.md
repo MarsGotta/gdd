@@ -82,13 +82,11 @@ For observed behavior, start with `gdd brief <id> --nature debt` without feature
 
 ### Reading the brief
 
-Follow `gdd next <id>`. Give unprotected scenarios an independent, read-only reading against the goal before checks. Use the review level, deep by default. Bring protected scenarios to the person for confirmation. The plan can reserve brief approval for any color. A new gate also needs brief approval. Older plans keep their reading rules.
-
-Give the first reader the sealed brief and scenarios, plus the constitution, plan, related work and checks at the base. Accept `pass` when nothing blocks. Wording and other form notes stay in `LATER:`. After a `fix`, revise the seal to answer the substantive gaps. The second reader checks only the first reader's `MISSING:` list. Settle any remaining gaps in a new sealed version. Mark each value you choose for the person `@assumed` and include it in that version's question before checks. When the person changes the request, start with a full reading again.
+Follow `gdd next <id>`. For a new `gdd/2` brief, checks reads the scenarios against the goal in the same launch. Answer a question the goal settles. Revise the brief when a contradiction or missing value blocks a check. Small doubts go to the builder. Bring red scenarios to the person for confirmation. The plan can ask for brief approval on any color. A new gate also needs brief approval.
 
 `gdd judge <id> scenarios` gets the sealed brief and feature files. Its draft changes the affected scenarios. If a gap calls for a prose edit, make that edit in the current brief, then seal and log the revision.
 
-When you need to choose where findings go, launch with `gdd launch <id> reading` without `--run`. Record the destinations with `gdd report <id> reading <file> --went <destinations>`. Put agreed changes and findings that cite the constitution in the brief. Send disputed choices to whoever decides and keep observations in the log. Drop a finding only with a file and line the reader could see that answers it. Seal corrections in the version the person will see.
+Earlier briefs and `gdd/1` plans keep their separate reading. If Next calls for it, follow [the reading instructions](../gdd-review/references/brief.md).
 
 ### Asking for approval
 

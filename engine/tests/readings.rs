@@ -41,6 +41,7 @@ fn modern_blueprint() -> String {
 fn a_cold_reading_uses_the_deep_model_on_the_work_based_ladder() {
     let r = Repo::with(&modern_blueprint());
     yellow_brief(&r, "cold", "src/ui/page.txt");
+    r.keep_separate_reading("cold");
     let launch = r.gdd(&["launch", "cold", "reading"]);
     assert_eq!(launch.facts["level"], "deep", "{}", launch.out);
     assert!(launch.facts["prompt"].as_str().unwrap().contains("at the deep level"));
@@ -55,6 +56,7 @@ fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
     let id = "cart";
     let path = "src/core/cart.txt";
     yellow_brief(&r, id, path);
+    r.keep_separate_reading(id);
     let gap = "@id:cart-1 needs the starting stock";
     let read = r.report(id, "reading", &review_text(
         "fix", "yellow", &format!("MISSING:\n- {gap}\n\nLATER:\n- Simplify the wording.")
@@ -99,6 +101,7 @@ fn a_stopped_reading_leaves_the_same_reading_due() {
     let path = "src/core/cart.txt";
     let gap = "@id:cart-1 needs the starting stock";
     yellow_brief(&r, id, path);
+    r.keep_separate_reading(id);
     let stop = review_text("stop", "yellow", "");
     let stopped = r.report(id, "reading", &stop, &[]);
     assert_eq!(stopped.code, 0, "{}", stopped.out);
@@ -122,6 +125,7 @@ fn a_due_followup_holds_rounds_even_while_another_question_waits() {
     let id = "cart";
     let path = "src/core/cart.txt";
     yellow_brief(&r, id, path);
+    r.keep_separate_reading(id);
     assert_eq!(r.report(id, "reading", &reading_with_a_gap("@id:cart-1 needs the starting stock"), &[]).code, 0);
     a_new_version(&r, id, path);
     assert_eq!(r.gdd(&["ask", id, "--of", "decision", "What quantity is available?"]).code, 0);
@@ -141,6 +145,7 @@ fn higher_risk_or_wider_paths_start_a_new_full_reading() {
         let path = "src/core/cart.txt";
         let gap = "@id:cart-1 needs the starting stock";
         yellow_brief(&r, id, path);
+        r.keep_separate_reading(id);
         assert_eq!(r.report(id, "reading", &reading_with_a_gap(gap), &[]).code, 0);
         if added[0] == "--color" {
             a_new_version(&r, id, path);
@@ -164,6 +169,7 @@ fn wording_keeps_a_brief_moving_and_a_changed_request_starts_a_full_reading() {
     let id = "catalogue";
     let path = "src/core/catalogue.txt";
     yellow_brief(&r, id, path);
+    r.keep_separate_reading(id);
     let read = r.report(id, "reading", &reading(None, "LATER:\n- One behavior per rule."), &[]);
     assert_eq!(read.code, 0, "{}", read.out);
     assert_ne!(next_step(&r, id).0, "brief");

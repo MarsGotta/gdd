@@ -111,7 +111,6 @@ fn a_seal_merge_keeps_shipped_product_files_out_of_test_corrections() {
     r.write(feature, &ok_feature(id));
     assert_ok(r.gdd(&["seal", id, &brief, feature]));
     assert_ok(r.gdd(&["brief", id, &brief, feature, "--goal", r.fixture_goal(), "--paths", css]));
-    assert_ok(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]));
     r.commit_on(seal, None, &[
         ("tests/resume.sh", "grep -q resume src/ui/editor.js # gdd:resume-1\n"),
         (helper, "// support code sealed with the check\n"),
@@ -155,7 +154,6 @@ fn seal_protects_unchanged_fixture(id: &str, merges: usize) {
     assert_ok(r.gdd(&["seal", id, &brief, &feature, fixture]));
     assert!(r.log_lines(id).last().unwrap()["files"][fixture].is_string());
     assert_ok(r.gdd(&["brief", id, &brief, &feature, "--goal", r.fixture_goal(), "--paths", "src/ui/editor.js"]));
-    assert_ok(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]));
     r.commit_on(&seal, None, &[
         (&format!("tests/{id}.sh"), &format!("grep -q ok src/ui/editor.js # gdd:{id}-1\n")),
     ], "Seal the checks");
@@ -349,7 +347,6 @@ fn the_mutation_gate_receives_tests_from_the_whole_change() {
         "--paths",
         "src/ui/widget.js",
     ]));
-    assert_ok(r.report("mutation", "reading", &report_block("gdd-review", "pass"), &[]));
     let sealed = r.commit_on(
         "gdd-seal/mutation",
         None,

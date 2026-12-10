@@ -908,11 +908,14 @@ fn write_ship(
     let mut findings: Vec<_> = observed.into_iter().flat_map(|(_, judgment)| {
         judgment["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str)
     }).map(|warning| format!("{id} {warning}")).collect();
-    if !findings.is_empty() {
+    // What is minor never holds the ship: a backlog that can't take it says so.
+    if !findings.is_empty() || l.state.progress.kept_review()
+        || unjudged.is_some() && l.state.progress.ship_without_review().is_some()
+    {
         findings.extend(open_findings(l));
     }
     if (board.is_file() || !findings.is_empty()) && let Err(fail) = later_to_backlog(l, id, findings, out) {
-        out.say(format!("the follow-up didn't reach the backlog: {}. Add it with gdd backlog add", fail.why));
+        out.say(format!("what its reviews left for later didn't reach the backlog: {}. Add it with gdd backlog add", fail.why));
     }
     // A zone drawn before its code existed can name a path nobody wrote, and what was built
     // for it lands in another zone, or in none. What ships is when it shows.
@@ -1348,11 +1351,19 @@ pub fn finish(ctx: &Ctx, out: &mut Out) {
 }
 
 fn open_findings(l: &Loaded) -> Vec<String> {
-    log::events(&l.entries).into_iter().rev().map(|(_, v)| v)
-        .find(|v| step(v) == "review").filter(|v| v["verdict"] != "pass")
-        .and_then(|v| v["findings"].as_array()).into_iter().flatten()
+    let Some(review) = log::events(&l.entries).into_iter().rev().map(|(_, v)| v)
+        .find(|v| step(v) == "review").filter(|v| v["verdict"] != "pass") else { return vec![] };
+    let mut findings: Vec<_> = review["findings"].as_array().into_iter().flatten()
         .filter_map(|f| f["what"].as_str().map(|what| format!("{} {} {what}", str_of(f, "id"), str_of(f, "where"))))
-        .collect()
+        .collect();
+    findings.extend(review["test_edits"].as_object().into_iter().flatten()
+        .filter(|(_, result)| *result == "loosened").map(|(path, _)| format!("{path} loosened what the check requires")));
+    if l.state.progress.kept_review() {
+        for finding in &mut findings {
+            *finding = format!("{finding} (review of {})", l.state.id);
+        }
+    }
+    findings
 }
 
 /// When the change ships, its reviews' later items and any findings the person kept go to the
