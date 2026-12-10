@@ -910,7 +910,7 @@ fn write_ship(
     }).map(|warning| format!("{id} {warning}")).collect();
     // What is minor never holds the ship: a backlog that can't take it says so.
     if !findings.is_empty() || l.state.progress.kept_review()
-        || unjudged.is_some() && l.state.progress.ship_without_review().is_some()
+        || observed.is_some() && l.state.progress.ship_without_review().is_some()
     {
         findings.extend(open_findings(l));
     }
