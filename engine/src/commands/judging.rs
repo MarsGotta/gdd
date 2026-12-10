@@ -398,7 +398,7 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
 fn draft_step(id: &str) -> state::Next {
     state::Next {
         step: "brief".into(),
-        say: "write the brief from the recorded judgments and seal its files".into(),
+        say: "write the brief and scenarios from the recorded judgments".into(),
         command: format!("gdd brief {id}"),
         blocked: None,
     }
@@ -420,7 +420,7 @@ pub(super) fn draft_brief(ctx: &Ctx, l: &Loaded, id: &str) -> Out {
         Ok(draft) => draft,
         Err(fail) => return out.with_fail(fail),
     };
-    if !to_seal.is_empty() {
+    if !to_seal.is_empty() && (l.state.progress.sealed_any || l.state.git.seal_tip.is_some()) {
         let seal = seal_cmd(ctx, id, &to_seal, false);
         if let Err(fail) = record_inner(ctx, id, "seal", &seal) {
             return seal.with_fail(fail);
@@ -507,13 +507,19 @@ fn draft_files(ctx: &Ctx, l: &Loaded, id: &str) -> R<Draft> {
         let regular = std::fs::symlink_metadata(ctx.root.join(file)).is_ok_and(|m| m.is_file());
         let revised = features.iter().find(|(path, _)| path == file)
             .is_some_and(|(_, text)| regular && std::fs::read_to_string(ctx.root.join(file)).is_ok_and(|body| body == *text));
-        if !regular || working.as_ref() != Some(blob) && !revised
-            || sealed.as_ref() != Some(blob) && !(revised && sealed == working)
+        let seal_moved = l.state.git.seal_tip.is_some()
+            && sealed.as_ref() != Some(blob) && !(revised && sealed == working);
+        if !regular || working.as_ref() != Some(blob) && !revised || seal_moved
         {
+            let (where_, remedy) = if l.state.git.seal_tip.is_some() {
+                (" in the working copy or on the seal", "seal and log")
+            } else {
+                (" in the working copy", "log")
+            };
             return Err(Fail::refuse(
                 "draft-base-moved",
-                format!("{file} differs from the brief's recorded files in the working copy or on the seal"),
-                format!("restore its recorded content and rerun gdd run {id}, or seal and log the intended revision by hand"),
+                format!("{file} differs from the brief's recorded files{where_}"),
+                format!("restore its recorded content and rerun gdd run {id}, or {remedy} the intended revision by hand"),
             ));
         }
     }

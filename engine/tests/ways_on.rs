@@ -448,7 +448,7 @@ fn one_change_goes_alongside_unfinished_standing_checks_and_its_gates_wait_for_t
     let n = next_of(&r, "g1");
     assert_eq!(step_of(&n), "gates", "{}", n.out);
     assert!(n.has("takes them in before its first gates"), "{}", n.out);
-    assert!(command_of(&n).contains("gdd seal g1 --merge-main"), "{}", n.out);
+    assert!(command_of(&n).contains("git merge main"), "{}", n.out);
     assert_eq!(r.gdd(&["gates", "g1"]).facts["refused"], "project-gates");
     r.merge_into("work/g1", &["main"]);
     let g = r.gdd(&["gates", "g1"]);

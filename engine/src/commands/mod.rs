@@ -379,7 +379,7 @@ fn judging_blueprint(ctx: &Ctx, project: &Project, id: &str, entries: &[Entry], 
     let main = git::branch_ref(&git::main_branch(&ctx.root));
     // Once it shipped, Close reads the project's own: the one the main branch holds.
     if p.shipped.is_some() {
-        return project.checked_blueprint_at(&main);
+        return project.checked_blueprint_at(gv.main_tip.as_deref().unwrap_or(&main));
     }
     let brought_to = |head: &String| git::merge_base(&ctx.root, head, &main);
     // Before its brief it has no start of its own, sealed or not: the main branch's is the one.
@@ -435,15 +435,24 @@ fn check_head(ctx: &Ctx) -> R<()> {
 }
 
 fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
+    load_state(ctx, id, false)
+}
+
+fn load_state(ctx: &Ctx, id: &str, recording_landing: bool) -> R<Loaded> {
     check_id(id)?;
     check_refs(ctx)?;
     let project = Project::open(&ctx.root);
     let copy = project.blueprint();
-    if copy.as_ref().is_err_and(|e| e.reason == "plan-conflict") {
-        return Err(copy.unwrap_err());
-    }
     check_head(ctx)?;
     let entries = project.read_log(id);
+    let shipped = entries
+        .iter()
+        .any(|e| e.event().is_some_and(|v| log::is_step(v, "ship")));
+    if !recording_landing && !shipped && copy.as_ref().is_err_and(|e| e.reason == "plan-conflict")
+        && !state::Progress::of(id, &entries).checks_on_branch()
+    {
+        return Err(copy.unwrap_err());
+    }
     let gv = GitView::for_log(
         &ctx.root,
         id,
@@ -451,9 +460,6 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
         ctx.head.as_deref(),
         &entries,
     );
-    let shipped = entries
-        .iter()
-        .any(|e| e.event().is_some_and(|v| log::is_step(v, "ship")));
     let blueprint_log = if shipped { project.read_log("blueprint") } else { vec![] };
     let named = crate::closing::named(&blueprint_log);
     // A revert in the main branch counts against a change in use, as an adjustment record does,
@@ -463,17 +469,31 @@ fn load(ctx: &Ctx, id: &str) -> R<Loaded> {
     let withdrawn = reverts.as_ref().and_then(|r| crate::closing::withdrawn(r, &entries));
     // The copy's is read only where nothing else is: half written, it stops no change that
     // doesn't read it.
-    let bp = match judging_blueprint(ctx, &project, id, &entries, &gv)? {
-        Some(obeyed) => obeyed,
-        // The blueprint's own log records the context and the research before the plan is written.
-        None if log_kind(id) == LogKind::Blueprint && !project.has_blueprint() => Blueprint::unwritten(),
-        None => copy?,
+    let bp = if recording_landing {
+        gv.main_tip.as_deref().and_then(|tip| project.blueprint_at(tip))
+            .or_else(|| copy.ok()).unwrap_or_else(Blueprint::unwritten)
+    } else {
+        let progress = state::Progress::of(id, &entries);
+        let plan = if progress.checks_on_branch() && progress.color_now() != Some("red") {
+            gv.main_tip.as_deref().map(|at| project.checked_blueprint_at(at)).transpose()?.flatten()
+        } else {
+            judging_blueprint(ctx, &project, id, &entries, &gv)?
+        };
+        match plan {
+            Some(obeyed) => obeyed,
+            // The blueprint's own log records context before the plan is written.
+            None if log_kind(id) == LogKind::Blueprint && !project.has_blueprint() => Blueprint::unwritten(),
+            None => copy?,
+        }
     };
     let released = released(&ctx.root, &bp, &blueprint_log, &entries, withdrawn.as_ref());
     let now = time::now();
     let journal = crate::journal::read(&project.journal_path(id));
     let state = state::derive(id, &bp, &entries, &journal, gv, &named, undone, released, now);
     let mut l = Loaded { project, bp, entries, state, fresh_launch: None };
+    if recording_landing {
+        return Ok(l);
+    }
     l.state.git.tests_only = crate::judged::only_tests(&ctx.root, &l.bp, id, &l.state.progress, &l.state.git);
     let p = &l.state.progress;
     let modern = l.bp.gate_key() == "gates" && p.kind == Some(LogKind::Change) && p.shipped.is_none();
@@ -583,7 +603,7 @@ fn load_attempt(ctx: &Ctx, id: &str, step: &str, out: &mut Out) -> R<Loaded> {
     if matches!(step, "brief" | "gates" | "review" | "build" | "checks" | "reading" | "ship")
         && !(step == "gates" && !l.state.progress.owes().is_empty())
     {
-        l.project.require_change_approval(id, &l.state.progress)?;
+        l.project.require_change_approval_at(id, &l.state.progress, l.state.git.main_tip.as_deref())?;
     }
     out.attempt = Some(crate::journal::attempt(step, &l.state.git, &l.entries));
     if step == "gates"

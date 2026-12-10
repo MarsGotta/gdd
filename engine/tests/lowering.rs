@@ -12,7 +12,9 @@ fn briefed(r: &Repo, id: &str, path: &str, extra: &[&str]) -> Run {
     let md = brief_md(r, id);
     let feature = format!("features/{id}.feature");
     r.write(&feature, &ok_feature(id));
-    assert_eq!(r.gdd(&["seal", id, &md, &feature]).code, 0);
+    if !r.log_lines(id).iter().any(|entry| entry["branch_checks"] == true) {
+        assert_eq!(r.gdd(&["seal", id, &md, &feature]).code, 0);
+    }
     let mut args = vec!["brief", id, md.as_str(), feature.as_str(), "--paths", path];
     args.extend_from_slice(extra);
     let b = r.gdd(&args);
@@ -568,7 +570,7 @@ fn color_reads_the_changes_blueprint_and_labels_a_draft_preview() {
     r.commit_on("work/g1", Some("main"), &[PAGE], "Build");
     let live_color = state(&r, "g1")["color"].clone();
     r.write("gdd/blueprint.md", &BLUEPRINT.replace("id: ui\n    color: green", "id: ui\n    color: red"));
-    assert_eq!(r.gdd(&["next", "g1"]).facts["refused"], "needs-approval");
+    assert_eq!(r.gdd(&["next", "g1"]).code, 0);
     for args in [vec!["color", "g1"], vec!["color", "g1", "--paths", PAGE.0]] {
         let c = r.gdd(&args);
         assert_eq!(c.facts["color"], live_color, "{}", c.out);

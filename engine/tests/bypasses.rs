@@ -128,21 +128,18 @@ fn head_never_stands_in_for_a_change_ready_to_ship() {
         "gates"
     );
     r.git(&["merge", "-q", "--no-ff", "-m", "Merge h1", "work/h1"]);
-    // Naming the main branch's tip as the head used to skip the check that the change is ready.
     let s = r.gdd(&["ship", "h1", "--done", "main", "--head", "main"]);
-    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
-    // Naming the judged commit, while the branch that went in holds more than it: refused too.
-    let s = r.gdd(&["ship", "h1", "--done", "main", "--head", &judged]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(s.has("wasn't judged"), "{}", s.out);
-    // A --head that names no commit is never the branch.
+    assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
     let s = r.gdd(&["ship", "h1", "--done", "main", "--head", "nothing-here"]);
     assert_eq!(s.code, 2, "{}", s.out);
     assert_eq!(s.facts["what"], "nothing-here");
-    assert!(
-        shipped(&r, "h1").is_empty(),
-        "nothing was recorded as shipped"
-    );
+    assert!(shipped(&r, "h1").is_empty());
+    let s = r.gdd(&["ship", "h1", "--done", "main", "--head", &judged]);
+    assert_eq!(s.code, 0, "{}", s.out);
+    let ship = &shipped(&r, "h1")[0];
+    assert_eq!(ship["head"], r.git(&["rev-parse", "work/h1"]));
+    assert_eq!(ship["judgment"]["gates"]["head"], judged);
+    assert!(s.has("differs from the commit whose gates passed"), "{}", s.out);
 }
 
 #[test]
@@ -188,7 +185,7 @@ fn a_squash_merge_ships_only_when_main_holds_what_was_judged() {
     r.commit("Squash h3, edited");
     let s = r.gdd(&["ship", "h3", "--done", "main"]);
     assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
-    assert!(s.has("src/ui/page.txt differs"), "{}", s.out);
+    assert!(s.has("git has no evidence"), "{}", s.out);
     // A squash of exactly what was judged.
     r.write("src/ui/page.txt", "a better page\n");
     let squash = r.commit("Squash h3");
@@ -654,7 +651,7 @@ fn the_revert_of_a_squash_is_the_change_undone() {
 }
 
 #[test]
-fn a_squash_that_brings_more_than_was_judged_is_refused() {
+fn a_squash_that_brings_more_than_was_judged_is_recorded() {
     let r = Repo::new();
     green_ready(&r, "q1");
     // The squash holds the judged page, and a change to the core that nobody judged.
@@ -662,9 +659,9 @@ fn a_squash_that_brings_more_than_was_judged_is_refused() {
     r.write("src/core/app.txt", "ok, and something nobody judged\n");
     r.commit("Squash q1");
     let s = r.gdd(&["ship", "q1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    assert_eq!(s.code, 0, "{}", s.out);
     assert!(s.has("src/core/app.txt"), "{}", s.out);
-    assert!(shipped(&r, "q1").is_empty());
+    assert!(shipped(&r, "q1")[0]["judgment"]["warnings"].is_array());
 }
 
 #[test]
@@ -700,16 +697,15 @@ fn a_squash_while_the_branch_holds_more_is_refused() {
     r.write("src/ui/page.txt", "a better page\n");
     r.commit("Squash q3");
     let s = r.gdd(&["ship", "q3", "--done", "main", "--head", &judged]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(s.has("work/q3 is at"), "{}", s.out);
+    assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
     assert!(shipped(&r, "q3").is_empty());
 }
 
 #[test]
-fn a_merged_branch_that_held_more_is_refused_once_it_is_deleted() {
+fn a_merged_branch_that_held_more_is_recorded_even_after_it_is_deleted() {
     let r = tracked_logs_repo();
     green_ready(&r, "m1");
-    r.commit_on(
+    let head = r.commit_on(
         "work/m1",
         None,
         &[("src/ui/page.txt", "a page nobody judged\n")],
@@ -719,10 +715,11 @@ fn a_merged_branch_that_held_more_is_refused_once_it_is_deleted() {
     r.git(&["branch", "-D", "work/m1"]);
     // With no branch left, the judged commit is in main, and so is what came on top of it.
     let s = r.gdd(&["ship", "m1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(s.has("by the merge"), "{}", s.out);
-    assert!(shipped(&r, "m1").is_empty());
-    // The legitimate path: the bookkeeping, the platform's merge, the branch deleted.
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert_eq!(shipped(&r, "m1")[0]["head"], head);
+    assert!(s.has("differs from the commit whose gates passed"), "{}", s.out);
+    // The bookkeeping receipt survives deletion of the platform's merged branch.
+    let r = tracked_logs_repo();
     green_ready(&r, "m2");
     let bk = r.gdd(&["ship", "m2", "--bookkeeping"]);
     assert_eq!(bk.code, 0, "{}", bk.out);
@@ -739,7 +736,7 @@ fn a_merged_branch_that_held_more_is_refused_once_it_is_deleted() {
 fn a_fast_forward_is_bounded_by_what_comes_after_it() {
     let r = Repo::new();
     green_ready(&r, "f1");
-    let unjudged = r.commit_on(
+    r.commit_on(
         "work/f1",
         None,
         &[("src/ui/page.txt", "a page nobody judged\n")],
@@ -748,12 +745,9 @@ fn a_fast_forward_is_bounded_by_what_comes_after_it() {
     r.git(&["merge", "-q", "--ff-only", "work/f1"]);
     r.git(&["branch", "-D", "work/f1"]);
     let s = r.gdd(&["ship", "f1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "which-tip", "{}", s.out);
-    assert!(s.has("--head"), "{}", s.out);
-    // Naming the commit nobody judged as the tip: the state on it isn't ready to ship.
-    let s = r.gdd(&["ship", "f1", "--done", "main", "--head", &unjudged]);
-    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
-    assert!(shipped(&r, "f1").is_empty());
+    assert_eq!(s.code, 0, "{}", s.out);
+    let record = &shipped(&r, "f1")[0];
+    assert_eq!(record["head"], record["judgment"]["gates"]["head"]);
     // A fast-forward whose branch says where it ended, with someone else's commit after it.
     let judged = green_ready(&r, "f2");
     r.git(&["merge", "-q", "--ff-only", "work/f2"]);
@@ -777,8 +771,9 @@ fn a_fast_forward_is_bounded_by_what_comes_after_it() {
     r.git(&["merge", "-q", "--ff-only", "work/f3"]);
     r.git(&["branch", "-D", "work/f3"]);
     let s = r.gdd(&["ship", "f3", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "which-tip", "{}", s.out);
-    assert!(shipped(&r, "f3").is_empty());
+    assert_eq!(s.code, 0, "{}", s.out);
+    let record = &shipped(&r, "f3")[0];
+    assert_eq!(record["head"], record["judgment"]["gates"]["head"]);
 }
 
 // ----- 6. a ref is never taken for an option of git -----
@@ -1489,8 +1484,8 @@ fn a_branch_merged_by_hand_before_its_gates_is_never_judged_against_itself() {
     let lines = r.log_lines("g1").len();
     let g = r.gdd(&["gates", "g1"]);
     assert_eq!(g.facts["refused"], "unjudged", "{}", g.out);
-    assert!(g.has("is already in main: it was merged before its gates ran"), "{}", g.out);
-    assert!(g.has("gdd ask g1 --of stop"), "{}", g.out);
+    assert!(g.has("is already in main"), "{}", g.out);
+    assert!(g.has("gdd ship g1 --done"), "{}", g.out);
     assert_eq!(r.log_lines("g1").len(), lines, "nothing was written");
     // A fast-forward leaves it in the same place.
     let r = Repo::new();

@@ -6,9 +6,11 @@ use common::*;
 #[test]
 fn merge_main_updates_the_builder_worktree_after_its_changes_are_saved() {
     let r = Repo::new();
-    let brief = r.gdd(&["brief", "c1", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
+    let file = brief_md(&r, "c1");
+    assert_eq!(r.gdd(&["seal", "c1", &file]).code, 0);
+    let brief = r.gdd(&["brief", "c1", &file, "--nature", "tidy", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
-    let built = r.commit_on("work/c1", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+    let built = r.commit_on("work/c1", Some("gdd-seal/c1"), &[("src/ui/page.txt", "built\n")], "Build the page");
     let worktree = r.path("../builder's copy");
     let path = worktree.to_str().unwrap();
     r.git(&["worktree", "add", "-q", path, "work/c1"]);
@@ -52,7 +54,9 @@ fn merge_main_updates_the_builder_worktree_after_its_changes_are_saved() {
 #[test]
 fn merge_main_without_a_builder_leaves_the_new_seal_ready_for_one() {
     let r = Repo::new();
-    let brief = r.gdd(&["brief", "c1", "--nature", "tidy", "--paths", "src/ui/page.txt"]);
+    let file = brief_md(&r, "c1");
+    assert_eq!(r.gdd(&["seal", "c1", &file]).code, 0);
+    let brief = r.gdd(&["brief", "c1", &file, "--nature", "tidy", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     r.write("README.md", "from main\n");
     r.commit("Advance main");
@@ -123,8 +127,7 @@ fn color_rises_and_what_no_zone_covers_is_never_green() {
         "features/c1.feature",
         "Feature: The page and the app change together\n",
     );
-    let md = brief_md(&r, "c1");
-    assert_eq!(r.gdd(&["seal", "c1", &md, "features/c1.feature"]).code, 0);
+    brief_md(&r, "c1");
     let command = next["command"]
         .as_str()
         .unwrap()
@@ -195,7 +198,6 @@ fn a_color_that_rose_goes_back_to_brief_whatever_the_verdict() {
         // The new brief, its approval and its checks: the judging starts over at yellow.
         r.write("features/c1.feature", &ok_feature("c1"));
         let md = brief_md(&r, "c1");
-        assert_eq!(r.gdd(&["seal", "c1", &md, "features/c1.feature"]).code, 0);
         let command = next["command"]
             .as_str()
             .unwrap()
@@ -219,10 +221,10 @@ fn a_color_that_rose_goes_back_to_brief_whatever_the_verdict() {
         ]);
         assert_eq!(yes.code, 0, "{verdict}: {}", yes.out);
         r.commit_on(
-            "gdd-seal/c1",
+            "work/c1",
             None,
-            &[("tests/c1.sh", "true # gdd:c1-1\n")],
-            "Seal",
+            &[(&md, &r.read(&md)), ("features/c1.feature", &r.read("features/c1.feature")), ("tests/c1.sh", "true # gdd:c1-1\n")],
+            "Commit the revised brief and checks",
         );
         let sealed = r.report("c1", "checks", &sealed_case("c1"), &[]);
         assert_eq!(sealed.code, 0, "{verdict}: {}", sealed.out);

@@ -42,15 +42,21 @@ pub fn commit_on(
     files: &[String],
     message: &str,
 ) -> Result<Sealed, String> {
-    let reference = reference.to_string();
-    let old = git::commit_of(root, &reference);
-    if let Some(o) = &old
-        && o != parent
-    {
-        return Err(format!(
-            "{reference} is at {o}, not at {parent}: seal on top of its tip"
-        ));
+    let old = git::commit_of(root, reference);
+    if let Some(old) = &old && old != parent {
+        return Err(format!("{reference} is at {old}, not at {parent}: commit on top of its tip"));
     }
+    let committed = commit_files(root, parent, files, message)?;
+    if !committed.unchanged {
+        let expected = old.unwrap_or_else(|| "0".repeat(parent.len()));
+        git::out(root, &["update-ref", reference, &committed.commit, &expected])?;
+    }
+    Ok(committed)
+}
+
+/// Write the commit without moving a ref, so an ordinary change branch can advance with its
+/// checkout intact.
+pub(crate) fn commit_files(root: &Path, parent: &str, files: &[String], message: &str) -> Result<Sealed, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let index = dir.path().join("index").to_string_lossy().to_string();
     let env = [("GIT_INDEX_FILE", index.as_str())];
@@ -86,9 +92,6 @@ pub fn commit_on(
         });
     }
     let commit = git::out(root, &["commit-tree", &tree, "-p", parent, "-m", message])?;
-    let zero = "0".repeat(parent.len());
-    let expected_old = old.unwrap_or(zero);
-    git::out(root, &["update-ref", &reference, &commit, &expected_old])?;
     for (f, h) in &sealed {
         let at = git::blob_at(root, &commit, f);
         if at.as_deref() != Some(h.as_str()) {

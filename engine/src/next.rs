@@ -367,6 +367,7 @@ pub fn follow_up(id: &str, of: &str, version: i64, asked: usize) -> String {
 /// waits while the main branch holds changes the change lacks.
 fn ship_step(id: &str, git: &GitView) -> Next {
     let (behind, merge) = match git.behind(id) {
+        Some((why, way)) if git.checks_on_branch => (format!(". A local merge waits: {why}. {way}"), way),
         Some((why, _)) => (
             format!(". A local merge waits: {why}. Take main into the seal and follow the next step it gives"),
             format!("gdd seal {id} --merge-main"),
@@ -852,6 +853,7 @@ fn from_the_build_on(
     let gates_on_head = p
         .last_gates
         .as_ref()
+        .filter(|_| !git.gate_plan_changed && !git.main_after_failed_gates)
         .filter(|g| match (&g.head, &git.head) {
             (Some(a), Some(b)) => git.stands_for(a, b),
             _ => true,
@@ -865,7 +867,7 @@ fn from_the_build_on(
         };
         if !p.skips_build()
             && let Some(failed) = p.failed_gates().filter(moved)
-            && (!p.seal_since_gates || git.seal_brought_more)
+            && !git.main_after_failed_gates && (!p.seal_since_gates || git.seal_brought_more)
         {
             // That round is a new one, and its report is refused where a cap has no room, also
             // one held for a build that waits to be judged: the person hears of the cap first.

@@ -204,16 +204,36 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         let Some(id) = id else {
             let project = Project::open(&ctx.root);
             let mut questions = vec![];
+            let project_ctx = Ctx { branch: None, head: None, ..ctx.clone() };
+            let mut landings = Vec::new();
             for id in project.log_ids() {
-                super::waiting::show_role_questions(&project.read_log(&id), &id, out, &mut questions);
+                let recorded = shipping::record_seen_landing(&project_ctx, &id, out)?;
+                let entries = project.read_log(&id);
+                if recorded {
+                    landings.push(id.clone());
+                } else {
+                    for warning in state::Progress::of(&id, &entries).landing_warnings {
+                        out.say(format!("{id}: {warning}."));
+                    }
+                }
+                super::waiting::show_role_questions(&entries, &id, out, &mut questions);
             }
             if !questions.is_empty() {
                 out.fact("questions", json!(questions));
             }
+            if !landings.is_empty() {
+                out.fact("landed", json!(landings));
+            }
             return next_project(ctx, out);
         };
+        let recorded = shipping::record_seen_landing(ctx, id, out)?;
         let mut l = load_next(ctx, id)?;
-        if id != "blueprint" {
+        if !recorded {
+            for warning in &l.state.progress.landing_warnings {
+                out.say(format!("{id}: {warning}."));
+            }
+        }
+        if id != "blueprint" && l.state.progress.shipped.is_none() {
             l.project.require_change_approval(id, &l.state.progress)?;
         }
         let automated = for_run(ctx, &l, id);
@@ -406,7 +426,15 @@ fn next_project(ctx: &Ctx, out: &mut Out) -> R<()> {
     }
     show_blueprint_approval(&project, &bp, out);
     if project.has_plan_approval() {
-        project.require_current_approval()?;
+        if let Err(fail) = project.require_current_approval() {
+            if !out.facts.contains_key("landed") {
+                return Err(fail);
+            }
+            out.say(fail.why.to_string());
+            if let Some(instead) = fail.instead {
+                out.act(instead.to_string());
+            }
+        }
     } else {
         out.act(format!("Before briefing a change, have the person approve the plan. {}", project.approval_command()));
     }

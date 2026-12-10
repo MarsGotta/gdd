@@ -76,7 +76,7 @@ For each scenario, propose the lowest rung that can see its outcome. Reuse the g
 
 When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<id>.md`. Leave out path, zone and color estimates unless one helps explain a decision. Keep the scenario ids, links and choices the person needs to read. Fill the required Closing it fields from the recorded goal and write the way back in the form the layer asks for. Keep goal evidence in the goal record when revising a brief.
 
-Seal the brief, its scenarios and the files they depend on with `gdd seal <id> <files>`. Record it with `gdd brief` using the sealed files, nature and goal as applicable. Mention the oldest goals awaiting a verdict and keep the new work moving. Compare overlapping scenarios and goals for disagreements to take to the person before building. Overlapping files can wait until merge.
+Record the brief and scenario files with `gdd brief <id> <files>`, including its nature and goal as applicable. A new red brief gets a seal. If the change already has a seal, put revisions there with `gdd seal <id> <files>` before recording them. Mention the oldest goals awaiting a verdict and keep the new work moving. Compare overlapping scenarios and goals for disagreements to take to the person before building. Overlapping files can wait until merge.
 
 For observed behavior, start with `gdd brief <id> --nature debt` without feature files. Give each observed scenario an `@id` and `@observed` in the project copy that holds the change log. Have the person run `gdd confirm <id> <scenario> --who <person>` before sealing the confirmed scenario.
 
@@ -96,6 +96,6 @@ If the color calls for no brief approval, tell the person in one sentence what t
 
 When approval is due, explain what the change will do in the person's language. Start with the rules they'll notice, theirs in their words and then yours marked as yours. Include each added or changed rule, each assumption and each scenario without a rule once. Include how they will know the goal helped and where they will look. For work without a goal verdict, include its close condition. Give them any decision still open and end with one question a yes answers.
 
-Name the files with their scenarios. Show the files beside the message when you group rules, and on red always show them as sealed. Recommend approval on a pull request from `gdd-seal/<id>`, especially on red. Leave that request unmerged so the approved files ship with the change. Send the message you recorded with `gdd ask <id> --of brief "<question>" --message .gdd/approval.txt` as written.
+Name the files with their scenarios. Show the files beside the message when you group rules, and on red always show them as sealed. For a sealed brief, recommend approval on a pull request from `gdd-seal/<id>`. Leave that request unmerged so the approved files ship with the change. Send the message you recorded with `gdd ask <id> --of brief "<question>" --message .gdd/approval.txt` as written.
 
 If the person edits the brief, a role stops or the color rises, open `references/brief-versions.md` before revising it.

@@ -72,7 +72,7 @@ fn a_failure_that_disappeared_blocks_if_it_comes_back() {
 }
 
 #[test]
-fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
+fn an_observed_scenario_cannot_enter_the_checks_until_confirmed() {
     let r = Repo::new();
     let path = "features/coupon.feature";
     let observed = "Feature: Coupon\n  @id:valid-coupon @brief:a1 @observed\n  Scenario: A valid coupon\n    Given a valid coupon\n    When a customer uses it\n    Then the cart applies the discount\n";
@@ -88,29 +88,22 @@ fn an_observed_scenario_cannot_enter_the_seal_until_confirmed() {
     }
     let brief = r.gdd_as_is(&["brief", "a1", "--nature", "debt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
-    let seal = r.gdd_as_is(&["seal", "a1", path]);
-    assert_eq!(seal.facts["reason"], "observed", "{}", seal.out);
-    r.write(path, &observed.replace(" @observed", ""));
-    let unconfirmed = r.gdd_as_is(&["seal", "a1", path]);
-    assert_eq!(
-        unconfirmed.facts["reason"], "observed",
-        "{}",
-        unconfirmed.out
-    );
-    r.write(path, observed);
+    r.commit_on("work/a1", Some("main"), &[(path, observed), ("tests/coupon.sh", "grep -q . src/ui/page.txt\n")], "Write the debt checks");
+    let checks = || r.report("a1", "checks", &report_block("gdd-checks", "sealed"), &[]);
+    let unconfirmed = checks();
+    assert_eq!(unconfirmed.facts["reason"], "observed", "{}", unconfirmed.out);
+    r.commit_on("work/a1", None, &[(path, &observed.replace(" @observed", ""))], "Remove the tag without approval");
+    let unconfirmed = checks();
+    assert_eq!(unconfirmed.facts["reason"], "observed", "{}", unconfirmed.out);
     let confirm = r.gdd_as_is(&["confirm", "a1", "valid-coupon", "--who", "Person"]);
     assert_eq!(confirm.code, 0, "{}", confirm.out);
-    assert!(r.read(path).contains("@id:valid-coupon @brief:a1"));
     assert!(!r.read(path).contains("@observed"));
-    let seal = r.gdd_as_is(&["seal", "a1", path]);
-    assert_eq!(seal.code, 0, "{}", seal.out);
-    r.commit_on("gdd-seal/a1", None, &[("tests/coupon.sh", "grep -q . src/ui/page.txt
-")], "Seal the coupon check");
-    let checks = r.report("a1", "checks", &report_block("gdd-checks", "sealed"), &[]);
-    assert_eq!(checks.code, 0, "{}", checks.out);
+    r.commit_on("work/a1", None, &[(path, &format!("{}\n", r.read(path)))], "Commit the confirmed scenario");
+    let report = checks();
+    assert_eq!(report.code, 0, "{}", report.out);
     let gates = r.gdd(&["gates", "a1"]);
     assert_eq!(gates.code, 0, "{}", gates.out);
-    assert!(r.git(&["show", "gdd-seal/a1:features/coupon.feature"]).contains("@id:valid-coupon"));
+    assert!(r.git(&["show", "work/a1:features/coupon.feature"]).contains("@id:valid-coupon"));
 }
 
 #[test]
@@ -200,19 +193,17 @@ fn comparison_uses_the_recorded_start_when_the_builder_branches_from_an_old_fail
 }
 
 #[test]
-fn comparison_moves_to_the_layers_recorded_merge_of_main() {
+fn comparison_moves_to_main_when_the_change_branch_takes_it_in() {
     let r = comparison("if grep -qx fixed src/ui/page.txt; then exit 0; fi; cat src/ui/page.txt; exit 1");
     r.write(PAGE, "fixed\n");
     r.commit("Start with a passing gate");
     let brief = r.gdd(&["brief", "merge-debt", "--paths", PAGE]);
     assert_eq!(brief.code, 0, "{}", brief.out);
+    r.git(&["branch", "work/merge-debt", "main"]);
     r.write(PAGE, "old assertion\n");
-    r.commit("A failure on main after the brief");
-    let seal = r.gdd(&["seal", "merge-debt", "--merge-main"]);
-    assert_eq!(seal.code, 0, "{}", seal.out);
-    let baseline = seal.facts["commit"].as_str().unwrap();
-
-    r.commit_on("work/merge-debt", Some(baseline), &[(PAGE, "old assertion\n\n")], "Edit the page");
+    let baseline = r.commit("A failure on main after the brief");
+    r.merge_into("work/merge-debt", &["main"]);
+    r.commit_on("work/merge-debt", None, &[(PAGE, "old assertion\n\n")], "Edit the page");
     let build = r.report("merge-debt", "build", &report_block("gdd-build", "done"), &[]);
     assert_eq!(build.code, 0, "{}", build.out);
     let gates = r.gdd(&["gates", "merge-debt"]);

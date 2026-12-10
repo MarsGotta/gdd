@@ -681,3 +681,84 @@ fn a_correction_that_breaks_the_scenario_goes_back_to_build_with_the_answer() {
         "the lookup would include inactive windows and break the scenario, so the helper stays as sealed",
     );
 }
+
+#[test]
+fn ordinary_checks_commit_on_the_change_branch_and_the_gates_protect_the_brief() {
+    for (color, product) in [("green", "src/ui/widget.js"), ("yellow", "src/core/widget.js")] {
+        let r = Repo::new();
+        let id = "branch-checks";
+        let prose = "gdd/briefs/branch-checks.md";
+        let feature = "features/branch-checks.feature";
+        let test = "tests/branch-checks.sh";
+        let fixture = "fixtures/branch-checks.txt";
+        let scenario = ok_feature(id);
+        r.write(prose, "# The change\n");
+        let brief = r.read(prose);
+        r.write(feature, &scenario);
+        let recorded = assert_ok(r.gdd(&["brief", id, prose, feature, "--paths", product]));
+        assert_eq!(recorded.facts["color"], color);
+        if color == "yellow" {
+            assert_ok(r.gdd(&["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", feature]));
+        }
+        assert!(!git_ok(&r.root, &["show-ref", "--verify", "refs/heads/gdd-seal/branch-checks"]));
+        let launch = assert_ok(r.gdd(&["launch", id, "checks"]));
+        assert!(launch.has("work/branch-checks"), "{}", launch.out);
+        let start = r.commit_on("work/branch-checks", Some("main"),
+            &[(prose, &brief), (feature, &scenario), (test, "true\n"), (fixture, "original\n")], "Write checks");
+        assert_ok(r.report(id, "checks", &sealed_case(id), &[]));
+        let recorded = r.log_lines(id).pop().unwrap();
+        assert_eq!(recorded["seal"]["commit"], start);
+        assert_eq!(recorded["seal"]["checks"][fixture], r.git(&["rev-parse", &format!("{start}:{fixture}")]));
+        r.commit_on("work/branch-checks", None, &[(feature, "Feature: Changed\n"), (product, "built\n")], "Build");
+        assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]));
+        let gates = r.gdd(&["gates", id]);
+        assert_eq!(gates.facts["refused"], "brief-changed", "{}", gates.out);
+        assert!(gates.has(feature), "{}", gates.out);
+    }
+}
+
+#[test]
+fn the_reviewer_sees_a_builder_edit_to_a_fixture_written_by_checks() {
+    let r = Repo::new();
+    let id = "edited-fixture";
+    let prose = brief_md(&r, id);
+    let scenario_path = format!("features/{id}.feature");
+    let test = format!("tests/{id}.sh");
+    let fixture = "fixtures/expected.txt";
+    let branch = format!("work/{id}");
+    let scenario = ok_feature(id);
+    r.write(&scenario_path, &scenario);
+    assert_ok(r.gdd(&["brief", id, &prose, &scenario_path, "--paths", "src/ui/widget.js"]));
+    let brief = r.read(&prose);
+    let start = r.commit_on(&branch, Some("main"), &[
+        (&prose, &brief), (&scenario_path, &scenario), (&test, "true\n"), (fixture, "expected\n"),
+    ], "Write the checks");
+    assert_ok(r.report(id, "checks", &sealed_case(id), &[]));
+    r.commit_on(&branch, None, &[(fixture, "changed by builder\n"), ("src/ui/widget.js", "built\n")], "Build");
+    assert_ok(r.report(id, "build", &report_block("gdd-build", "done"), &[]));
+    let build = r.log_lines(id).pop().unwrap();
+    assert_eq!(build["touched_color"], "yellow", "{build}");
+    assert_eq!(build["test_edits"], serde_json::json!([fixture]));
+    let gates = assert_ok(r.gdd(&["gates", id]));
+    assert_eq!(gates.facts["start"], start);
+    let launch = assert_ok(r.gdd(&["launch", id, "review"]));
+    assert!(launch.has(fixture) && launch.has("+changed by builder"), "{}", launch.out);
+    let pass = r.review_pass(id, "yellow", "");
+    assert_eq!(r.report(id, "review", &pass, &[]).facts["refused"], "test-edits-unreviewed");
+    let pass = pass.replace("caught: none", &format!("caught: none\ntest-edit: {fixture} | yes"));
+    assert_ok(r.report(id, "review", &pass, &[]));
+}
+
+#[test]
+fn briefing_red_work_keeps_its_own_seal() {
+    let r = Repo::new();
+    let id = "red-seal";
+    let prose = brief_md(&r, id);
+    let feature = format!("features/{id}.feature");
+    r.write(&feature, &ok_feature(id));
+    assert_ok(r.gdd(&["brief", id, &prose, &feature, "--paths", "src/pay/pay.txt"]));
+    let brief = r.log_lines(id).pop().unwrap();
+    let tip = r.git(&["rev-parse", "refs/heads/gdd-seal/red-seal"]);
+    assert_eq!(brief["seal"], tip);
+    assert_eq!(brief["color"]["color"], "red");
+}

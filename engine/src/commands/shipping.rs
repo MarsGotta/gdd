@@ -221,7 +221,12 @@ fn check_floor(l: &Loaded, id: &str, start: &str, judged: &str) -> R<bool> {
     let no_floor = |why| Fail::refuse("missing-floor", why, format!(
         "have the checks role add the form and start gates in this change, then run them on the build: gdd launch {id} checks"
     ));
-    let plan = l.project.checked_blueprint_at(start)?.ok_or_else(|| {
+    let plan_at = if l.state.progress.checks_on_branch() {
+        l.state.git.main_tip.as_deref().unwrap_or(start)
+    } else {
+        start
+    };
+    let plan = l.project.checked_blueprint_at(plan_at)?.ok_or_else(|| {
         no_floor("the first new change needs the form and start gates in the plan at its seal")
     })?;
     let mut floor = crate::ship::floor_gates(&plan);
@@ -629,13 +634,14 @@ impl Aside {
 /// copy's version, which is what the branch holds.
 fn merge_judged(
     ctx: &Ctx,
+    l: &Loaded,
     id: &str,
     branch: &str,
-    main: &str,
     tip: &str,
     aside: &Aside,
     out: &mut Out,
 ) -> R<()> {
+    let main = &l.state.git.main;
     let now = git::commit_of(&ctx.root, &format!("refs/heads/{branch}"));
     if now.as_deref() != Some(tip) {
         aside.put_back(ctx, true, out);
@@ -688,9 +694,11 @@ fn merge_judged(
                         format!(" in {}", conflicts.join(", "))
                     }
                 ),
-                format!(
-                    "bring the change up to date with gdd seal {id} --merge-main, then follow gdd next {id}"
-                ),
+                if l.state.progress.checks_on_branch() {
+                    format!("on {branch}, run git merge {}, resolve the conflict, then run gdd gates {id}", gates::quote(main))
+                } else {
+                    format!("bring the change up to date with gdd seal {id} --merge-main, then follow gdd next {id}")
+                },
             ));
         }
     }
@@ -714,7 +722,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
         }
         let tip = bookkeeping_on_branch(ctx, &l, id, &head, &judged, &branch, out)?;
         let aside = Aside::take(ctx, id, &tip, out)?;
-        merge_judged(ctx, id, &branch, &main, &tip, &aside, out)?;
+        merge_judged(ctx, &l, id, &branch, &tip, &aside, out)?;
         let back = aside.put_back(ctx, false, out);
         if !back.is_empty() {
             out.say(format!(
@@ -741,7 +749,7 @@ pub fn ship_merge(ctx: &Ctx, id: &str) -> Out {
             git::short(&tip),
             git::short(&main_tip)
         ));
-        let line = write_ship(&l, id, &main_tip, &tip, (None, &[], None), out)?;
+        let line = write_ship(&l, id, &main_tip, &tip, None, out)?;
         carry_plan_approval(ctx, &l, id, &main_tip, line, out);
         remove_copies(ctx, id, out);
         out.fact("line", line);
@@ -809,7 +817,7 @@ fn write_ship(
     id: &str,
     place: &str,
     head: &str,
-    (matched_in, behind, unjudged): (Option<&str>, &[String], Option<&str>),
+    observed: Option<(&Landing, &Value)>,
     out: &mut Out,
 ) -> R<usize> {
     let main = git::main_branch(&l.project.root);
@@ -820,15 +828,18 @@ fn write_ship(
         ("color", json!(color)),
         ("head", json!(head)),
     ]);
-    if let Some(at) = matched_in {
-        m.insert("matched".into(), json!("content"));
-        m.insert("in".into(), json!(at));
-    }
-    if !behind.is_empty() {
-        m.insert("behind".into(), json!(behind));
-    }
-    if let Some(why) = unjudged {
-        m.insert("unjudged".into(), json!(why));
+    let mut behind = &[][..];
+    if let Some((landing, judgment)) = observed {
+        m.insert("in".into(), json!(landing.at));
+        m.insert("color".into(), judgment["color"].clone());
+        m.insert("judgment".into(), judgment.clone());
+        if landing.squashed {
+            m.insert("matched".into(), json!("content"));
+        }
+        behind = &landing.behind;
+        if !behind.is_empty() {
+            m.insert("behind".into(), json!(behind));
+        }
     }
     let board = l.project.path("gdd/backlog.md");
     let item_id = std::fs::read_to_string(&board).ok().and_then(|text| {
@@ -861,7 +872,7 @@ fn write_ship(
     if board.is_file() {
         let own = l.project.blueprint_at(&git::branch_ref(&main)).unwrap_or_else(|| l.bp.clone());
         let mut item = None;
-        change_backlog(&l.project.root, |text| {
+        let updated = change_backlog(&l.project.root, |text| {
             let items = backlog::items(text);
             let Some(i) = items.iter().find(|i| Some(&i.id) == item_id.as_ref()) else {
                 return Ok(None);
@@ -884,22 +895,24 @@ fn write_ship(
                     .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
             }
             Ok((updated != text).then_some(updated))
-        })?;
-        if let Some((item, state)) = item {
+        });
+        if let Err(fail) = updated {
+            out.say(format!("couldn't mark the shipped item in the backlog: {}", fail.why));
+        } else if let Some((item, state)) = item {
             out.say(format!("{item} is {state} in the backlog"));
             out.fact("backlog", json!(item));
         } else {
             out.say(format!("no backlog item names {id}"));
         }
-        // What is minor never holds the ship: a backlog that can't take it says so.
-        let findings = if unjudged.is_some() && l.state.progress.ship_without_review().is_some() {
-            open_findings(l)
-        } else {
-            Vec::new()
-        };
-        if let Err(fail) = later_to_backlog(l, id, findings, out) {
-            out.say(format!("what its reviews left for later didn't reach the backlog: {}. Add it with gdd backlog add", fail.why));
-        }
+    }
+    let mut findings: Vec<_> = observed.into_iter().flat_map(|(_, judgment)| {
+        judgment["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str)
+    }).map(|warning| format!("{id} {warning}")).collect();
+    if !findings.is_empty() {
+        findings.extend(open_findings(l));
+    }
+    if (board.is_file() || !findings.is_empty()) && let Err(fail) = later_to_backlog(l, id, findings, out) {
+        out.say(format!("the follow-up didn't reach the backlog: {}. Add it with gdd backlog add", fail.why));
     }
     // A zone drawn before its code existed can name a path nobody wrote, and what was built
     // for it lands in another zone, or in none. What ships is when it shows.
@@ -937,196 +950,271 @@ fn write_ship(
     Ok(line)
 }
 
+struct Landing {
+    head: String,
+    at: String,
+    squashed: bool,
+    behind: Vec<String>,
+    copied_logs: Vec<String>,
+    unknown_tail: bool,
+    paths: Vec<String>,
+}
+
+/// Find the first commit on main that held the exact work of this branch. Ancestry identifies
+/// merges and fast-forwards even if the merge itself changed files. For rewritten history,
+/// every changed product file must match, and at least one must have arrived at that commit.
+fn find_landing(root: &Path, id: &str, p: &state::Progress, git: &GitView, head: &str, main: &str) -> Option<Landing> {
+    let start = p.base.as_deref().or(p.start.as_deref())
+        .or_else(|| p.last_review.as_ref()?.start.as_deref())?;
+    if head == start || !git::is_ancestor(root, start, head)
+        || log_kind(id) == LogKind::Change && !p.checks_only() && p.start.as_deref() == Some(head)
+    {
+        return None;
+    }
+    let in_history = git::is_ancestor(root, head, main);
+    let common = git::merge_base(root, if in_history { start } else { head }, main)?;
+    if common == main {
+        return None;
+    }
+    let mut paths: Vec<_> = git::diff_names(root, &common, head).ok()?.into_iter()
+        .filter(|file| !crate::judged::is_bookkeeping(file)).collect();
+    if paths.is_empty() {
+        return None;
+    }
+    let line = git::first_parents(root, &common, main).ok()?;
+    let (at, first) = if in_history {
+        let i = line.partition_point(|commit| !git::is_ancestor(root, head, commit));
+        let at = line.get(i)?;
+        (at, at)
+    } else {
+        let mut touched = line.iter().filter(|commit| {
+            git::changed_by(root, commit).is_ok_and(|changed| changed.iter().any(|file| paths.contains(file)))
+        });
+        let first = touched.next()?;
+        let at = std::iter::once(first).chain(touched).find(|commit| {
+            crate::ship::same_landed_files(root, head, commit, &paths)
+        })?;
+        (at, first)
+    };
+    let merged_head = (in_history && at != head).then(|| git::parents(root, at).into_iter()
+        .skip(1).find(|parent| git::is_ancestor(root, head, parent))).flatten();
+    let head = if let Some(parent) = merged_head.as_deref() {
+        paths = git::diff_names(root, &common, parent).ok()?.into_iter()
+            .filter(|file| !crate::judged::is_bookkeeping(file)).collect();
+        parent
+    } else {
+        head
+    };
+    let before = format!("{first}^1");
+    let from = if in_history && at == head { common.as_str() } else { &before };
+    let changed = git::diff_names(root, from, at).ok()?;
+    if !changed.iter().any(|file| paths.contains(file))
+        && !crate::ship::same_landed_files(root, head, at, &paths)
+    {
+        return None;
+    }
+    let receipts = crate::judged::bookkeeping_commits(root, id);
+    let copied_logs = changed.iter().filter(|file| crate::judged::is_bookkeeping(file))
+        .filter(|file| {
+            let hash = git::blob_at(root, at, file);
+            !receipts.iter().any(|(_, files)| files.get(*file) == hash.as_ref() && hash.is_some())
+        }).cloned().collect();
+    let behind = git::diff_names(root, head, at).ok()?.into_iter()
+        .filter(|file| !crate::judged::is_bookkeeping(file)).collect();
+    let unknown_tail = git.branch.is_none() && in_history && head == at && at != main
+        && !crate::judged::only_bookkeeping(root, id, at, main);
+    Some(Landing { head: head.into(), at: at.clone(), squashed: !in_history, behind, copied_logs, unknown_tail, paths })
+}
+
+fn landing_head(ctx: &Ctx, entries: &[Entry], p: &state::Progress, git: &GitView) -> Option<String> {
+    let branch = git.branch.as_deref();
+    if ctx.branch.is_some() && branch.is_some_and(|branch| git::branch_ref(branch) == git::branch_ref(&git.main)) {
+        return None;
+    }
+    let recorded = log::events(entries).into_iter().rev().filter_map(|(_, event)| {
+        let head = match step(event) {
+            "build" | "gates" => &event["head"],
+            "review" => &event["color"]["head"],
+            "checks" if p.checks_only() => &event["seal"]["commit"],
+            _ => return None,
+        }.as_str()?;
+        log::is_hash(head).then_some(head)
+    });
+    let head = git.head.as_deref();
+    if ctx.head.is_some() {
+        let named = head?;
+        let tip = branch.and_then(|branch| git::commit_of(&ctx.root, &git::branch_ref(branch)));
+        return match tip {
+            Some(tip) if git::is_ancestor(&ctx.root, named, &tip) => Some(tip),
+            None if recorded.into_iter().any(|head| head == named) => Some(named.into()),
+            _ => None,
+        };
+    }
+    head.map(str::to_owned).or_else(|| recorded.into_iter().next().map(str::to_owned))
+}
+
+fn landing_judgment(l: &Loaded, landing: &Landing) -> Value {
+    let p = &l.state.progress;
+    let root = &l.project.root;
+    let id = &l.state.id;
+    let events = log::events(&l.entries);
+    let copied_evidence = landing.copied_logs.iter().any(|file| {
+        *file == Project::log_rel(id) || *file == Project::journal_rel(id)
+    });
+    let receipts = copied_evidence.then(|| crate::journal::read(&l.project.journal_path(id)));
+    let recorded = |line, event: &Value| receipts.as_ref().is_none_or(|calls| {
+        calls.iter().any(|call| crate::journal::wrote(call, line, event))
+    });
+    let gates = events.iter().rev().find(|(line, event)| {
+        recorded(*line, event) &&
+        step(event) == "gates" && event["head"].is_string() && event["owed"] != true
+            && event["gates"].is_array() && gates::checks_in(event).all(|gate| gate["result"] != "fail" || gate["reports"] == true)
+    });
+    let gates_head = gates.and_then(|(_, event)| event["head"].as_str());
+    let review = events.iter().rev().find(|(line, event)| step(event) == "review" && recorded(*line, event));
+    let review_head = review.and_then(|(_, event)| event["color"]["head"].as_str());
+    let exact = |head: &str| head == landing.head
+        || crate::judged::only_bookkeeping(root, id, head, &landing.head);
+    let covers = |head: &str| exact(head) && landing.behind.is_empty();
+    let mut warnings = Vec::new();
+    let planned = p.color_now().unwrap_or("yellow");
+    let color = color::color_of_at(root, &l.bp, &landing.paths, None, Some(planned), "", p.base.as_deref())
+        .map_or_else(|_| planned.to_owned(), |c| c.color);
+    let person_approved = p.judged_head().is_some_and(covers) && p.change_approved_by(|line| {
+        l.entries.get(line - 1).and_then(Entry::event).is_some_and(|event| {
+            log::kind(event) == "approval" && event["seat"].is_null() && recorded(line, event)
+        })
+    });
+    if color == "red" && p.kind == Some(LogKind::Change) {
+        if !person_approved {
+            warnings.push("red work reached main without the person's approval of the landed change".into());
+        }
+        if let Some(why) = no_way_back(l, id) {
+            warnings.push(why);
+        }
+    }
+    if p.kind == Some(LogKind::Change) {
+        if gates_head.is_none() {
+            warnings.push("reached main without passing gates on record".into());
+        } else if !gates_head.is_some_and(exact) {
+            warnings.push("the work that reached main differs from the commit whose gates passed".into());
+        }
+    }
+    match review {
+        Some((_, event)) if event["verdict"] != "pass" =>
+            warnings.push(format!("the review's verdict was {}", str_of(event, "verdict"))),
+        Some((_, event)) if !review_head.is_some_and(|head| {
+            exact(head) || crate::judged::review_carries(root, head, &landing.head, event["color"]["start"].as_str(), &l.state.git)
+        }) =>
+            warnings.push("the review saw a different commit".into()),
+        None if p.kind == Some(LogKind::Setup) || l.bp.color_asks(&color, "review") || color != "green" =>
+            warnings.push("reached main without a review on record".into()),
+        _ => {}
+    }
+    if !landing.behind.is_empty() {
+        warnings.push(format!("the landing also changed {} outside the judged tree", landing.behind.join(", ")));
+    }
+    if !landing.copied_logs.is_empty() {
+        warnings.push(format!("the landing changed {} without a bookkeeping receipt", landing.copied_logs.join(", ")));
+    }
+    if landing.unknown_tail {
+        warnings.push("the branch is gone and the later commits on main could not be attributed".into());
+    }
+    json!({
+        "gates": gates.map(|(line, event)| json!({"line": line, "head": event["head"], "start": event["start"]})),
+        "review": review.map(|(line, event)| json!({"line": line, "head": event["color"]["head"], "verdict": event["verdict"]})),
+        "person_approved": person_approved,
+        "color": color,
+        "warnings": warnings,
+    })
+}
+
+fn record_landing(ctx: &Ctx, l: &Loaded, id: &str, place: &str, landing: Landing, out: &mut Out) -> R<()> {
+    let judgment = landing_judgment(l, &landing);
+    for warning in judgment["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        out.say(format!("{id}: {warning}."));
+        if warning.contains("without the person's approval") {
+            out.act(format!("Show the person first: {id} {warning}."));
+        }
+    }
+    if landing.squashed {
+        out.say(format!("matched by content at {}", git::short(&landing.at)));
+        out.fact("matched", "content");
+    }
+    let line = write_ship(l, id, place, &landing.head, Some((&landing, &judgment)), out)?;
+    out.fact("line", line);
+    out.fact("head", landing.head);
+    out.fact("judgment", judgment);
+    carry_plan_approval(ctx, l, id, &landing.at, line, out);
+    remove_copies(ctx, id, out);
+    Ok(())
+}
+
 pub fn ship_done(ctx: &Ctx, id: &str, place: &str) -> Out {
     run_change(ctx, id, "ship", |out| {
-        let l = load_attempt(ctx, id, "ship", out)?;
         need_repo(ctx, "shipping is checked against git")?;
-        let main = git::main_branch(&ctx.root);
-        let ready = ready_to_ship(&l, id);
-        let review_open = ready.as_ref().is_err_and(|f| f.reason == "out-of-order"
-            && l.state.progress.ship_without_review() == Some(f.why.as_ref()));
-        let (judged, mut first_with_floor) = if review_open {
-            let Some((_, judged)) = judged_commit(&l) else { return ready };
-            (judged, false)
-        } else {
-            ready.clone()?;
-            judged_for(ctx, &l, id, &ship_head(&l, id)?)?
-        };
-        let main_tip = git::commit_of(&ctx.root, &git::branch_ref(&main)).ok_or(Fail::missing(
-            format!("refs/heads/{main}"),
-            format!("there is no {main} branch"),
-        ))?;
-        let gv = &l.state.git;
-        let stands = |c: &str| {
-            c == judged
-                || gv.stands_for(&judged, c)
-                || crate::judged::only_bookkeeping(&ctx.root, id, &judged, c)
-        };
-        // The change's branch is what a pull request merges. While it exists, whatever its tip
-        // holds is what a merge of it brought, --head or not: past what was judged, it can't ship.
-        let branch_tip = gv.branch.as_ref().and_then(|b| {
-            git::commit_of(&ctx.root, &format!("refs/heads/{b}")).map(|t| (b.clone(), t))
-        });
-        if !review_open && let Some((branch, tip)) = &branch_tip
-            && !stands(tip)
-        {
-            return Err(Fail::refuse(
-                "unjudged",
-                format!(
-                    "{branch} is at {}, which differs from {}, the commit that was judged, in more than the layer's bookkeeping: what a merge of it brought wasn't judged",
-                    git::short(tip),
-                    git::short(&judged)
-                ),
-                format!("gdd next {id}: it names what judges the branch as it is now"),
-            ));
+        let l = load_state(ctx, id, true)?;
+        if l.state.progress.shipped.is_some() {
+            out.say(format!("{id} already has a ship record"));
+            return Ok(());
         }
-        let bound = branch_tip
-            .map(|(_, t)| t)
-            .or_else(|| ctx.head.as_ref().and(gv.head.clone()));
-        // What went in, from git: the merge that brought it, a fast-forward bounded by what comes
-        // after it, or, by squash or rebase, exactly the content that was judged and nothing else.
-        let (start, _) = judged_commit(&l).unwrap_or_default();
-        let went_in = |tip: &str| {
-            crate::ship::went_in(&ctx.root, id, &main, tip, &start, &judged, bound.as_deref(), &stands)
-        };
-        let mut went = went_in(&main_tip);
-        // After a platform merged it, this copy's main is behind its remote's, and a pull can't
-        // bring that in while the layer's own logs are in the way: the remote's main, fetched now,
-        // says what went in (decision 212).
-        let remote = main_remote(&ctx.root, &main);
-        let mut fetched = None;
-        if let (Err(n), Some(r)) = (&went, &remote)
-            && n.code == "not-merged"
-        {
-            match fetch_main(&ctx.root, r, &main) {
-                Ok(tip) if tip != main_tip && git::is_ancestor(&ctx.root, &main_tip, &tip) => {
-                    let there = went_in(&tip);
-                    if !matches!(&there, Err(n) if n.code == "not-merged") {
-                        out.say(format!("read from {r}/{main}, fetched now: this copy's {main} is behind it"));
-                        went = there;
-                        fetched = Some((format!("{r}/{main}"), tip));
+        let main = &l.state.git.main;
+        let not_merged = || Fail::refuse("not-merged",
+            format!("git has no evidence that the work of {id} reached {main}"),
+            format!("merge the change into {main}, or name its landed head with gdd ship {id} --done --head <commit>"));
+        let head = landing_head(ctx, &l.entries, &l.state.progress, &l.state.git).ok_or_else(not_merged)?;
+        let main_tip = l.state.git.main_tip.as_deref().ok_or_else(not_merged)?;
+        if let Some(landing) = find_landing(&ctx.root, id, &l.state.progress, &l.state.git, &head, main_tip) {
+            return record_landing(ctx, &l, id, place, landing, out);
+        }
+        if let Some(remote) = main_remote(&ctx.root, main) {
+            match fetch_main(&ctx.root, &remote, main) {
+                Ok(tip) if tip != main_tip && git::is_ancestor(&ctx.root, main_tip, &tip) => {
+                    if let Some(landing) = find_landing(&ctx.root, id, &l.state.progress, &l.state.git, &head, &tip) {
+                        out.say(format!("read from {remote}/{main}, fetched now: this copy's {main} is behind it"));
+                        record_landing(ctx, &l, id, place, landing, out)?;
+                        follow_main(ctx, id, main, &format!("{remote}/{main}"), &tip, out);
+                        return Ok(());
                     }
                 }
                 Ok(_) => {}
-                Err(e) => out.say(format!("{} couldn't be fetched: {e}", crate::gates::quote(r))),
+                Err(why) => out.say(format!("{} couldn't be fetched: {why}", gates::quote(&remote))),
             }
         }
-        let review_only = review_open && went.is_ok();
-        let before_landing = if review_open {
-            if matches!(&went, Err(n) if n.code == "not-merged") {
-                return ready;
-            }
-            ship_requirements(&l, id)?;
-            first_with_floor = check_floor(&l, id, &start, &judged)?;
-            if l.state.progress.nature() == "undo" {
-                super::sealing::check_undo(ctx, &l, &start, &judged)?;
-            }
-            let before = match &went {
-                Ok(crate::ship::WentIn::Merged { tip, .. }) => Some(tip.clone()),
-                Ok(crate::ship::WentIn::Content { .. }) => Some(judged.clone()),
-                _ => None,
-            };
-            went = crate::ship::unreviewed_landing(&ctx.root, id, &main, &start, went);
-            if let Err(n) = &mut went {
-                for finding in open_findings(&l) {
-                    n.why.push_str(&format!("\n- {finding}"));
-                }
-            }
-            before
-        } else {
-            None
-        };
-        let refused = |n: crate::ship::NotIn| {
-            let place = crate::gates::quote(place);
-            let instead = match n.code {
-                "which-tip" => format!(
-                    "name the tip that was merged: gdd ship {id} --done {place} --head <that commit>"
-                ),
-                // What wrote the layer's own logs nobody keeps: the way out is undoing it.
-                "unjudged" => match &n.at {
-                    Some(at) if review_open => format!(
-                        "show the person what landed and the open findings (gdd ask {id} --of waiver \"<what landed and what the review found>\"). If they decide to keep it, record their decision: gdd waiver {id} --gate unjudged --at {at} --who \"<person>\" --why \"<their words>\", then gdd ship {id} --done {place}. If they decide to undo it, they revert {at} in {main}"
-                    ),
-                    Some(at) => format!(
-                        "it is in {main} either way, and what to do is the person's: ask them (gdd ask {id} --of waiver \"<what went in that nobody judged>\"). To undo it they revert it in {main}, and the change ships again; to keep it, their waiver records it for that commit: gdd waiver {id} --who <person> --gate {} --at {at} --why \"<their words>\" --backlog <item>, then gdd ship {id} --done {place}",
-                        crate::ship::UNJUDGED
-                    ),
-                    None => format!(
-                        "it wrote the layer's own logs, which nobody keeps: tell the person (gdd ask {id} --of stop \"<what went in>\"), and undoing it in {main} is theirs. For a merge, use the merge commit named above. {} Then the change ships again, and gdd ship {id} --done {place}",
-                        crate::ship::revert_merge("<merge>")
-                    ),
-                },
-                _ => format!(
-                    "merge it as the constitution says (gdd ship {id} --merge, or a pull request after gdd ship {id} --bookkeeping), then: gdd ship {id} --done {place}"
-                ),
-            };
-            Fail::refuse(n.code, n.why, instead)
-        };
-        // Where it landed in the main branch, next to what went in.
-        let mut unjudged = None;
-        let (shipped, matched_in, landed) = match went {
-            // Kept by the person's waiver for that very commit (decision 212).
-            Err(crate::ship::NotIn { code: "unjudged", why, at: Some(at) })
-                if crate::ship::kept_unjudged(&l.state.progress, &at).is_some() =>
-            {
-                let item = crate::ship::kept_unjudged(&l.state.progress, &at).map(|w| w.backlog.clone());
-                out.act(format!(
-                    "{main} took at {} what nobody judged, and the person kept it: {why}. Tell them it shipped so, and that {} keeps it in sight",
-                    git::short(&at),
-                    item.unwrap_or_default()
-                ));
-                unjudged = Some(why);
-                (at.clone(), None, at)
-            }
-            Err(n) => return Err(refused(n)),
-            Ok(crate::ship::WentIn::Merged { tip, merge }) => {
-                out.say(format!(
-                    "{main} took {} by the merge {}",
-                    git::short(&tip),
-                    git::short(&merge)
-                ));
-                (tip, None, merge)
-            }
-            Ok(crate::ship::WentIn::FastForward { tip }) => {
-                out.say(format!(
-                    "{main} took {} by a fast-forward",
-                    git::short(&tip)
-                ));
-                (tip.clone(), None, tip)
-            }
-            Ok(crate::ship::WentIn::Content { files, at, .. }) => {
-                out.say(format!(
-                    "matched by content: {main} took at {} exactly what was judged at {} in each of the {files} files the change touched, and nothing else, though not its commits (a merge by squash or rebase)",
-                    git::short(&at),
-                    git::short(&judged)
-                ));
-                out.fact("matched", "content");
-                (judged.clone(), Some(at.clone()), at)
-            }
-        };
-        // What the main branch held there that the change didn't: `--merge` refuses a change
-        // behind the main branch, and here the merge is already made.
-        let mut behind = git::diff_names(&ctx.root, before_landing.as_deref().unwrap_or(&shipped), &landed).unwrap_or_default();
-        behind.retain(|p| !crate::judged::is_bookkeeping(p));
-        if first_with_floor && (!behind.is_empty() || unjudged.is_some() && !review_only) {
-            return Err(Fail::refuse(
-                "missing-floor", "the first new change landed in a tree its form and start gates never judged",
-                format!("have the checks role confirm the form and start gates and judge what will ship. Tell the person what already landed: gdd launch {id} checks"),
-            ));
-        }
-        let line = write_ship(&l, id, place, &shipped, (matched_in.as_deref(), &behind, unjudged.as_deref()), out)?;
-        carry_plan_approval(ctx, &l, id, &landed, line, out);
-        out.say(
-            "the ship line stays in this copy and travels with the next change's bookkeeping: it is not something to report to the person",
-        );
-        if let Some((from, tip)) = &fetched {
-            follow_main(ctx, id, &main, from, tip, out);
-        }
-        remove_copies(ctx, id, out);
-        out.fact("line", line);
-        out.fact("head", json!(shipped));
-        Ok(())
+        Err(not_merged())
     })
+}
+
+pub(super) fn record_seen_landing(ctx: &Ctx, id: &str, out: &mut Out) -> R<bool> {
+    if !crate::valid_id(id) || log_kind(id) != LogKind::Change {
+        return Ok(false);
+    }
+    let entries = Project::open(&ctx.root).read_log(id);
+    let p = state::Progress::of(id, &entries);
+    if p.brief_line.is_none() || p.shipped.is_some() {
+        return Ok(false);
+    }
+    let gv = GitView::of(&ctx.root, id, ctx.branch.as_deref(), ctx.head.as_deref());
+    let Some(main) = gv.main_tip.as_deref().filter(|tip| Some(*tip) != p.base.as_deref()) else {
+        return Ok(false);
+    };
+    let Some(landing) = landing_head(ctx, &entries, &p, &gv)
+        .and_then(|head| find_landing(&ctx.root, id, &p, &gv, &head, main))
+    else { return Ok(false) };
+    let l = load_state(ctx, id, true)?;
+    if l.state.progress.shipped.is_some() || !l.state.git.main_tip.as_deref()
+        .is_some_and(|tip| crate::ship::on_main_line(&ctx.root, &landing.at, tip))
+    {
+        return Ok(false);
+    }
+    let mut ship = Out::new("ship");
+    record_landing(ctx, &l, id, &l.state.git.main, landing, &mut ship)?;
+    crate::journal::record(&ctx.root, Some(id), "ship", &[id.into(), "--done".into()], 0, &ship)?;
+    out.lines.extend(ship.lines);
+    for task in ship.facts["to_do"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        out.act(task);
+    }
+    Ok(true)
 }
 
 /// Once a change is in, the copies its roles worked in are left over: the worktrees the launch
@@ -1283,6 +1371,19 @@ fn later_to_backlog(l: &Loaded, id: &str, findings: Vec<String>, out: &mut Out) 
         return Ok(());
     }
     let color = l.state.progress.color.clone().unwrap_or_else(|| "yellow".into());
+    const BACKLOG_HEADER: &str = "# Backlog\n\n| Id | What | Color | State |\n|---|---|---|---|\n";
+    let board = l.project.path("gdd/backlog.md");
+    if !board.exists() {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        match crate::project::open_write(&l.project.root, &board, &mut options, false) {
+            Ok(mut file) => file.write_all(BACKLOG_HEADER.as_bytes())
+                .map_err(|why| crate::out::io(&board, why))?,
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(why) => return Err(crate::out::io(&board, why)),
+        }
+    }
     let mut added = vec![];
     change_backlog(&l.project.root, |text| {
         let mut text = text.to_owned();
@@ -1294,7 +1395,9 @@ fn later_to_backlog(l: &Loaded, id: &str, findings: Vec<String>, out: &mut Out) 
             let item_id = (1..).map(|n| format!("{id}-later-{n}")).find(|c| !items.iter().any(|i| &i.id == c))
                 .expect("an unused id");
             let item = backlog::Item { id: item_id.clone(), what: what.clone(), color: color.clone(), state: "todo".into(), ..backlog::Item::default() };
-            text = backlog::add(&text, &item).map_err(|e| Fail::missing("gdd/backlog.md", e))?;
+            text = backlog::add(&text, &item)
+                .or_else(|_| backlog::add(&format!("{text}\n\n{BACKLOG_HEADER}"), &item))
+                .map_err(|e| Fail::missing("gdd/backlog.md", e))?;
             added.push(item_id);
         }
         Ok((!added.is_empty()).then_some(text))

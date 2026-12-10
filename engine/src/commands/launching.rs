@@ -536,12 +536,17 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
     match role {
         "checks" => {
             if p.nature() == "new" && p.has_brief() {
-                s.push("Before sealing, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen.".into());
+                s.push("Before reporting, read each scenario test and strengthen it if a wrong solution would pass. Read each effect where its scenario says it can be seen.".into());
             }
-            s.push(format!(
-                "{} Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
-                copy()
-            ));
+            if p.checks_on_branch() {
+                let base = p.start.as_deref().unwrap_or("<base>");
+                s.push(format!("{} Commit the checks on {branch}, starting at {base} if the branch does not exist. Bring the brief and scenario files over from the orchestrator's copy unchanged and commit them too if needed. If you worked in a clone, include `clone: <its absolute path>` in your report so the layer can bring back {branch}.", copy()));
+            } else {
+                s.push(format!(
+                    "{} Seal what you write on gdd-seal/{id}, on top of its tip, then leave that branch checked out nowhere (`git switch --detach` in your worktree): the layer refuses to move a seal a worktree holds. If you worked in a clone, end your gdd-report block with `clone: <its absolute path>`: the layer brings gdd-seal/{id} back from it, fast-forward only. Don't read gdd/log/ beyond a line named here: what you need is here, and an earlier round's stop isn't yours.",
+                    copy()
+                ));
+            }
         }
         "build" => {
             if let Some(conflict) = &p.build_merge {
@@ -1156,6 +1161,16 @@ fn prompt_for(
             s.push(super::reports::NO_TEST_EDIT_ANSWERS.into());
         } else {
             s.extend(sources);
+            if p.checks_on_branch()
+                && let (Some(start), Some(head)) = (p.start.as_deref(), review_head(l))
+                && !p.builder_test_edits.is_empty()
+            {
+                let mut args = vec!["--literal-pathspecs", "diff", "--no-ext-diff", start, head, "--"];
+                args.extend(p.builder_test_edits.iter().map(String::as_str));
+                if let Ok(diff) = git::out(&root, &args) {
+                    s.push(format!("Inspect this test diff against the scenarios (quoted): {}", json!(diff)));
+                }
+            }
             s.push(super::reports::TEST_EDIT_ANSWERS.into());
         }
     }
@@ -1941,7 +1956,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         // checks a branch out in one worktree only (decision 351).
         if matches!(role, "checks" | "build") {
             let branch = match role {
-                "checks" => format!("gdd-seal/{id}"),
+                "checks" => super::sealing::checks_branch(&l, id),
                 _ => l.state.git.branch.clone().unwrap_or_else(|| format!("work/{id}")),
             };
             let keep = copy_name(&l.state.progress, id, role);

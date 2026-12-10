@@ -271,7 +271,12 @@ fn order_and_caps(
             let said = shipped.behind_said().unwrap_or_default();
             f.push(line, "warning", "behind-main", format!("it shipped {said}"));
         }
-        // What went in that nobody judged stays in sight too, kept by the person (decision 212).
+        if st == "ship" {
+            for warning in v["judgment"]["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                f.push(line, "warning", "unjudged", warning.to_owned());
+            }
+        }
+        // Older ship records carry the waiver that was required when they were written.
         if st == "ship" && let Some(why) = v["unjudged"].as_str() {
             f.push(line, "warning", "unjudged", format!("it shipped with what nobody judged, which the person kept: {why}"));
             if crate::ship::kept_unjudged(&p, str_of(v, "head")).is_none() {
@@ -438,7 +443,7 @@ pub fn check_git(
         }
         match step(v) {
             "brief" => {
-                if let Some(s) = v["seal"].as_str() {
+                if let Some(s) = v["seal"].as_str().or_else(|| v["branch_start"].as_str()) {
                     c.sealed(line, s, &v["files"]);
                 }
                 if let Some(b) = v["color"]["base"].as_str()
@@ -532,6 +537,14 @@ impl GitCheck<'_> {
         use crate::git;
         let root = self.root;
         let start = str_of(v, "start");
+        if v["merged_main"] == true {
+            let from_main = p.failed_gates().and_then(|run| run.head.as_deref())
+                .zip(v["head"].as_str()).zip(v["plan_at"].as_str())
+                .is_some_and(|((was, head), main)| crate::judged::took_in_main(root, was, head, main));
+            if !from_main {
+                self.found.push(line, "error", "order", "a merge of main did not account for the work since the failed gates".into());
+            }
+        }
         if !start.is_empty() && git::commit_of(root, start).is_none() {
             self.found.push(
                 line,
@@ -709,6 +722,26 @@ impl GitCheck<'_> {
     fn shipped_in_main(&mut self, line: usize, v: &Value, p: &Progress, main_tip: Option<&str>) {
         use crate::git;
         let (root, id, main) = (self.root, self.id, self.main);
+        if v["judgment"].is_object() {
+            let at = str_of(v, "in");
+            let head = str_of(v, "head");
+            let on_main = main_tip.is_some_and(|tip| crate::ship::on_main_line(root, at, tip));
+            let work = if v["matched"] == "content" {
+                git::commit_of(root, head).is_none() && log::is_hash(head)
+                    || git::merge_base(root, at, head).is_some_and(|base| {
+                        git::diff_names(root, &base, head).is_ok_and(|mut paths| {
+                            paths.retain(|file| !crate::judged::is_bookkeeping(file));
+                            crate::ship::same_landed_files(root, head, at, &paths)
+                        })
+                    })
+            } else {
+                git::is_ancestor(root, head, at)
+            };
+            if !on_main || !work {
+                self.found.push(line, "error", "not-merged", format!("Git does not show the recorded landing of {head} at {at} on {main}"));
+            }
+            return;
+        }
         let w = str_of(v, "where");
         let first = w
             .split(|c: char| c.is_whitespace() || c == ',' || c == '(')
@@ -832,6 +865,9 @@ impl GitCheck<'_> {
     /// before the last gates holds only when nothing after it touched the change's files.
     fn shipped_what_was_judged(&mut self, line: usize, v: &Value, p: &Progress, main_tip: Option<&str>) {
         use crate::judged;
+        if v["judgment"].is_object() {
+            return;
+        }
         let (root, id) = (self.root, self.id);
         let g = p.last_gates.as_ref().and_then(|g| g.head.clone());
         let kept = v["unjudged"].is_string();

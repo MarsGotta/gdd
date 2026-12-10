@@ -365,12 +365,15 @@ fn the_plan_approval_includes_constitution_and_debt() {
     approve_plan(&r, &["gdd/constitution.md", "gdd/debt.md"]);
     brief(&r, "page", "src/ui/page.txt");
     r.write("gdd/constitution.md", "# New constitution\n");
+    assert_eq!(r.gdd(&["next", "page"]).code, 0);
+    r.commit("Change the constitution on main");
     let out = r.gdd(&["next", "page"]);
     assert_eq!(out.facts["reason"], "needs-approval", "{}", out.out);
     approve_plan(&r, &["gdd/constitution.md", "gdd/debt.md"]);
-    r.commit("Apply the approved constitution");
     assert_eq!(r.gdd(&["next", "page"]).code, 0);
     r.write("gdd/debt.md", "# New debt\n");
+    assert_eq!(r.gdd(&["next", "page"]).code, 0);
+    r.commit("Change the debt on main");
     assert_eq!(r.gdd(&["next", "page"]).facts["reason"], "needs-approval");
 }
 

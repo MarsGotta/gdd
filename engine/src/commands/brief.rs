@@ -1289,12 +1289,6 @@ fn constitution_to_answer(l: &Loaded) -> Vec<String> {
         .collect()
 }
 
-/// The seal the last brief step named: what its readings read.
-fn read_seal(l: &Loaded) -> Option<&str> {
-    let brief = l.state.progress.brief_line.and_then(|n| l.entries[n - 1].event())?;
-    brief["seal"].as_str()
-}
-
 /// Touch gates whose path or test filter selects what they look at.
 fn path_gates(bp: &Blueprint, color: &str) -> Vec<String> {
     let modern = bp.gate_key() == "gates";
@@ -1709,6 +1703,13 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                 without_its_gate(id, true),
             ));
         }
+        let retry_after_edit = |files: &str, command: &str| {
+            if seal_tip.is_some() || c.color == "red" {
+                format!("gdd seal {id} {files}\n{command}")
+            } else {
+                command.to_owned()
+            }
+        };
         let parts_color = if matches!(nature, "new" | "debt") && !retires { &c.color } else { "green" };
         let parts = parts_of(&l, id, a, (parts_color, nature == "new"), &retry_base().1, out)?;
         // A file the log already holds with this content stays valid: only what is new is checked.
@@ -1737,22 +1738,30 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                 "scenario-form",
                 format!("Some scenarios need a correction.\n{}", faults.join("\n")),
                 format!(
-                    "Fix the listed scenarios and run these commands.\ngdd seal {id} {files}\n{retry}"
+                    "Fix the listed scenarios, then run:\n{}", retry_after_edit(&files, &retry)
                 ),
             ));
         }
+        let paths = a.files.iter().map(|file| color::clean_path(file).map_err(Fail::usage)).collect::<R<Vec<_>>>()?;
+        if seal_tip.is_none() && !paths.is_empty() {
+            super::sealing::check_brief_paths(&l, &paths, &base)?;
+        }
         let mut files = Map::new();
-        for f in a.files {
-            let h = git::hash_object(&ctx.root, f).map_err(|_| {
+        for f in paths {
+            let h = if seal_tip.is_some() {
+                git::hash_object(&ctx.root, &f)
+            } else {
+                git::out(&ctx.root, &["hash-object", "-w", "--", &f])
+            }.map_err(|_| {
                 Fail::missing(f.to_string(), format!("{f} is not in the working copy"))
             })?;
             if let Some(tip) = &seal_tip {
-                match git::blob_at(&ctx.root, tip, f) {
+                match git::blob_at(&ctx.root, tip, &f) {
                     Some(b) if b == h => {}
                     // A copy older than the seal most likely missed what was sealed after it, and
                     // takes the seal's; going back to it is sealing it on purpose (decision 207).
                     Some(b) => {
-                        let (older, instead) = match super::sealing::restore_from_seal(&ctx.root, id, tip, f) {
+                        let (older, instead) = match super::sealing::restore_from_seal(&ctx.root, id, tip, &f) {
                             Some(restore) => (
                                 ", a version the seal held before and has replaced since",
                                 format!("{restore}, or to go back to that version on purpose: gdd seal {id} {f}"),
@@ -1780,21 +1789,14 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             }
             files.insert(f.clone(), json!(h));
         }
-        if !files.is_empty() && seal_tip.is_none() {
-            return Err(Fail::refuse(
-                "not-sealed",
-                "the brief and its scenarios are written but not sealed",
-                format!("gdd seal {id} {}", a.files.join(" ")),
-            ));
-        }
         // A reading found a rule of the constitution the brief left out, and sent it to the brief:
         // the version after it gives that rule its scenario.
         let cited = constitution_to_answer(&l);
         if !cited.is_empty() {
-            let read = read_seal(&l).unwrap_or(&base);
-            let gives = a.files.iter().filter(|f| f.ends_with(".feature")).any(|f| {
-                let text = seal_tip.as_deref().and_then(|t| git::show(&ctx.root, t, f)).unwrap_or_default();
-                let original = git::show(&ctx.root, read, f).unwrap_or_default();
+            let gives = files.iter().filter(|(file, _)| file.ends_with(".feature")).any(|(file, blob)| {
+                let text = blob.as_str().and_then(|hash| git::blob_text(&ctx.root, hash)).unwrap_or_default();
+                let original = l.state.progress.brief_files.get(file).and_then(|hash| git::blob_text(&ctx.root, hash))
+                    .or_else(|| git::show(&ctx.root, &base, file)).unwrap_or_default();
                 !changed_feature(&text, &original).scenarios.is_empty()
             });
             if !gives {
@@ -1806,7 +1808,7 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                         cited.join("; ")
                     ),
                     format!(
-                        "give the rule it cites its scenario, under a Rule: in the change's feature file, then run these commands.\ngdd seal {id} {files}\n{retry}"
+                        "give the rule it cites its scenario, under a Rule: in the change's feature file, then run:\n{}", retry_after_edit(&files, &retry)
                     ),
                 ));
             }
@@ -1824,11 +1826,11 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             return Err(Fail::refuse(
                 "no-brief",
                 format!(
-                    "{id} is {} and needs its brief and its scenarios, written and sealed before this step",
+                    "{id} is {} and needs its brief and its scenarios before this step",
                     c.color
                 ),
                 format!(
-                    "Write gdd/briefs/{id}.md and its scenarios as gdd-brief says, then run these commands.\ngdd seal {id} {named}\n{retry}"
+                    "Write gdd/briefs/{id}.md and its scenarios as gdd-brief says, then run:\n{}", retry_after_edit(named, &retry)
                 ),
             ));
         }
@@ -1849,8 +1851,8 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                     "closing-form",
                     why,
                     format!(
-                        "Add to {brief}, in the person's words:\n{}\nThen run these commands.\ngdd seal {id} {files}\n{retry}",
-                        crate::closing::FORM
+                        "Add to {brief}, in the person's words:\n{}\nThen run:\n{}",
+                        crate::closing::FORM, retry_after_edit(&files, &retry)
                     ),
                 ));
             }
@@ -1925,6 +1927,23 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             "color": c.color,
             "why": c.why,
         });
+        let on_branch = seal_tip.is_none() && !l.state.progress.sealed_any && c.color != "red"
+            && log_kind(id) == LogKind::Change;
+        let mut branch_start = None;
+        let mut seal_tip = seal_tip;
+        if !files.is_empty() && seal_tip.is_none() && !l.state.progress.sealed_any {
+            let wants_checks = retires || matches!(nature, "new" | "fix" | "checks" | "debt");
+            let files: Vec<_> = files.keys().cloned().collect();
+            if !on_branch {
+                let added = super::sealing::seal_brief(ctx, id, &base, &files, out)?;
+                seal_tip = Some(added);
+            } else if !wants_checks {
+                let commit = super::sealing::branch_brief(ctx, &l, id, &base, &files)?;
+                if l.state.git.head.is_none() && l.state.progress.last_build.is_none() {
+                    branch_start = Some(commit);
+                }
+            }
+        }
         let seal_field = if files.is_empty() {
             Value::Null
         } else {
@@ -1975,6 +1994,12 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                 ("seal", seal_field),
             ]),
         );
+        if on_branch {
+            ev["branch_checks"] = json!(true);
+            if let Some(start) = branch_start {
+                ev["branch_start"] = json!(start);
+            }
+        }
         if drafted {
             ev["drafted"] = json!(true);
         }
@@ -2179,7 +2204,7 @@ pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, Str
     if l.bp.gate_key() == "gates" {
         return Ok(actual_color(ctx, l)?.map(|c| (c.paths, c.color)));
     }
-    let from = if p.checks_only() || !p.sealed_any {
+    let from = if p.checks_only() || !p.sealed_any && !p.checks_on_branch() {
         &g.main_tip
     } else {
         &p.start
@@ -2188,7 +2213,7 @@ pub(super) fn touched_color(ctx: &Ctx, l: &Loaded) -> R<Option<(Vec<String>, Str
     if p.nature.is_none() {
         return Ok(None);
     }
-    let paths = touched(ctx, from, head)?;
+    let paths = if p.checks_on_branch() { round_paths(ctx, p, from, head)? } else { touched(ctx, from, head)? };
     let c = color::color_of_at(&ctx.root, &l.bp, &paths, None, None, "", p.start.as_deref().or(Some(from)))
         .map_err(Fail::usage)?;
     let floor = if p.retires { retirement_color(&c.floor) } else { &c.floor };
@@ -2202,7 +2227,7 @@ pub(super) fn actual_color(ctx: &Ctx, l: &Loaded) -> R<Option<color::Colored>> {
     let g = &l.state.git;
     let start = if p.checks_only() {
         p.base.as_ref()
-    } else if p.sealed_any {
+    } else if p.sealed_any || p.checks_on_branch() {
         p.start.as_ref()
     } else {
         g.main_tip.as_ref().or(p.start.as_ref())
@@ -2232,9 +2257,13 @@ pub(super) fn actual_color(ctx: &Ctx, l: &Loaded) -> R<Option<color::Colored>> {
 }
 
 pub(super) fn round_paths(ctx: &Ctx, p: &state::Progress, start: &str, head: &str) -> R<Vec<String>> {
-    Ok(touched(ctx, start, head)?.into_iter()
-        .filter(|file| !p.brief_files.contains_key(file) && !crate::judged::is_bookkeeping(file))
-        .collect())
+    let mut paths = touched(ctx, start, head)?;
+    paths.retain(|file| !p.brief_files.contains_key(file) && !crate::judged::is_bookkeeping(file));
+    if p.checks_on_branch() && !p.checks_only() {
+        let main = git::branch_ref(&git::main_branch(&ctx.root));
+        crate::judged::omit_main_paths(&ctx.root, &main, head, &mut paths);
+    }
+    Ok(paths)
 }
 
 pub(super) fn round_color(c: &color::Colored, prior: Option<&str>) -> Value {

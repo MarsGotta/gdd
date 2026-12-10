@@ -421,9 +421,10 @@ fn green_through_review(r: &Repo, id: &str, file: &str, text: &str) -> String {
 
 #[test]
 fn a_local_merge_waits_for_what_main_changed_since_the_gates() {
-    let r = Repo::new();
+    let r = Repo::with(&BLUEPRINT.replace("runs_before_review: 1", "runs_before_review: 3"));
     r.write("src/ui/label.txt", "Orders\n");
     r.write("src/ui/width.txt", "16\n");
+    r.write("tests/labels.txt", "Orders\n");
     r.write(
         "tests/run.sh",
         "label=$(cat src/ui/label.txt)\n[ \"${#label}\" -le \"$(cat src/ui/width.txt)\" ]\n",
@@ -433,16 +434,17 @@ fn a_local_merge_waits_for_what_main_changed_since_the_gates() {
     // Main gets a longer label once the gates and the review have passed. It fits the width main
     // has, and git would merge the two without a conflict, into a tree that fails the test.
     r.write("src/ui/label.txt", "My orders today\n");
+    r.write("tests/labels.txt", "My orders today\n");
     let main = r.commit("Another change, another file");
     let n = r.gdd(&["next", "w1"]);
     assert_eq!(n.facts["state"]["next"]["step"], "ship", "{}", n.out);
     assert!(
-        n.has("A local merge waits: main changed src/ui/label.txt since work/w1 last took it in"),
+        n.has("A local merge waits: main changed src/ui/label.txt and 1 more since work/w1 last took it in"),
         "next says it before anyone tries: {}",
         n.out
     );
     assert!(
-        n.has("gdd seal w1 --merge-main"),
+        n.has("git merge main"),
         "{}",
         n.out
     );
@@ -455,19 +457,27 @@ fn a_local_merge_waits_for_what_main_changed_since_the_gates() {
         s.out
     );
     assert!(
-        s.has("gdd seal w1 --merge-main"),
+        s.has("git merge main"),
         "and the way on: {}",
         s.out
     );
     assert_eq!(r.git(&["rev-parse", "main"]), main, "nothing merged");
     assert_eq!(r.git(&["rev-parse", "work/w1"]), head, "nothing committed");
     // Up to date, its gates catch what the merge would have put on main.
-    assert_eq!(r.gdd(&["seal", "w1", "--merge-main"]).code, 0);
-    r.merge_into("work/w1", &["gdd-seal/w1"]);
+    r.merge_into("work/w1", &["main"]);
+    assert!(!git_ok(&r.root, &["show-ref", "--verify", "refs/heads/gdd-seal/w1"]));
     let g = r.gdd(&["gates", "w1"]);
     assert_eq!(g.code, 1, "{}", g.out);
     assert_eq!(g.facts["passed"], false, "{}", g.out);
     assert_eq!(r.git(&["rev-parse", "main"]), main, "and main is as it was");
+    r.write("src/ui/label.txt", "My orders\n");
+    r.commit("Shorten the label on main");
+    r.merge_into("work/w1", &["main"]);
+    let next = r.gdd(&["next", "w1"]);
+    assert_eq!(next.facts["state"]["next"]["step"], "gates", "{}", next.out);
+    let gates = r.gdd(&["gates", "w1"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    assert_eq!(r.log_lines("w1").iter().filter(|event| event["step"] == "build").count(), 1);
 }
 
 #[test]
@@ -1778,7 +1788,7 @@ fn after_a_local_merge_the_next_change_bookkeeping_applies_cleanly() {
     );
     let d = r.gdd(&["ship", "gb", "--done", "main"]);
     assert_eq!(d.code, 0, "{}", d.out);
-    assert!(d.has("travels with the next change's bookkeeping: it is not something to report to the person"), "{}", d.out);
+    assert!(d.facts["judgment"]["gates"]["head"].is_string(), "{}", d.out);
     let v = r.gdd(&["verify", "--all"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
@@ -2418,14 +2428,14 @@ fn a_sealed_change_ships_by_squash_with_its_brief_and_tests() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
 
-/// Decision 210: what nobody judged, brought along with a sealed change, is still refused.
+/// Decision 398: a squash also accounts for files it brought outside the judged tree.
 #[test]
-fn a_sealed_squash_that_brings_an_unrelated_file_is_refused() {
+fn a_sealed_squash_that_brings_an_unrelated_file_is_recorded() {
     let r = tracked_logs_repo();
     yellow_with_bookkeeping(&r, "y1");
     platform_squash(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
+    assert_eq!(s.code, 0, "{}", s.out);
     assert!(s.has("src/pay/pay.txt"), "{}", s.out);
     assert!(!s.has("tests/y1.sh"), "{}", s.out);
 }
@@ -2473,20 +2483,19 @@ fn two_pull_requests_carry_no_journal_but_their_own() {
     let forged = format!("{}\n{{\"forged\":true}}\n", r.git(&["show", "work/pb:gdd/log/pb.jsonl"]));
     platform_squash(&r, "work/pb", &[("gdd/log/pb.jsonl", &forged)]);
     let f = r.gdd(&["ship", "pb", "--done", "main"]);
-    assert_eq!(f.facts["refused"], "unjudged", "{}", f.out);
+    assert_eq!(f.code, 0, "{}", f.out);
+    assert!(f.has("without a bookkeeping receipt"), "{}", f.out);
     assert!(f.has("gdd/log/pb.jsonl"), "{}", f.out);
     r.git(&["update-ref", "refs/heads/main", &before]);
     platform_squash(&r, "work/pb", &[]);
     let b = r.gdd(&["ship", "pb", "--done", "main"]);
     assert_eq!(b.code, 0, "{}", b.out);
-    assert_eq!(b.facts["matched"], "content", "{}", b.out);
+    assert!(b.has("already has a ship record"), "{}", b.out);
 }
 
-/// Decision 211: what comes through git never vouches for itself. A builder's commit that adds a
-/// forged bookkeeping line to the change's journal is refused while its branch is there, once it
-/// is gone, and by verify for a ship line written around the layer.
+/// Decision 398: Git proves the work arrived. The copied journal still needs a receipt.
 #[test]
-fn a_forged_line_in_a_journal_is_refused() {
+fn a_forged_line_in_a_journal_has_no_receipt() {
     let r = tracked_logs_repo();
     let judged = green_through_review(&r, "g1", "src/ui/page.txt", "a better page\n");
     let bk = r.gdd(&["ship", "g1", "--bookkeeping"]);
@@ -2498,14 +2507,14 @@ fn a_forged_line_in_a_journal_is_refused() {
     );
     r.commit_on("work/g1", None, &[(journal, &forged)], "A line for the journal");
     let squash = platform_squash(&r, "work/g1", &[]);
-    // While the branch is there, it moved past what was judged: its gates come first.
+    // The landing is recorded with the copied journal called out.
     let s = r.gdd(&["ship", "g1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("without a bookkeeping receipt") && s.has(journal), "{}", s.out);
     r.git(&["branch", "-D", "work/g1"]);
     let s = r.gdd(&["ship", "g1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(s.has(journal), "{}", s.out);
-    // A ship line written by hand over that squash: verify holds it to what --done refused.
+    assert!(s.has("already has a ship record"), "{}", s.out);
+    // A second, hand-written ship record cannot take the place of the receipt.
     let log = r.path("gdd/log/g1.jsonl");
     let mut text = std::fs::read_to_string(&log).unwrap();
     text.push_str(&format!("{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"g1\",\"event\":\"step\",\"step\":\"ship\",\"where\":\"main\",\"color\":\"green\",\"head\":\"{judged}\",\"matched\":\"content\",\"in\":\"{squash}\"}}\n"));
@@ -2621,8 +2630,7 @@ fn squashed_on_origin(r: &Repo, branch: &str, extra: &[(&str, &str)]) -> String 
     squash
 }
 
-/// Decision 212: what the platform's main took that nobody judged is refused as such once
-/// fetched, and the person's waiver lets it ship.
+/// Decision 398: the remote landing and its outstanding judgment are recorded together.
 #[test]
 fn what_the_platform_took_unjudged_is_named_once_fetched() {
     let r = tracked_logs_repo();
@@ -2630,63 +2638,38 @@ fn what_the_platform_took_unjudged_is_named_once_fetched() {
     yellow_with_bookkeeping(&r, "y1");
     let squash = squashed_on_origin(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
-    assert_eq!(w.code, 0, "{}", w.out);
-    assert_eq!(r.gdd(&["ship", "y1", "--done", "main"]).code, 0);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("fetched now") && s.has("src/pay/pay.txt"), "{}", s.out);
+    assert_eq!(r.log_lines("y1").last().unwrap()["in"], squash);
 }
 
-/// Decision 212: what main took that nobody judged is in main either way. The refusal names the
-/// person's decision, and with their waiver the ship is written with what nobody judged.
+/// Decision 398: a squash with additional changes gets a ship record and follow-up.
 #[test]
-fn what_nobody_judged_ships_only_on_the_persons_waiver() {
+fn a_squash_with_unjudged_files_opens_follow_up_work() {
     let r = tracked_logs_repo();
     yellow_with_bookkeeping(&r, "y1");
     let squash = platform_squash(&r, "work/y1", &[("src/pay/pay.txt", "paid, by nobody's change\n")]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(s.has(&format!("gdd waiver y1 --who <person> --gate unjudged --at {squash}")), "{}", s.out);
-    // A ship line that says so by hand, with no waiver of theirs, is an error.
-    let log = r.path("gdd/log/y1.jsonl");
-    let kept = std::fs::read_to_string(&log).unwrap();
-    std::fs::write(&log, format!("{kept}{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"y1\",\"event\":\"step\",\"step\":\"ship\",\"where\":\"main\",\"color\":\"yellow\",\"head\":\"{squash}\",\"unjudged\":\"kept\"}}\n")).unwrap();
-    let v = r.gdd(&["verify", "y1"]);
-    assert!(v.has("no waiver of theirs"), "{}", v.out);
-    std::fs::write(&log, kept).unwrap();
-    let ask = r.gdd(&["ask", "y1", "--of", "waiver", "main took src/pay/pay.txt with y1, and nobody judged it: keep it?"]);
-    assert_eq!(ask.code, 0, "{}", ask.out);
-    // Kept, it is kept for the commit the refusal named: given for another, it keeps nothing.
-    let keep = |at: &str| r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--at", at, "--why", "Keep it, the pay file is mine", "--backlog", "y1-pay"]);
-    let no_at = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--why", "Keep it", "--backlog", "y1-pay"]);
-    assert_eq!(no_at.facts["reason"], "usage", "{}", no_at.out);
-    let other = r.git(&["rev-parse", "work/y1"]);
-    let w = keep(&other);
-    assert_eq!(w.facts["refused"], "out-of-order", "{}", w.out);
-    let w = keep(&squash[..12]);
-    assert_eq!(w.code, 0, "{}", w.out);
-    let s = r.gdd(&["ship", "y1", "--done", "main"]);
     assert_eq!(s.code, 0, "{}", s.out);
-    let ship = r.log_lines("y1").into_iter().find(|e| e["step"] == "ship").unwrap();
-    assert_eq!(ship["head"], squash.as_str(), "{ship}");
-    assert!(ship["unjudged"].as_str().unwrap().contains("src/pay/pay.txt"), "{ship}");
+    let ship = r.log_lines("y1").pop().unwrap();
+    assert_eq!(ship["in"], squash);
+    assert!(ship["judgment"]["warnings"].to_string().contains("src/pay/pay.txt"), "{ship}");
+    assert!(r.read("gdd/backlog.md").contains("src/pay/pay.txt"));
     let v = r.gdd(&["verify", "y1"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
-    assert!(v.has("nobody judged"), "{}", v.out);
-    // The follow-up it opened closes once the person went through it.
-    let d = r.gdd(&["backlog", "done", "y1-pay"]);
-    assert_eq!(d.code, 0, "{}", d.out);
+    assert!(v.has("outside the judged tree"), "{}", v.out);
 }
 
-/// Decision 388: the person's waiver records an already-made merge and keeps its open findings.
+/// Decisions 397–398: an already-made merge records the review's findings.
 #[test]
-fn a_fix_already_merged_needs_the_persons_waiver_and_keeps_its_findings() {
+fn a_fix_already_merged_keeps_the_review_verdict_and_findings() {
     let r = tracked_logs_repo();
     yellow_through_gates(&r, "y1");
     let findings = "f1 src/core/app.txt:1 misses the restored state | @id:y1-1\nf2 src/core/app.txt:1 repeats the saved entry | @id:y1-1";
     let review = r.report("y1", "review", &review_text("fix", "yellow", findings), &[]);
     assert_eq!(review.code, 0, "{}", review.out);
     let done = || r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(done().facts["refused"], "out-of-order");
+    assert_eq!(done().facts["refused"], "not-merged");
     assert_eq!(r.gdd(&["ship", "y1", "--bookkeeping"]).facts["refused"], "out-of-order");
 
     for path in ["features/y1.feature", "gdd/briefs/y1.md"] {
@@ -2694,45 +2677,22 @@ fn a_fix_already_merged_needs_the_persons_waiver_and_keeps_its_findings() {
     }
     r.git(&["merge", "--no-ff", "-m", "The person keeps the change", "work/y1"]);
     let landed = r.git(&["rev-parse", "main"]);
-    let log = r.path("gdd/log/y1.jsonl");
-    let board = r.path("gdd/backlog.md");
-    let original_log = std::fs::read_to_string(&log).unwrap();
-    let original_board = std::fs::read_to_string(&board).unwrap();
-    let refused = done();
-    assert_eq!(refused.facts["refused"], "unjudged", "{}", refused.out);
-    for line in findings.lines() {
-        assert!(refused.has(line), "{}", refused.out);
-    }
-    assert!(refused.has(&landed), "{}", refused.out);
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), original_log);
-    assert_eq!(std::fs::read_to_string(&board).unwrap(), original_board);
-
-    let keep = r.gdd(&["waiver", "y1", "--gate", "unjudged", "--at", &landed, "--who", "Person", "--why", "Keep this change and fix these cases later"]);
-    assert_eq!(keep.code, 0, "{}", keep.out);
     let ship = done();
     assert_eq!(ship.code, 0, "{}", ship.out);
-    let events = r.log_lines("y1");
-    let shipped = events.iter().find(|e| e["step"] == "ship").unwrap();
-    assert_eq!(shipped["head"], landed);
-    assert!(shipped["unjudged"].is_string(), "{shipped}");
-    let backlog = std::fs::read_to_string(&board).unwrap();
-    assert_eq!(ship.facts["later_items"].as_array().unwrap().len(), 2);
+    let shipped = r.log_lines("y1").pop().unwrap();
+    assert_eq!(shipped["in"], landed);
+    assert_eq!(shipped["judgment"]["review"]["verdict"], "fix");
+    let backlog = r.read("gdd/backlog.md");
     for what in ["misses the restored state", "repeats the saved entry"] {
         assert_eq!(backlog.matches(what).count(), 1, "{backlog}");
     }
     let verified = r.gdd(&["verify", "y1"]);
     assert_eq!(verified.facts["errors"], 0, "{}", verified.out);
-    assert!(verified.has("which the person kept"), "{}", verified.out);
-
-    let without_waiver = std::fs::read_to_string(&log).unwrap().lines()
-        .filter(|line| !line.contains("\"event\":\"waiver\"")).collect::<Vec<_>>().join("\n");
-    std::fs::write(&log, format!("{without_waiver}\n")).unwrap();
-    let verified = r.gdd(&["verify", "y1"]);
-    assert!(verified.has("no waiver of theirs"), "{}", verified.out);
+    assert!(verified.has("review's verdict was fix"), "{}", verified.out);
 }
 
 #[test]
-fn an_unreviewed_rebuild_can_be_kept_only_at_its_landing_commit() {
+fn an_unreviewed_rebuild_records_the_review_and_gates_on_their_own_heads() {
     let r = tracked_logs_repo();
     yellow_through_gates(&r, "y1");
     let findings = "f1 src/core/app.txt:1 misses the restored state | @id:y1-1";
@@ -2743,27 +2703,22 @@ fn an_unreviewed_rebuild_can_be_kept_only_at_its_landing_commit() {
     assert_eq!(build.code, 0, "{}", build.out);
     let gates = r.gdd(&["gates", "y1"]);
     assert_eq!(gates.code, 0, "{}", gates.out);
-    let keep = |at: &str| r.gdd(&["waiver", "y1", "--gate", "unjudged", "--at", at, "--who", "Person", "--why", "Keep the work"]);
     let work = r.git(&["rev-parse", "work/y1"]);
-    let early = keep(&work);
-    assert_eq!(early.facts["refused"], "out-of-order", "{}", early.out);
-
     let landed = platform_squash(&r, "work/y1", &[]);
-    let refused = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(refused.facts["refused"], "unjudged", "{}", refused.out);
-    assert!(refused.has(&landed), "{}", refused.out);
-    assert!(refused.has(findings), "{}", refused.out);
-    let kept = keep(&landed);
-    assert_eq!(kept.code, 0, "{}", kept.out);
     let shipped = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(shipped.facts["head"], landed, "{}", shipped.out);
+    assert_eq!(shipped.code, 0, "{}", shipped.out);
+    let record = r.log_lines("y1").pop().unwrap();
+    assert_eq!(record["in"], landed);
+    assert_eq!(record["judgment"]["gates"]["head"], work);
+    assert_eq!(record["judgment"]["review"]["verdict"], "fix");
+    assert_ne!(record["judgment"]["review"]["head"], work);
     assert!(r.read("gdd/backlog.md").contains("misses the restored state"));
     let verified = r.gdd(&["verify", "y1"]);
     assert_eq!(verified.facts["errors"], 0, "{}", verified.out);
 }
 
 #[test]
-fn an_unreviewed_merge_cannot_keep_unseen_edits_to_its_log() {
+fn an_unreviewed_merge_reports_unseen_edits_to_its_log() {
     let r = tracked_logs_repo();
     yellow_through_gates(&r, "y1");
     let path = "gdd/log/y1.jsonl";
@@ -2772,12 +2727,11 @@ fn an_unreviewed_merge_cannot_keep_unseen_edits_to_its_log() {
     let landed = platform_squash(&r, "work/y1", &[(path, &edited)]);
     // The local copy now agrees with the merge, but the layer never put that log in Git.
     r.write_as_it_is(path, &edited);
-    let refused = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(refused.facts["refused"], "unjudged", "{}", refused.out);
-    assert!(!refused.has("gdd waiver"), "{}", refused.out);
-    let kept = r.gdd(&["waiver", "y1", "--gate", "unjudged", "--at", &landed, "--who", "Person", "--why", "Keep the work"]);
-    assert_eq!(kept.facts["refused"], "unjudged", "{}", kept.out);
-    assert_eq!(r.read(path), edited);
+    let ship = r.gdd(&["ship", "y1", "--done", "main"]);
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    assert!(ship.has("without a review") && ship.has("without a bookkeeping receipt"), "{}", ship.out);
+    assert_eq!(r.log_lines("y1").pop().unwrap()["in"], landed);
+    assert!(r.read(path).starts_with(&edited));
 }
 
 /// Decision 213: the description is printed once, as the lines a pull request takes.
@@ -2791,10 +2745,9 @@ fn the_description_is_printed_once() {
     assert_eq!(d.out.matches("### What changes").count(), 1, "{}", d.out);
 }
 
-/// Decision 212: the layer's own logs are written by the layer alone. What a squash brought into
-/// them is never kept by a waiver: the way out is undoing it.
+/// Decision 398: copied logs do not stop recording a landing or acquire a receipt.
 #[test]
-fn a_squash_that_writes_the_layers_logs_is_never_kept() {
+fn a_squash_that_writes_the_layers_logs_is_warned_about() {
     let r = tracked_logs_repo();
     yellow_with_bookkeeping(&r, "y1");
     let forged = format!(
@@ -2803,24 +2756,18 @@ fn a_squash_that_writes_the_layers_logs_is_never_kept() {
     );
     let squash = platform_squash(&r, "work/y1", &[("gdd/log/y1.jsonl", &forged)]);
     let s = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
-    assert!(!s.has("gdd waiver") && s.has("git revert"), "{}", s.out);
-    // Nor does a waiver take it: it can only be reverted.
-    let w = r.gdd(&["waiver", "y1", "--who", "Person", "--gate", "unjudged", "--at", &squash, "--why", "Keep it", "--backlog", "y1-pay"]);
-    assert_eq!(w.facts["refused"], "unjudged", "{}", w.out);
-    assert!(w.facts["instead"].as_str().unwrap().contains(&format!("git revert {squash}")), "{}", w.out);
-    assert!(r.log_lines("y1").iter().all(|e| e["event"] != "waiver"), "{}", w.out);
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert!(s.has("gdd/log/y1.jsonl without a bookkeeping receipt"), "{}", s.out);
+    assert_eq!(r.log_lines("y1").pop().unwrap()["in"], squash);
 }
 
-/// Decision 212: verify holds a kept ship to what --done would keep. A waiver and a ship line
+/// Verify still reads historical decision 212 ship records. A waiver and a ship line
 /// written by hand over a squash that wrote the backlog are an error.
 #[test]
 fn a_kept_ship_that_wrote_the_layers_logs_fails_verify() {
     let r = tracked_logs_repo();
     yellow_with_bookkeeping(&r, "y1");
     let squash = platform_squash(&r, "work/y1", &[("gdd/backlog.md", "a backlog nobody wrote\n")]);
-    let s = r.gdd(&["ship", "y1", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "unjudged", "{}", s.out);
     let log = r.path("gdd/log/y1.jsonl");
     let mut text = std::fs::read_to_string(&log).unwrap();
     text.push_str(&format!("{{\"contract\":\"gdd/1\",\"ts\":\"2099-01-01T00:00:00Z\",\"brief\":\"y1\",\"event\":\"waiver\",\"who\":\"Person\",\"check\":\"unjudged\",\"why\":\"Keep it\",\"backlog\":\"y1-pay\",\"at\":\"{squash}\"}}\n"));
@@ -3017,4 +2964,81 @@ fn the_layers_commits_leave_project_hooks_out() {
     let ship = r.gdd(&["ship", "hooked", "--merge"]);
     assert_eq!(ship.code, 0, "{}", ship.out);
     assert!(!r.path("layer-hook-fired").exists(), "{}", ship.out);
+}
+
+#[test]
+fn done_records_a_branch_that_landed_before_gates_and_warns_on_next() {
+    let r = Repo::new();
+    let b = r.gdd(&["brief", "early", "--nature", "text", "--paths", "src/ui/copy.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    let head = r.commit_on("work/early", Some("main"), &[("src/ui/copy.txt", "built\n")], "Build");
+    let premature = r.gdd(&["ship", "early", "--done"]);
+    assert_eq!(premature.facts["refused"], "not-merged", "{}", premature.out);
+    r.git(&["merge", "--no-ff", "work/early"]);
+    let ship = r.gdd(&["ship", "early", "--done"]);
+    assert_eq!(ship.code, 0, "{}", ship.out);
+    let step = r.log_lines("early").pop().unwrap();
+    assert_eq!(step["head"], head);
+    assert!(step["judgment"]["gates"].is_null(), "{step}");
+    assert!(step["judgment"]["review"].is_null(), "{step}");
+    assert!(step["judgment"]["warnings"].to_string().contains("gates"), "{step}");
+    assert!(std::fs::read_to_string(r.root.join("gdd/backlog.md")).unwrap().contains("early-later-"));
+    let next = r.gdd(&["next", "early"]);
+    assert!(next.has("without passing gates"), "{}", next.out);
+    let sitting = r.gdd(&["sitting"]);
+    assert!(sitting.facts["landing_warnings"]["early"].to_string().contains("without passing gates"), "{}", sitting.out);
+}
+
+#[test]
+fn a_merge_that_left_all_of_the_change_out_records_no_ship() {
+    let r = Repo::new();
+    let b = r.gdd(&["brief", "skipped", "--nature", "text", "--paths", "src/ui/copy.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    r.commit_on("work/skipped", Some("main"), &[("src/ui/copy.txt", "built\n")], "Build");
+    r.git(&["merge", "--no-ff", "-s", "ours", "work/skipped"]);
+    let ship = r.gdd(&["ship", "skipped", "--done"]);
+    assert_eq!(ship.facts["refused"], "not-merged", "{}", ship.out);
+    let next = r.gdd(&["next", "skipped"]);
+    assert_eq!(next.facts["state"]["shipped"], false, "{}", next.out);
+    assert!(!r.log_lines("skipped").iter().any(|event| event["step"] == "ship"));
+}
+
+#[test]
+fn project_next_records_a_red_landing_and_lists_its_missing_approval_first() {
+    let r = Repo::new();
+    let b = r.gdd(&["brief", "red-early", "--nature", "text", "--paths", "src/pay/copy.txt"]);
+    assert_eq!(b.code, 0, "{}", b.out);
+    r.commit_on("work/red-early", Some("main"), &[("src/pay/copy.txt", "built\n")], "Build");
+    r.git(&["merge", "--no-ff", "work/red-early"]);
+    let next = r.gdd(&["next"]);
+    assert_eq!(next.code, 0, "{}", next.out);
+    let ship = r.log_lines("red-early").pop().unwrap();
+    assert_eq!(ship["step"], "ship");
+    assert_eq!(ship["judgment"]["person_approved"], false);
+    assert!(next.out.find("without the person's approval").unwrap() < next.out.find("without passing gates").unwrap());
+    assert_eq!(r.gdd(&["next"]).code, 0);
+    assert_eq!(r.log_lines("red-early").iter().filter(|v| v["step"] == "ship").count(), 1);
+}
+
+#[test]
+fn an_ordinary_gate_reads_the_new_approved_main_plan_on_the_same_build() {
+    let r = Repo::new();
+    let head = green_through_review(&r, "live-plan", "src/ui/page.txt", "built\n");
+    let old = r.log_lines("live-plan").into_iter().find(|event| event["step"] == "gates").unwrap();
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("sh tests/run.sh", "echo approved-main-plan"));
+    r.commit("Change the tests gate on main");
+    let blocked = r.gdd(&["gates", "live-plan"]);
+    assert_eq!(blocked.facts["refused"], "needs-approval", "{}", blocked.out);
+    r.approve_fixture_plan();
+    let next = r.gdd(&["next", "live-plan"]);
+    assert_eq!(next.facts["state"]["next"]["step"], "gates", "{}", next.out);
+    r.write("gdd/blueprint.md", &BLUEPRINT.replace("sh tests/run.sh", "exit 17"));
+    let gates = r.gdd(&["gates", "live-plan"]);
+    assert_eq!(gates.code, 0, "{}", gates.out);
+    let pass = r.log_lines("live-plan").pop().unwrap();
+    assert_eq!(pass["head"], head);
+    assert_eq!(pass["start"], old["start"]);
+    assert_ne!(pass["plan"], old["plan"]);
+    assert!(pass["gates"].to_string().contains("approved-main-plan"), "{pass}");
+    assert!(!git_ok(&r.root, &["show-ref", "--verify", "refs/heads/gdd-seal/live-plan"]));
 }

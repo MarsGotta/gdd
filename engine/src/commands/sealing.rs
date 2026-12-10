@@ -112,7 +112,7 @@ pub(super) fn test_files(l: &Loaded, bp: &Blueprint, paths: Vec<String>) -> R<Ve
     })?;
     let p = &l.state.progress;
     let named_test = |path: &String| crate::judged::test_path(path) || declared.contains(path);
-    let incoming = if paths.iter().any(|path| p.checks_sealed.contains_key(path) && !named_test(path))
+    let incoming = if !p.checks_on_branch() && paths.iter().any(|path| p.checks_sealed.contains_key(path) && !named_test(path))
         && let Some(tip) = &p.start
     {
         incoming_seal_paths(l, tip)?
@@ -307,17 +307,33 @@ pub(super) fn builder_test_edits(ctx: &Ctx, l: &Loaded, head: Option<&str>) -> R
     };
     let main = l.state.git.main_tip.as_deref().unwrap_or(start);
     let from = if p.sealed_any || l.state.git.seal_tip.is_some() { start } else { main };
+    if p.checks_on_branch() {
+        return builder_test_edits_at(ctx, l, &l.bp, start, head);
+    }
     let base = git::merge_base(&ctx.root, from, head).unwrap_or_else(|| from.to_owned());
     let committed = l.project.checked_blueprint_at(&base)?;
     builder_test_edits_at(ctx, l, committed.as_ref().unwrap_or(&l.bp), &base, head)
 }
 
 pub(super) fn builder_test_edits_at(ctx: &Ctx, l: &Loaded, bp: &Blueprint, start: &str, head: &str) -> R<Vec<String>> {
-    let paths = changes(ctx, start, head)?;
+    let mut paths = changes(ctx, start, head)?;
+    let p = &l.state.progress;
+    if p.checks_on_branch() {
+        if let Some(main) = l.state.git.main_tip.as_deref() {
+            crate::judged::omit_main_paths(&ctx.root, main, head, &mut paths);
+        }
+        paths.retain(|file| !p.checks_sealed.contains_key(file));
+        paths.extend(p.checks_sealed.iter().filter(|(file, hash)| {
+            git::blob_at(&ctx.root, head, file).as_ref() != Some(hash)
+        }).map(|(file, _)| file.clone()));
+        paths.sort();
+    }
     let mut edits = test_files(l, bp, paths)?;
     if !edits.is_empty() {
         let judges = gates::judge_paths(&ctx.root, bp, Some(start)).map_err(Fail::usage)?;
-        edits.retain(|path| !judges.contains(path) && git::blob_at(&ctx.root, start, path).is_some());
+        edits.retain(|path| !judges.contains(path)
+            && (p.checks_on_branch() && p.checks_sealed.contains_key(path)
+                || git::blob_at(&ctx.root, start, path).is_some()));
     }
     Ok(edits)
 }
@@ -585,6 +601,86 @@ fn detach(dir: &Path) -> Result<(), String> {
     git::out(dir, &git::guarded(&["update-ref", "--no-deref", "-m", why, "HEAD", &head])).map(|_| ())
 }
 
+pub(super) fn brief_hash_problem(l: &Loaded, head: &str) -> Option<String> {
+    let p = &l.state.progress;
+    p.brief_files.iter().chain(p.checks_sealed.iter().filter(|(file, _)| {
+        file.ends_with(".feature") && !p.brief_files.contains_key(*file)
+    }))
+        .find(|(file, hash)| git::blob_at(&l.project.root, head, file).as_ref() != Some(hash))
+        .map(|(file, _)| format!("{file} differs from the brief or scenario hash in the log"))
+}
+
+pub(super) fn check_brief_hashes(l: &Loaded, head: &str) -> R<()> {
+    if let Some(why) = brief_hash_problem(l, head) {
+        let id = &l.state.id;
+        return Err(Fail::refuse("brief-changed", why,
+            format!("restore the logged brief and scenarios on the change branch, then follow gdd next {id}")));
+    }
+    Ok(())
+}
+
+pub(super) fn checks_branch(l: &Loaded, id: &str) -> String {
+    // A checks role already working on a seal can still report it.
+    if l.state.progress.checks_on_branch()
+        && (l.state.progress.checked.is_some() || l.state.git.seal_tip.is_none()) {
+        l.state.git.branch.clone().unwrap_or_else(|| format!("work/{id}"))
+    } else {
+        format!("gdd-seal/{id}")
+    }
+}
+
+pub(super) fn check_brief_paths(l: &Loaded, files: &[String], start: &str) -> R<()> {
+    let judges = gates::judge_paths(&l.project.root, &l.bp, Some(start)).map_err(Fail::usage)?;
+    if let Some(file) = files.iter().find(|file| {
+        let hidden = file.to_ascii_lowercase();
+        hidden == ".gdd" || hidden.starts_with(".gdd/") || hidden == ".git" || hidden.starts_with(".git/")
+            || judges_every_change(file) || judges.iter().any(|judge| file.eq_ignore_ascii_case(judge))
+    }) {
+        return Err(Fail::refuse("needs-approval", format!("{file} is not a change's brief or scenario"),
+            "name the brief and scenario files, and have the person approve changes to the plan on main"));
+    }
+    Ok(())
+}
+
+pub(super) fn seal_brief(ctx: &Ctx, id: &str, base: &str, files: &[String], out: &mut Out) -> R<String> {
+    git_commits(ctx)?;
+    seal_not_checked_out(ctx, id, "run gdd brief again", out)?;
+    let result = || -> Result<String, String> {
+        let sealed = seal::seal(&ctx.root, id, base, files, &format!("Seal the brief of {id}"))?;
+        if sealed.unchanged {
+            let zero = "0".repeat(base.len());
+            git::out(&ctx.root, &["update-ref", &seal::seal_ref(id), base, &zero])?;
+        }
+        Ok(sealed.commit)
+    };
+    result().map_err(|why| Fail::refuse("seal", why, format!("gdd next {id}")))
+}
+
+pub(super) fn branch_brief(ctx: &Ctx, l: &Loaded, id: &str, base: &str, files: &[String]) -> R<String> {
+    let branch = ctx.branch.clone().or_else(|| l.state.git.branch.clone()).unwrap_or_else(|| format!("work/{id}"));
+    let reference = git::branch_ref(&branch);
+    if reference == git::branch_ref(&l.state.git.main) || reference.starts_with("refs/heads/gdd-seal/")
+        || !reference.starts_with("refs/heads/") {
+        return Err(Fail::usage("the brief needs a local change branch"));
+    }
+    git_commits(ctx)?;
+    let result = || -> Result<String, String> {
+        let old = git::commit_of(&ctx.root, &reference);
+        let parent = old.as_deref().unwrap_or(base);
+        let committed = seal::commit_files(&ctx.root, parent, files, &format!("Record the brief of {id}"))?;
+        if let Some(old) = old {
+            if !committed.unchanged {
+                git::fast_forward(&ctx.root, &branch, &old, &committed.commit, false)?;
+            }
+        } else {
+            let zero = "0".repeat(base.len());
+            git::out(&ctx.root, &["update-ref", &reference, &committed.commit, &zero])?;
+        }
+        Ok(committed.commit)
+    };
+    result().map_err(|why| Fail::refuse("cannot", why, format!("gdd next {id}")))
+}
+
 pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out {
     let mut out = run("seal", |out| {
         if log_kind(id) != LogKind::Setup {
@@ -634,6 +730,11 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
             return Err(Fail::refuse("seal-moved", why, instead));
         }
         let main = git::main_branch(&ctx.root);
+        let on_branch = l.state.progress.checks_on_branch() && l.state.progress.color_now() != Some("red");
+        if on_branch && merge_main {
+            return Err(Fail::refuse("no-seal", format!("{id} keeps its checks on the change branch"),
+                format!("merge {main} into the change branch, then run gdd gates {id}")));
+        }
         if merge_main {
             return merge_main_and_join(ctx, &l, id, &main, out);
         }
@@ -677,6 +778,10 @@ pub fn seal_cmd(ctx: &Ctx, id: &str, files: &[String], merge_main: bool) -> Out 
                     format!("have the checks role report its sealed change with gdd report {id} checks <file>, or have the person approve it on main and run gdd seal {id} --merge-main"),
                 ));
             }
+        }
+        if on_branch {
+            return Err(Fail::refuse("no-seal", format!("{id} keeps its checks on the change branch"),
+                format!("record the brief with gdd brief {id} <files>, then follow gdd next {id}")));
         }
         let debt = "gdd/debt.md";
         if files.iter().any(|file| color::clean_path(file).is_ok_and(|f| f.eq_ignore_ascii_case(debt))) {

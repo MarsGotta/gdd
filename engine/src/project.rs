@@ -508,16 +508,20 @@ impl Project {
     }
 
     pub(crate) fn require_current_approval(&self) -> R<()> {
-        self.require_plan_approval(None)
+        self.require_plan_approval(None, None)
     }
 
     pub(crate) fn require_change_approval(&self, id: &str, progress: &Progress) -> R<()> {
-        self.require_plan_approval(Some((id, progress)))
+        self.require_change_approval_at(id, progress, None)
     }
 
-    /// Work needs the person's approval of the plan in the copy and on main. The change that
-    /// added a gate can carry its sealed edit while the brief and shipping record the approval.
-    fn require_plan_approval(&self, change: Option<(&str, &Progress)>) -> R<()> {
+    pub(crate) fn require_change_approval_at(&self, id: &str, progress: &Progress, main: Option<&str>) -> R<()> {
+        self.require_plan_approval(Some((id, progress)), main)
+    }
+
+    /// Work needs the person's approval of the plan it reads. Sealed work also checks the copy
+    /// and can carry the gate the person approved with its brief.
+    fn require_plan_approval(&self, change: Option<(&str, &Progress)>, main_at: Option<&str>) -> R<()> {
         let entries = self.read_log("blueprint");
         let journal = crate::journal::read(&self.journal_path("blueprint"));
         let written = crate::journal::lines_written(&journal, &entries);
@@ -530,7 +534,15 @@ impl Project {
                 format!("show the person the current plan files and record their approval: {}", self.approval_command()),
             ));
         };
-        let split = self.path(PLAN_FILES[0]).is_file();
+        let on_main = change.is_some_and(|(_, p)| p.checks_on_branch() && p.color_now() != Some("red"));
+        let main = crate::git::main_branch(&self.root);
+        let tip = main_at.filter(|_| on_main).map(str::to_owned)
+            .or_else(|| crate::git::commit_of(&self.root, &crate::git::branch_ref(&main)));
+        let split = if on_main {
+            tip.as_deref().is_some_and(|at| crate::git::blob_at(&self.root, at, PLAN_FILES[0]).is_some())
+        } else {
+            self.path(PLAN_FILES[0]).is_file()
+        };
         let covers_split = last.event().and_then(|v| v["files"].as_object())
             .and_then(|files| approved_file(files, PLAN_FILES[0])).is_some();
         if split && !covers_split {
@@ -545,12 +557,11 @@ impl Project {
                 format!("show the person the current plan files and record their approval: {}", self.approval_command()),
             ));
         }
-        let copy = self.plan_files_in_copy(split).and_then(|files| self.plan_identity(&files)).ok();
-        let main = crate::git::main_branch(&self.root);
-        let tip = crate::git::commit_of(&self.root, &crate::git::branch_ref(&main));
+        let copy = (!on_main).then(|| self.plan_files_in_copy(split).and_then(|files| self.plan_identity(&files)).ok()).flatten();
         let main_plan = tip.as_deref().and_then(|at| self.config_blob_at(at));
-        let copy_differs = copy.as_ref() != Some(&approved);
-        let main_differs = tip.is_some() && main_plan.as_ref() != Some(&approved);
+        let copy_differs = !on_main && copy.as_ref() != Some(&approved);
+        let main_differs = if on_main { main_plan.as_ref() != Some(&approved) }
+            else { tip.is_some() && main_plan.as_ref() != Some(&approved) };
         let sealed = if copy_differs || main_differs {
             change.and_then(|(id, p)| self.sealed_gate_plan(last, id, p))
         } else {

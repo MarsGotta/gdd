@@ -434,7 +434,7 @@ enum Cmd {
         #[arg(long)]
         describe: bool,
         /// Record the ship once git shows the change's head in the main branch.
-        #[arg(long = "done")]
+        #[arg(long = "done", num_args = 0..=1, default_missing_value = "main")]
         done: Option<String>,
         /// Commit the logs, the change's journal and the backlog on top of the change's branch.
         #[arg(long)]

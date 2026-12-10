@@ -225,7 +225,7 @@ fn protected_first_gate(floor: bool) {
     let approval = r.gdd(&["approve", ID, "--of", "change", "--ask", &line, "--who", "@mars", "--where", "conversation"]);
     assert_eq!(approval.code, 0, "{}", approval.out);
     if !floor {
-        for args in [vec!["ship", ID, "--bookkeeping"], vec!["ship", ID, "--merge"], vec!["ship", ID, "--done", "main"]] {
+        for args in [vec!["ship", ID, "--bookkeeping"], vec!["ship", ID, "--merge"]] {
             let refused = r.gdd(&args);
             assert_eq!(refused.facts["refused"], "missing-floor", "{}", refused.out);
             assert!(refused.has("gdd launch first-page checks"), "{}", refused.out);

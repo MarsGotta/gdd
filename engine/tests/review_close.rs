@@ -191,6 +191,8 @@ fn an_undeclared_failure_id_cannot_hide_a_runner_failure() {
 #[test]
 fn a_seal_cannot_add_debt() {
     let r = debt_repo();
+    r.write("gdd/briefs/s.md", "# Existing work\n");
+    ok(r.gdd(&["seal", "s", "gdd/briefs/s.md"]));
     ok(r.gdd(&["brief", "s", "--paths", PAGE]));
     r.write(
         "gdd/debt.md",
@@ -534,13 +536,15 @@ fn a_new_source_file_in_tidy_needs_a_reviewer() {
 fn a_checks_scenario_can_describe_intended_behavior_but_cannot_be_observed() {
     let r = Repo::new();
     ok(r.gdd_as_is(&["brief", "observations", "--nature", "checks"]));
+    let brief = "gdd/briefs/observations.md";
+    r.write(brief, "# Check coupons\n\n## Closing it\n\nNothing to close: the cart already applies the discount.\n");
     let file = "features/cart.feature";
-    let scenario = "Feature: Cart\n  @id:valid-coupon @brief:observations\n  Scenario: A valid coupon\n    Given a valid coupon\n    When a customer uses it\n    Then the cart applies the discount\n";
+    let scenario = "Feature: Cart\n  Rule: A valid coupon applies the discount\n    @id:valid-coupon @brief:observations\n    Scenario: A valid coupon\n      Given a valid coupon\n      When a customer uses it\n      Then the cart applies the discount\n";
     r.write(file, &scenario.replace("@brief:observations", "@brief:observations @observed"));
     assert_eq!(r.gdd_as_is(&["confirm", "observations", "valid-coupon", "--who", "Person"]).facts["refused"], "observed");
-    assert_eq!(r.gdd_as_is(&["seal", "observations", file]).facts["refused"], "observed");
+    assert_eq!(r.gdd_as_is(&["brief", "observations", brief, file, "--nature", "checks"]).facts["refused"], "observed");
     r.write(file, scenario);
-    ok(r.gdd_as_is(&["seal", "observations", file]));
+    ok(r.gdd_as_is(&["brief", "observations", brief, file, "--nature", "checks"]));
 }
 
 #[test]
@@ -794,6 +798,8 @@ fn a_goal_verdict_leaves_an_undone_member_open() {
 #[test]
 fn the_seal_can_narrow_an_existing_debt_scope() {
     let r = debt_repo();
+    r.write("gdd/briefs/narrow.md", "# Existing work\n");
+    ok(r.gdd(&["seal", "narrow", "gdd/briefs/narrow.md"]));
     ok(r.gdd(&["brief", "narrow", "--paths", PAGE]));
     r.write("gdd/debt.md", &DEBT.replace("src/ui", "src/ui/page.txt"));
     ok(r.gdd(&["seal", "narrow", "gdd/debt.md"]));

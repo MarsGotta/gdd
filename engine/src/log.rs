@@ -526,6 +526,8 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("color", Obj, Must),
             ("files", Hashes, Must),
             ("seal", StrOrNull, Writes),
+            ("branch_checks", Bool, May),
+            ("branch_start", Str, May),
             ("request", Str, May),
             ("goal", Obj, May),
             ("nature", OneOf(&["new", "fix", "tidy", "text", "around", "checks", "undo", "debt"]), May),
@@ -545,7 +547,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("words", Int, May),
         ],
         ("step", "judgment") => vec![("kind", Str, Must), ("judgment", Obj, Must)],
-        ("step", "checks") => vec![("seal", Obj, Must), ("color", Obj, May), ("setup_gates", Arr, May), ("missing", Arr, May)],
+        ("step", "checks") => vec![("seal", Obj, Must), ("checks_removed", Arr, May), ("color", Obj, May), ("setup_gates", Arr, May), ("missing", Arr, May)],
         ("step", "build") => vec![("claims", Arr, Writes), ("decisions", Arr, May), ("head", Str, May)],
         ("step", "gates") => vec![
             ("start", Str, Must),
@@ -557,6 +559,9 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             // What an emergency left for afterwards, and the run of it once the change shipped.
             ("left", Arr, May),
             ("owed", Bool, May),
+            ("plan", Str, May),
+            ("plan_at", Str, May),
+            ("merged_main", Bool, May),
             ("debt_paid", Arr, May),
         ],
         ("step", "review") => vec![
@@ -578,6 +583,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("behind", Arr, May),
             // What went in that nobody judged, which the person kept (decision 212).
             ("unjudged", Str, May),
+            ("judgment", Obj, May),
         ],
         ("step", "prepare") => vec![
             ("files", Arr, May),

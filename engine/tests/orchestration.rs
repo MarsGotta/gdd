@@ -101,17 +101,20 @@ case "$2" in
         printf 'pass\nCOLOR: green\n```gdd-report\nskill: gdd-review\nresult: pass\nreviewed: %s\ncaught: none\n```\n' "$reviewed"
         ;;
     *'gdd-checks'*)
-        git worktree add -q .gdd/checks gdd-seal/green || exit 9
+        git worktree add -qb work/green .gdd/checks main || exit 9
+        mkdir -p .gdd/checks/gdd/briefs .gdd/checks/features
+        cp gdd/briefs/green.md .gdd/checks/gdd/briefs/green.md
+        cp features/green.feature .gdd/checks/features/green.feature
         printf 'grep -q built src/ui/page.txt # gdd:green-1\n' > .gdd/checks/tests/green.sh
-        git -C .gdd/checks add tests/green.sh
-        git -C .gdd/checks commit -qm 'Seal the status check'
+        git -C .gdd/checks add gdd/briefs/green.md features/green.feature tests/green.sh
+        git -C .gdd/checks commit -qm 'Commit the status check'
         git worktree remove .gdd/checks
         cat <<'CHECKS'
 {}
 CHECKS
         ;;
     *'gdd-build'*)
-        git worktree add -qb work/green .gdd/build gdd-seal/green || exit 9
+        git worktree add -q .gdd/build work/green || exit 9
         printf 'built\n' > .gdd/build/src/ui/page.txt
         git -C .gdd/build add src/ui/page.txt
         git -C .gdd/build commit -qm 'Build the status'
@@ -179,7 +182,7 @@ fn reply(r: &Repo, result: Value) {
 }
 
 #[test]
-fn a_scenario_redraft_keeps_the_sealed_brief_and_other_features() {
+fn a_scenario_redraft_keeps_the_logged_brief_and_other_features() {
     let r = judgment_repo();
     let id = "catalogue";
     let brief = "gdd/briefs/catalogue.md";
@@ -207,11 +210,10 @@ esac
 
     r.write(brief, body);
     r.write(other, &other_text);
-    ok(r.gdd(&["seal", id, brief, other]));
     ok(r.gdd(&["brief", id, brief, feature, other, "--paths", "src/ui/page.txt"]));
     ok(r.report(id, "reading", &review_text(
-        "fix", "green", "MISSING:\n- @id:catalogue-1 needs the visible status"
-    ), &[]));
+        "fix", "green", "f1 the status is implicit | constitution: replies show their status\nMISSING:\n- @id:catalogue-1 needs the visible status"
+    ), &["--went", "f1=brief"]));
 
     reply(&r, serde_json::json!({"decision":"draft","text":revised,"brief":"# Catalogue\n"}));
     let refused = r.gdd(&["judge", id, "scenarios"]);
@@ -228,15 +230,15 @@ esac
     // and only that: the other feature's scenario wasn't listed and isn't now.
     let updated = body.replace("version: 2\nscenarios:\n  - catalogue-1\n", "version: 3\nscenarios: [catalogue-1, catalogue-3]\n");
     assert_eq!(r.read(brief), updated);
-    assert_eq!(r.git(&["show", "gdd-seal/catalogue:gdd/briefs/catalogue.md"]), updated.trim_end());
     assert_eq!(r.read(feature), revised);
     assert_eq!(r.read(other), other_text);
     let logged = r.log_lines(id);
-    let seal = logged.iter().rfind(|event| event["event"] == "seal").unwrap();
-    assert_eq!(seal["files"].as_object().unwrap().len(), 2);
-    assert!(seal["files"][feature].is_string() && seal["files"][brief].is_string());
+    assert!(r.git(&["branch", "--list", "gdd-seal/catalogue"]).is_empty());
     let latest = logged.iter().rfind(|event| event["step"] == "brief").unwrap();
     assert_eq!(latest["files"].as_object().unwrap().len(), 3);
+    for path in [brief, feature, other] {
+        assert_eq!(latest["files"][path], r.git(&["hash-object", path]));
+    }
     assert_eq!(latest["version"], 3);
 }
 
@@ -1094,8 +1096,6 @@ fn a_confirmed_scenario_waits_for_the_person_without_a_brief_approval() {
     let confirm = r.gdd(&["confirm", id, "search-1", "--who", "Person"]);
     assert_eq!(confirm.code, 0, "{}", confirm.out);
     let brief_file = brief_md(&r, id);
-    let seal = r.gdd(&["seal", id, &brief_file, feature]);
-    assert_eq!(seal.code, 0, "{}", seal.out);
     let brief = r.gdd(&["brief", id, &brief_file, feature, "--nature", "debt", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
     let proof = serde_json::json!({"what":"status","commit":r.git(&["rev-parse","HEAD"]),
@@ -1221,9 +1221,11 @@ fn merge_main_returns_the_conflict_to_the_builder_and_keeps_its_accounting_out()
     r.commit("Keep accounting on main");
     let id = "second";
     let paths = ["src/ui/page.txt".to_owned()];
-    let b = r.gdd(&["brief", id, "--nature", "tidy", "--paths", &paths[0]]);
+    let file = brief_md(&r, id);
+    assert_eq!(r.gdd(&["seal", id, &file]).code, 0);
+    let b = r.gdd(&["brief", id, &file, "--nature", "tidy", "--paths", &paths[0]]);
     assert_eq!(b.code, 0, "{}", b.out);
-    r.commit_on("work/second", Some("main"), &[(&paths[0], "second\n")], "Second");
+    r.commit_on("work/second", Some("gdd-seal/second"), &[(&paths[0], "second\n")], "Second");
     assert_eq!(r.report(id, "build", &report_text("gdd-build", "done", ""), &[]).code, 0);
     assert_eq!(r.gdd(&["gates", id]).code, 0);
     let review = r.report(id, "review", &r.review_pass(id, "green", ""), &[]);
@@ -1321,7 +1323,9 @@ fn a_part_draft_reserves_its_ids_without_a_sibling_log() {
     let applied = r.gdd(&["run", "resume", "--max-steps", "1"]);
     assert_eq!(events(&applied)[0]["command"], "gdd brief resume", "{}", applied.out);
     assert_eq!(r.read("features/resume.feature"), feature);
-    assert!(r.git(&["show", "gdd-seal/resume:features/resume.feature"]).contains("@id:resume-1\n"));
+    let record = r.log_lines("resume").pop().unwrap();
+    assert_eq!(record["files"]["features/resume.feature"], r.git(&["hash-object", "features/resume.feature"]));
+    assert!(r.git(&["branch", "--list", "gdd-seal/resume"]).is_empty());
 }
 
 #[test]

@@ -134,8 +134,10 @@ fn a_checks_question_during_an_answer_fix_reaches_the_person_and_checks() {
 #[test]
 fn merge_main_leaves_a_branch_being_rebased() {
     let r = Repo::new();
+    r.write("gdd/briefs/c1.md", "# Build the page\n");
+    assert_ok(r.gdd(&["seal", "c1", "gdd/briefs/c1.md"]));
     assert_ok(r.gdd(&["brief", "c1", "--nature", "tidy", "--paths", "src/ui/page.txt"]));
-    r.commit_on("work/c1", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+    r.commit_on("work/c1", Some("gdd-seal/c1"), &[("src/ui/page.txt", "built\n")], "Build the page");
     r.commit_on("work/c1", None, &[("src/ui/page.txt", "built again\n")], "Build it again");
     let tree = r.dir.path().join("rebasing");
     let tree = tree.to_str().unwrap();

@@ -623,6 +623,7 @@ fn sitting_with(ctx: &Ctx, blueprint: Option<&Blueprint>, open_goals: Option<&Va
         let mut gates: BTreeMap<String, Vec<metrics::Row>> = bp.checks().into_iter().map(|g| (g.id, Vec::new())).collect();
         let mut changes: BTreeMap<String, Vec<(String, ZoneChange)>> = BTreeMap::new();
         let mut no_gate = BTreeMap::new();
+        let mut landing_warnings = BTreeMap::new();
         let mut shipped = Vec::new();
         let mut zones: BTreeMap<_, _> = bp.zones().into_iter().map(|zone| {
             let state = bp.front["zones"].as_array().into_iter().flatten()
@@ -675,6 +676,9 @@ fn sitting_with(ctx: &Ctx, blueprint: Option<&Blueprint>, open_goals: Option<&Va
                 }
                 let p = state::Progress::of(&id, &entries);
                 if p.shipped.is_some() {
+                    if !p.landing_warnings.is_empty() {
+                        landing_warnings.insert(id.clone(), p.landing_warnings.clone());
+                    }
                     let mut hits = p.touched_zones().to_vec();
                     if bp.split() {
                         let paths = p.last_gates.as_ref().and_then(|run| {
@@ -699,6 +703,14 @@ fn sitting_with(ctx: &Ctx, blueprint: Option<&Blueprint>, open_goals: Option<&Va
                     }
                 }
             }
+        }
+        for (id, warnings) in &landing_warnings {
+            for warning in warnings {
+                out.say(format!("{id}: {warning}."));
+            }
+        }
+        if !landing_warnings.is_empty() {
+            out.fact("landing_warnings", json!(landing_warnings));
         }
         for line in metrics::no_gate_lines(&no_gate) {
             out.say(line);

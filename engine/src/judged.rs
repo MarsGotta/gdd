@@ -28,6 +28,9 @@ pub struct GitView {
     pub main: String,
     pub main_tip: Option<String>,
     pub behind_main: Vec<String>,
+    pub checks_on_branch: bool,
+    pub gate_plan_changed: bool,
+    pub main_after_failed_gates: bool,
     /// Whether the repository has a remote, which says how it likely ships.
     pub has_remote: bool,
     /// Pairs of a commit that was judged and a commit that stands for it: the second differs from
@@ -207,6 +210,27 @@ fn bookkeeping_holds(
     })
 }
 
+/// A direct merge that changed the branch only by taking files as main held them.
+pub(crate) fn took_in_main(root: &std::path::Path, before: &str, head: &str, main: &str) -> bool {
+    use crate::git;
+    let parents = git::parents(root, head);
+    let [first, incoming] = parents.as_slice() else { return false };
+    if first != before || !git::is_ancestor(root, incoming, main) {
+        return false;
+    }
+    let changes = git::diff_names(root, before, head);
+    let differs = git::diff_names(root, incoming, head);
+    changes.is_ok_and(|changes| differs.is_ok_and(|differs| changes.iter().all(|file| !differs.contains(file))))
+}
+
+pub(crate) fn omit_main_paths(root: &std::path::Path, main: &str, head: &str, paths: &mut Vec<String>) {
+    if let Some(base) = crate::git::merge_base(root, main, head)
+        && let Ok(own) = crate::git::diff_names(root, &base, head)
+    {
+        paths.retain(|file| own.contains(file));
+    }
+}
+
 impl GitView {
     /// Why a local merge of `id` waits, and the way on, while the main branch holds changes its
     /// head doesn't: take them through its seal.
@@ -221,7 +245,11 @@ impl GitView {
             format!(
                 "{main} changed {first}{rest} since {branch} last took it in, and the gates of {id} never ran with it"
             ),
-            format!("bring the change up to date with gdd seal {id} --merge-main, then follow gdd next {id}"),
+            if self.checks_on_branch {
+                format!("on {branch}, run git merge {}, then gdd gates {id}", crate::gates::quote(main))
+            } else {
+                format!("bring the change up to date with gdd seal {id} --merge-main, then follow gdd next {id}")
+            },
         ))
     }
 
@@ -245,24 +273,39 @@ impl GitView {
             return gv;
         }
         let p = Progress::of(id, entries);
+        gv.checks_on_branch = p.checks_on_branch();
+        gv.gate_plan_changed = gv.checks_on_branch && p.last_gates.as_ref()
+            .and_then(|run| run.plan.as_ref()).is_some_and(|(at, plan)| {
+                gv.main_tip.as_deref().is_some_and(|tip| {
+                    tip != at && crate::project::Project::open(root).config_blob_at(tip).as_ref() != Some(plan)
+                })
+            });
         if p.checks_only() && branch.is_none() && head.is_none() {
-            gv.branch = gv.seal_tip.as_ref().map(|_| format!("gdd-seal/{id}"));
-            gv.head = gv.seal_tip.clone();
+            if !gv.checks_on_branch {
+                gv.branch = gv.seal_tip.as_ref().map(|_| format!("gdd-seal/{id}"));
+                gv.head = gv.seal_tip.clone();
+            } else if !p.checks_done {
+                gv.head = None;
+            }
         }
         if p.brief_stopped.is_none() && p.shipped.is_none()
             && !matches!(p.nature(), "new" | "undo")
             && let (Some(head), Some(main)) = (&gv.head, &gv.main_tip)
         {
-            let from = if !p.sealed_any || p.checks_only() || p.nature() == "around" {
+            let from = if !p.sealed_any && !p.checks_on_branch() || p.checks_only() || p.nature() == "around" {
                 main
             } else {
                 p.start.as_ref().unwrap_or(main)
             };
             let base = crate::git::merge_base(root, from, head).unwrap_or_else(|| from.clone());
             let mut paths = crate::git::diff_names(root, &base, head).unwrap_or_default();
+            if p.checks_on_branch() && from != main {
+                omit_main_paths(root, main, head, &mut paths);
+            }
             let bp = crate::project::Project::open(root).blueprint_at(&base);
             let declared = bp.as_ref().and_then(|bp| declared_tests(root, bp, &paths).ok()).unwrap_or_default();
-            let tests = |file: &String| test_path(file) || declared.contains(file);
+            let tests = |file: &String| test_path(file) || declared.contains(file)
+                || p.checks_on_branch() && p.checks_sealed.contains_key(file);
             gv.nature_expands = paths.iter().filter(|file| {
                 !tests(file) && !surrounding_path(file) && !is_bookkeeping(file)
                     && crate::git::blob_at(root, &base, file).is_none()
@@ -314,7 +357,13 @@ impl GitView {
                 && !only_bookkeeping(root, id, before, head)
                 && changed_tests(root, id, &p, head).is_none();
         }
-        // Past gates that failed, only the seal moves a branch with no round to report.
+        if gv.checks_on_branch
+            && let Some(was) = p.failed_gates().and_then(|run| run.head.as_deref())
+            && let (Some(head), Some(main)) = (gv.head.as_deref(), gv.main_tip.as_deref())
+        {
+            gv.main_after_failed_gates = was != head && took_in_main(root, was, head, main);
+        }
+        // Past gates that failed, a seal can move the branch without a round to report.
         if p.seal_since_gates
             && let Some(was) = p.failed_gates().and_then(|g| g.head.as_deref())
             && let (Some(head), Some(tip)) = (gv.head.as_deref(), gv.seal_tip.as_deref())
@@ -504,6 +553,9 @@ impl GitView {
             tests_only: false,
             around_judges: false,
             behind_main: vec![],
+            checks_on_branch: false,
+            gate_plan_changed: false,
+            main_after_failed_gates: false,
             seal_tip: crate::git::commit_of(root, &format!("refs/heads/gdd-seal/{id}")),
             main_tip: crate::git::commit_of(root, &crate::git::branch_ref(&main)),
             main,

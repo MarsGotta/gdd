@@ -155,4 +155,4 @@ The person decides the plan, new gates, approvals, changes of goal, lowering pro
 
 Offer the way that keeps the protection the person agreed to whenever there is one. When they ask to loosen it, name what would be affected and what it would let them do. A change to the blueprint needs their approval. An emergency deferral is theirs to request, for a gate the approved plan permits them to defer. Leave the unpaid gate visible and follow the layer's instruction to run it after shipping. A reviewer's stop needs a fix and a new review.
 
-If a person has already merged a change and `gdd ship --done` refuses as `unjudged`, show them the landing commit and any open findings it lists. The decision to keep it is theirs to bring up. When they say to keep it, record their name and words with the `gdd waiver` command the refusal names, then rerun `gdd ship --done`. The layer puts the open findings on the backlog.
+After a change reaches main, use `gdd ship <id> --done` or read the record from `gdd next`. Show the person an unapproved red landing first. Name the landing, the gates and review it had, and any work or findings the backlog now holds.

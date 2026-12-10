@@ -75,6 +75,7 @@ pub struct GatesRun {
     pub left: Vec<String>,
     pub start: String,
     pub head: Option<String>,
+    pub plan: Option<(String, String)>,
 }
 
 impl GatesRun {
@@ -283,6 +284,7 @@ pub struct Progress {
     /// What the main branch had changed where the change went in, and its gates never ran with:
     /// it shipped behind the main branch, by a merge nobody could refuse any more.
     pub shipped_behind: Vec<String>,
+    pub landing_warnings: Vec<String>,
     /// What the last brief step says closes the change: its three lines, or why nothing does.
     pub closing: Option<Value>,
     /// What the brief step read under `## Undoing it` of a red brief: `{"undo": <how>}` or
@@ -340,6 +342,7 @@ pub struct Progress {
     /// Whether the seal moved since the last gates: a merge of the main branch into it, which the
     /// change's branch then takes in, is a new head no build step has to explain.
     pub seal_since_gates: bool,
+    pub branch_checks: bool,
     /// Spans of the seal, from a commit to a later one, that held work no step had recorded
     /// when a `seal` event moved `<start>` past them: a role's report still counts them.
     pub unrecorded: Vec<(String, String)>,
@@ -421,6 +424,10 @@ impl Progress {
     pub(crate) fn protected_scenarios(&self) -> bool {
         (self.floor.as_deref() == Some("red") || self.round_protected)
             && self.has_scenarios()
+    }
+
+    pub(crate) fn checks_on_branch(&self) -> bool {
+        self.branch_checks && !self.sealed_any
     }
 
     pub(crate) fn has_scenarios(&self) -> bool {
@@ -710,9 +717,13 @@ impl Progress {
 
     /// Whether the person approved the change itself as its last gates judged it.
     pub fn person_reviewed(&self) -> bool {
+        self.change_approved_by(|_| true)
+    }
+
+    pub(crate) fn change_approved_by(&self, approved: impl Fn(usize) -> bool) -> bool {
         let by = |who: Option<&String>| {
             let theirs = |line: &usize| who.is_none_or(|who| self.approved_by.get(line) == Some(who));
-            self.person_reviews().any(|(line, holds)| holds && theirs(&line))
+            self.person_reviews().any(|(line, holds)| holds && approved(line) && theirs(&line))
         };
         match self.change_answerers.as_slice() {
             [] => by(None),
@@ -1052,6 +1063,7 @@ impl Progress {
     fn apply_step(&mut self, line: usize, v: &Value) {
         match step(v) {
             "brief" => {
+                self.branch_checks |= v["branch_checks"] == true;
                 self.limit_deferred = false;
                 self.briefs += 1;
                 self.scenario_checks.clear();
@@ -1178,12 +1190,14 @@ impl Progress {
                     .flatten()
                     .filter_map(|title| title.as_str().map(str::to_string))
                     .collect();
-                for (p, h) in &self.brief_files {
-                    self.sealed.insert(p.clone(), h.clone());
+                if !self.checks_on_branch() {
+                    self.sealed.extend(self.brief_files.clone());
                 }
                 if let Some(s) = v["seal"].as_str() {
                     self.start = Some(s.into());
                     self.sealed_any = true;
+                } else if let Some(start) = v["branch_start"].as_str() {
+                    self.start = Some(start.into());
                 } else if self.start.is_none() {
                     self.start = self.base.clone();
                 }
@@ -1254,8 +1268,11 @@ impl Progress {
                     self.checks_stopped = 0;
                     self.unrecorded.clear();
                     if let Some(c) = v["seal"]["commit"].as_str() {
-                        self.start = Some(c.into());
-                        self.sealed_any = true;
+                        self.sealed_any |= !self.branch_checks || v["seal"]["ref"].as_str()
+                            .is_some_and(|reference| reference.starts_with("gdd-seal/"));
+                        if !self.checks_on_branch() || self.last_build.is_none() {
+                            self.start = Some(c.into());
+                        }
                         self.checked = Some((line, self.color.clone()));
                     }
                     let added = strings(&v["setup_gates"]);
@@ -1263,8 +1280,16 @@ impl Progress {
                         self.gate_plan_line = Some(line);
                         self.setup_gates.extend(added);
                     }
+                    for file in strings(&v["checks_removed"]) {
+                        self.checks_sealed.remove(&file);
+                        self.builder_test_edits.retain(|edit| edit != &file);
+                    }
                     for (p, h) in hashes(&v["seal"]["checks"]) {
-                        self.sealed.insert(p.clone(), h.clone());
+                        if self.checks_on_branch() {
+                            self.builder_test_edits.retain(|file| file != &p);
+                        } else {
+                            self.sealed.insert(p.clone(), h.clone());
+                        }
                         self.checks_sealed.insert(p, h);
                     }
                     // A setup log has no brief: its color is the one its sealed paths give.
@@ -1287,7 +1312,9 @@ impl Progress {
                     if self.base.is_none() {
                         self.base = v["color"]["base"].as_str().map(str::to_string);
                     }
-                    if v["seal"]["proof_only"] != true {
+                    if v["seal"]["proof_only"] != true && (!self.checks_on_branch()
+                        || self.checks_fix.as_ref().is_some_and(|fix| !fix.tests_only))
+                    {
                         self.built_since_seal = false;
                         self.build_stop = None;
                     }
@@ -1401,6 +1428,8 @@ impl Progress {
                     left: strings(&v["left"]),
                     start,
                     head,
+                    plan: v["plan_at"].as_str().zip(v["plan"].as_str())
+                        .map(|(commit, plan)| (commit.into(), plan.into())),
                 });
             }
             "review" => {
@@ -1477,8 +1506,11 @@ impl Progress {
             "ship" => {
                 self.shipped = Some((line, str_of(v, "where").to_string()));
                 self.shipped_at = ts(v);
-                self.shipped_in = v["in"].as_str().map(str::to_string);
+                self.shipped_in = v["in"].as_str()
+                    .filter(|_| v["judgment"].is_null() || v["matched"] == "content")
+                    .map(str::to_string);
                 self.shipped_behind = strings(&v["behind"]);
+                self.landing_warnings = strings(&v["judgment"]["warnings"]);
             }
             _ => {}
         }
@@ -1500,8 +1532,11 @@ impl Progress {
             },
             "step" if step(v) == "judgment" && v["kind"] == "goals"
                 && self.kind == Some(LogKind::Blueprint) => Ok(()),
+            "step" if step(v) == "ship" && v["judgment"].is_object()
+                && self.kind != Some(LogKind::Blueprint) && self.shipped.is_none() => Ok(()),
             "step" => self.allows_round(
-                bp, step(v), v["head"].as_str(), !strings(&v["setup_gates"]).is_empty(),
+                bp, step(v), v["head"].as_str().filter(|_| !(self.checks_on_branch() && step(v) == "gates" && v["merged_main"] == true)),
+                !strings(&v["setup_gates"]).is_empty(),
                 v["unjudged"].is_string() && crate::ship::kept_unjudged(self, str_of(v, "head")).is_some(),
             ),
             "goal" if self.kind != Some(LogKind::Blueprint) => {

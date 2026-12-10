@@ -81,12 +81,13 @@ pub(super) fn bring_back(ctx: &Ctx, id: &str, st: &str, text: &str, from: Option
     let Some(clone) = from.map(str::to_owned).or_else(|| report::parse(text).ok()?.clone_path) else {
         return Ok(());
     };
+    let progress = state::Progress::of(id, &Project::open(&ctx.root).read_log(id));
     let branch = match st {
-        "checks" => format!("gdd-seal/{id}"),
-        "build" => ctx.branch.clone().or_else(|| git::change_branch(&ctx.root, id)).unwrap_or(format!("work/{id}")),
+        "checks" if !progress.checks_on_branch() => format!("gdd-seal/{id}"),
+        "checks" | "build" => ctx.branch.clone().or_else(|| git::change_branch(&ctx.root, id)).unwrap_or(format!("work/{id}")),
         _ => return Ok(()),
     };
-    if state::Progress::of(id, &Project::open(&ctx.root).read_log(id)).shipped.is_some() {
+    if progress.shipped.is_some() {
         return Ok(());
     }
     let path = Path::new(&clone);
@@ -500,33 +501,48 @@ fn report_checks(
             format!("ask the checks role to record `hidden: <commit>` in its report: gdd launch {id} checks"),
         ));
     }
+    let branch = super::sealing::checks_branch(l, id);
+    let on_branch = !branch.starts_with("gdd-seal/");
+    let tip = if on_branch { git::commit_of(&ctx.root, &git::branch_ref(&branch)) }
+        else { l.state.git.seal_tip.clone() };
+    if on_branch && let Some(tip) = tip.as_deref() {
+        super::sealing::check_brief_hashes(l, tip)?;
+    }
+    let unchanged = if on_branch {
+        tip.as_ref() == p.start.as_ref() || tip.is_none() && p.brief_files.is_empty()
+    } else {
+        tip.as_ref() == p.start.as_ref().filter(|_| p.sealed_any)
+    };
     if p.retires
         && !p.checks_done
         && (p.nature() != "new" || !p.has_brief())
         && !p.checks_only()
         && p.nature() != "fix"
-        && l.state.git.seal_tip.as_ref() == p.start.as_ref().filter(|_| p.sealed_any)
+        && unchanged
     {
         m.insert("seal".into(), json!({
-            "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [], "hidden": hidden,
+            "ref": branch, "commit": null, "checks": {}, "proofs": [], "hidden": hidden,
         }));
         out.say("the checks role reported its retirement sweep with no changes to seal");
         return Ok(());
     }
-    if p.hidden_due && hidden.is_some() && l.state.git.seal_tip == p.start {
+    let built = p.last_build.and_then(|(line, _)| l.entries.get(line - 1)?.event()?["head"].as_str());
+    let before_hidden = if on_branch {
+        p.last_gates.as_ref().and_then(|run| run.head.as_deref()).or(built).or(p.start.as_deref())
+    } else {
+        p.start.as_deref()
+    };
+    if p.hidden_due && hidden.is_some() && tip.as_deref() == before_hidden {
         m.insert("seal".into(), json!({
-            "ref": format!("gdd-seal/{id}"), "commit": null, "checks": {}, "proofs": [],
+            "ref": branch, "commit": null, "checks": {}, "proofs": [],
             "hidden": hidden, "proof_only": true, "hidden_only": true,
         }));
         out.say("recorded the hidden examples on their own commit");
         return Ok(());
     }
-    let tip = l.state.git.seal_tip.clone().ok_or(Fail::refuse(
-        "not-sealed",
-        format!("gdd-seal/{id} doesn't exist: the checks role seals its checks there"),
-        format!(
-            "launch the checks role again, which seals on gdd-seal/{id}: gdd launch {id} checks"
-        ),
+    let tip = tip.ok_or_else(|| Fail::refuse(
+        "not-sealed", format!("{branch} doesn't exist: the checks role commits its checks there"),
+        format!("gdd launch {id} checks"),
     ))?;
     // A setup log has no brief step: its seal was cut from the main branch, and that
     // commit is where it starts.
@@ -547,7 +563,18 @@ fn report_checks(
         .as_ref()
         .and_then(|r| r.head.clone())
         .filter(|h| log_kind(id) == LogKind::Setup && git::is_ancestor(&ctx.root, h, &tip));
-    let from = judged.unwrap_or_else(|| start.clone());
+    let last_build = p.last_build.and_then(|(line, _)| l.entries.get(line - 1)?.event()?["head"].as_str());
+    let from = judged.unwrap_or_else(|| {
+        if on_branch {
+            p.last_review.as_ref().and_then(|r| r.head.as_deref())
+                .or_else(|| p.last_gates.as_ref().and_then(|g| g.head.as_deref()))
+                .or(last_build)
+                .filter(|head| git::is_ancestor(&ctx.root, head, &tip))
+                .unwrap_or(&start).to_owned()
+        } else {
+            start.clone()
+        }
+    });
     // And what the seal held, unrecorded, when a `seal` event moved <start> past it: a
     // checks step voided by a correction and then a merge of the main branch, say.
     let pending: Vec<&(String, String)> = p
@@ -596,7 +623,11 @@ fn report_checks(
             }
         }
     }
-    if p.kind == Some(LogKind::Change) {
+    if on_branch {
+        if let Some(main) = cut() {
+            changed.retain(|path| git::blob_at(&ctx.root, &tip, path) != git::blob_at(&ctx.root, &main, path));
+        }
+    } else if p.kind == Some(LogKind::Change) {
         let incoming = super::sealing::incoming_seal_paths(l, &tip)?;
         changed.retain(|path| !incoming.contains(path));
     }
@@ -612,7 +643,7 @@ fn report_checks(
     if changed.iter().any(|file| file.eq_ignore_ascii_case("gdd/debt.md")) {
         super::sealing::check_debt_seal(&ctx.root, &git::branch_ref(&main), &tip)?;
     }
-    let new_gates = gate_additions(l, id, &tip, &changed)?;
+    let new_gates = if on_branch { BTreeSet::new() } else { gate_additions(l, id, &tip, &changed)? };
     if p.checks_only() {
         let written = changes(ctx, &cut().unwrap_or_else(|| start.clone()), &tip)?;
         let own_plan = |f: &str| f == l.bp.config_path() && (!new_gates.is_empty()
@@ -663,10 +694,16 @@ fn report_checks(
         }
     }
     let mut checks = Map::new();
+    let mut removed = Vec::new();
     for f in changed.iter().filter(|f| !p.brief_files.contains_key(*f)) {
         if let Some(h) = git::blob_at(&ctx.root, &tip, f) {
             checks.insert(f.clone(), json!(h));
+        } else if on_branch {
+            removed.push(f);
         }
+    }
+    if !removed.is_empty() {
+        m.insert("checks_removed".into(), json!(removed));
     }
     let reused = standing.is_some();
     let mut proofs = reported_proofs(id, a, r)?;
@@ -774,7 +811,7 @@ fn report_checks(
     let n = proofs.len();
     m.insert(
         "seal".into(),
-        json!({"ref": format!("gdd-seal/{id}"), "commit": tip, "checks": checks, "hidden": hidden, "proofs": proofs}),
+        json!({"ref": branch, "commit": tip, "checks": checks, "hidden": hidden, "proofs": proofs}),
     );
     // A setup log's color is the one the paths it sealed give, from where it was cut.
     if log_kind(id) == LogKind::Setup {
@@ -948,6 +985,15 @@ pub(super) fn needs_gate_at_launch(ctx: &Ctx, l: &Loaded) -> R<bool> {
 pub(super) fn gate_launch_note(l: &Loaded, adding_gate: bool, prompt: &mut String) {
     let p = &l.state.progress;
     let file = l.bp.config_path();
+    if p.checks_on_branch() {
+        if matches!(p.nature(), "new" | "fix") {
+            prompt.push_str("\nShow a rejecting run for each scenario or regression.");
+        }
+        if adding_gate || floor_due(l, &l.state.id) {
+            prompt.push_str(&format!("\nTell the orchestrator which gates are missing. The person approves any addition to {file} on main."));
+        }
+        return;
+    }
     if !p.uncovered_red.is_empty() {
         prompt.push_str(&format!("\nRed product paths need a touch gate ({}). Add it in {file} on the seal, then report each of its tests failing on the expectation it names; the reviewer breaks the real build for it after the gates. The person approves it with the brief.",
             p.uncovered_red.join(", ")));
@@ -1846,7 +1892,11 @@ fn report_review(
     };
     let colorobj = match (&head, start.is_empty()) {
         (Some(h), false) => {
-            let touched = touched(ctx, &start, h)?;
+            let touched = if p.checks_on_branch() {
+                super::brief::round_paths(ctx, p, &start, h)?
+            } else {
+                touched(ctx, &start, h)?
+            };
             let c = color::color_of_at(
                 &ctx.root,
                 &l.bp,

@@ -8,4 +8,4 @@ For example:
 
     clone: /tmp/gdd-checks-labels-r2
 
-In a clone, `gdd prove` and `gdd report --check` don't serve: they read the project's seal, which holds your commits only once your report brings them back. Give your proofs in a `json` block before the report block instead.
+In a clone, `gdd prove` and `gdd report --check` don't serve: they read the branch in the project, which holds your commits only once your report brings them back. Give your proofs in a `json` block before the report block instead.

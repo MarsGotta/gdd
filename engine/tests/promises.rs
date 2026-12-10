@@ -251,7 +251,7 @@ fn a_red_change_with_no_way_back_ships_only_with_the_persons_decision() {
     assert_eq!((&next["step"], &next["blocked"]), (&json!("ask"), &json!("needs-person")), "{}", n.out);
     assert!(n.has("it ships only with the person's decision for this brief"), "{}", n.out);
     assert!(n.has("gdd waiver r1 --who <person> --gate undoing-it --why \"<their words>\" --backlog <item>"), "{}", n.out);
-    for how in [&["--merge"][..], &["--bookkeeping"], &["--done", "main"]] {
+    for how in [&["--merge"][..], &["--bookkeeping"]] {
         let s = r.gdd(&[&["ship", "r1"], how].concat());
         assert_eq!(s.facts["refused"], "needs-person", "{how:?}: {}", s.out);
     }
@@ -734,7 +734,7 @@ fn a_seal_moved_after_the_log_recorded_it_changes_nothing_the_change_obeys() {
     assert!(rv.has(moved), "{}", rv.out);
     assert_eq!(r.log_lines("y1").pop().unwrap()["color"]["color"], "yellow");
     // And nothing ships from a seal that moved, as nothing is judged from one.
-    for how in [&["--merge"][..], &["--bookkeeping"], &["--done", "main"]] {
+    for how in [&["--merge"][..], &["--bookkeeping"]] {
         let s = r.gdd(&[&["ship", "y1"], how].concat());
         assert_eq!(s.facts["refused"], "seal-moved", "{how:?}: {}", s.out);
     }

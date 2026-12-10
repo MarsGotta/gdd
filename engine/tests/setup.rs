@@ -265,7 +265,7 @@ fn a_zones_own_gate_with_the_persons_review_by_pull_request() {
     ));
     let d = r.gdd(&["ship", id, "--done", "main"]);
     assert_eq!(d.code, 0, "{}", d.out);
-    assert!(d.has("not something to report to the person"));
+    assert_eq!(d.facts["judgment"]["review"]["verdict"], "pass", "{}", d.out);
     assert_eq!(r.gdd(&["next", id]).facts["state"]["next"]["step"], "done");
     let v = r.gdd(&["verify", "--all"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);

@@ -547,26 +547,19 @@ fn a_red_change_stops_on_a_reviewers_stop() {
         "{}",
         n.out
     );
-    // The orchestrator's copies of the brief go before the merge, so the main branch brings its own.
+    assert_eq!(r.gdd(&["ship", "r1", "--merge"]).facts["refused"], "out-of-order");
+    // Telling the person still makes the stop actionable before a merge.
+    r.gdd(&["ask", "r1", "--of", "stop", "It charges twice: I'd fix it and review it again. Yes?"]);
+    r.gdd(&["answer", "r1", "yes"]);
+    assert_eq!(r.gdd(&["next", "r1"]).facts["state"]["next"]["step"], "build");
     std::fs::remove_file(r.path("gdd/briefs/r1.md")).unwrap();
     std::fs::remove_file(r.path("features/r1.feature")).unwrap();
     r.git(&["merge", "-q", "--no-ff", "-m", "Merge r1", "work/r1"]);
     let s = r.gdd(&["ship", "r1", "--done", "main"]);
-    assert_eq!(s.code, 1);
-    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
-    // Told the person, and they answered: a fix round, never a waiver.
-    r.gdd(&[
-        "ask",
-        "r1",
-        "--of",
-        "stop",
-        "It charges twice: I'd fix it and review it again. Yes?",
-    ]);
-    r.gdd(&["answer", "r1", "yes"]);
-    assert_eq!(
-        r.gdd(&["next", "r1"]).facts["state"]["next"]["step"],
-        "build"
-    );
+    assert_eq!(s.code, 0, "{}", s.out);
+    assert_eq!(s.facts["judgment"]["review"]["verdict"], "stop");
+    assert_eq!(s.facts["judgment"]["person_approved"], false);
+    assert!(r.read("gdd/backlog.md").contains("it charges twice"));
 }
 
 #[test]
@@ -685,7 +678,7 @@ fn refusals() {
         "features/y3.feature",
     ]);
     let s = r.gdd(&["ship", "y3", "--done", "main"]);
-    assert_eq!(s.facts["refused"], "out-of-order", "{}", s.out);
+    assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
     // A report without its block is a step that didn't happen.
     let none = r.report("y3", "checks", "I sealed it.", &[]);
     assert_eq!(none.facts["refused"], "no-report");

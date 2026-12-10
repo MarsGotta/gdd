@@ -372,6 +372,19 @@ fn wrote_logs(root: &Path, id: &str, from: &str, to: &str) -> bool {
     })
 }
 
+/// Compare the entries of the change's paths after rewritten history, including their modes.
+pub(crate) fn same_landed_files(root: &Path, work: &str, at: &str, paths: &[String]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let tree = |commit| {
+        let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        git::out(root, &args).ok()
+    };
+    tree(work).is_some_and(|expected| tree(at).as_ref() == Some(&expected))
+}
+
 /// What went into `main`, at `main_tip`, of a change judged at `judged` from `start`. `stands(c)`
 /// says whether a commit is the judged one or stands for it by the layer's own rule (it differs
 /// only in the layer's bookkeeping). `bound` is the tip that was merged, as the change's branch or

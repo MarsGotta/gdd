@@ -289,16 +289,15 @@ fn a_red_fix_in_the_walk_has_a_way_on() {
 #[test]
 fn a_repeat_before_the_first_event_shows_up_for_the_project() {
     let r = Repo::new();
-    r.write("features/example.feature", "Feature: Example\n");
     for _ in 0..2 {
         let rejected = r.gdd(&[
             "brief",
             "example",
-            "features/example.feature",
+            "gdd/blueprint.md",
             "--paths",
             "src/core/app.txt",
         ]);
-        assert_eq!(rejected.facts["refused"], "not-sealed", "{}", rejected.out);
+        assert_eq!(rejected.facts["refused"], "needs-approval", "{}", rejected.out);
     }
     let all = r.gdd(&["next"]);
     let item = &all.facts["under_way"][0];

@@ -331,7 +331,7 @@ fn run_one(
             if next.step == "ship" && next.blocked.is_none() && !l.state.git.has_remote && ctx.head.is_none() {
                 if l.state.git.behind(id).is_none() {
                     next.command = format!("gdd ship {id} --merge");
-                } else if l.state.progress.start.is_some() {
+                } else if !l.state.progress.checks_on_branch() && l.state.progress.start.is_some() {
                     next.step = "seal".into();
                     next.command = format!("gdd seal {id} --merge-main");
                 }

@@ -10,9 +10,9 @@ metadata:
 
 # Writing the checks
 
-Prove a check for each scenario and seal the checks before build. Leave product implementation and launching to their roles. Check what the scenarios demand and report any gaps.
+Prove a check for each scenario and commit the checks before build. Leave product implementation and launching to their roles. Check what the scenarios demand and report any gaps.
 
-Work from `gdd-seal/<id>` in your own worktree (main for a new setup seal). If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
+Use your own worktree and the branch in the launch. Red and legacy sealed work use `gdd-seal/<id>`. Yellow and green use the change branch. If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
 
 For debt, start with `gdd brief <id> --nature debt` without feature files. Write what the piece does today in the project copy that holds the change log, with an `@id` and `@observed` on each scenario. Have the person run `gdd confirm <id> <scenario> --who <person>`, then seal the confirmed scenario and its checks. Leave the product untouched. Use ordinary scenario tags for intended behavior, such as a fix.
 
@@ -29,17 +29,19 @@ If the change retires behavior, use the retirement in your prompt to find the ol
 
 If a scenario needs a decision, [ask with proof](../gdd-build/references/evidence.md) and continue with the rest. List missing scenario details under `MISSING:` with their ids.
 
-## Seal and report
+## Commit and report
 
-Commit the checks on `gdd-seal/<id>` on top of the brief and scenarios. Free the branch with `git switch --detach`. When checks come back after review, correct the named checks on the same ref and leave the product untouched. Judge any protected check patch the builder proposes against the scenario before applying and proving it yourself. When the check correctly rejects the product, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its check from the seal in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
+Commit your checks on the branch in your launch. Include unchanged copies of the brief and scenarios if they are missing. Free a seal branch with `git switch --detach`. When checks come back after review, correct the named checks on the same ref and leave the product untouched. Judge any protected check patch the builder proposes against the scenario before applying and proving it yourself. When the check correctly rejects the product, stop with the evidence. Reuse earlier checks and proofs that still cover a revised brief. When the brief removes a scenario, remove its check in a new commit. Work from the base when adding checks after a build, with the builder's implementation out of view.
 
-For `new` and `fix`, give each scenario its own rejecting entry, even for a shared run or a brief without a path estimate. Name the gate that runs it. Seal the checks, then record each run with `gdd prove` from the project, never by hand: it runs the command in a copy of the seal and writes the proof to the list your prompt names.
+For `new` and `fix`, give each scenario its own rejecting entry, even for a shared run or a brief without a path estimate. Name the gate that runs it. Commit the checks, then record each run with `gdd prove` from the project. It uses a copy of your checks commit and writes the proof to the list in your prompt.
 
 Example: `gdd prove <id> form rejects --to <list> --scenario required-value --example checks/required.rules:9 --test "rejects a missing value" --wrong "accepts an incomplete record" --failed "accepted record 4" -- ./checks/required checks/required.rules`
 
 For `@property`, add `--variation`: another file:line exercising other inputs. Record `passes` where you saw it pass. For a `@preserve` deviation, give the product made wrong as a patch in `--deviation`, and the failed assertion in `--failed`. For a `fix`, seal a regression check: its repository-relative path in `--test`, the base commit in `--on`, its assertion in `--failed`. End the report block with `proofs: <the list's path>`, and before you finish run `gdd report <id> checks <your last message> --check`, which lists every problem.
 
 ## The project's gates
+
+For an ordinary green or yellow change, tell the orchestrator which gates are missing. The person approves the plan addition on main. Follow the seal route below for red and legacy sealed work.
 
 1. On the first `new` change in `gdd/2`, put the floor on its seal. Look first at what the plan and the project already have: its gates, the commands in the constitution, its tools and its CI. Reuse what works and add what is missing. Where nothing can judge yet, install the judges' tools and their configuration apart from the product, where the area's recipe says, never under `gdd/gates/`, which changes only in Prepare or Adjust, and have each gate call its tool with its configuration. If a fresh copy needs setting up, set the plan's `install` on the seal with the gates. Use a form gate for form and boundaries between pieces, and a separate whole gate for starting the product and seeing real data. Give both `why: floor` and make sure both judge what ships. If a scenario needs a check beyond the floor, use a gate on its rung or add one when none covers it. Set up all the gates the change needs.
 2. Add blocking machine gates with `on: touch` to the gate list on the seal when no touch gate covers a new check or its product paths, or the prompt names uncovered red product paths. Leave existing entries intact. Give every new machine gate its `scope` and `why` using [the plan fields](../CONTRACT.md#the-blueprint). Beyond the floor, cite the sealed scenario, the recorded failure that slipped through, or the irreversible work or norm that calls for the gate. Check that the reference exists. The layer refuses missing fields or references.
@@ -58,7 +60,7 @@ For a gate trial on protected work or a legacy setup, use a disposable copy. Pla
 
 ## Report
 
-Give the seal ref and commit. Use `sealed` when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Put there what the builder must know too: its launch quotes it. If the layer refused your report, fix the report, never the round. If a usage limit cut you, the layer waits it out as a `pause` and resumes you: carry on. Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction. If blocked, name `file:line` or `gate <id>`, or give the question you need answered. Give the action that would unblock you and use `stopped` in the report.
+Give the branch and checks commit. Use `sealed` in the report when done. Write and seal checks one at a time when there are many scenarios. If a defect has no scenario, seal the checks you can and list the defect under `MISSING:` with `file:line`. Put there what the builder must know too: its launch quotes it. If the layer refused your report, fix the report, never the round. If a usage limit cut you, the layer waits it out as a `pause` and resumes you: carry on. Use `CANNOT:` only when no work can go on. Set up missing tools, strengthen a weak first check, and correct an earlier sealed check that contradicts a new scenario, citing that scenario so the reviewer can judge the correction. If blocked, name `file:line` or `gate <id>`, or give the question you need answered. Give the action that would unblock you and use `stopped` in the report.
 
 If a person's answer keeps the test or the proposed correction would break the scenario, keep the seal and report `stopped` with `CANNOT: kept <file:line> <reason>` so the builder can continue.
 

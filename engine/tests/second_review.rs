@@ -192,8 +192,10 @@ fn commit_spelled(r: &Repo, branch: &str, path: &str) {
 fn a_path_that_differs_only_by_case_from_a_file_the_seal_protects_fails_the_seal() {
     let built_with = |path: &str| {
         let r = Repo::new();
+        r.write("gdd/briefs/g1.md", "# Fix the page\n");
+        assert_eq!(r.gdd(&["seal", "g1", "gdd/briefs/g1.md"]).code, 0);
         assert_eq!(r.gdd(&["brief", "g1", "--paths", PAGE]).code, 0);
-        r.commit_on("work/g1", Some("main"), &[(PAGE, "a better page\n")], "Fix the page");
+        r.commit_on("work/g1", Some("gdd-seal/g1"), &[(PAGE, "a better page\n")], "Fix the page");
         commit_spelled(&r, "work/g1", path);
         assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
         let g = r.gdd(&["gates", "g1"]);
@@ -295,9 +297,9 @@ fn output_that_is_not_utf8_is_still_read() {
     assert!(tail.ends_with("its output holds \"Ran 0 tests\", which the blueprint's fails_on says is no pass"), "{tail}");
 }
 
-/// A draft in the copy stops shipping until the copy holds the approved plan.
+/// Shipping ordinary work follows the approved plan on main while the copy holds a draft.
 #[test]
-fn an_unapproved_draft_stops_shipping_without_changing_the_review() {
+fn an_unapproved_draft_leaves_ordinary_shipping_and_review_as_they_were() {
     let r = Repo::new();
     r.write(".gitignore", "");
     r.commit("Track the logs");
@@ -309,14 +311,11 @@ fn an_unapproved_draft_stops_shipping_without_changing_the_review() {
     // Someone drafts a blueprint where green asks for the person's review, and commits nothing.
     let draft = BLUEPRINT.replacen("    checks: [seal, tests, slow, review]\n", "    checks: [seal, tests, slow, review, person-review]\n", 1);
     r.write("gdd/blueprint.md", &draft);
-    assert_eq!(r.gdd(&["next", "g1"]).facts["refused"], "needs-approval");
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"], before.facts["state"]["next"]);
     let d = r.gdd(&["ship", "g1", "--describe"]);
     assert_eq!(d.code, 0, "{}", d.out);
     let b = r.gdd(&["ship", "g1", "--bookkeeping"]);
-    assert_eq!(b.facts["refused"], "needs-approval", "{}", b.out);
-    r.git(&["restore", "gdd/blueprint.md"]);
-    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"], before.facts["state"]["next"]);
-    assert_eq!(r.gdd(&["ship", "g1", "--bookkeeping"]).code, 0);
+    assert_eq!(b.code, 0, "{}", b.out);
 }
 
 /// `Índice` and `índice` are one file on a disk that folds case, and the comparison was ASCII only.
@@ -325,8 +324,10 @@ fn a_twin_beyond_ascii_fails_the_seal() {
     let r = Repo::new();
     r.write("features/Índice.feature", "Feature: Index\n");
     r.commit("An index");
+    r.write("gdd/briefs/g1.md", "# Fix the page\n");
+    assert_eq!(r.gdd(&["seal", "g1", "gdd/briefs/g1.md"]).code, 0);
     assert_eq!(r.gdd(&["brief", "g1", "--paths", PAGE]).code, 0);
-    r.commit_on("work/g1", Some("main"), &[(PAGE, "a better page\n")], "Fix the page");
+    r.commit_on("work/g1", Some("gdd-seal/g1"), &[(PAGE, "a better page\n")], "Fix the page");
     commit_spelled(&r, "work/g1", "features/índice.feature");
     assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
     let g = r.gdd(&["gates", "g1"]);
@@ -346,15 +347,15 @@ fn a_fails_on_string_with_an_accent_matches_output_in_latin1() {
     assert!(g.has("its output holds \"Catálogo: 0 pruebas\""), "{}", g.out);
 }
 
-/// An unreadable draft waits for approval. Close still uses the approved plan on main.
+/// Ordinary gates and Close use the approved plan on main while an unreadable draft is open.
 #[test]
-fn an_unapproved_copy_stops_gates_and_cannot_change_when_a_change_is_in_use() {
+fn an_unapproved_copy_cannot_change_ordinary_gates_or_when_a_change_is_in_use() {
     let r = Repo::new();
     green_built(&r, "g1");
     r.write("gdd/blueprint.md", "---\ncontract: gdd/1\nchecks: [half\n");
-    assert_eq!(r.gdd(&["next", "g1"]).facts["refused"], "needs-approval");
+    assert_eq!(r.gdd(&["next", "g1"]).facts["state"]["next"]["step"], "gates");
     let g = r.gdd(&["gates", "g1"]);
-    assert_eq!(g.facts["refused"], "needs-approval", "{}", g.out);
+    assert_eq!(g.code, 0, "{}", g.out);
     // Close reads the blueprint the main branch holds.
     let from_release = BLUEPRINT.replace("context: []", "closing:\n  days: 7\n  from: release\ncontext: []");
     let r = Repo::with(&from_release);
@@ -367,7 +368,7 @@ fn an_unapproved_copy_stops_gates_and_cannot_change_when_a_change_is_in_use() {
     r.write("gdd/blueprint.md", &from_release.replace("  from: release\n", ""));
     let later = gdd::time::format(gdd::time::now() + 9 * 86_400);
     let n = r.gdd_env(&["next", "g1"], &[("GDD_NOW", &later)]);
-    assert_eq!(n.facts["refused"], "needs-approval", "{}", n.out);
+    assert_eq!(n.facts["state"]["close"], "unreleased", "{}", n.out);
     let close = r.gdd_env(&["close", "g1"], &[("GDD_NOW", &later)]);
     assert!(close.has("no release holds it yet"), "{}", close.out);
     r.git(&["restore", "gdd/blueprint.md"]);

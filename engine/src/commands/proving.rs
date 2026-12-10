@@ -59,10 +59,15 @@ pub fn prove(ctx: &Ctx, id: &str, a: &Proving) -> Out {
         }).transpose()?;
         let to = list_path(ctx, a.to)?;
         let mut proofs = if to.exists() { super::reports::json_file(&to.to_string_lossy())? } else { vec![] };
-        let seal = l.state.git.seal_tip.clone().ok_or_else(|| Fail::refuse(
+        let branch = super::sealing::checks_branch(&l, id);
+        let seal = if l.state.progress.checks_on_branch() && !branch.starts_with("gdd-seal/") {
+            if a.build { l.state.progress.start.clone() } else { git::commit_of(&ctx.root, &git::branch_ref(&branch)) }
+        } else {
+            l.state.git.seal_tip.clone()
+        }.ok_or_else(|| Fail::refuse(
             "not-sealed",
-            format!("gdd-seal/{id} doesn't exist: a proof runs the checks sealed there"),
-            format!("seal the checks on gdd-seal/{id}, then prove them"),
+            format!("{branch} doesn't exist: a proof runs the committed checks"),
+            format!("commit the checks on {branch}, then prove them"),
         ))?;
         // The reviewer plants its faults in the build the gates judged, which holds the sealed
         // checks as they were sealed: the checks role proves them on the seal.
@@ -74,7 +79,7 @@ pub fn prove(ctx: &Ctx, id: &str, a: &Proving) -> Out {
             ))?;
             (judged, "the build the gates judged".to_string())
         } else {
-            (seal.clone(), format!("gdd-seal/{id}"))
+            (seal.clone(), branch)
         };
         let ran = match a.again {
             Some(path) => journaled(ctx, id, &head, path)?,

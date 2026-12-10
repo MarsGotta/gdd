@@ -107,6 +107,13 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
         "no brief step: no <start>",
         way_on(l, id),
     ))?;
+    if p.checks_on_branch() {
+        if head != logged && l.state.git.main_tip.as_deref().is_some_and(|tip| git::is_ancestor(&ctx.root, head, tip)) {
+            return Err(Fail::refuse("unjudged", format!("the head of {id} is already in {}", l.state.git.main),
+                format!("record what reached main with gdd ship {id} --done")));
+        }
+        return Ok(logged);
+    }
     let main = git::main_branch(&ctx.root);
     // In CI there is often no local gdd-seal/<id>: the platform's, as its remote holds it, is the one.
     let seal = l
@@ -149,8 +156,7 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
                 git::short(head)
             ),
             format!(
-                "tell the person what happened: gdd ask {id} --of stop \"<what was merged before its gates, and by whom>\". Undoing that merge in {main} is theirs. {} The work comes back as new commits on its branch, a round the builder reports and the gates judge.",
-                crate::ship::revert_merge("<merge>")
+                "record what reached main with gdd ship {id} --done"
             ),
         ));
     }
@@ -180,6 +186,9 @@ fn judged_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
 /// changes nothing of what judges a change, and what the person approved reaches the change with
 /// the main branch. A start that holds no blueprint leaves the copy's, the only one there is.
 fn judged_from_start(l: Loaded, start: &str, out: &mut Out) -> R<Loaded> {
+    if l.state.progress.checks_on_branch() && l.state.progress.color_now() != Some("red") {
+        return Ok(l);
+    }
     let Some(bp) = l.project.checked_blueprint_at(start)? else {
         out.say(format!(
             "<start> {} holds no blueprint the layer can read, so the gates read the copy's: commit it on the main branch, and nothing but what is committed judges a change",
@@ -310,7 +319,7 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         let l = if only.is_some() {
             let l = load(ctx, id)?;
-            l.project.require_change_approval(id, &l.state.progress)?;
+            l.project.require_change_approval_at(id, &l.state.progress, l.state.git.main_tip.as_deref())?;
             l
         } else {
             load_attempt(ctx, id, "gates", out)?
@@ -328,7 +337,8 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
         }
         // The commit it would judge goes into what the state is asked: gates that failed don't
         // run again on another commit before the round that moved the branch is reported.
-        allowed(&l, id, "gates", l.state.git.head.as_deref())?;
+        let report_head = l.state.git.head.as_deref().filter(|_| !l.state.git.main_after_failed_gates);
+        allowed(&l, id, "gates", report_head)?;
         // Nor after the seal took the main branch in, when the branch brought more than the seal.
         if l.state.git.seal_brought_more {
             return Err(Fail::refuse(
@@ -356,12 +366,19 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             out.say("a cap has no room left, but a finished build is judged all the same: no new round starts after it");
         }
         let start = gate_start(ctx, &l, &head, out)?;
+        if l.state.progress.checks_on_branch() && l.state.progress.color_now() == Some("red")
+            && (l.state.progress.checks_done || !l.state.progress.brief_files.is_empty())
+        {
+            return Err(Fail::refuse("not-sealed", "the change reached red and needs a seal",
+                format!("seal the brief and checks with gdd seal {id} <files>, then follow gdd next {id}")));
+        }
         // What an emergency may leave is the list the person approved, in the copy and in the
         // main branch, which may have grown since the change started.
         let copy = l.project.blueprint().unwrap_or_else(|_| l.bp.clone());
         let l = judged_from_start(l, &start, out)?;
         // The plan guard already checked main's approval, and `allowed` the brief's approval.
-        if let Some((file, hash)) = l.state.progress.gate_plan()
+        if !l.state.progress.checks_on_branch()
+            && let Some((file, hash)) = l.state.progress.gate_plan()
             && !approved_gate_plan_at(&l, &start, file, hash)
         {
             let main = &l.state.git.main;
@@ -371,7 +388,14 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
                 format!("on gdd-seal/{id}, restore {main}'s approved {file} and keep the unchanged brief-approved gates that {main} lacks (git show {hash}). Keep the approved scenarios, seal a new version of the brief with gdd seal {id} <brief files>, log it with gdd brief {id} <brief files>, and follow gdd next {id}"),
             ));
         }
-        let edits = super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, &head)?;
+        if l.state.progress.checks_on_branch() && !list {
+            super::sealing::check_brief_hashes(&l, &head)?;
+        }
+        let edits = if l.state.progress.checks_only() && l.state.progress.checks_on_branch() {
+            Vec::new()
+        } else {
+            super::sealing::builder_test_edits_at(ctx, &l, &l.bp, &start, &head)?
+        };
         super::sealing::check_build_test_edits(ctx, &l, &edits, &head)?;
         if l.state.progress.nature() == "undo" {
             super::sealing::check_undo(ctx, &l, &start, &head)?;
@@ -523,6 +547,16 @@ pub fn gates_cmd(ctx: &Ctx, id: &str, at: Option<&Path>, only: Option<&str>, lis
             ("head", json!(head)),
             ("gates", json!(gates)),
         ]);
+        if l.state.progress.checks_on_branch()
+            && let Some(at) = l.state.git.main_tip.as_deref()
+            && let Some(plan) = l.project.config_blob_at(at)
+        {
+            m.insert("plan".into(), json!(plan));
+            m.insert("plan_at".into(), json!(at));
+        }
+        if l.state.git.main_after_failed_gates {
+            m.insert("merged_main".into(), json!(true));
+        }
         if !slow.is_empty() {
             m.insert("slow_gates".into(), json!(slow));
         }
@@ -878,7 +912,11 @@ fn gate_start(ctx: &Ctx, l: &Loaded, head: &str, out: &mut Out) -> R<String> {
         return Err(Fail::refuse(
             "wrong-start",
             format!("{} doesn't start from <start> {}", git::short(head), git::short(&start)),
-            "merge the seal's tip into the change's branch first",
+            if l.state.progress.checks_on_branch() {
+                "restore the change branch on top of the checks commit"
+            } else {
+                "merge the seal's tip into the change's branch first"
+            },
         ));
     }
     Ok(start)
@@ -903,6 +941,9 @@ fn probe(ctx: &Ctx, l: Loaded, id: &str, at: Option<&Path>, check: Option<&str>,
     out.journal = Some(json!({"probe": label}));
     let head = gate_head(&l, id)?.to_owned();
     let start = gate_start(ctx, &l, &head, out)?;
+    if l.state.progress.checks_on_branch() {
+        super::sealing::check_brief_hashes(&l, &head)?;
+    }
     let l = judged_from_start(l, &start, out)?;
     let touched = touched(ctx, &start, &head)?;
     let selected = gate_touch_paths(&l, &touched)?;
@@ -1554,8 +1595,7 @@ fn plan_for(
     // The seal's command names what it protects as it is spelled: a path that differs only by
     // case gets past it, and on a disk that doesn't tell case apart it is the protected file.
     if let Some(seal) = plan.iter_mut().find(|p| p.check == "seal") {
-        let protects_tests = super::sealing::protected(l, touched).map_err(Fail::usage)?;
-        seal.fails_for = super::sealing::seal_problem(ctx, l, start, touched, protects_tests)?;
+        *seal = planned_seal(ctx, l, start, touched)?;
     }
     // A check whose `runs` is neither tier would be left out without a word, and the gates
     // could pass without it: a slip of the pen in the blueprint is no way to drop a check.
@@ -1579,12 +1619,35 @@ fn plan_for(
 
 fn planned_seal(ctx: &Ctx, l: &Loaded, start: &str, touched: &[String]) -> R<gates::Planned> {
     let mut seal = gates::Planned::seal(&l.bp);
+    if l.state.progress.checks_on_branch() {
+        seal.command = ":".into();
+        let head = gate_head(l, &l.state.id)?;
+        let main = l.state.git.main_tip.as_deref().and_then(|main| git::merge_base(&ctx.root, head, main));
+        let judges = gates::judge_paths(&ctx.root, &l.bp, l.state.git.main_tip.as_deref()).map_err(Fail::usage)?;
+        let p = &l.state.progress;
+        let changed = touched.iter().filter(|file| {
+            let new_scenario = file.ends_with(".feature") && !p.brief_files.contains_key(*file)
+                && !p.checks_sealed.contains_key(*file);
+            new_scenario || super::sealing::judges_every_change(file)
+                || judges.iter().any(|judge| file.eq_ignore_ascii_case(judge))
+        });
+        seal.fails_for = super::sealing::brief_hash_problem(l, head).or_else(|| {
+            changed.into_iter().find(|file| {
+                main.as_deref().is_none_or(|main| git::blob_at(&ctx.root, head, file) != git::blob_at(&ctx.root, main, file))
+            }).map(|file| format!("what judges the change was touched: {file}"))
+        });
+        return Ok(seal);
+    }
     let protects_tests = super::sealing::protected(l, touched).map_err(Fail::usage)?;
     seal.fails_for = super::sealing::seal_problem(ctx, l, start, touched, protects_tests)?;
     Ok(seal)
 }
 
 fn legacy_zone_gates(ctx: &Ctx, l: &Loaded, id: &str, start: &str, touched: &[String]) -> R<Vec<String>> {
+    let merged_main = l.state.progress.checks_on_branch().then(|| {
+        git::merge_base(&ctx.root, l.state.git.head.as_deref()?, l.state.git.main_tip.as_deref()?)
+    }).flatten();
+    let start = merged_main.as_deref().unwrap_or(start);
     let mut zone_checks = vec![];
     let (hit, _) = color::sort_paths(&ctx.root, &l.bp, touched)
         .map_err(|e| Fail::missing("the zones of the paths it touched", e))?;
@@ -1658,8 +1721,9 @@ fn fill_commands<'a>(
     (direct, touched): (&[String], &[String]),
     plan: &[gates::Planned],
 ) -> R<GateCommands<'a>> {
-    let mut sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched)?;
-    if plan.iter().any(|p| p.check == "seal") {
+    let mut sealed = Vec::new();
+    if !l.state.progress.checks_on_branch() && plan.iter().any(|p| p.check == "seal") {
+        sealed = super::sealing::sealed_paths(l, super::sealing::protected(l, touched).map_err(Fail::usage)?, touched)?;
         let judges = gates::judge_paths(&ctx.root, &l.bp, Some(start)).map_err(Fail::usage)?;
         sealed.extend(judges.into_iter().map(|path| format!(":(literal){path}")));
     }
@@ -1817,7 +1881,7 @@ struct DebtComparison<'a> {
     root: &'a Path,
     plan: &'a [gates::Planned],
     commands: &'a GateCommands<'a>,
-    base: Option<&'a str>,
+    base: Option<String>,
     install: Option<String>,
     env: Vec<(String, String)>,
     pieces: BTreeMap<String, Vec<String>>,
@@ -1825,13 +1889,30 @@ struct DebtComparison<'a> {
     paid: Vec<backlog::Debt>,
 }
 
-/// A comparison starts where the layer briefed the change. Only a recorded merge of main
-/// moves that baseline. A seal of new tests does not establish that they failed beforehand.
-fn debt_base(l: &Loaded) -> Option<&str> {
+/// Compare with the portion of main the branch has taken in. A seal still uses its recorded
+/// merges, because its new checks do not establish that they failed beforehand.
+fn debt_base(l: &Loaded) -> Option<String> {
     let journal = crate::journal::read(&l.project.journal_path(&l.state.id));
     let written = crate::journal::lines_written(&journal, &l.entries);
     let mut events = log::events(&l.entries).into_iter().filter(|(line, _)| written.contains(line));
     let (_, brief) = events.find(|(_, event)| log::is_step(event, "brief") && log::result(event) != "stopped")?;
+    if l.state.progress.checks_on_branch() {
+        let base = brief["color"]["base"].as_str().filter(|at| log::is_hash(at))?;
+        let root = &l.project.root;
+        let main = l.state.git.main_tip.as_deref()?;
+        let head = l.state.git.head.as_deref()?;
+        if git::is_ancestor(root, main, head) && git::is_ancestor(root, base, main) {
+            return Some(main.into());
+        }
+        // An older base by itself proves no merge: the builder could have started where a
+        // failure existed after briefing and main has since fixed it.
+        let merged = git::first_parents(root, base, head).ok()?.iter().rev().find_map(|commit| {
+            git::parents(root, commit).into_iter().skip(1).find(|parent| {
+                git::is_ancestor(root, parent, main) && git::is_ancestor(root, base, parent)
+            })
+        });
+        return merged.or_else(|| Some(base.into()));
+    }
     let merged = events.rfind(|(_, event)| {
         log::kind(event) == "seal" && str_of(event, "why").starts_with("merged ")
     });
@@ -1839,7 +1920,7 @@ fn debt_base(l: &Loaded) -> Option<&str> {
         Some((_, event)) => event["to"].as_str(),
         None => brief["seal"].as_str().or_else(|| brief["color"]["base"].as_str()),
     };
-    base.filter(|commit| log::is_hash(commit))
+    base.filter(|commit| log::is_hash(commit)).map(str::to_owned)
 }
 
 fn comparison_debt<'a>(
@@ -1971,7 +2052,7 @@ fn compare_failures(
     }
     let eligible = |id: &str| !debt.paid.iter().any(|row| row.gate == ran.check && row.what == id);
     if !pieces.is_empty() && new.iter().any(|id| eligible(id))
-        && let Some(base) = debt.base
+        && let Some(base) = debt.base.as_deref()
     {
         let narrowed = if gate.command.contains("<touched>") {
             let to_reproduce = new.iter().filter(|id| eligible(id)).cloned().collect();
