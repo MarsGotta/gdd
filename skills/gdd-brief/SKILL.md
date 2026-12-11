@@ -3,7 +3,7 @@ name: gdd-brief
 description: Records the goal and nature of a Gate-Driven Development (GDD) change and writes the scenarios that must hold. Loaded by the GDD orchestrator before work starts or when a change needs a revised brief.
 license: MIT
 metadata:
-  version: "0.25.0"
+  version: "0.25.1"
   contract: gdd/2
 ---
 

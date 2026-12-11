@@ -142,7 +142,7 @@ fn the_gates_say_each_check_as_it_starts_and_ends() {
 }
 
 fn build_report(field: &str) -> String {
-    format!("```gdd-report\nskill: gdd-build 0.25.0\nresult: done\ncaught: none\n{field}```")
+    format!("```gdd-report\nskill: gdd-build 0.25.1\nresult: done\ncaught: none\n{field}```")
 }
 
 fn check_build_decisions(field: &str, expected: Option<&[&str]>) {

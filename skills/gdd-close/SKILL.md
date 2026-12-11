@@ -3,7 +3,7 @@ name: gdd-close
 description: Gathers evidence for a Gate-Driven Development (GDD) goal in use and records the person's verdict. Loaded by the GDD orchestrator when the person asks whether a goal helped or takes it up in a sitting.
 license: MIT
 metadata:
-  version: "0.25.0"
+  version: "0.25.1"
   contract: gdd/2
 ---
 
