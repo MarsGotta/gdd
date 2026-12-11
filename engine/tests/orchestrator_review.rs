@@ -203,7 +203,7 @@ fn a_failed_judgment_says_how_it_ended() {
     brief(&r, "search");
     r.write(".gdd/judge", "echo 'some noise' >&2\necho 'env: node: Argument list too long' >&2\nexit 126\n");
     let result = r.gdd(&["judge", "search", "nature"]);
-    assert!(result.has("launch stopped"), "{}", result.out);
+    refused(&result, "tool-unavailable");
     let why = result.facts["why"].as_str().unwrap();
     assert!(why.contains("exited with code 126"), "{why}");
     assert!(why.contains("env: node: Argument list too long") && !why.contains("noise"), "{why}");
