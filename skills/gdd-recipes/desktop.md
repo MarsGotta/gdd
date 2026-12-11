@@ -20,9 +20,9 @@ Start with the [software recipe](software.md) for the pyramid and use the [web r
 
 - **Person.** Follow the blueprint's color for approvals. Once the goal is in use, show the person its signal and let them decide whether it helped.
 
-## Seal the floor with the first usable change
+## The floor comes with the first usable change
 
-Give the form gate and a separate whole start gate `why: floor`. Seal both with the first new change and run them on what ships. For an existing app, a comparison with no new form failures can count. Keep the first use small enough to try as soon as the app starts. [Software floor](software.md#the-floor)
+Give the form gate and a separate whole start gate `why: floor`. Add both with the first new change and run them on what ships. For an existing app, a comparison with no new form failures can count. Keep the first use small enough to try as soon as the app starts. [Software floor](software.md#the-floor)
 
 Start from the app's normal built entry point in a fresh test profile. For example, seed a temporary workspace with a record in the app's real storage format. Give it a title chosen by the test for that run. Start the app, wait for the UI to show the title and compare it with the seeded value. That result crosses the UI, real IPC and storage. On failure, keep the app's logs and capture the window if it opened. Close the app and clear the profile even when the check fails. [Software start check](software.md#the-floor), [Tauri WebDriver CI](https://v2.tauri.app/develop/tests/webdriver/ci/)
 

@@ -48,7 +48,7 @@ Use the [software recipe's lint and type commands](software.md#what-the-project-
 
 Look for coverage of the first form that sends something, the first page behind a sign-in, the first page that takes a payment, and the first cookie, tracker or third-party script. When you find a gap, follow [Brief's gate route](../gdd-brief/references/new-risk.md).
 
-In a brief reading, a second browser tab alone is no reason to add a scenario. Show which rule, money or data acting from both tabs puts at risk.
+When you write the scenarios, a second browser tab alone is no reason to add a scenario. Show which rule, money or data acting from both tabs puts at risk.
 
 ## Visual evidence for review
 

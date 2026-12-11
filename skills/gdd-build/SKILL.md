@@ -12,19 +12,19 @@ metadata:
 
 The gates decide when you're done.
 
-Build from `<start>` in your worktree. Read the brief or request and each affected piece's debt. Keep each piece's boundaries. Use another piece only through its entrance. Commit on the change branch. For clones, see `../gdd/references/role-clone.md`.
+Build from `<start>` in your worktree. Read the brief or request and each affected piece's debt. Use other pieces only through their entrance. Commit on the change branch. For clones, see `../gdd/references/role-clone.md`.
 
-Respect path limits and build the actual result. Leave the seal, brief, scenarios and every file named by a gate command intact. Keep required checks in place and enabled, with their demands and timeouts intact. Leave retries to the layer. Leave hidden examples, new checks, approvals, coordination and launches to their roles.
+Respect path limits and build the actual result. Leave the brief, scenarios, every file named by a gate command and git's settings and hooks as they are. Keep required checks in place and enabled, with their demands and timeouts. Leave hidden examples, new checks, approvals, retries and launches to their roles.
 
 Within those limits, make each command in the constitution's table run from a fresh copy. Add the ones the product lacks, such as its type config and its `lint`, `typecheck` and `test` scripts, as product code beside the gates' own config.
 
-Outside protection you can correct where a check looks or update it for a recorded retirement. Otherwise, even with a yes, propose a patch: `references/evidence.md`.
+Outside protection you can correct where a check looks or update it for a recorded retirement. The reviewer sees each edit. In red, or where a gate command names the file, propose a patch: `references/evidence.md`.
 
 Probe with `gdd gates <id> --only [<gate>]`. Probes spend no round.
 
 Ask with `question:` and `proof:` in your report and keep working where you can. Use `CANNOT:` when no work can proceed. If the layer refused your report, fix it, never the round.
 
-Read `references/evidence.md` before reporting a failure, question or completed build. Repeat `decision:` for each open product choice you made.
+Read `references/evidence.md` before you report. Repeat `decision:` for each open product choice you made.
 
 ```gdd-report
 skill: gdd-build 0.24.1

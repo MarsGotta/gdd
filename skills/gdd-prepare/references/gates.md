@@ -2,14 +2,14 @@
 
 A gate is what judges whether scenarios hold. A check is one thing that gate looks at. A gate can be a machine, a reviewer or a person.
 
-Use the [contract's plan format](../../CONTRACT.md#the-blueprint). Keep the seal and the gates the person confirms from inventory. Existing `gdd/1` plans keep [their separate setup route](../../gdd/references/standing-checks.md).
+Use the [contract's plan format](../../CONTRACT.md#the-blueprint). Keep the seal and the gates the person confirms from inventory.
 
 ## When a change sets up a gate
 
 1. Decide what it must catch. Open the relevant recipe and prefer a tool the project already uses. An answer to `gdd ask <id> --of context "<the question in one line>"` in the blueprint log or a change log counts. If Next still asks what a new gate should read, include it in the question before checks and [record the reply](../../gdd/references/person.md#before-the-checks), even if the person has nothing to add. Pass the checks role the references this gate needs. Put rules that apply across a protected zone in its feature if the person wants them checked there.
 2. Give the gate a rung, a reason, triggers and any prerequisites as the contract describes. A touch gate should watch what can affect its answer, including dependencies its tool can follow. Leave a gate that applies to all changes unfiltered.
 3. Name what a good run shows and what wrong example the gate must reject. Document it in `gdd/gates/<gate>.feature` if it needs a feature. Use `assets/gate.feature` for the shape and make its applying scenario match the gate's trigger.
-4. In `gdd/2`, the checks role sets up and tries the gate with the change, then the person approves it with the brief. The reviewer’s [separate trial](../../gdd-review/references/standing-checks.md) applies to `gdd/1`.
+4. On red, the checks role sets up and tries the gate on the seal with the change, and the person approves it with the brief. Elsewhere the person approves the addition to the plan on main. The reviewer's [trial of a gate](../../gdd-review/references/standing-checks.md) is for a gate the person asks to try.
 
 Choose a scheduled run for work that gains little from running on each touch. Give irreversible protected work a gate or approval before shipping. A failure reported after shipping is work for a new change.
 
