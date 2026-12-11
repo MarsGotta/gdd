@@ -108,9 +108,9 @@ change, line, ts; kind (its `of`); what; answered (an event followed it); answer
 
 ## findings: one row per finding of a review or a reading, and per item left for later
 
-change, line; source (`review` or `reading`); round; finding (its id); kind (`finding`, `reading` or `later`); what; where; went: for a review's finding, how a later `closed` ended it (`fixed`, `false`, `intended`, `minor`) or `open`; the id must exist in the previous review and can be closed only once in that report. The reviewer supplies `closed` in its report block or the orchestrator supplies the list with `--closed`. For a reading’s numbered addition, the destination from `--went` (`brief`, `person`, `log`, `dropped`, default `log`; a drop keeps the line that answers it in the log's `refuted_by`); for `LATER:`, `log` in a brief reading and `backlog` in a review.
+change, line; source (`review`, or `reading` in an older log); round; finding (its id); kind (`finding`, `reading` or `later`); what; where; went: for a review's finding, how a later `closed` ended it (`fixed`, `false`, `intended`, `minor`) or `open`; the id must exist in the previous review and can be closed only once in that report. The reviewer supplies `closed` in its report block or the orchestrator supplies the list with `--closed`. For a reading’s numbered addition, the destination from `--went` (`brief`, `person`, `log`, `dropped`, default `log`; a drop keeps the line that answers it in the log's `refuted_by`); for `LATER:`, `log` in a brief reading and `backlog` in a review.
 
-The reading step keeps unnumbered clarifications under `missing`. Only numbered additions and `LATER:` observations get finding rows.
+An older log's reading step keeps unnumbered clarifications under `missing`. Only numbered additions and `LATER:` observations get finding rows.
 
 ## engine: one row per invocation of the tool, from the journals
 

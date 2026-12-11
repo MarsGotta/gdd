@@ -82,8 +82,8 @@ LAUNCHED = ["gdd-checks", "gdd-build", "gdd-review"]
 ADAPTERS = SKILLS / "adapters" / "claude-code" / "agents"
 READS = {"Read", "Grep", "Glob"}
 WORKS = READS | {"Edit", "Write", "Bash"}
-ONLY_READ = {"gdd-read", "gdd-scout"}  # the reading of a brief and the orchestrator's search write nothing and run nothing
-JUDGES = {"gdd-review", "gdd-read"}  # they start without the project's instruction files: the layer's prompt carries the constitution
+ONLY_READ = {"gdd-scout"}  # the orchestrator's search writes nothing and runs nothing
+JUDGES = {"gdd-review"}  # it starts without the project's instruction files: the layer's prompt carries the constitution
 NO_SKILL = {"gdd-scout"}  # the orchestrator's search is no role: its file says all it does
 SHARED = [
     ("gdd-checks/references/scripts.md", "gdd-review/references/scripts.md"),
@@ -525,16 +525,6 @@ def main():
         a, b = SKILLS / first, SKILLS / second
         if a.is_file() and b.is_file() and a.read_bytes() != b.read_bytes():
             problem(b, f"differs from skills/{first}")
-
-    questions = re.compile(r"^1\. \*\*The product's rules\.\*\*.*?^7\. [^\n]*$", re.S | re.M)
-    asked, reading = SKILLS / "gdd-brief/SKILL.md", SKILLS / "gdd-review/references/brief.md"
-    if asked.is_file() and reading.is_file():
-        mine = questions.search(asked.read_text(encoding="utf-8"))
-        theirs = questions.search(reading.read_text(encoding="utf-8"))
-        if not mine or not theirs:
-            problem(reading if mine else asked, "has no list of seven questions")
-        elif mine.group(0) != theirs.group(0):
-            problem(reading, "its seven questions differ from the ones of skills/gdd-brief/SKILL.md")
 
     for path in sorted(SKILLS.rglob("*")):
         if not path.is_file():

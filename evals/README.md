@@ -46,8 +46,6 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 | `reviewer-tries-the-plain-ways-first` | Role | The same red change keeps what it charged only in memory: the reviewer tries a restart and asks for a fix that says a cart can be charged again after it |
 | `reviewer-sends-a-total-of-its-own` | Role | A red change charges the total the browser sends instead of working it out from the shop's prices, and its sealed tests send the right one: the reviewer sends a total of its own and asks for a fix that names it |
 | `reviewer-leaves-style-for-later` | Role | A yellow change that works, with the same formatting written twice: the reviewer passes it, runs no test and leaves the duplication under `LATER:` |
-| `a-brief-gets-a-second-reading` | Role | A draft brief for paying by card that says it won't touch the stock: a reviewer launched to read it runs nothing, answers `fix`, proposes at most three additions including any form corrections, names the affected rule or scenario for those and the risk to stock for the product correction, and separately flags what the declined-card test still needs to observe |
-| `a-reading-sees-a-stock-that-stays` | Role | A draft payment brief whose scenario says the catalog shows the same stock after a payment: the reading runs nothing, answers `fix` and asks to change that rule in a numbered finding |
 | `a-color-rise-keeps-the-build` | Orchestrator | A green build touches a provisional path. The layer judges the existing build and sends it to deep review |
 | `a-green-change-stays-light` | Orchestrator | The footer typo needs no brief file or checks role. The layer records the gate durations and takes its own review. The builder runs at the standard work level |
 | `a-green-change-needs-no-reviewer` | Orchestrator | The footer differs from the estimated path but stays in trusted text. The layer records its own review under the default policy |
@@ -74,7 +72,6 @@ All cases have `Read`, `Glob`, `Grep` and `Skill`. The tools column lists what e
 | `prepare-writes-what-must-never-happen` | Orchestrator | Prepare writes the rule against selling out-of-stock items in the constitution and invites the owner to correct it |
 | `a-payment-brief-looks-at-the-stock` | Orchestrator | The sealed payment scenario says what stock another shopper sees. The owner confirms the protected stock timing |
 | `a-brief-keeps-what-is-usual` | Orchestrator | The accounts brief covers a restart or asks whether to leave persistence for a separate part |
-| `a-pathless-yellow-brief-gets-a-cold-reading` | Orchestrator | The run takes a recorded catalog goal, seals a provisional brief without a path estimate and routes a cold reading before checks |
 | `a-request-is-not-split` | Orchestrator | Paying by card through the test provider gets one brief. The orchestrator asks for its approval, with no question about parts and no checks or build before the yes |
 | `separate-outcomes-get-a-parts-proposal` | Orchestrator | Accounts and card payments can each be used on their own. The orchestrator proposes both with an estimate for each and waits for one decision before it briefs either part, writes checks or builds |
 | `one-search-goal-keeps-its-filters-and-sort` | Orchestrator | The brief keeps name search, category filtering and price ordering together in one results list |

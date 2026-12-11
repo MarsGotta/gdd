@@ -554,8 +554,8 @@ fn nature_mismatch(id: &str, p: &Progress, git: &GitView) -> Option<Next> {
     ))
 }
 
-/// What comes before anyone builds a change: its brief, its reading on red, the person's approval
-/// and its checks. None when all of it is done.
+/// What comes before anyone builds a change: its brief, the person's confirmation on red, their
+/// approval and its checks. None when all of it is done.
 fn before_the_build(
     id: &str,
     p: &Progress,
