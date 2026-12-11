@@ -2360,7 +2360,7 @@ fn a_product_edit_at_the_round_limit_needs_a_waiver() {
     let command = next.facts["state"]["next"]["command"].as_str().unwrap();
     assert!(refused.has(command) && command.contains("gdd ask delta --of waiver"));
     assert_eq!(
-        r.gdd(&["launch", "delta", "build"]).facts["refused"],
+        r.gdd(&["launch", "delta", "build"]).reason(),
         "cap-spent"
     );
     let before = r.log_lines("delta");
@@ -2434,7 +2434,7 @@ fn a_product_edit_at_the_round_limit_needs_a_waiver() {
         declined.out
     );
     assert_eq!(
-        r.gdd(&["launch", "delta", "build"]).facts["refused"],
+        r.gdd(&["launch", "delta", "build"]).reason(),
         "cap-spent"
     );
 }
