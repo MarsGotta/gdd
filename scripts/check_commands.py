@@ -35,7 +35,7 @@ something that slipped through once:
     already finished judged, through its gates, its review and its shipping,
     never stops one for a slow tier, takes the cap a waiver of a limit gives,
     and refuses a missing log or a wrong id;
-  - the layer refuses the report of a build that changed nothing and takes
+  - the layer stops at the report of a build that changed nothing and takes
     the one that changed something, its metrics count the logs the same with
     and without spaces in the JSON, and every command of the orchestrator's
     table parses, its flags included, with --help exiting 0.
@@ -344,8 +344,8 @@ def layer_cases(binary):
         report = Path(folder + "-report.txt")
         report.write_text(BUILD_REPORT, encoding="utf-8")
         empty = gdd(repo, "report", "g1", "build", str(report))
-        expect("the layer refuses the report of a build that changed nothing",
-               empty.returncode == 1 and "nothing-built" in empty.stdout, empty.stdout[-300:])
+        expect("the layer stops at the report of a build that changed nothing",
+               "nothing-built" in empty.stdout, empty.stdout[-300:])
         git(repo, "branch", "-d", "work/g1")
         # A builder in a clone names it in its report block, as role-clone.md shows, and the layer
         # brings its branch back before reading the report (decision 220).

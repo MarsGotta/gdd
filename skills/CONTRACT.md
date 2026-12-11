@@ -1010,7 +1010,7 @@ Where the color asks for `person-review`, a passing reviewer saves evidence the 
 
 The checks role reads the scenarios against the goal in the same launch as it writes the checks. If a contradiction or missing value makes a check impossible, report `result: stopped`, `CANNOT: brief` and the gap under `MISSING:`. The orchestrator settles it against the goal or records a revised brief. For a question the goal can settle directly, use `result: question`, `question-scope: brief`, one `question:` line and a `proof:` line citing the brief. The answer reaches the next checks prompt. On a completed report, `MISSING:` is for small doubts, and the builder gets those notes. In red the person's confirmation of the scenarios serves as the reading.
 
-A log that began with a separate reading keeps its `reading` steps, including follow-up readings and the older `understood`, `breaks` and `spare` parts. Their reports still take `--went`.
+An older log may hold `reading` steps from when the brief had a separate reading. The layer still reads them and takes nothing from them: the change goes on to its checks launch, which reads the brief.
 
 <!-- template: gdd/assets/log-events.jsonl -->
 ```json
