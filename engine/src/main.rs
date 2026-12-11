@@ -258,7 +258,7 @@ enum Cmd {
     /// Write a launched role's step from the report its last message ends with.
     Report {
         id: String,
-        /// checks, build, review or reading.
+        /// checks, build or review.
         step: String,
         /// The role's last message: a file, or - for standard input.
         file: String,
@@ -282,9 +282,6 @@ enum Cmd {
         /// Findings a review closes, as f1=fixed.
         #[arg(long, value_delimiter = ',')]
         closed: Vec<String>,
-        /// Where each finding of a reading went, as f1=brief.
-        #[arg(long, value_delimiter = ',')]
-        went: Vec<String>,
         /// The clone a role launched by hand worked in, to bring its branch back from.
         #[arg(long)]
         from: Option<String>,
@@ -400,7 +397,7 @@ enum Cmd {
     /// The exact command and prompt of a role; with --run, launch it and write its step.
     Launch {
         id: String,
-        /// checks, build, review, reading or seat.
+        /// checks, build, review or seat.
         role: String,
         #[arg(long)]
         run: bool,
@@ -424,9 +421,6 @@ enum Cmd {
         /// How to read its output: claude, codex or plain (default: by its program).
         #[arg(long)]
         adapter: Option<String>,
-        /// The part of a split reading: understood, breaks or spare (default: the next one unread).
-        #[arg(long)]
-        part: Option<String>,
     },
     /// Describe the merge request from the log, or record the ship once it is in the main branch.
     Ship {
@@ -597,15 +591,6 @@ enum BacklogCmd {
         #[arg(long)]
         what: Option<String>,
     },
-}
-
-fn pairs(v: &[String]) -> Vec<(String, String)> {
-    v.iter()
-        .map(|x| {
-            let (a, b) = x.split_once('=').unwrap_or((x, ""));
-            (a.to_string(), b.to_string())
-        })
-        .collect()
 }
 
 /// A call clap can't parse ends as every other failure does, with its usage as the way on; help
@@ -913,7 +898,6 @@ fn main() {
             proofs,
             claims,
             closed,
-            went,
             from,
             check,
         } => {
@@ -947,11 +931,9 @@ fn main() {
                         proofs: proofs.clone(),
                         claims: claims.clone(),
                         closed: (!closed.is_empty()).then(|| closed.join(",")),
-                        went: pairs(went),
                         codex_thread: None,
                         session: None,
                         launch_reviewed: None,
-                        launch_part: None,
                         launched: false,
                         from: from.clone(),
                         check: *check,
@@ -1037,7 +1019,6 @@ fn main() {
             start_wait,
             timeout,
             adapter,
-            part,
         } => (
             "launch",
             Some(id.clone()),
@@ -1053,7 +1034,6 @@ fn main() {
                     start_wait: Duration::from_secs(*start_wait),
                     timeout: timeout.map(Duration::from_secs),
                     adapter: adapter.clone(),
-                    part: part.clone(),
                     limit_wait: Duration::from_secs(5 * 60),
                 },
             ),

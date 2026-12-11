@@ -157,7 +157,7 @@ fn what_is_red_never_goes_without_the_gate_it_waited_for() {
     // Another gate takes its place, and the change waits for that one.
     assert_eq!(r.gdd(&["backlog", "add", "gates-pay-2", "--setup", "--what", "Another gate for the payments", "--color", "red"]).code, 0);
     assert_eq!(brief(&["--waits-for", "gates-pay-2"]).code, 0);
-    assert_eq!(r.gdd(&["next", "r1"]).facts["state"]["next"]["step"], "reading");
+    assert_eq!(r.gdd(&["next", "r1"]).facts["state"]["next"]["step"], "ask");
 }
 
 #[test]

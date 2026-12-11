@@ -495,15 +495,6 @@ fn a_red_change_stops_on_a_reviewers_stop() {
         "src/pay/pay.txt",
     ]);
     assert_eq!(b.facts["color"], "red");
-    assert_eq!(
-        r.gdd(&["ask", "r1", "--of", "brief", "Approve?"]).facts["refused"],
-        "out-of-order"
-    );
-    assert_eq!(
-        r.report("r1", "reading", &report_block("gdd-review", "pass"), &[])
-            .code,
-        0
-    );
     assert_eq!(r.gdd(&["ask", "r1", "--of", "brief", "Approve?"]).code, 0);
     r.gdd(&[
         "approve",

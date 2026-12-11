@@ -227,12 +227,8 @@ pub struct RoleReport {
     pub result: String,
     pub caught: String,
     pub decisions: Option<Vec<String>>,
-    /// The part of a split reading of a brief this report is for.
-    pub part: Option<String>,
     /// The clone a role worked in, which the layer brings its branch back from (decision 220).
     pub clone_path: Option<String>,
-    /// What a reader of the brief alone took the change to do, in its words.
-    pub understood: String,
     /// A builder's `contested:` lines, as it gave them: `<finding> | <file>:<line> | <why>`.
     pub contested: Vec<String>,
     pub test_edits: Vec<String>,
@@ -710,14 +706,6 @@ pub(crate) fn parse_role(text: &str, blueprint: Option<&Blueprint>, expected_ski
     } else {
         missing_lines(r.verdict.as_deref().unwrap_or(&r.result), missing.iter().map(String::as_str))
     };
-    r.understood = bounded_lines(
-        section(text, "UNDERSTOOD:", &["LATER:", "MISSING:", "COLOR:"])
-            .iter()
-            .take(2)
-            .map(String::as_str),
-    )
-    .join(" ");
-    r.part = get("part").map(|part| part.trim_matches('`').to_ascii_lowercase());
     r.clone_path = get("clone").map(|c| c.trim_matches('`').trim().to_owned()).filter(|c| !c.is_empty() && c != "none");
     r.proofs_file = get("proofs").map(|p| p.trim_matches('`').trim().to_owned()).filter(|p| !p.is_empty() && p != "none");
     match json_block(text) {

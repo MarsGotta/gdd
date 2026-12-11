@@ -63,7 +63,6 @@ pub struct Limits {
     pub spent: bool,
     pub minutes: i64,
     pub(crate) measured_minutes: bool,
-    pub(crate) agile: bool,
     /// Seconds recorded waiting for a person or a tool's usage limit.
     pub waited: i64,
     pub step_minutes: BTreeMap<String, f64>,
@@ -488,7 +487,6 @@ pub fn count_entries(bp: &Blueprint, id: &str, entries: &[crate::log::Entry], jo
     let void = crate::log::voided_events(entries);
     let void: Vec<&Value> = void.iter().map(|(_, v)| *v).collect();
     let mut limits = count_with_journal(bp, id, &values, &void, journal, now);
-    limits.agile = bp.gate_key() == "gates" && crate::log::agile(entries);
     limits.repetitions = crate::report::repeated_obstacles(id, entries, bp);
     limits.repetition_notice = crate::report::repeats(id, entries, None, bp);
     limits

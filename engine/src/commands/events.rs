@@ -64,7 +64,7 @@ fn command_for(id: &str, ev: &str, st: &str) -> Option<(String, String)> {
                 "gdd brief {id} [<files>] [--goal <goal-id>] [--nature <nature>], or to drop the change: gdd brief {id} --stop \"<why>\""
             ),
         ),
-        ("step", "checks" | "build" | "review" | "reading") => (
+        ("step", "checks" | "build" | "review") => (
             format!("a {st} step"),
             format!(
                 "gdd report {id} {st} <the role's last message>, or gdd launch {id} {st} --run"
@@ -324,7 +324,7 @@ pub(super) fn require_before_checks(l: &Loaded, id: &str, adding_gate: bool) -> 
 fn ask_before_checks(ctx: &Ctx, l: &Loaded, id: &str) -> R<bool> {
     let p = &l.state.progress;
     if p.brief_line.is_none() || p.kind != Some(LogKind::Change) || l.bp.gate_key() != "gates"
-        || p.brief_stopped.is_some() || p.shipped.is_some() || l.state.next.step == "reading" || p.gaps_open()
+        || p.brief_stopped.is_some() || p.shipped.is_some() || p.gaps_open()
     {
         return Err(Fail::refuse(
             "out-of-order",
@@ -471,7 +471,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
         "decision" | "waiver" if p.open_ask().is_some_and(|a| a.spent_limit) => Err(Fail::refuse(
             "needs-person",
             "one question about the spent limit is already waiting",
-            crate::next::limit_reply(id, l.state.limits.agile),
+            crate::next::limit_reply(id),
         )),
         "close" => match &l.state.standing {
             Some(crate::closing::Standing::Closed(how)) => Err(Fail::refuse(
@@ -486,11 +486,6 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
                 way_on(l, id),
             )),
         },
-        "brief" if l.state.next.step == "reading" => Err(Fail::refuse(
-            "out-of-order",
-            "read the brief before asking the person to approve it",
-            way_on(l, id),
-        )),
         "brief" if p.gaps_open() => Err(Fail::refuse(
             "gaps-unanswered",
             format!(
@@ -684,7 +679,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
         }
         let l = load(ctx, id)?;
         if let Err(fail) = check_question(&l, id, of) {
-            if l.state.limits.agile && matches!(of, "brief" | "before-checks" | "parts")
+            if matches!(of, "brief" | "before-checks" | "parts")
                 && fail.reason == "out-of-order"
             {
                 point_to_next(&l, fail, out);
@@ -700,7 +695,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             .iter()
             .any(|(_, v)| log::kind(v) == "approval" && str_of(v, "of") == "blueprint");
         let first_approval = of == "blueprint" && log_kind(id) == LogKind::Blueprint && never_approved;
-        let warn = log_kind(id) == LogKind::Change && log::agile(&l.entries);
+        let warn = log_kind(id) == LogKind::Change;
         let words = counted_message(message, counted_for(&l, id, of, first_approval).as_ref(), warn, out)?;
         let elsewhere = waiting_elsewhere(ctx, id);
         let mut ev = new_event(
@@ -743,7 +738,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             "wrote the ask, line {line}: send the message now, and the wait counts from here"
         ));
         let then = if ev["limits"].is_array() {
-            crate::next::limit_reply(id, l.state.limits.agile)
+            crate::next::limit_reply(id)
         } else if of == "before-checks" {
             before_checks_reply(id)
         } else {
@@ -1352,7 +1347,7 @@ pub(super) fn waiver_action<'a>(
         let followup = format!("{id}-unjudged");
         let loaded;
         let l = if let Some(l) = launched { l } else { loaded = load(ctx, id)?; &loaded };
-        let simple_cap = w.limit.is_some() && w.backlog.is_none() && log::agile(&l.entries);
+        let simple_cap = w.limit.is_some() && w.backlog.is_none();
         let backlog = w.backlog.or(keeps.then_some(followup.as_str()));
         if let Some(backlog) = backlog {
             check_id(backlog)?;

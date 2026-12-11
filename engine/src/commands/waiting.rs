@@ -148,15 +148,7 @@ pub(super) fn question_fields(
         .as_deref()
         .filter(|text| real(text))
         .ok_or_else(|| Fail::refuse("empty-question", "the role gave no question", &again))?;
-    let agile = log::agile(&l.entries);
     let proof = r.proof.as_deref().filter(|text| real(text));
-    if !agile && proof.is_none() {
-        return Err(Fail::refuse(
-                "question-without-proof",
-                "a role's question needs proof",
-                if reading { again.clone() } else { format!("{again}. Use {}", super::measuring::PROOF) },
-        ));
-    }
     let red = l.state.progress.color_now() == Some("red");
     let (measurement, proof_warning) = if reading {
         (Value::Null, None)
@@ -168,14 +160,7 @@ pub(super) fn question_fields(
         Some("brief") if reading => question_needs_person(l, &json!({"what": what, "proof": proof}))?,
         None => question_needs_person(l, &json!({"what": what, "proof": proof}))?,
         Some("goal" | "protected") => true,
-        Some(_) if agile => true,
-        Some(_) => {
-            return Err(Fail::refuse(
-                "question-scope",
-                "question-scope must be goal or protected",
-                &again,
-            ));
-        }
+        Some(_) => true,
     };
     let mut fields = obj(vec![
         ("role", json!(role)),

@@ -966,11 +966,7 @@ pub(crate) fn run_in(
 /// The skill of a role, named both ways: as the environment has it installed, and as a plugin
 /// gives it.
 pub fn skill_ref(role: &str) -> String {
-    let skill = if role == "reading" {
-        "gdd-review".to_string()
-    } else {
-        format!("gdd-{role}")
-    };
+    let skill = format!("gdd-{role}");
     format!("the `{skill}` skill (`gdd:{skill}` when it comes from a plugin)")
 }
 

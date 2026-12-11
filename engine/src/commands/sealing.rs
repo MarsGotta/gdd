@@ -361,30 +361,23 @@ pub(super) fn test_corrections(
     }
     let mut scenarios = BTreeMap::new();
     let mut warnings = Vec::new();
-    let mut warn = |why| {
-        if log::agile(&l.entries) {
-            warnings.push(why);
-            Ok(())
-        } else {
-            Err(fail(why))
-        }
-    };
+    let mut warn = |why| warnings.push(why);
     for edit in &report.test_edits {
         let Some((file, case)) = edit.rsplit_once('|') else {
-            warn(format!("no scenario explains {edit}"))?;
+            warn(format!("no scenario explains {edit}"));
             continue;
         };
         let (file, case) = (file.trim(), case.trim().trim_start_matches("@id:"));
         if !files.iter().any(|path| path == file) || !ids.contains(case)
             || scenarios.contains_key(file)
         {
-            warn(format!("{edit} must name one changed test and an existing scenario that explains it"))?;
+            warn(format!("{edit} must name one changed test and an existing scenario that explains it"));
         } else {
             scenarios.insert(file.to_owned(), case.to_owned());
         }
     }
     for file in files.iter().filter(|file| !scenarios.contains_key(*file)) {
-        warn(format!("no scenario explains the correction of {file}"))?;
+        warn(format!("no scenario explains the correction of {file}"));
     }
     Ok((scenarios, warnings))
 }

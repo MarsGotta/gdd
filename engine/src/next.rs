@@ -220,16 +220,12 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
         let n = grants.entry(line.key).or_insert(used);
         *n = (*n).max(used);
     }
-    let mut waivers = Vec::new();
     let mut amounts = Vec::new();
     for (key, used) in grants {
-        let to = match key {
-            "rounds_per_change" | "runs_before_review" => (used + 1).to_string(),
-            "fix_rounds_per_gate" => used.to_string(),
+        let amount = match key {
+            "rounds_per_change" | "runs_before_review" | "fix_rounds_per_gate" => (used + 1).to_string(),
             _ => "<agreed amount>".into(),
         };
-        waivers.push(format!("gdd waiver {id} --who <person> --gate {key} --why \"<their words>\" --backlog <item> --limit {key} --to {to}"));
-        let amount = if key == "fix_rounds_per_gate" { (used + 1).to_string() } else { to };
         amounts.push(format!("{key}={amount}"));
     }
     let rounds = lim.line("rounds_per_change", "rounds").map_or(0, |line| line.used as i64);
@@ -238,60 +234,16 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
     if !lim.repetitions.is_empty() {
         work.push_str(&format!(". Repeated obstacles include {}", lim.repetitions.join(", ")));
     }
-    if lim.agile {
-        let ask = format!("gdd ask {id} --of waiver \"<what is blocked and what would help>\"");
-        let split = if log_kind(id) == LogKind::Change {
-            format!("\nSplit: gdd ask {id} --of parts \"<proposed parts and what each delivers>\"")
-        } else {
-            String::new()
-        };
-        let grants = amounts.join(",");
-        let keep = continue_at_limit(id, &grants);
-        return blocked("stopped", "cap-spent",
-            format!("No new round. {}. {work}.{split}\nAsk: {ask}\nContinue: {keep}", spent.join(", ")),
-            ask,
-        );
-    }
-    let options = format!(
-        "Ask whoever decides with gdd ask {id} --of waiver \"<what is blocked and what would help>\". To continue, the person or their seated agent records the reason with {}",
-        waivers.join(", then ")
-    );
-    if lim.judged_rounds {
-        return blocked(
-            "stopped",
-            "cap-spent",
-            format!("No new round. {}. {work}. {options}", spent.join(", ")),
-            format!("gdd ask {id} --of waiver {}", crate::gates::quote(&format!("{}. {work}. Which way should we take?", spent.join(", ")))),
-        );
-    }
-    let (advice, proposal) = if id == "standing-checks" {
-        (
-            "Every change waits for the project's gates before its gates. Ask for the extra attempt now.",
-            "<what will wait>. Shall I make one more attempt?",
-        )
-    } else {
-        (
-            "If the next item needs this work, say what will wait and propose one more attempt now. Otherwise propose leaving it for later.",
-            "<propose another try if the next item depends on this, otherwise defer>. Yes?",
-        )
-    };
-    let delegated = if log_kind(id) == LogKind::Change {
-        format!(
-            "If they delegated and other work can go on, defer it, in one sentence of this shape and nothing after it: \"<what works>; <what is left> is left for later, and I went on with <the next item>.\" Other work can go on when gdd next, run without an id, names a backlog item that doesn't need this one. To defer, write that sentence alone to a file, such as .gdd/stop.txt, then keep or add the item in the backlog and use gdd brief {id} --stop \"<what is left>\" --message .gdd/stop.txt, which sends it as it is. Otherwise use the waiver question below. "
-        )
+    let ask = format!("gdd ask {id} --of waiver \"<what is blocked and what would help>\"");
+    let split = if log_kind(id) == LogKind::Change {
+        format!("\nSplit: gdd ask {id} --of parts \"<proposed parts and what each delivers>\"")
     } else {
         String::new()
     };
-    blocked(
-        "stopped",
-        "cap-spent",
-        format!(
-            "No new round. {delegated}{advice} If they choose to wait, record their answer. {work}. {options}"
-        ),
-        format!(
-            "gdd ask {id} --of waiver \"<what works and what is missing>. {}. One more attempt <how much more, and what it would buy>. {proposal}\"",
-            spent.join(", ")
-        ),
+    let keep = continue_at_limit(id, &amounts.join(","));
+    blocked("stopped", "cap-spent",
+        format!("No new round. {}. {work}.{split}\nAsk: {ask}\nContinue: {keep}", spent.join(", ")),
+        ask,
     )
 }
 
@@ -357,12 +309,8 @@ pub(crate) fn continue_at_limit(id: &str, amounts: &str) -> String {
     format!("gdd waiver {id} --who \"<person or seated agent>\" --gate limits --limit \"{amounts}\" --why \"<their words>\"")
 }
 
-pub(crate) fn limit_reply(id: &str, agile: bool) -> String {
-    let grant = if agile {
-        continue_at_limit(id, "<cap>=<agreed amount>[,<cap>=<agreed amount>]")
-    } else {
-        format!("gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>")
-    };
+pub(crate) fn limit_reply(id: &str) -> String {
+    let grant = continue_at_limit(id, "<cap>=<agreed amount>[,<cap>=<agreed amount>]");
     let defer = format!("gdd answer {id} \"<their words>\", then keep the item in the backlog");
     if id == "standing-checks" {
         format!("If they agree to the extra attempt: {grant}. If they choose to wait: {defer}")
@@ -443,7 +391,7 @@ pub(crate) fn next_step(
             _ => String::new(),
         };
         let then = if a.spent_limit {
-            limit_reply(id, lim.agile)
+            limit_reply(id)
         } else if a.of == "brief" {
             // Asking again is a question too: the command that records it comes first.
             format!(
@@ -490,17 +438,16 @@ pub(crate) fn next_step(
     if p.review_exhausted(bp) && p.last_review.as_ref().is_some_and(|r| r.verdict != "pass") && !p.kept_review() {
         return review_limit(id, p);
     }
-    let mut next = if lim.judged_rounds && !lim.stop.is_empty() && !p.limit_deferred {
+    let next = if lim.judged_rounds && !lim.stop.is_empty() && !p.limit_deferred {
         cap_spent(id, lim)
     } else if kind == LogKind::Setup {
         next_in_setup(id, p, lim, git, asks("person-review"), now)
     } else {
         let legacy = bp.gate_key() == "checks";
         let color = if legacy { color.as_str() } else { p.color_now().unwrap_or(&color) };
-        let split = bp.splits_reading(color);
         legacy.then(|| color_rose(id, p, color)).flatten()
             .or_else(|| nature_mismatch(id, p, git))
-            .or_else(|| before_the_build(id, p, lim, bp, color, split, now))
+            .or_else(|| before_the_build(id, p, lim, bp, color, now))
             .unwrap_or_else(|| {
                 from_the_build_on(id, p, lim, git, color, bp, now)
             })
@@ -519,9 +466,6 @@ pub(crate) fn next_step(
             next.command
         };
         return blocked("stopped", "cap-spent", say, command);
-    }
-    if !lim.agile && kind == LogKind::Change && p.parts_answer().is_none() {
-        next.say.push_str(&format!(". Propose parts for the person with gdd ask {id} --of parts \"<proposed parts and what each delivers>\""));
     }
     next
 }
@@ -618,7 +562,6 @@ fn before_the_build(
     lim: &Limits,
     bp: &Blueprint,
     color: &str,
-    split: bool,
     now: i64,
 ) -> Option<Next> {
     if p.brief_line.is_none() {
@@ -649,71 +592,10 @@ fn before_the_build(
         ));
     }
     let asks_approval = p.asks_brief_approval(bp);
-    let reads = if p.checks_read_brief {
-        false
-    } else if legacy {
-        color == "red" && p.brief_approval_applies() && p.has_brief()
-    } else {
-        p.has_scenarios() && !p.protected_scenarios()
-    };
-    if legacy && p.drafted_reading_due(bp) {
-        return Some(n("reading", "have another agent read the drafted scenarios against the recorded goal", format!("gdd launch {id} reading")));
-    }
-    let limited = p.limits_readings(bp);
-    if limited && p.expanded_reading_due() && !p.built_since_brief() && p.open_ask().is_none() {
-        return Some(n("reading",
-            "launch a full cold reading of the brief at its new risk or scope",
-            format!("gdd launch {id} reading")));
-    }
-    if limited && p.followup_reading_due() && !p.built_since_brief() && p.open_ask().is_none() {
-        return Some(n("reading",
-            format!("launch a second reader to check only {}", gaps_said(&p.followup_gaps)),
-            format!("gdd launch {id} reading")));
-    }
-    let read = if limited { p.request_readings > 0 } else { p.brief_read(split) || !legacy && p.whole_reading };
-    if reads && !(legacy && p.drafted)
-        && !read
-        && (!legacy || !p.approved())
-        && !p.built_since_brief()
-        && p.open_ask().is_none()
-    {
-        let say = match p.next_part().filter(|_| split) {
-            Some(part) if !legacy => format!("launch gdd-review to read the scenarios against the goal with a clean context. The next part is `{part}`"),
-            None if !legacy => "launch gdd-review to read the scenarios against the goal with a clean context".into(),
-            Some(part) => format!(
-                "a red brief is read before the person approves it, here in three parts with a reader each, and `{part}` is next: launch gdd-review to read it, and once the three are in take into a new version what you agree with, up to three additions in all"
-            ),
-            None => "a red brief is read before the person approves it: launch gdd-review to read it, then take into a new version what you agree with".into(),
-        };
-        return Some(n("reading", say, format!("gdd launch {id} reading")));
-    }
     if p.gaps_open() {
-        if p.checks_read_brief {
-            return Some(n("brief",
-                format!("the checks role could not write a check because of {}. Settle it against the goal and record the answer in a revised brief", gaps_said(&p.gaps)),
-                format!("gdd brief {id} <files of the new version>")));
-        }
-        if limited && p.request_readings == 2 {
-            return Some(n(
-                "brief",
-                format!("the second reading still lists {}. Settle them in a new sealed brief. Mark a value you choose for the person @assumed and include it in that version's question before checks.",
-                    gaps_said(&p.gaps)),
-                format!("gdd brief {id} <files of the new version>"),
-            ));
-        }
-        return Some(n(
-            "brief",
-            format!(
-                "the reading left {}: answer each in a new version of the brief, sealed (gdd seal) and logged (gdd brief), before {}",
-                gaps_said(&p.gaps),
-                if asks_approval && !p.approved() {
-                    "asking the person to approve it"
-                } else {
-                    "its checks"
-                }
-            ),
-            format!("gdd brief {id} <files of the new version>"),
-        ));
+        return Some(n("brief",
+            format!("the checks role could not write a check because of {}. Settle it against the goal and record the answer in a revised brief", gaps_said(&p.gaps)),
+            format!("gdd brief {id} <files of the new version>")));
     }
     if let Some((file, _)) = p.gate_plan().filter(|_| !p.gate_plan_approved()) {
         return Some(waiting_or_ask(
@@ -753,17 +635,10 @@ pub(crate) fn gaps_said(gaps: &[String]) -> String {
 
 /// The person approves what has to pass, before anyone builds.
 fn approval_step(id: &str, p: &Progress, color: &str, now: i64) -> Next {
-    let read = if color == "yellow" && !p.checks_read_brief {
-        format!(
-            " (if it changes data another zone owns, have it read first: gdd launch {id} reading)"
-        )
-    } else {
-        String::new()
-    };
     let what = if p.round_protected && p.built_since_brief() {
         "confirm the sealed scenarios before judging this build".into()
     } else {
-        format!("approve what has to pass, which {color} asks for, before anyone builds{read}")
+        format!("approve what has to pass, which {color} asks for, before anyone builds")
     };
     waiting_or_ask(
         id,

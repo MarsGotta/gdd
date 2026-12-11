@@ -636,7 +636,7 @@ fn ask_rows(rows: &mut Vec<Row>, n: &mut Totals, id: &str, asks: &[crate::state:
     }
 }
 
-/// One row for each finding of a review or a reading, with where it went, and for each `LATER:`.
+/// One row for each finding of a review, with where it went, and for each `LATER:`.
 fn finding_rows(rows: &mut Vec<Row>, id: &str, events: &Events) {
     let mut outcome: BTreeMap<String, String> = BTreeMap::new();
     for (_, v) in events {
@@ -648,31 +648,20 @@ fn finding_rows(rows: &mut Vec<Row>, id: &str, events: &Events) {
     }
     for (line, v) in events {
         let st = step(v);
-        if st != "review" && st != "reading" {
+        if st != "review" {
             continue;
         }
         let round = v["report"]["round"].clone();
         for f in v["findings"].as_array().cloned().unwrap_or_default() {
             let fid = str_of(&f, "id").to_string();
-            let went = if st == "reading" {
-                f["went"].as_str().unwrap_or("").to_string()
-            } else {
-                outcome.get(&fid).cloned().unwrap_or_else(|| "open".into())
-            };
+            let went = outcome.get(&fid).cloned().unwrap_or_else(|| "open".into());
             rows.push(row(vec![
                 ("change", json!(id)),
                 ("line", json!(line)),
                 ("source", json!(st)),
                 ("round", round.clone()),
                 ("finding", json!(fid)),
-                (
-                    "kind",
-                    json!(if st == "reading" {
-                        "reading"
-                    } else {
-                        "finding"
-                    }),
-                ),
+                ("kind", json!("finding")),
                 ("what", f["what"].clone()),
                 ("where", f.get("where").cloned().unwrap_or(Value::Null)),
                 ("went", json!(went)),
@@ -688,10 +677,7 @@ fn finding_rows(rows: &mut Vec<Row>, id: &str, events: &Events) {
                 ("kind", json!("later")),
                 ("what", l.clone()),
                 ("where", Value::Null),
-                (
-                    "went",
-                    json!(if st == "reading" { "log" } else { "backlog" }),
-                ),
+                ("went", json!("backlog")),
             ]));
         }
     }

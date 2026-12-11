@@ -55,7 +55,7 @@ fn the_orchestrator_can_answer_a_checks_reading_question() {
 }
 
 #[test]
-fn red_confirms_the_scenarios_and_an_in_flight_brief_keeps_its_reader() {
+fn red_confirms_the_scenarios_and_has_no_reading() {
     let r = Repo::with(&blueprint());
     yellow_brief(&r, "protected", "src/pay/pay.txt");
     assert_eq!(next(&r, "protected").facts["state"]["next"]["step"], "ask");
@@ -65,13 +65,6 @@ fn red_confirms_the_scenarios_and_an_in_flight_brief_keeps_its_reader() {
         "gdd/briefs/protected.md", "features/protected.feature"]));
     let launch = ok(r.gdd(&["launch", "protected", "checks"]));
     assert!(!launch.has("Read the brief against the goal"));
-
-    let r = Repo::with(&blueprint());
-    yellow_brief(&r, "underway", "src/core/old.txt");
-    r.keep_separate_reading("underway");
-    assert_eq!(next(&r, "underway").facts["state"]["next"]["step"], "reading");
-    ok(r.report("underway", "reading", &review_text("pass", "yellow", ""), &[]));
-    assert_eq!(next(&r, "underway").facts["state"]["next"]["step"], "checks");
 }
 
 #[test]

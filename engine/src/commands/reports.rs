@@ -17,13 +17,10 @@ pub struct ReportArgs {
     pub claims: Option<String>,
     pub closed: Option<String>,
     pub launch_reviewed: Option<String>,
-    /// The part of a split reading the layer launched, when it ran the reader itself.
-    pub launch_part: Option<String>,
-    /// The layer ran the role itself, with `gdd launch --run`: nobody gave `--went`.
+    /// The layer ran the role itself, with `gdd launch --run`.
     pub launched: bool,
     /// The clone a role launched by hand worked in, as `--from` names it.
     pub from: Option<String>,
-    pub went: Vec<(String, String)>,
     /// Read it as it would be written and write nothing.
     pub check: bool,
     /// The file the report was read from, which a launch after its refusal names.
@@ -152,7 +149,7 @@ pub(super) fn level_of(
         return legacy.unwrap_or_else(|| "standard".into());
     }
     let level = match work {
-        "review" | "reading" | "judgment" => 2,
+        "review" | "judgment" => 2,
         "build" | "checks" => 1,
         _ => 0,
     };
@@ -196,13 +193,13 @@ pub(super) fn write_report(
     let skill = match st {
         "checks" => "gdd-checks",
         "build" => "gdd-build",
-        "review" | "reading" => "gdd-review",
-        _ => return Err(Fail::usage("the step is checks, build, review or reading")),
+        "review" => "gdd-review",
+        _ => return Err(Fail::usage("the step is checks, build or review")),
     };
-    let agile_role = l.state.limits.agile && matches!(st, "checks" | "build");
+    let lenient = matches!(st, "checks" | "build");
     let mut form_warning = None;
     let r = report::parse_with_blueprint(text, Some(&l.bp)).or_else(|why| {
-        if agile_role && !text.trim().is_empty() {
+        if lenient && !text.trim().is_empty() {
             form_warning = Some(why);
             return report::parse_role(text, Some(&l.bp), Some(skill));
         }
@@ -226,7 +223,7 @@ pub(super) fn write_report(
     }
     // What the state allows comes before anything git says about the step.
     if let Err(fail) = allowed(l, id, st, None) {
-        if agile_role && matches!(fail.reason.as_str(), "out-of-order" | "reading-due") {
+        if lenient && fail.reason == "out-of-order" {
             pending_report(l, a, fail, out);
             return Ok((None, r));
         }
@@ -236,11 +233,11 @@ pub(super) fn write_report(
     let question = (r.question.is_some() || question_only)
         .then(|| waiting::question_fields(l, id, st, &r, a, question_only)).transpose();
     let question = match question {
-        Err(fail) if agile_role && fail.reason == "empty-question" && question_only => {
+        Err(fail) if lenient && fail.reason == "empty-question" && question_only => {
             pending_report(l, a, fail, out);
             return Ok((None, r));
         }
-        Err(fail) if agile_role && fail.reason == "empty-question" => {
+        Err(fail) if lenient && fail.reason == "empty-question" => {
             form_warning = Some(fail.why.to_string());
             None
         }
@@ -274,7 +271,7 @@ pub(super) fn write_report(
     // A round `gdd launch` would not have started isn't written either: a role run without it, with
     // a cap already spent. The elapsed clock of an older plan is read at the last log line, so a
     // round that ran past its time can still be written and judged.
-    if (st == "checks" || st == "build") && (!a.launched || !l.state.limits.agile)
+    if (st == "checks" || st == "build") && !a.launched
         && let Some(then) = l.state.progress.last_ts
     {
         let legacy;
@@ -294,7 +291,7 @@ pub(super) fn write_report(
                 ),
                 cap_way_on(l),
             );
-            if agile_role {
+            if lenient {
                 pending_report(l, a, fail, out);
                 return Ok((None, r));
             }
@@ -331,15 +328,14 @@ pub(super) fn write_report(
     let round = 1 + match st {
         "checks" => p.checks_runs,
         "build" => p.builds,
-        "review" => p.reviews,
-        _ => p.readings_n,
+        _ => p.reviews,
     };
     let stopped = !proposal && stopped(&r);
     let mut result = if proposal {
         "proposed".to_string()
     } else if stopped {
         "stopped".to_string()
-    } else if st == "review" || st == "reading" {
+    } else if st == "review" {
         r.verdict.clone().unwrap_or(r.result.clone())
     } else {
         r.result.clone()
@@ -395,7 +391,7 @@ pub(super) fn write_report(
     match st {
         "checks" if !stopped => {
             if let Err(fail) = report_checks(ctx, l, id, a, &r, out, &mut m) {
-                if agile_role && fail.reason == "gate-addition-form" {
+                if lenient && fail.reason == "gate-addition-form" {
                     pending_report(l, a, fail, out);
                     return Ok((None, r));
                 }
@@ -405,7 +401,7 @@ pub(super) fn write_report(
         }
         "build" => {
             if let Err(fail) = report_build(ctx, l, id, a, &r, proposal, (out, &mut m)) {
-                if agile_role && fail.reason == "nothing-built" {
+                if lenient && fail.reason == "nothing-built" {
                     pending_report(l, a, fail, out);
                     return Ok((None, r));
                 }
@@ -433,11 +429,7 @@ pub(super) fn write_report(
                 m["report"]["result"] = json!(result);
             }
         }
-        "reading" => report_reading(ctx, l, a, &r, out, &mut m)?,
         _ => {}
-    }
-    if st == "reading" && !r.later.is_empty() {
-        m.insert("later".into(), json!(r.later));
     }
     // What the checks role left under MISSING reaches the builder's launch.
     if st == "checks" && !stopped && !r.missing.is_empty() {
@@ -479,21 +471,11 @@ pub(super) fn write_report(
         out.say(format!("  {} {} {}", f.id, f.place, f.what));
     }
     if !r.later.is_empty() {
-        let destination = if st == "reading" { "log" } else { "backlog" };
-        out.say(format!(
-            "LATER, for the {destination}: {}",
-            r.later.join("; ")
-        ));
+        out.say(format!("LATER, for the backlog: {}", r.later.join("; ")));
     }
     if !r.missing.is_empty() {
         let whose = if st == "checks" { "the brief, and the builder's launch quotes it" } else { "the brief" };
         out.say(format!("MISSING, for {whose}: {}", r.missing.join("; ")));
-    }
-    if st == "reading" && !r.understood.is_empty() {
-        out.say(format!(
-            "UNDERSTOOD, to hold against the request: {}",
-            r.understood
-        ));
     }
     if evidence {
         out.say(format!(
@@ -777,7 +759,7 @@ fn report_checks(
         m.insert("checks_removed".into(), json!(removed));
     }
     let reused = standing.is_some();
-    let strict_proofs = !l.state.limits.agile || p.color_now() == Some("red")
+    let strict_proofs = p.color_now() == Some("red")
         || p.kind == Some(LogKind::Setup) || !new_gates.is_empty() || p.nature() == "fix";
     let mut proofs = match reported_proofs(id, a, r) {
         Ok(proofs) => proofs,
@@ -796,8 +778,7 @@ fn report_checks(
         }
         proofs = previous_proofs;
     }
-    if l.state.limits.agile
-        && let Some(conflict) = proofs.iter().find(|proof| {
+    if let Some(conflict) = proofs.iter().find(|proof| {
             let exit = proof["exit"].as_i64();
             matches!((str_of(proof, "check"), exit), ("passes", Some(n)) if n != 0)
                 || matches!((str_of(proof, "check"), exit), ("rejects", Some(0)))
@@ -1007,7 +988,7 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
     }
     super::gating::check_gate_reasons(l, &candidate, Some(&l.bp), Some(tip), &remedy)
         .map_err(|mut fail| {
-            if l.state.limits.agile && fail.reason == "invalid-gate-addition" {
+            if fail.reason == "invalid-gate-addition" {
                 fail.reason = "gate-addition-form".into();
             }
             fail
@@ -1539,18 +1520,10 @@ fn report_build(
     let p = &l.state.progress;
     let stopped = stopped(r) && !proposal;
     if !stopped && !proposal && l.state.git.available && l.state.git.head.is_none() {
-        if l.state.limits.agile {
-            return Err(Fail::refuse(
-                "nothing-built",
-                format!("no build branch for {id}"),
-                format!("commit the existing work on work/{id} and run gdd report {id} build <file>"),
-            ));
-        }
-        return Err(Fail::missing(
-            format!("the branch of {id}"),
-            format!(
-                "no branch for {id} (work/{id}, gdd-build/{id} or build/{id}, or the one --branch names): the build left nothing the gates can judge"
-            ),
+        return Err(Fail::refuse(
+            "nothing-built",
+            format!("no build branch for {id}"),
+            format!("commit the existing work on work/{id} and run gdd report {id} build <file>"),
         ));
     }
     if !stopped && !proposal
@@ -1586,14 +1559,13 @@ fn report_build(
     let mut claims = if let Some(path) = &a.claims {
         match json_file(path) {
             Ok(claims) => claims,
-            Err(fail) if log::agile(&l.entries) => {
+            Err(fail) => {
                 report_warning(out, m, fail.why.to_string());
                 commands_ran(r)
             }
-            Err(fail) => return Err(fail),
         }
     } else {
-        if log::agile(&l.entries) && r.list.is_none()
+        if r.list.is_none()
             && let Some(error) = &r.proofs_error
         {
             report_warning(out, m, error.clone());
@@ -1658,7 +1630,7 @@ fn report_build(
                 ));
             }
             m.insert("proposes".into(), json!(diff));
-            if r.question.is_none() && (r.proof.is_some() || log::agile(&l.entries)) {
+            if r.question.is_none() && true {
                 correction_measurement(l, id, r, protected || p.color_now() == Some("red"), out, m)?;
             }
         }
@@ -1873,7 +1845,7 @@ fn unbacked(l: &Loaded, id: &str, r: &RoleReport) -> Vec<String> {
     }
     for f in &r.findings {
         let mut what = vec![];
-        if r.uncited.contains(&f.id) && !(l.state.progress.checks_read_brief && review_harm(&f.what)) {
+        if r.uncited.contains(&f.id) && !(l.state.progress.review_bar() && review_harm(&f.what)) {
             what.push("no citation".to_string());
         }
         match report::ran_of(&f.what).map(|(_, c)| report::plain_command(c)) {
@@ -1938,7 +1910,7 @@ fn report_review(
     };
     let mut later = r.later.clone();
     let mut r = r.clone();
-    if p.checks_read_brief && p.color_now() != Some("red") && !r.color.as_ref().is_some_and(|(color, _)| color == "red") {
+    if p.review_bar() && p.color_now() != Some("red") && !r.color.as_ref().is_some_and(|(color, _)| color == "red") {
         r.findings.retain(|finding| {
             if scenario_finding(&finding.what) || review_harm(&finding.what) {
                 true
@@ -1963,7 +1935,7 @@ fn report_review(
         m.insert("unparsed_closed".into(), json!(closed));
         Vec::new()
     });
-    let carried = old_findings.iter().filter(|old| p.checks_read_brief
+    let carried = old_findings.iter().filter(|old| p.review_bar()
         && previous.is_some_and(|v| v["verdict"] != "pass")
         && !outcomes.iter().any(|outcome| outcome["id"] == old["id"])
         && !r.findings.iter().any(|finding| old["id"] == finding.id));
@@ -2050,7 +2022,7 @@ fn report_review(
     }
     let loosened = edits.values().any(|answer| *answer == "loosened");
     let passed_in_report = verdict == "pass";
-    if passed_in_report && (loosened || p.checks_read_brief && !findings.is_empty()) {
+    if passed_in_report && (loosened || p.review_bar() && !findings.is_empty()) {
         verdict = "fix".into();
     }
     if !edits.is_empty() {
@@ -2135,7 +2107,7 @@ fn report_review(
             else { role };
         m.insert("fix_role".into(), json!(role));
     }
-    if p.checks_read_brief {
+    if p.review_bar() {
         later.extend(outcomes.iter().filter(|v| v["outcome"] == "minor").filter_map(|outcome| {
             let finding = old_findings.iter().find(|f| f["id"] == outcome["id"])?;
             Some(format!("{} {}", str_of(finding, "where"), str_of(finding, "what")))
@@ -2180,163 +2152,6 @@ fn closed_findings(text: &str, previous: &[Value]) -> Option<Vec<Value>> {
         }
     }
     Some(closed)
-}
-
-/// What a reading of a brief adds: its findings, and where each one went. The orchestrator who
-/// wrote the brief drops a finding only with the line that answers it, one the reader could read:
-/// the reader backs each finding, and the author each drop (decision 111).
-fn report_reading(
-    ctx: &Ctx,
-    l: &Loaded,
-    a: &ReportArgs,
-    r: &RoleReport,
-    out: &mut Out,
-    m: &mut Map<String, Value>,
-) -> R<()> {
-    let p = &l.state.progress;
-    if let Some(why) = p.reading_refusal(&l.bp) {
-        return Err(Fail::refuse("reading-complete", why, way_on(l, &l.state.id)));
-    }
-    if p.limits_readings(&l.bp) && r.part.is_some() {
-        return Err(Fail::refuse("no-part", "this reading covers the whole brief or the first reading's gaps",
-            "remove the part: line and submit the report again"));
-    }
-    // While a part is still unread, each report says which one it is, and none is read twice.
-    let waits = p.next_part().is_some()
-        && !p.read_since_red
-        && p.color.as_deref().is_some_and(|c| l.bp.splits_reading(c));
-    match a.launch_part.as_deref().or(r.part.as_deref()) {
-        Some(part) if !READING_PARTS.contains(&part) => {
-            return Err(Fail::refuse(
-                "no-part",
-                format!("{part} is no part of a reading"),
-                "its gdd-report block takes the line its prompt gave: part: understood, breaks or spare",
-            ));
-        }
-        Some(part) if waits && p.parts_read.iter().any(|read| read == part) => {
-            return Err(Fail::refuse(
-                "out-of-order",
-                format!("the part {part} of this brief was already read"),
-                way_on(l, &l.state.id),
-            ));
-        }
-        None if waits => {
-            return Err(Fail::refuse(
-                "no-part",
-                "this brief is read in three parts, and the report doesn't say which one it is",
-                format!(
-                    "its gdd-report block takes the line its prompt gave, part: understood, breaks or spare. Launch it again: gdd launch {} reading",
-                    l.state.id
-                ),
-            ));
-        }
-        Some(part) => {
-            m.insert("part".into(), json!(part));
-        }
-        None => {}
-    }
-    if !r.understood.is_empty() {
-        m.insert("understood".into(), json!(r.understood));
-    }
-    if r.findings.len() > 3 {
-        return Err(Fail::refuse(
-            "too-many-additions",
-            "the reading proposes more than three additions",
-            "number up to three blocking additions and put the remaining observations under LATER: for the log, then report the reading again",
-        ));
-    }
-    if !r.missing.is_empty() {
-        m.insert("missing".into(), json!(r.missing));
-    }
-    let mut went: BTreeMap<&str, (&str, Option<String>)> = BTreeMap::new();
-    for (k, w) in &a.went {
-        if !r.findings.iter().any(|f| f.id == *k) || went.contains_key(k.as_str()) {
-            return Err(Fail::usage(format!(
-                "--went {k}={w}: give each numbered finding of the reading once"
-            )));
-        }
-        // A rule that holds everywhere is not one to dispute at the approval, nor to drop or
-        // keep in the log: it goes into the brief.
-        let cites_the_constitution = r.findings.iter().any(|f| f.id == *k && constitution_cited(&f.what).is_some());
-        if cites_the_constitution && w != "brief" {
-            return Err(constitution_refused(k));
-        }
-        let to = if matches!(w.as_str(), "brief" | "person" | "log") {
-            (w.as_str(), None)
-        } else if w == "dropped" || w.starts_with("dropped:") {
-            let line = w
-                .strip_prefix("dropped:")
-                .and_then(|at| readable_line(ctx, l, at));
-            let Some(line) = line else {
-                return Err(Fail::refuse(
-                    "unbacked-drop",
-                    format!(
-                        "{k} is dropped without a line the reader could read that answers it: {w}"
-                    ),
-                    format!(
-                        "--went {k}=dropped:<file>:<line>, a line of the sealed brief or of the project; if only the person knows the answer, --went {k}=person"
-                    ),
-                ));
-            };
-            ("dropped", Some(line))
-        } else {
-            return Err(Fail::usage(format!(
-                "--went {k}={w}: a finding goes to brief, person, log or dropped:<file>:<line>"
-            )));
-        };
-        went.insert(k, to);
-    }
-    let mut findings = vec![];
-    for (i, f) in r.findings.iter().enumerate() {
-        // One left out of --went goes to the log, unless it cites the constitution: then it goes
-        // to the brief, which the layer writes itself when it ran the reader, and refuses
-        // otherwise.
-        let cited = !went.contains_key(f.id.as_str()) && constitution_cited(&f.what).is_some();
-        if cited && !a.launched {
-            return Err(constitution_refused(&f.id));
-        }
-        if cited {
-            out.say(format!("{} cites a rule of the constitution: it went to the brief, which gives that rule its scenario in a new version", f.id));
-            went.insert(f.id.as_str(), ("brief", None));
-        }
-        let (to, by) = went.get(f.id.as_str()).cloned().unwrap_or(("log", None));
-        let mut finding = json!({"id": f.id, "question": i + 1, "what": f.what, "went": to});
-        if let Some(by) = by {
-            finding["refuted_by"] = json!(by);
-        }
-        findings.push(finding);
-    }
-    m.insert("findings".into(), json!(findings));
-    Ok(())
-}
-
-/// The rule of the constitution a finding cites, after its `| constitution:`.
-pub(super) fn constitution_cited(what: &str) -> Option<&str> {
-    what.split('|').skip(1).map(str::trim).find_map(|cited| {
-        let head = cited.get(..13).filter(|h| h.eq_ignore_ascii_case("constitution:"))?;
-        Some(cited[head.len()..].trim())
-    })
-}
-
-fn constitution_refused(k: &str) -> Fail {
-    Fail::refuse(
-        "constitution-cited",
-        format!("{k} cites a rule of the constitution, which holds for every change: it goes into the brief, and is neither the person's to dispute at the approval, nor dropped, nor kept in the log"),
-        format!("--went {k}=brief, and a new version of the brief gives that rule its scenario"),
-    )
-}
-
-/// `<file>:<line>` as `file:n`, when that line holds something in what the reader read: the
-/// commit its brief was sealed at or, for a brief with no seal, its base. Only with neither, the
-/// working copy.
-fn readable_line(ctx: &Ctx, l: &Loaded, at: &str) -> Option<String> {
-    let p = &l.state.progress;
-    let read = p
-        .brief_line
-        .and_then(|i| l.entries[i - 1].event())
-        .and_then(|b| b["seal"].as_str().map(str::to_owned))
-        .or_else(|| p.base.clone());
-    line_in(&ctx.root, read.as_deref(), at)
 }
 
 /// `<file>:<n>`, when that file has a line there that isn't blank: at a commit, or in the

@@ -1255,38 +1255,8 @@ fn approval(l: &Loaded, id: &str) -> Option<(Vec<String>, Vec<String>)> {
             "Say which gates judge this change by what it touches, and which don't apply to it, as the 'gates' line says, in their words.".into()
         });
     }
-    // What a reader who saw only the brief took the change to do goes first, and only of the
-    // version they are asked to approve: an earlier reading says nothing of what came after it.
-    let understood = log::events(&l.entries)
-        .into_iter()
-        .rev()
-        .filter(|(line, v)| p.brief_line.is_some_and(|b| *line > b) && step(v) == "reading"
-            && matches!(log::result(v), "pass" | "fix"))
-        .find_map(|(_, v)| v["understood"].as_str());
-    if let Some(understood) = understood {
-        guidance.push("Give 'understood' right after what it won't do yet: it is what a reader who saw only the brief took the change to do.".into());
-        lines.insert(0, format!("understood: {understood}"));
-    }
     lines.splice(0..0, wont);
     Some((guidance, lines))
-}
-
-/// The findings of the readings of this version of the brief that cite a rule of the constitution
-/// and went to the brief, each as `<id> cites the constitution (<rule>)`.
-fn constitution_to_answer(l: &Loaded) -> Vec<String> {
-    let Some(brief) = l.state.progress.brief_line else {
-        return vec![];
-    };
-    let readings = log::events(&l.entries).into_iter().filter(|(line, v)| *line > brief && step(v) == "reading"
-        && matches!(log::result(v), "pass" | "fix"));
-    let findings = readings.flat_map(|(_, v)| v["findings"].as_array().cloned().unwrap_or_default());
-    findings
-        .filter(|f| f["went"] == "brief")
-        .filter_map(|f| {
-            let rule = super::reports::constitution_cited(str_of(&f, "what"))?.to_string();
-            Some(format!("{} cites the constitution ({rule})", str_of(&f, "id")))
-        })
-        .collect()
 }
 
 /// Touch gates whose path or test filter selects what they look at.
@@ -1794,30 +1764,6 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
             }
             files.insert(f.clone(), json!(h));
         }
-        // A reading found a rule of the constitution the brief left out, and sent it to the brief:
-        // the version after it gives that rule its scenario.
-        let cited = constitution_to_answer(&l);
-        if !cited.is_empty() {
-            let gives = files.iter().filter(|(file, _)| file.ends_with(".feature")).any(|(file, blob)| {
-                let text = blob.as_str().and_then(|hash| git::blob_text(&ctx.root, hash)).unwrap_or_default();
-                let original = l.state.progress.brief_files.get(file).and_then(|hash| git::blob_text(&ctx.root, hash))
-                    .or_else(|| git::show(&ctx.root, &base, file)).unwrap_or_default();
-                !changed_feature(&text, &original).scenarios.is_empty()
-            });
-            if !gives {
-                let (files, retry) = retry_commands();
-                return Err(Fail::refuse(
-                    "out-of-order",
-                    format!(
-                        "{}, and the reading sent it to the brief: this version adds or changes no scenario, so nothing checks that rule yet",
-                        cited.join("; ")
-                    ),
-                    format!(
-                        "give the rule it cites its scenario, under a Rule: in the change's feature file, then run:\n{}", retry_after_edit(&files, &retry)
-                    ),
-                ));
-            }
-        }
         // A new change needs a brief to lead to the scenarios and their checks.
         if nature == "new" && files.is_empty() && !l.state.progress.has_brief()
             && (l.bp.gate_key() == "gates" || c.color != "green" && !retires)
@@ -1999,16 +1945,8 @@ pub(super) fn record_brief(ctx: &Ctx, id: &str, a: &BriefArgs, drafted: bool) ->
                 ("seal", seal_field),
             ]),
         );
-        if on_branch {
-            ev["branch_checks"] = json!(true);
-            if let Some(start) = branch_start {
-                ev["branch_start"] = json!(start);
-            }
-        }
-        if l.state.progress.checks_read_brief
-            || l.state.progress.brief_line.is_none() && l.bp.gate_key() == "gates"
-        {
-            ev["checks_read_brief"] = json!(true);
+        if let Some(start) = branch_start {
+            ev["branch_start"] = json!(start);
         }
         if drafted {
             ev["drafted"] = json!(true);

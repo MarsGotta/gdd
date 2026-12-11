@@ -27,10 +27,6 @@ impl Entry {
     }
 }
 
-pub(crate) fn agile(entries: &[Entry]) -> bool {
-    entries.first().is_none_or(|entry| entry.event().is_some_and(|event| event["flow"] == "agile"))
-}
-
 pub fn parse(text: &str) -> Vec<Entry> {
     text.lines()
         .enumerate()
@@ -532,7 +528,6 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("color", Obj, Must),
             ("files", Hashes, Must),
             ("seal", StrOrNull, Writes),
-            ("branch_checks", Bool, May),
             ("branch_start", Str, May),
             ("request", Str, May),
             ("goal", Obj, May),
@@ -547,7 +542,6 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("orchestrator", Str, May),
             ("waits_for", StrOrNull, May),
             ("parts", Obj, May),
-            ("checks_read_brief", Bool, May),
             // The machine gates its color and the paths it planned ask for.
             ("gates", Arr, May),
             // Of a change set aside with a message to the person: how many words it had.

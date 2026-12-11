@@ -120,13 +120,7 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
             );
         }
         if !lim.stop.is_empty() {
-            let next = crate::next::cap_spent(id, &lim);
-            if lim.agile {
-                out.next = Some(next);
-            } else {
-                out.code = 1;
-                out.refused = Some("cap-spent".into());
-            }
+            out.next = Some(crate::next::cap_spent(id, &lim));
         }
         Ok(())
     })

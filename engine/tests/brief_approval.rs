@@ -437,14 +437,6 @@ fn red(r: &Repo) {
     r.write("gdd/briefs/lines.md", DECISIONS);
     ok(r, &["seal", "lines", "gdd/briefs/lines.md", FILE]);
     ok(r, &["brief", "lines", "gdd/briefs/lines.md", FILE, "--paths", "src/pay/pay.txt"]);
-    r.gdd(&["launch", "lines", "reading"]);
-    ok(r, &["report", "lines", "reading", &write_reading(r)]);
-}
-
-fn write_reading(r: &Repo) -> String {
-    let f = r.dir.path().join("reading.txt");
-    std::fs::write(&f, review_text("pass", "red", "")).unwrap();
-    f.display().to_string()
 }
 
 #[test]

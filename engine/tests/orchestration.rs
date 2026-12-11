@@ -149,7 +149,7 @@ esac
     let stream = events(&run);
     assert_eq!(run.code, 0, "{}", run.err);
     let log = r.log_lines("green");
-    for step in ["brief", "reading", "checks", "build", "gates", "review", "ship"] {
+    for step in ["brief", "checks", "build", "gates", "review", "ship"] {
         assert!(log.iter().any(|entry| entry["step"] == step), "{step}: {stream:?}\n{}", run.err);
     }
     // Decision 343: a step that takes minutes says so as it starts, to be waited for and not looked at every second.
@@ -221,9 +221,9 @@ esac
     r.write(brief, body);
     r.write(other, &other_text);
     ok(r.gdd(&["brief", id, brief, feature, other, "--paths", "src/ui/page.txt"]));
-    ok(r.report(id, "reading", &review_text(
-        "fix", "green", "f1 the status is implicit | constitution: replies show their status\nMISSING:\n- @id:catalogue-1 needs the visible status"
-    ), &["--went", "f1=brief"]));
+    ok(r.report(id, "checks", &report_text(
+        "gdd-checks", "stopped", "CANNOT: brief\nMISSING:\n- @id:catalogue-1 needs the visible status"
+    ), &[]));
 
     reply(&r, serde_json::json!({"decision":"draft","text":revised,"brief":"# Catalogue\n"}));
     let refused = r.gdd(&["judge", id, "scenarios"]);
@@ -1144,8 +1144,6 @@ fn an_answer_reseals_only_its_scenario_and_requires_its_proof_again() {
     assert_eq!(r.gdd(&["seal", id, &files[0], &files[1]]).code, 0);
     let b = r.gdd(&["brief", id, &files[0], &files[1], "--paths", "src/ui/page.txt", "--request", "Show two results."]);
     assert_eq!(b.code, 0, "{}", b.out);
-    let reading = r.report(id, "reading", &report_text("gdd-review", "pass", "UNDERSTOOD: Two results."), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let proof = |cases: &[(&str, usize)]| {
         let rejecting: Vec<_> = cases.iter().map(|(case, line)| serde_json::json!({
             "gate": "tests", "check": "rejects", "test": case, "wrong": "wrong label",

@@ -38,7 +38,7 @@ pub(super) fn model_for(
         }
     };
     let models = match (&e.reviewer, role) {
-        (Some(r), "review" | "reading" | "seat") => r,
+        (Some(r), "review" | "seat") => r,
         _ => &e.models,
     };
     let model = models.of(level).ok_or(Fail::refuse(
@@ -49,10 +49,10 @@ pub(super) fn model_for(
         ),
         "ask the person to name the model in the blueprint's levels (gdd-prepare), or pass --level with one it names",
     ))?;
-    // The reading of a brief runs nothing and writes nothing, so it takes the launch that can't,
-    // where the blueprint gives one.
-    // It comes from the same block as the model: another family's command wouldn't launch it.
-    let read_only = matches!(role, "reading" | "judgment" | "seat")
+    // A judgment or the seat runs nothing and writes nothing, so it takes the launch that can't,
+    // where the blueprint gives one. It comes from the same block as the model: another
+    // family's command wouldn't launch it.
+    let read_only = matches!(role, "judgment" | "seat")
         .then(|| models.read_only.clone())
         .flatten();
     let launch = if matches!(role, "judgment" | "seat") {
@@ -215,7 +215,6 @@ struct PromptFor<'a> {
     l: &'a Loaded,
     id: &'a str,
     role: &'a str,
-    part: Option<&'a str>,
     level: &'a str,
     at: &'a str,
     root: &'a Path,
@@ -376,7 +375,6 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         l,
         id,
         role,
-        part,
         level,
         at,
         root,
@@ -389,18 +387,6 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         l.bp.contract().as_deref().unwrap_or(crate::OLD_CONTRACT),
     ));
     s.push(at.to_string());
-    if role == "reading" {
-        s.push("You are to read a brief before anyone builds it: follow references/brief.md of the skill.".into());
-        if p.limits_readings(&l.bp) && p.followup_reading_due() {
-            s.push("This is the second reading. Check only the first reader's reported gaps against this revision. Use MISSING: for any of those gaps that still block a check and LATER: for notes. Use pass when every listed gap is settled.".into());
-            s.extend(p.followup_gaps.iter().map(|gap| format!("- {}", json!(gap))));
-        }
-        if let Some(part) = part {
-            s.push(format!(
-                "This reading is split in three parts, each with a reader of its own. Yours is `{part}`: do that part alone, as the reference says under \"When the reading is split\". Copy this line into your gdd-report block: part: {part}"
-            ));
-        }
-    }
     // What the checks role left under MISSING when it sealed, such as a tool that doesn't build
     // with the framework's version: in one project the orchestrator had to give it by hand.
     if role == "build"
@@ -987,9 +973,6 @@ fn relay_round(line: usize, event: &Value, setup: bool) -> String {
     let result = report["result"].as_str().or(event["verdict"].as_str()).unwrap_or("unrecorded");
     let result = relay_excerpt(result, 50);
     let mut text = format!("- Log line {line}, {role}{round}. Asked to {asked}. Reported {result}.");
-    if let Some(part) = event["part"].as_str() {
-        text.push_str(&format!(" Reading part {}.", relay_excerpt(part, 24)));
-    }
     if let Some(reason) = event["stop"]["reason"].as_str() {
         text.push_str(&format!(" Stopped with {}", relay_excerpt(reason, 240)));
         if let Some(needs) = event["stop"]["needs"].as_str().filter(|n| !n.is_empty()) {
@@ -1086,7 +1069,6 @@ fn prompt_for(
     l: &Loaded,
     id: &str,
     role: &str,
-    part: Option<&str>,
     level: &str,
     sent_back: Option<&(String, Vec<String>)>,
     fresh: bool,
@@ -1103,7 +1085,6 @@ fn prompt_for(
         l,
         id,
         role,
-        part,
         level,
         at: &at,
         root: &root,
@@ -1129,7 +1110,7 @@ fn prompt_for(
     if role == "checks" {
         s.push(CHECKS_CANNOT.into());
     }
-    if matches!(role, "review" | "reading") {
+    if role == "review" || role == "checks" && p.reads_in_checks() {
         judges_context(&mut s, l, setup);
     }
     if fresh {
@@ -1243,8 +1224,7 @@ fn prompt_for(
     let round = 1 + match role {
         "checks" => p.checks_runs,
         "build" => p.builds,
-        "review" => p.reviews,
-        _ => p.readings_n,
+        _ => p.reviews,
     };
     s.push(if log_kind(id) == LogKind::Setup {
         format!("This is round {round} of {role} for {id}.")
@@ -1308,18 +1288,12 @@ fn prompt_for(
             // What a finding is held to, said before it is written (decision 370): on one project
             // three of four reviews were refused for a missing citation or command. Where the
             // reviewer runs the change, a finding it sends back also shows how it fails.
-            if let Some(max) = p.review_limit(&l.bp) {
+            if !setup {
+                let max = p.review_limit(&l.bp);
                 s.push(format!("Review round {} of {max} planned. A numbered finding blocks only if it breaks a scenario, loses or changes the person's data, or exposes credentials. Red also keeps the plan's requirements. Cite the broken scenario as | @id:<scenario>, or mark the harm as | data-loss, | data-change, or | credentials. Say what the person would see. Use LATER: for other findings so they go to the backlog with their origin. Give the reviewed: line for every verdict.", p.reviews + 1));
                 if p.color_now() == Some("red") {
                     s.push("For a red plan requirement, cite its zone, constitution, request or gate. End each blocker with | ran: <the command of your JSON block that shows it fail>.".into());
                 }
-            } else if !setup && sent_back.is_none_or(|(why, _)| why != "unbacked-fix") {
-                let ran = if p.color.as_deref() == Some("red") {
-                    ", then | ran: <the command of that json block that shows it fail>"
-                } else {
-                    ""
-                };
-                s.push(format!("A numbered finding holds the change: give one only for what breaks a sealed scenario, a zone rule, the plan or the request, and say what a person would see. Anything else, however real, is minor: put it under LATER:, which goes to the backlog when the change ships (decision 374). In a fix, number each finding f1, f2 and so on, and end it with | and its citation: @id:<scenario>, zone <name>: <rule>, constitution: <rule>, request: <words> or gate <id>{ran}. The layer refuses a fix whose findings lack them."));
             }
         }
         _ => {}
@@ -1339,7 +1313,6 @@ pub struct LaunchArgs {
     pub start_wait: Duration,
     pub timeout: Option<Duration>,
     pub adapter: Option<String>,
-    pub part: Option<String>,
     /// How long a usage limit that says when it lifts is waited for: `gdd run`, which drives the
     /// work, waits hours; a launch by hand only minutes, to fit the tool that called it (decision 375).
     pub limit_wait: Duration,
@@ -1352,28 +1325,6 @@ impl LaunchArgs {
     }
 }
 
-/// The part of a split reading a launch is for: the one asked for, or the next one nobody read.
-/// None where the color asks for one reading, which reads the brief whole.
-fn reading_part(l: &Loaded, role: &str, asked: Option<&str>) -> R<Option<&'static str>> {
-    let p = &l.state.progress;
-    let split = role == "reading"
-        && p.color
-            .as_deref()
-            .is_some_and(|c| l.bp.splits_reading(c));
-    match asked {
-        Some(_) if !split => Err(Fail::usage(
-            "--part is for the reading of a brief whose color asks for three readings",
-        )),
-        Some(asked) => READING_PARTS
-            .into_iter()
-            .find(|part| *part == asked)
-            .map(Some)
-            .ok_or(Fail::usage("--part is understood, breaks or spare")),
-        None if split => Ok(p.next_part()),
-        None => Ok(None),
-    }
-}
-
 /// The copy a round of checks or build works in, `<id>-<role>-<round>` in `.gdd/copies` (decision 222).
 fn copy_name(p: &state::Progress, id: &str, role: &str) -> String {
     let round = 1 + if role == "checks" { p.checks_runs } else { p.builds };
@@ -1383,31 +1334,21 @@ fn copy_name(p: &state::Progress, id: &str, role: &str) -> String {
 /// What the state lets start: the same rules as the step this launch will write.
 fn may_launch(ctx: &Ctx, l: &Loaded, id: &str, role: &str) -> R<()> {
     let p = &l.state.progress;
-    if role != "reading" {
-        allowed(l, id, role, None)?;
-        if role == "review"
-            && let Some(g) = p.last_gates.as_ref()
-            && let (Some(gh), Some(h)) = (g.head.as_deref(), l.state.git.head.as_deref())
-            && !l.state.git.stands_for(gh, h)
-        {
-            return Err(Fail::refuse(
-                "out-of-order",
-                format!(
-                    "the gates passed on {}, and the head is now {}",
-                    git::short(gh),
-                    git::short(h)
-                ),
-                format!("gdd gates {id}"),
-            ));
-        }
-    } else if p.built_since_brief() {
+    allowed(l, id, role, None)?;
+    if role == "review"
+        && let Some(g) = p.last_gates.as_ref()
+        && let (Some(gh), Some(h)) = (g.head.as_deref(), l.state.git.head.as_deref())
+        && !l.state.git.stands_for(gh, h)
+    {
         return Err(Fail::refuse(
             "out-of-order",
-            "a brief is read before anyone builds it",
-            way_on(l, id),
+            format!(
+                "the gates passed on {}, and the head is now {}",
+                git::short(gh),
+                git::short(h)
+            ),
+            format!("gdd gates {id}"),
         ));
-    } else if let Some(why) = p.reading_refusal(&l.bp) {
-        return Err(Fail::refuse("reading-complete", why, way_on(l, id)));
     }
     if (role == "checks" || role == "build") && !l.state.limits.stop.is_empty() {
         return Err(Fail::refuse(
@@ -1449,17 +1390,6 @@ fn may_launch(ctx: &Ctx, l: &Loaded, id: &str, role: &str) -> R<()> {
         git_commits(ctx)?;
     }
     Ok(())
-}
-
-/// The Claude Code subagent that can't write or run anything, for a reading launched by hand
-/// where the blueprint gives it no launch of its own. A reading loads the reviewer's skill, so
-/// nothing else tells whoever launches it which of the two agents it is.
-fn reader_agent(bp: &Blueprint, env: &str, role: &str) -> Option<&'static str> {
-    let has_its_own = bp.environments().iter().any(|e| {
-        let reviewers = e.reviewer.as_ref().and_then(|r| r.read_only.as_ref());
-        e.name == env && (e.models.read_only.is_some() || reviewers.is_some())
-    });
-    (role == "reading" && env == "claude" && !has_its_own).then_some("gdd-read")
 }
 
 /// Without one command to run, the layer says how to launch the role by hand.
@@ -1514,7 +1444,6 @@ struct Launched<'a> {
     level: &'a str,
     model: &'a str,
     reviewed: Option<String>,
-    part: Option<&'a str>,
     returned: bool,
     fresh: Option<&'a str>,
     resuming: bool,
@@ -1613,28 +1542,13 @@ fn run_role(
         level,
         model,
         reviewed,
-        part,
         resuming,
         ..
     } = who;
     let adapter = adapter_of(a.adapter.as_deref(), launch::program(argv))?;
-    let left = l
-        .state
-        .limits
-        .line("minutes_per_change", "minutes")
-        .and_then(|m| m.cap.map(|c| (c - m.used as i64) * 60))
-        .filter(|s| *s > 0);
-    // What is left of the change's minutes is the role's time: past it, the cap ran out, not the
-    // environment (decision 369).
-    let agile = l.state.limits.agile;
-    let capped = !agile && a.timeout.is_none() && left.is_some();
-    let allowed_seconds = if agile {
-        l.state.limits.line("minutes_per_change", "minutes")
-            .and_then(|line| line.cap)
-            .map(|cap| cap.saturating_mul(60).max(15 * 60))
-    } else {
-        left
-    };
+    let allowed_seconds = l.state.limits.line("minutes_per_change", "minutes")
+        .and_then(|line| line.cap)
+        .map(|cap| cap.saturating_mul(60).max(15 * 60));
     let timeout = a
         .timeout
         .unwrap_or(Duration::from_secs(allowed_seconds.unwrap_or(15 * 60) as u64));
@@ -1648,18 +1562,11 @@ fn run_role(
             unavailable(out, "not-started", why)
         }
     };
-    let reading = role == "reading";
-    let before = reading.then(|| super::judging::ReadOnly::read(l, id, role)).transpose()?;
-    let settings = (!reading).then(|| super::judging::GitSettings::read(&ctx.root, id, role)).transpose()?;
-    let guard = if reading { "judge" } else { "role" };
-    let launched = launch::run_in(argv, &ctx.root, &output, &errors, stdin, timeout, (Some(guard), &l.bp.env()));
+    let settings = super::judging::GitSettings::read(&ctx.root, id, role)?;
+    let launched = launch::run_in(argv, &ctx.root, &output, &errors, stdin, timeout, (Some("role"), &l.bp.env()));
     let check_settings = |out: &mut Out| {
-        if let Some(before) = &before {
-            return before.check(&ctx.root, id, role);
-        }
-        let settings = settings.as_ref().expect("a role always checks its Git settings");
-        if matches!(role, "build" | "checks") && log::agile(&l.entries) {
-            let restored = restore_git_settings(settings, &ctx.root).map_err(|error| Fail::refuse(
+        if matches!(role, "build" | "checks") {
+            let restored = restore_git_settings(&settings, &ctx.root).map_err(|error| Fail::refuse(
                 "role-changed-git-settings", format!("could not restore Git settings after {role}: {error}"),
                 format!("have the person inspect and restore the settings, then report the existing {role} for {id}"),
             ))?;
@@ -1765,18 +1672,6 @@ fn run_role(
             "retry with a clean session",
         ));
     }
-    if seen.timed_out && capped {
-        let kept = if said.session_id.is_some() {
-            format!(". Its session is kept: once the cap has room, gdd launch {id} {role} --run resumes it")
-        } else {
-            String::new()
-        };
-        return Err(Fail::refuse(
-            "timeout",
-            format!("the {role} worked the {} min left in the change's minutes cap and was stopped: the cap ran out, not the environment", timeout.as_secs().div_ceil(60)),
-            format!("more room is the person's, as for any spent cap: gdd next {id} says how{kept}"),
-        ));
-    }
     if seen.timed_out {
         return Err(Fail::refuse(
             "timeout",
@@ -1810,7 +1705,6 @@ fn run_role(
     let ra = ReportArgs {
         report_file: Some(message.display().to_string()),
         launch_reviewed: reviewed,
-        launch_part: part.map(str::to_string),
         launched: true,
         model: Some(model.to_string()),
         level: Some(level.to_string()),
@@ -1984,24 +1878,20 @@ fn resume_launch(
 }
 
 pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
-    let mut agile = false;
     let mut out = run_change(ctx, id, "launch", |out| {
         if role == "seat" {
             return launch_seat(ctx, id, a, out);
         }
-        if !["checks", "build", "review", "reading"].contains(&role) {
-            return Err(Fail::usage("the role is checks, build, review, reading or seat"));
+        if !["checks", "build", "review"].contains(&role) {
+            return Err(Fail::usage("the role is checks, build, review or seat: the checks role reads the brief"));
         }
         let fresh = a.fresh.as_deref().map(str::trim);
         if fresh == Some("") {
             return Err(Fail::usage("--fresh needs a reason in --why"));
         }
         let l = load_attempt(ctx, id, role, out)?;
-        agile = l.state.limits.agile;
         if let Err(fail) = may_launch(ctx, &l, id, role) {
-            if l.state.limits.agile && role != "review"
-                && matches!(fail.reason.as_str(), "out-of-order" | "reading-complete" | "reading-due" | "cap-spent")
-            {
+            if role != "review" && matches!(fail.reason.as_str(), "out-of-order" | "cap-spent") {
                 point_to_next(&l, fail, out);
                 return Ok(());
             }
@@ -2065,7 +1955,6 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             let keep = copy_name(&l.state.progress, id, role);
             super::sealing::free_branch(ctx, id, &branch, (None, Some(&keep)), "run this command again", out)?;
         }
-        let part = reading_part(&l, role, a.part.as_deref())?;
         let start = |template: Option<&str>, fresh: Option<&str>, resuming, out: &mut Out| {
             let checks_retry = role == "checks" && l.state.progress.checks_retry_level.is_some()
                 && (resuming || !a.run && fresh.is_none());
@@ -2075,9 +1964,9 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             } else if checks_retry {
                 (format!("The checks are still unfinished. Continue writing and sealing them now. {CHECKS_CANNOT}"), None)
             } else {
-                prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some())?
+                prompt_for(&l, id, role, &level, sent_back.as_ref(), fresh.is_some())?
             };
-            if log::agile(&l.entries) && l.state.progress.color_now() != Some("red") {
+            if l.state.progress.color_now() != Some("red") {
                 prompt = prompt.replace(super::measuring::PROOF, "one line describing what you measured and what it showed");
             }
             if role == "build" && log_kind(id) == LogKind::Change {
@@ -2109,7 +1998,6 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
                 level: &level,
                 model: &model,
                 reviewed,
-                part,
                 returned,
                 fresh,
                 resuming,
@@ -2148,7 +2036,7 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
         };
         start(template, Some(&why), false, out)
     });
-    if agile && out.refused.as_deref().is_some_and(|reason| matches!(reason,
+    if out.refused.as_deref().is_some_and(|reason| matches!(reason,
         "no-environment" | "no-model" | "not-a-command" | "not-started" | "tool-unavailable" | "resume-failed" | "timeout"
     )) {
         let failure = out.refused.take().expect("a failed launch");
@@ -2218,14 +2106,7 @@ fn launch_once(
         if resume_by_hand {
             out.say(format!("resume the agent that did this {role} with this prompt, or ask for a clean start with --fresh --why"));
         }
-        let said = say_by_hand(out, id, role, model, &prompt_file, launch_text, a.run);
-        if let Some(agent) = reader_agent(&l.bp, env, role) {
-            out.say(format!(
-                "A reading only reads. With Claude Code's subagents, launch it as `{agent}` (`gdd:{agent}` when it comes from a plugin), which can't write or run anything, and not as `gdd-review`. Where it isn't installed, launch it as the blueprint says."
-            ));
-            out.fact("agent", json!(agent));
-        }
-        return said;
+        return say_by_hand(out, id, role, model, &prompt_file, launch_text, a.run);
     };
     let (mut argv, stdin) = launch::argv(template, model, &prompt, &prompt_file.to_string_lossy())
         .map_err(Fail::usage)?;
@@ -2471,7 +2352,7 @@ fn launch_seat(ctx: &Ctx, id: &str, args: &LaunchArgs, out: &mut Out) -> R<()> {
             format!("ask the person to run {again} directly"),
         ));
     }
-    if args.command.is_some() || args.part.is_some() || args.level.as_deref().is_some_and(|level| level != "deep") {
+    if args.command.is_some() || args.level.as_deref().is_some_and(|level| level != "deep") {
         return Err(Fail::refuse("seat-launch", "the seat uses the plan's fresh, deep read-only launch", &again));
     }
     let l = load(ctx, id)?;

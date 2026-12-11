@@ -77,7 +77,7 @@ pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
             return Ok(Some(event));
         }
         let role = n.step.as_str();
-        return Ok((matches!(role, "checks" | "build" | "reading" | "review")
+        return Ok((matches!(role, "checks" | "build" | "review")
             && crate::journal::tool_outages(&l.project.journal_path(id), role) >= 3)
             .then(|| tool_waiting(id, role)));
     }
@@ -107,11 +107,7 @@ pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
         "waiver"
             if n.blocked.as_deref() == Some("cap-spent") || ask.is_some_and(|a| a.spent_limit) =>
         {
-            if l.state.limits.agile {
-                crate::next::continue_at_limit(id, "<cap>=<agreed amount>[,<cap>=<agreed amount>]")
-            } else {
-                format!("gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>")
-            }
+            crate::next::continue_at_limit(id, "<cap>=<agreed amount>[,<cap>=<agreed amount>]")
         }
         "waiver" => format!(
             "gdd waiver {id} --who <person> --gate <gate> --why \"<their words>\" --backlog <item>"
@@ -200,7 +196,6 @@ fn runnable<'a>(
                 start_wait: Duration::from_secs(60),
                 timeout: None,
                 adapter: None,
-                part: None,
                 limit_wait: Duration::from_secs(5 * 3600),
             };
             let mut flags = flags;

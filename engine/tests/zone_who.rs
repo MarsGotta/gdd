@@ -109,7 +109,6 @@ fn where_two_zones_name_two_people_the_approval_counts_once_both_gave_it() {
     assert_eq!(r.gdd(&[&["seal", "r1"][..], &files].concat()).code, 0);
     let b = r.gdd(&[&["brief", "r1"][..], &files, &["--paths", "src/core/app.txt", "src/pay/pay.txt"]].concat());
     assert_eq!(b.code, 0, "{}", b.out);
-    assert_eq!(r.report("r1", "reading", &report_block("gdd-review", "pass"), &[]).code, 0);
     assert!(r.gdd(&["next", "r1"]).facts["approvals_missing"].is_null(), "nobody approved yet");
     // Ana's yes is written, and the change waits for the other one.
     let ana = approve(&r, "r1", "Ana");

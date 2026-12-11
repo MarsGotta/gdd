@@ -331,28 +331,6 @@ fn metrics_give_a_change_the_caps_it_obeyed() {
 }
 
 #[test]
-fn metrics_keep_a_readings_later_observation_in_the_log() {
-    let r = Repo::new();
-    yellow_brief(&r, "rd", "src/core/app.txt");
-    let result = r.report(
-        "rd",
-        "reading",
-        &review_text("pass", "yellow", "LATER:\n- shorten the wording"),
-        &[],
-    );
-    assert_eq!(result.code, 0, "{}", result.out);
-    let rows = r.gdd(&["metrics", "rd", "--format", "jsonl"]);
-    let later = rows
-        .out
-        .lines()
-        .filter_map(|s| serde_json::from_str::<Value>(s).ok())
-        .find(|v| v["table"] == "findings" && v["kind"] == "later")
-        .unwrap();
-    assert_eq!(later["what"], "shorten the wording");
-    assert_eq!(later["went"], "log");
-}
-
-#[test]
 fn metrics_count_the_same_scenarios_with_and_without_rules() {
     let r = Repo::new();
     r.write(

@@ -161,7 +161,7 @@ pub struct ContextItem {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Models {
     pub launch: Option<String>,
-    /// The launch of a role that only reads, such as the reading of a brief: the same command,
+    /// The launch of a role that only reads, such as a judgment: the same command,
     /// with what keeps it from writing or running anything.
     pub read_only: Option<String>,
     pub light: Option<String>,
@@ -180,9 +180,6 @@ impl Models {
     }
 }
 
-/// The parts of a split reading of a brief, in the order they are read: what a reader took the
-/// change to do, what it can break, and what it could spare.
-pub const READING_PARTS: [&str; 3] = ["understood", "breaks", "spare"];
 
 /// One agents' environment of `levels`, named by its command.
 #[derive(Debug, Clone, PartialEq)]
@@ -873,12 +870,6 @@ impl Blueprint {
         self.color_checks(color).into_iter().find(|id| !machine(id))
     }
 
-    /// Whether a color has the reading of its brief split in its three parts, each with a reader
-    /// of its own: its `readings` is 3. One reading is the default.
-    pub fn splits_reading(&self, color: &str) -> bool {
-        whole(&self.front["colors"][color]["readings"]) == Some(3)
-    }
-
     /// How many changes may be open at once, from `parallel`; none where the blueprint doesn't say,
     /// and then the layer holds no change back for another (decision 135).
     pub fn parallel(&self) -> Option<usize> {
@@ -1475,12 +1466,6 @@ impl Blueprint {
                 let said = reviewer.as_str().map_or(reviewer.to_string(), str::to_string);
                 p.push(format!(
                     "color {color} has reviewer {said}, neither always nor when-needed: its changes always get a reviewer"
-                ));
-            }
-            let readings = &self.front["colors"][color]["readings"];
-            if !readings.is_null() && !matches!(whole(readings), Some(1 | 3)) {
-                p.push(format!(
-                    "color {color} has readings {readings}, which is neither 1 nor 3: its brief gets one reading"
                 ));
             }
         }

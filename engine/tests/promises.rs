@@ -20,7 +20,6 @@ fn red_through_gates(r: &Repo, id: &str, undoing: &str) {
     assert_eq!(r.gdd(&["seal", id, &brief, &feature]).code, 0);
     let b = r.gdd(&["brief", id, &brief, &feature, "--paths", "src/pay/pay.txt"]);
     assert_eq!(b.facts["color"], "red", "{}", b.out);
-    assert_eq!(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]).code, 0);
     let yes = ["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &feature, &brief];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on(&format!("gdd-seal/{id}"), None, &[(&format!("tests/{id}.sh"), "true\n")], "Seal");
@@ -512,7 +511,6 @@ fn red_sealed(r: &Repo, id: &str) {
     r.write(&feature, &format!("Feature: Pay\n  Rule: The result is visible\n    @brief:{id} @id:{id}-1\n    Scenario: x\n      When I read the result\n      Then I see it\n"));
     assert_eq!(r.gdd(&["seal", id, &brief, &feature]).code, 0);
     assert_eq!(r.gdd(&["brief", id, &brief, &feature, "--paths", "src/pay/pay.txt"]).facts["color"], "red");
-    assert_eq!(r.report(id, "reading", &report_block("gdd-review", "pass"), &[]).code, 0);
     let yes = ["approve", id, "--of", "brief", "--who", "Person", "--where", "conversation", &feature, &brief];
     assert_eq!(r.gdd(&yes).code, 0);
     r.commit_on(&format!("gdd-seal/{id}"), None, &[(&format!("tests/{id}.sh"), "true\n")], "Seal");

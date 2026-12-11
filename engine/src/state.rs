@@ -299,13 +299,6 @@ pub struct Progress {
     pub verdicts: Vec<Verdict>,
     pub last_ts: Option<i64>,
     pub checks_runs: i64,
-    pub readings_n: i64,
-    pub(crate) checks_read_brief: bool,
-    pub(crate) whole_reading: bool,
-    pub(crate) request_readings: u8,
-    request_corrected: bool,
-    reading_scope_expanded: bool,
-    pub(crate) followup_gaps: Vec<String>,
     pub briefs: i64,
     /// Briefed while the project's gates were still being set up: its first gates wait for them
     /// and take them in (decision 140).
@@ -326,11 +319,6 @@ pub struct Progress {
     pub(crate) build_merge: Option<String>,
     /// The person's request, word for word, when a brief step kept it.
     pub request: Option<String>,
-    /// The line of the brief step from which the change is red, and whether a reading came after it.
-    pub red_since: Option<usize>,
-    pub read_since_red: bool,
-    /// The parts of a split reading read since then.
-    pub parts_read: Vec<String>,
     /// What the readings of the brief as it now stands left under `MISSING:`, until a version
     /// with other files or the seal of its checks.
     pub gaps: Vec<String>,
@@ -346,7 +334,6 @@ pub struct Progress {
     /// Whether the seal moved since the last gates: a merge of the main branch into it, which the
     /// change's branch then takes in, is a new head no build step has to explain.
     pub seal_since_gates: bool,
-    pub branch_checks: bool,
     /// Spans of the seal, from a commit to a later one, that held work no step had recorded
     /// when a `seal` event moved `<start>` past them: a role's report still counts them.
     pub unrecorded: Vec<(String, String)>,
@@ -401,20 +388,6 @@ impl Progress {
         self.color_now() == Some("red") || !self.builder_raised_to_yellow && matches!(self.nature(), "new" | "debt")
     }
 
-    pub(crate) fn drafted_reading_due(&self, bp: &Blueprint) -> bool {
-        if self.checks_read_brief || !self.drafted || !self.has_scenarios() || self.built_since_brief() {
-            return false;
-        }
-        let color = self.color_now().unwrap_or_default();
-        if bp.gate_key() == "checks" {
-            color != "red" && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
-        } else if self.limits_readings(bp) {
-            !self.protected_scenarios() && self.request_readings == 0
-        } else {
-            !self.protected_scenarios() && !self.whole_reading && !self.brief_read(bp.splits_reading(color))
-        }
-    }
-
     pub(crate) fn asks_brief_approval(&self, bp: &Blueprint) -> bool {
         let legacy = bp.gate_key() == "checks";
         let color = if legacy { self.color.as_deref() } else { self.brief_color.as_deref() };
@@ -426,26 +399,31 @@ impl Progress {
     }
 
     pub(crate) fn protected_scenarios(&self) -> bool {
-        (self.floor.as_deref() == Some("red") || self.round_protected
-            || self.checks_read_brief && self.color_now() == Some("red"))
+        (self.floor.as_deref() == Some("red") || self.round_protected || self.color_now() == Some("red"))
             && self.has_scenarios()
     }
 
+    /// Whether the change's tests live on its own branch: once briefed outside red, until a seal
+    /// takes them (a change begun on a seal keeps it).
     pub(crate) fn checks_on_branch(&self) -> bool {
-        self.branch_checks && !self.sealed_any
+        self.kind == Some(LogKind::Change) && !self.sealed_any && self.planned.as_deref().is_some_and(|c| c != "red")
     }
 
     pub(crate) fn reads_in_checks(&self) -> bool {
-        self.checks_read_brief && self.has_scenarios() && !self.protected_scenarios() && !self.checks_done
+        self.has_scenarios() && !self.protected_scenarios() && !self.checks_done
     }
 
-    pub(crate) fn review_limit(&self, bp: &Blueprint) -> Option<i64> {
-        self.checks_read_brief.then(|| bp.cap(self.color_now().unwrap_or_default(), "review_rounds")
-            .filter(|rounds| *rounds > 0).unwrap_or(2))
+    /// A change's review blocks only what breaks a scenario, loses data or exposes credentials.
+    pub(crate) fn review_bar(&self) -> bool {
+        self.kind == Some(LogKind::Change)
+    }
+
+    pub(crate) fn review_limit(&self, bp: &Blueprint) -> i64 {
+        bp.cap(self.color_now().unwrap_or_default(), "review_rounds").filter(|rounds| *rounds > 0).unwrap_or(2)
     }
 
     pub(crate) fn review_exhausted(&self, bp: &Blueprint) -> bool {
-        self.review_limit(bp).is_some_and(|max| self.reviews >= max) && self.extra_review_at != Some(self.reviews)
+        self.review_bar() && self.reviews >= self.review_limit(bp) && self.extra_review_at != Some(self.reviews)
     }
 
     pub(crate) fn kept_review(&self) -> bool {
@@ -585,54 +563,11 @@ impl Progress {
         self.needs_checks_fix() && self.checks_fix.as_ref().is_some_and(|f| f.tests_only)
     }
 
-    /// The next part of a split reading nobody has read yet.
-    pub fn next_part(&self) -> Option<&'static str> {
-        crate::blueprint::READING_PARTS
-            .into_iter()
-            .find(|part| !self.parts_read.iter().any(|read| read == part))
-    }
-
-    /// Whether the brief got the reading its color asks for: a whole one, or each of its parts.
-    pub fn brief_read(&self, split: bool) -> bool {
-        self.read_since_red
-            || if split {
-                self.next_part().is_none()
-            } else {
-                !self.parts_read.is_empty()
-            }
-    }
-
     /// Whether a reading left gaps that no new version of the brief answers. They are settled
     /// before the person is asked and before its tests are written. A change with no brief file
     /// has no version to write and no tests of its own, so nothing holds it.
     pub fn gaps_open(&self) -> bool {
         !self.gaps.is_empty() && self.has_brief()
-    }
-
-    pub(crate) fn limits_readings(&self, bp: &Blueprint) -> bool {
-        !self.checks_read_brief && bp.gate_key() == "gates" && !bp.splits_reading(self.color_now().unwrap_or_default())
-    }
-
-    pub(crate) fn followup_reading_due(&self) -> bool {
-        self.request_readings == 1 && !self.followup_gaps.is_empty() && self.has_brief()
-    }
-
-    pub(crate) fn expanded_reading_due(&self) -> bool {
-        self.reading_scope_expanded && self.has_scenarios()
-    }
-
-    pub(crate) fn reading_refusal(&self, bp: &Blueprint) -> Option<&'static str> {
-        if self.checks_read_brief {
-            return Some("the checks launch reads the brief, or the person confirms the scenarios in red");
-        }
-        if !self.limits_readings(bp) || self.request_readings == 0 || self.followup_reading_due() {
-            return None;
-        }
-        Some(if self.request_readings == 1 && self.gaps_open() {
-            "seal and log a revision that addresses the first reading's gaps before reading again"
-        } else {
-            "the request has had all its cold readings"
-        })
     }
 
     pub fn has_brief(&self) -> bool {
@@ -885,7 +820,6 @@ impl Progress {
         let own_record = project_gates || merged_main || matches!(k, "goal" | "confirm" | "question")
             || k == "answer" && v["question"].is_u64()
             || k == "close" && v["goal_id"].is_string()
-            || log::is_step(v, "reading") && !matches!(result(v), "pass" | "fix")
             || k == "step" && matches!(step(v), "release" | "adjust" | "exam" | "explore" | "prepare" | "research" | "inventory" | "judgment");
         if k != "ask"
             && k != "correction"
@@ -944,7 +878,6 @@ impl Progress {
                     paths: strings(&v["test_correction"]).into_iter().collect(),
                 });
             }
-            "answer" if v["of"] == "brief" => self.request_corrected = true,
             "correction" if self.shipped.is_none()
                 && !self.has_brief()
                 && self.undoing.is_none()
@@ -1107,8 +1040,6 @@ impl Progress {
     fn apply_step(&mut self, line: usize, v: &Value) {
         match step(v) {
             "brief" => {
-                self.branch_checks |= v["branch_checks"] == true;
-                self.checks_read_brief |= v["checks_read_brief"] == true;
                 self.limit_deferred = false;
                 self.briefs += 1;
                 self.scenario_checks.clear();
@@ -1144,16 +1075,6 @@ impl Progress {
                     .filter(|c| crate::color_rank(c).is_some())
                     .or_else(|| Some(result(v)).filter(|c| crate::color_rank(c).is_some()));
                 let paths = strings(&v["color"]["paths"]);
-                let old_color = self.lowered.as_ref().map(|lowered| lowered.to.as_str()).or(self.brief_color.as_deref());
-                let raised = color.and_then(crate::color_rank)
-                    .zip(old_color.and_then(crate::color_rank))
-                    .is_some_and(|(new, old)| new > old);
-                let widened = paths.iter().any(|path| !self.paths.contains(path));
-                if !self.checks_read_brief && self.brief_line.is_some() && (raised || widened) {
-                    self.reading_scope_expanded = true;
-                    self.request_readings = 0;
-                    self.followup_gaps.clear();
-                }
                 if result(v) == "stopped" {
                     self.brief_stopped = Some(str_of(&v["stop"], "reason").to_string());
                 } else {
@@ -1171,11 +1092,6 @@ impl Progress {
                 if let Some(c) = color {
                     if self.planned.is_none() {
                         self.planned = Some(c.into());
-                    }
-                    if !self.checks_read_brief && c == "red" && self.color.as_deref() != Some("red") {
-                        self.red_since = Some(line);
-                        self.read_since_red = false;
-                        self.parts_read.clear();
                     }
                     // A brief above what a person lowered the color to ends that lowering: the
                     // next reviewer no longer hears of it.
@@ -1209,18 +1125,8 @@ impl Progress {
                 // The same files for the same request answer nothing.
                 let files = hashes(&v["files"]);
                 if changed_request || files != self.brief_files {
-                    if changed_request || self.request_corrected {
-                        self.request_readings = 0;
-                        self.followup_gaps.clear();
-                        self.request_corrected = false;
-                        self.gaps.clear();
-                    } else if self.request_readings == 1 && !self.gaps.is_empty() {
-                        self.followup_gaps = std::mem::take(&mut self.gaps);
-                    } else {
-                        self.gaps.clear();
-                    }
+                    self.gaps.clear();
                     self.gap_line = None;
-                    self.whole_reading = false;
                 }
                 self.scenarios_confirmed = v["scenarios_confirmed"] == true;
                 self.brief_files = files;
@@ -1269,7 +1175,7 @@ impl Progress {
                 self.checks_line = Some(line);
                 self.checks_retry_level = None;
                 self.checks_retry_environment = None;
-                if self.checks_read_brief && v["stop"]["brief"] == true {
+                if v["stop"]["brief"] == true {
                     self.gaps = strings(&v["missing"]);
                     self.gap_line = Some(line);
                 } else if result(v) == "stopped" || v.get("stop").is_some() {
@@ -1311,12 +1217,10 @@ impl Progress {
                     // The checks role got past what a reading found missing.
                     self.gaps.clear();
                     self.gap_line = None;
-                    self.followup_gaps.clear();
-                    self.reading_scope_expanded = false;
                     self.checks_stopped = 0;
                     self.unrecorded.clear();
                     if let Some(c) = v["seal"]["commit"].as_str() {
-                        self.sealed_any |= !self.branch_checks || v["seal"]["ref"].as_str()
+                        self.sealed_any |= !self.checks_on_branch() || v["seal"]["ref"].as_str()
                             .is_some_and(|reference| reference.starts_with("gdd-seal/"));
                         if !self.checks_on_branch() || self.last_build.is_none() {
                             self.start = Some(c.into());
@@ -1390,9 +1294,6 @@ impl Progress {
                 }
                 self.around_judges |= v["around_judges"] == true;
                 let stopped = result(v) == "stopped" || v.get("stop").is_some();
-                if !stopped {
-                    self.reading_scope_expanded = false;
-                }
                 self.build_stop = stopped.then(|| str_of(&v["stop"], "reason").to_string());
                 self.last_build = Some((line, stopped));
                 if v["seal_only"] != true
@@ -1517,41 +1418,6 @@ impl Progress {
                         .filter_map(|finding| finding["what"].as_str())),
                 });
                 self.stop_told = false;
-            }
-            "reading" => {
-                if self.checks_read_brief || !matches!(result(v), "pass" | "fix") {
-                    return;
-                }
-                self.readings_n += 1;
-                if self.reading_scope_expanded && v["part"].is_null() {
-                    self.reading_scope_expanded = false;
-                    self.gaps.clear();
-                    self.gap_line = None;
-                }
-                // Before the checks are sealed, what it found missing waits for an answer. The
-                // lines reach the orchestrator and the person, so they are bounded, each once.
-                if !self.checks_done {
-                    let missing = strings(&v["missing"]);
-                    for gap in crate::report::missing_lines(result(v), missing.iter().map(String::as_str)) {
-                        if self.gaps.len() < 12 && !self.gaps.contains(&gap) {
-                            self.gaps.push(gap);
-                            self.gap_line = Some(line);
-                        }
-                    }
-                }
-                match v["part"].as_str() {
-                    Some(part) => self.parts_read.push(part.into()),
-                    None => {
-                        if self.has_scenarios() {
-                            self.request_readings = (self.request_readings + 1).min(2);
-                        }
-                        self.followup_gaps.clear();
-                        self.whole_reading = true;
-                        if self.red_since.is_some_and(|l| l < line) {
-                            self.read_since_red = true;
-                        }
-                    }
-                }
             }
             "ship" => {
                 self.shipped = Some((line, str_of(v, "where").to_string()));
@@ -1756,7 +1622,7 @@ impl Progress {
                 _ => Err(("out-of-order", format!("the project log cannot hold a {st} step"))),
             };
         }
-        if kind == LogKind::Setup && matches!(st, "brief" | "build" | "reading") {
+        if kind == LogKind::Setup && matches!(st, "brief" | "build") {
             return Err(("out-of-order", format!("a setup log cannot hold a product {st} step")));
         }
         if st == "build" && self.needs_checks_fix() {
@@ -1805,13 +1671,10 @@ impl Progress {
                 ),
             ));
         }
-        if matches!(st, "checks" | "build" | "gates" | "review" | "ship") && bp.is_some_and(|bp| self.drafted_reading_due(bp)) {
-            return Err(("out-of-order", "the drafted scenarios need a cold reading first".into()));
-        }
-        if st == "reading" && self.checks_read_brief {
+        if st == "reading" {
             return Err(("reading-complete", "the checks launch reads the brief, or the person confirms the scenarios in red".into()));
         }
-        if self.checks_read_brief && self.gaps_open() && matches!(st, "checks" | "build" | "gates" | "review" | "ship") {
+        if self.gaps_open() && matches!(st, "checks" | "build" | "gates" | "review" | "ship") {
             return Err(("brief-gaps", format!("the checks role could not write a check: {}", self.gaps.join("; "))));
         }
         if matches!(st, "gates" | "review" | "ship") && (self.build_merge.is_some() || !self.scenario_checks.is_empty())
@@ -1832,7 +1695,7 @@ impl Progress {
             return Err(("hidden-examples-missing", "the checks role supplies the hidden examples before judging".into()));
         }
         match st {
-            "checks" | "reading" if kind == LogKind::Change => {
+            "checks" if kind == LogKind::Change => {
                 if self.brief_line.is_none() {
                     return Err(("out-of-order", format!("a {st} step before the brief step")));
                 }
@@ -1914,12 +1777,6 @@ impl Progress {
             }
             "ship" => self.may_ship(kind, bp.is_some_and(|b| self.needs_person_review(b)), &color, kept)?,
             _ => {}
-        }
-        // Last, so that `verify`, which only warns of it in older logs, still finds what else is wrong.
-        if matches!(st, "checks" | "build" | "gates" | "review" | "ship")
-            && bp.is_some_and(|bp| self.limits_readings(bp) && (self.followup_reading_due() || self.expanded_reading_due()))
-        {
-            return Err(("reading-due", "finish the cold reading owed by this brief before starting another round".into()));
         }
         Ok(())
     }

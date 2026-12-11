@@ -142,6 +142,7 @@ levels:
     deep: model-c
 limits:
   lines_per_change: 400
+  review_rounds: 9
   seconds_each_round: 120
   seconds_before_review: 600
 checks:
@@ -286,15 +287,6 @@ impl Repo {
         let path = self.dir.path().join("measurement.out");
         std::fs::write(&path, "Recorded output for the fixture\n").unwrap();
         path
-    }
-
-    pub fn legacy_flow(&self, id: &str) {
-        let path = format!("gdd/log/{id}.jsonl");
-        let log = self.read(&path);
-        let (first, rest) = log.split_once('\n').unwrap();
-        let mut event = serde_json::from_str::<Value>(first).unwrap();
-        event.as_object_mut().unwrap().remove("flow");
-        self.write_as_it_is(&path, &format!("{event}\n{rest}"));
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
@@ -556,15 +548,6 @@ impl Repo {
             .collect()
     }
 
-    /// Fixture for a change that was already briefed when reading moved into checks.
-    pub fn keep_separate_reading(&self, id: &str) {
-        let log = self.log_lines(id).into_iter().map(|mut event| {
-            event.as_object_mut().unwrap().remove("checks_read_brief");
-            format!("{event}\n")
-        }).collect::<String>();
-        self.write_as_it_is(&format!("gdd/log/{id}.jsonl"), &log);
-    }
-
     pub fn review_pass(&self, id: &str, color: &str, extra: &str) -> String {
         let launch = self.gdd(&["launch", id, "review"]);
         launch.with_reviewed(&review_text("pass", color, extra))
@@ -697,10 +680,6 @@ pub fn stock_checks_ready(r: &Repo, id: &str, color: &str, path: &str, tags: &st
     ] {
         let step = r.gdd(&args);
         assert_eq!(step.code, 0, "{}", step.out);
-    }
-    if color == "red" {
-        let reading = r.report(id, "reading", &review_text("pass", "red", ""), &[]);
-        assert_eq!(reading.code, 0, "{}", reading.out);
     }
     let approval = r.gdd(&[
         "approve",

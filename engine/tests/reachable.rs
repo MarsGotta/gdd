@@ -148,7 +148,6 @@ impl Roles {
         }
         self.consecutive_refusals = 0;
         let text = match step {
-            "reading" => report_block("gdd-review", "pass"),
             "checks" => {
                 r.commit_on(
                     "gdd-seal/example",
@@ -241,7 +240,7 @@ fn walk_change(path: &str, choices: &mut Choices, visited: &mut BTreeSet<String>
                 assert_eq!(next["blocked"], "needs-person");
                 answer_question(&r, state, command);
             }
-            "checks" | "reading" | "build" | "review" => {
+            "checks" | "build" | "review" => {
                 assert!(next["blocked"].is_null());
                 assert!(command.starts_with(&format!("gdd launch example {step}")));
                 let launch = r.named(command);
@@ -272,7 +271,7 @@ fn each_reachable_step_has_a_way_on() {
         walk_change(path, &mut choices, &mut visited);
     }
     for step in [
-        "reading", "ask", "wait", "checks", "build", "gates", "review", "ship", "done",
+        "ask", "wait", "checks", "build", "gates", "review", "ship", "done",
     ] {
         assert!(visited.contains(step), "seed missed {step}");
     }

@@ -8,9 +8,6 @@ pub(super) const PROOF: &str =
 const FIELDS: [&str; 5] = ["what", "commit", "result", "command", "output"];
 
 pub(super) fn measurement(l: &Loaded, text: Option<&str>, red: bool, instead: &str) -> R<(Value, Option<String>)> {
-    if !log::agile(&l.entries) {
-        return proof(&l.project.root, text, instead).map(|value| (value, None));
-    }
     let Some(text) = text.filter(|text| !text.trim().is_empty() && *text != "none") else {
         return Ok((Value::Null, Some("no measurement supplied".into())));
     };

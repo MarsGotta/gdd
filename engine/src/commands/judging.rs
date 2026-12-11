@@ -328,7 +328,7 @@ pub(super) fn next_judgment(ctx: &Ctx, l: &Loaded, id: &str) -> Option<state::Ne
     if question(l).is_some() {
         return Some(judge("answer", "", "judge whether the goal settles the role's question"));
     }
-    if p.gaps_open() && !(p.limits_readings(&l.bp) && p.expanded_reading_due())
+    if p.gaps_open()
         && (p.drafted || l.bp.gate_key() == "gates" && goal_words(l, id, p).is_some())
     {
         return Some(match judgment(l, "scenarios") {
@@ -1659,9 +1659,7 @@ pub fn judge_cmd(ctx: &Ctx, id: &str, kind: &str, with: Option<&str>, stories: O
                 ),
             ));
         }
-        if kind == "split" && l.bp.gate_key() == "gates"
-            && (l.state.progress.checks_read_brief || l.state.progress.brief_line.is_none() && judgment(&l, "split").is_none())
-        {
+        if kind == "split" && l.bp.gate_key() == "gates" {
             return Err(Fail::refuse("split-in-brief", "the orchestrator proposes parts while briefing the request",
                 format!("gdd brief {id} <files>, or gdd ask {id} --of parts \"<what each part delivers>\"")));
         }

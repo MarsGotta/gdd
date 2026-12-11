@@ -110,20 +110,6 @@ fn a_red_question_keeps_a_partial_json_measurement() {
 }
 
 #[test]
-fn a_role_question_without_proof_is_refused() {
-    let r = Repo::new();
-    brief(&r, "proof");
-    r.legacy_flow("proof");
-    let report = r.report("proof", "build", &question(""), &[]);
-    assert_eq!(
-        report.facts["refused"], "question-without-proof",
-        "{}",
-        report.out
-    );
-    assert!(report.facts["why"].is_string() && report.facts["instead"].is_string());
-}
-
-#[test]
 fn the_orchestrator_cannot_answer_for_a_protected_zone() {
     let r = Repo::new();
     brief(&r, "payments");
@@ -157,18 +143,6 @@ fn the_orchestrator_cannot_answer_for_a_protected_zone() {
     );
     let answer = r.gdd(&[&args[..], &["person"]].concat());
     assert_eq!(answer.code, 0, "{}", answer.out);
-}
-
-#[test]
-fn a_question_needs_every_measurement_field() {
-    let r = Repo::new();
-    brief(&r, "measurement");
-    r.legacy_flow("measurement");
-    for proof in ["proof: I think so".to_owned(), proof(&r).replace("output", "file")] {
-        let run = r.report("measurement", "build", &question(&proof), &[]);
-        assert_eq!(run.facts["refused"], "measurement", "{}", run.out);
-        assert!(run.facts["instead"].as_str().unwrap().contains("output"));
-    }
 }
 
 #[test]
@@ -206,11 +180,9 @@ fn a_protected_path_in_any_proof_field_sends_the_question_to_the_person() {
 }
 
 #[test]
-fn a_measurement_needs_a_commit_and_output_that_exist() {
+fn a_red_measurement_needs_a_commit_and_output_that_exist() {
     let r = Repo::new();
-    let brief = r.gdd(&["brief", "evidence", "--paths", "src/ui/page.txt"]);
-    assert_eq!(brief.code, 0, "{}", brief.out);
-    r.legacy_flow("evidence");
+    stock_checks_ready(&r, "evidence", "red", "src/pay/pay.txt", "");
     let real = r.git(&["rev-parse", "HEAD"]);
     let blob = r.git(&["rev-parse", "HEAD:tests/run.sh"]);
     for (commit, output, reason) in [
@@ -220,9 +192,9 @@ fn a_measurement_needs_a_commit_and_output_that_exist() {
     ] {
         let proof = serde_json::json!({"what":"test run","commit":commit,
             "result":"pass","command":"sh tests/run.sh","output":output}).to_string();
-        let asked = r.report("evidence", "build", &question(&format!("proof: {proof}")), &[]);
+        let text = question(&format!("proof: {proof}")).replace("gdd-build", "gdd-checks");
+        let asked = r.report("evidence", "checks", &text, &[]);
         assert_eq!(asked.facts["refused"], "measurement", "{}", asked.out);
         assert!(asked.facts["why"].as_str().unwrap().contains(reason), "{}", asked.out);
-        assert!(asked.facts["instead"].as_str().unwrap().contains("proof:"), "{}", asked.out);
     }
 }

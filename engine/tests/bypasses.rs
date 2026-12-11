@@ -257,10 +257,6 @@ fn log_refuses_every_event_that_has_a_command_of_its_own() {
             "gdd report",
         ),
         (
-            r#"{"event":"step","step":"reading","report":{"skill":"gdd-review","result":"pass"}}"#,
-            "gdd report",
-        ),
-        (
             r#"{"event":"step","step":"gates","start":"x","gates":[]}"#,
             "gdd gates",
         ),

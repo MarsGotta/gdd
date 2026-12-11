@@ -82,8 +82,7 @@ fn ordinary_checks_keep_their_seal_when_a_proof_is_incomplete() {
     let early = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(early.code, 0, "{}", early.out);
     assert_eq!(early.facts["blocked"], "out-of-order", "{}", early.out);
-    assert_eq!(early.facts["instead"], format!("gdd launch {ID} reading"));
-    assert_eq!(r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]).code, 0);
+    assert_eq!(early.facts["instead"], format!("gdd launch {ID} checks"));
     r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "grep -qx 'new page' src/ui/page.txt\n")], "Seal the page check");
     let report = report_text("gdd-checks", "sealed", "```json\n[{\"gate\":\"page\",\"check\":\"rejects\",\"test\":\"page\"}]\n```");
     let incorrect = report.replace("\"test\":\"page\"", "\"exit\":0");
@@ -614,8 +613,6 @@ fn a_new_gate_may_go_before_the_reviewer_but_the_approved_ones_stay_as_they_were
 fn a_new_gate_at_the_seal_needs_scope_and_a_scenario_in_its_own_brief() {
     let r = project("");
     start(&r, true);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let before = r.log_lines(ID);
     for (fields, wanted) in [("", "scope"), ("    scope: piece\n    why: scenario:another-99\n", "another-99")] {
         let config = format!("{CONFIG}gates:\n  - id: page\n    type: machine\n{fields}    command: sh {TEST}\n");
@@ -916,9 +913,6 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     r.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
     r.commit("Prepare the existing reviewer gate");
     start(&r, false);
-    r.legacy_flow(ID);
-    let reading = r.report(ID, "reading", &review_text("pass", "yellow", ""), &[]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
     let new = format!("  - id: page\n    type: machine\n    scope: piece\n    why: scenario:{ID}-1\n    command: sh {TEST}\n");
     r.commit_on(&format!("gdd-seal/{ID}"), None,
         &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")],
@@ -935,8 +929,6 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     r2.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
     r2.commit("Prepare the existing reviewer gate");
     start(&r2, false);
-    r2.legacy_flow(ID);
-    assert_eq!(r2.report(ID, "reading", &review_text("pass", "yellow", ""), &[]).code, 0);
     r2.commit_on(&format!("gdd-seal/{ID}"), None,
         &[(PLAN, &format!("{CONFIG}gates:\n{new}{review}")), (TEST, "true\n")], "Seal a gate");
     r2.write("README.md", "Something else on the main branch\n");

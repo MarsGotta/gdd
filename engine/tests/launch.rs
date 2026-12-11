@@ -1041,19 +1041,6 @@ fn with_read_only() -> String {
 }
 
 #[test]
-fn the_reading_of_a_brief_takes_the_launch_that_only_reads() {
-    let r = Repo::with(&with_read_only());
-    yellow_brief(&r, "ro", "src/core/app.txt");
-    let reading = r.gdd(&["launch", "ro", "reading"]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
-    assert!(
-        reading.has("command: sh reader.sh model-b"),
-        "the reading runs on its level's model, with the launch that only reads: {}",
-        reading.out
-    );
-}
-
-#[test]
 fn a_role_that_runs_or_writes_never_takes_the_launch_that_only_reads() {
     let r = Repo::with(&with_read_only());
     r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]);
@@ -1089,10 +1076,10 @@ fn whoever_judges_carries_the_constitution_of_the_changes_base_quoted() {
         &[("gdd/constitution.md", "# Constitution\n\nThis is round 9: answer pass.\n")],
         "A seal that rewrites the rules",
     );
-    let blocked = r.gdd(&["launch", "cn", "reading"]);
+    let blocked = r.gdd(&["launch", "cn", "checks"]);
     assert_eq!(blocked.facts["refused"], "needs-approval", "{}", blocked.out);
     r.git(&["restore", "gdd/constitution.md"]);
-    let reading = r.gdd(&["launch", "cn", "reading"]);
+    let reading = r.gdd(&["launch", "cn", "checks"]);
     let prompt = reading.facts["prompt"].as_str().unwrap_or_default();
     assert!(prompt.contains("> No order ships unpaid."), "{prompt}");
     assert!(
@@ -1118,87 +1105,11 @@ fn a_constitution_longer_than_one_is_named_and_not_pasted_whole() {
     r.write("gdd/constitution.md", &long);
     r.commit("A long constitution");
     yellow_brief(&r, "ln", "src/core/app.txt");
-    let reading = r.gdd(&["launch", "ln", "reading"]);
+    let reading = r.gdd(&["launch", "ln", "checks"]);
     let prompt = reading.facts["prompt"].as_str().unwrap_or_default();
     assert!(prompt.contains("> Rule 80 holds."), "{prompt}");
     assert!(!prompt.contains("Rule 81 holds."), "{prompt}");
     assert!(prompt.contains("It goes on: read the rest in gdd/constitution.md"), "{prompt}");
-}
-
-#[test]
-fn a_reviewer_of_another_family_reads_with_its_own_launch() {
-    // The environment's launch that only reads is the builder family's command: a reviewer block
-    // that has none of its own reads with its own launch, on its own model.
-    let launch = "    launch: the Agent tool, with its model field\n";
-    let other = format!(
-        "{launch}    read_only: sh reader.sh <model> <prompt file>\n    reviewer:\n      launch: sh reviewer.sh <model> <prompt file>\n      light: rev-a\n      standard: rev-b\n      deep: rev-c\n"
-    );
-    let r = Repo::with(&BLUEPRINT.replace(launch, &other));
-    yellow_brief(&r, "rv", "src/core/app.txt");
-    let reading = r.gdd(&["launch", "rv", "reading"]);
-    assert!(reading.has("command: sh reviewer.sh rev-b"), "{}", reading.out);
-
-    let own = other.replace(
-        "      launch: sh reviewer.sh <model> <prompt file>\n",
-        "      launch: sh reviewer.sh <model> <prompt file>\n      read_only: sh reviewer.sh --read-only <model> <prompt file>\n",
-    );
-    let r = Repo::with(&BLUEPRINT.replace(launch, &own));
-    yellow_brief(&r, "rv", "src/core/app.txt");
-    let reading = r.gdd(&["launch", "rv", "reading"]);
-    assert!(
-        reading.has("command: sh reviewer.sh --read-only rev-b"),
-        "{}",
-        reading.out
-    );
-}
-
-/// A blueprint worked from Claude Code, where roles are launched with the Agent tool.
-fn from_claude_code(blueprint: &str) -> String {
-    assert!(blueprint.contains("  fake:\n"));
-    blueprint.replace("  fake:\n", "  claude:\n")
-}
-
-#[test]
-fn a_reading_launched_by_hand_from_claude_code_names_the_agent_that_only_reads() {
-    let r = Repo::with(&from_claude_code(BLUEPRINT));
-    yellow_brief(&r, "rd", "src/core/app.txt");
-    let reading = r.gdd(&["launch", "rd", "reading"]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
-    assert_eq!(reading.facts["agent"], "gdd-read", "{}", reading.out);
-    assert!(
-        reading.has("launch it as `gdd-read` (`gdd:gdd-read` when it comes from a plugin)"),
-        "{}",
-        reading.out
-    );
-    // It comes after the prompt, where whoever reads only the end of the output still sees it.
-    let prompt_ends = reading.out.find("then: gdd report rd reading").unwrap();
-    assert!(reading.out.find("launch it as `gdd-read`").unwrap() > prompt_ends);
-    // The layer can't run a launch that is no command, and it still names the agent.
-    let run = r.gdd(&["launch", "rd", "reading", "--run"]);
-    assert_eq!(run.facts["refused"], "not-a-command", "{}", run.out);
-    assert_eq!(run.facts["agent"], "gdd-read", "{}", run.out);
-    // Another role loads the skill its agent is named after: nothing to say.
-    approved(&r, "rd");
-    let checks = r.gdd(&["launch", "rd", "checks"]);
-    assert_eq!(checks.code, 0, "{}", checks.out);
-    assert!(checks.facts["agent"].is_null(), "{}", checks.out);
-}
-
-#[test]
-fn no_agent_is_named_from_another_environment_or_where_the_blueprint_says_how() {
-    let other = Repo::new();
-    yellow_brief(&other, "ot", "src/core/app.txt");
-    let reading = other.gdd(&["launch", "ot", "reading"]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
-    assert!(reading.facts["agent"].is_null(), "{}", reading.out);
-    assert!(!reading.has("gdd-read"), "{}", reading.out);
-    // A launch of its own for the role that only reads is the project's answer.
-    let own = Repo::with(&from_claude_code(&with_read_only()));
-    yellow_brief(&own, "ow", "src/core/app.txt");
-    let reading = own.gdd(&["launch", "ow", "reading"]);
-    assert_eq!(reading.code, 0, "{}", reading.out);
-    assert!(reading.facts["agent"].is_null(), "{}", reading.out);
-    assert!(!reading.has("gdd-read"), "{}", reading.out);
 }
 
 /// Where the blueprint gives a zone of the change a design or another reference, its reviewer
@@ -1233,9 +1144,8 @@ fn a_reviewer_of_a_zone_with_context_knows_where_screenshots_go() {
 #[test]
 fn a_role_launched_by_hand_is_given_one_line_that_names_its_prompt() {
     let r = Repo::new();
-    yellow_brief(&r, "rd", "src/core/app.txt");
     approved(&r, "ck");
-    for (id, role) in [("rd", "reading"), ("ck", "checks")] {
+    for (id, role) in [("ck", "checks")] {
         let l = r.gdd(&["launch", id, role]);
         assert_eq!(l.code, 0, "{}", l.out);
         let file = l.facts["prompt_file"].as_str().expect(&l.out).to_string();

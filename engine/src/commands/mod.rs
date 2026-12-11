@@ -2,7 +2,7 @@
 //! only parses the arguments, prints and journals.
 
 use crate::backlog;
-use crate::blueprint::{Blueprint, READING_PARTS};
+use crate::blueprint::Blueprint;
 use crate::color;
 use crate::gates;
 use crate::git;
@@ -671,7 +671,7 @@ fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
         return Err(Fail::refuse("brief-question", str_of(q, "what"),
             format!("gdd next {id} shows how to answer question {line}, or record a revised brief")));
     }
-    if matches!(step, "reading" | "checks" | "build" | "gates" | "review" | "ship")
+    if matches!(step, "checks" | "build" | "gates" | "review" | "ship")
         && (l.state.progress.parts_revision().is_some()
             || l.state.progress.open_ask().is_some_and(|ask| ask.of == "parts"))
     {
@@ -683,9 +683,7 @@ fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
             format!("gdd brief {id} --nature checks")));
     }
     if l.bp.gate_key() == "gates" && matches!(step, "checks" | "build")
-        && (l.state.next.step == "reading"
-            || l.state.progress.limits_readings(&l.bp) && l.state.progress.gaps_open()
-            || l.state.next.step == "brief" && l.state.progress.nature() == "new"
+        && (l.state.next.step == "brief" && l.state.progress.nature() == "new"
                 && l.state.progress.has_brief() && !l.state.progress.has_scenarios())
     {
         return Err(Fail::refuse("out-of-order", &l.state.next.say, &l.state.next.command));
@@ -733,9 +731,6 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         ));
     }
     let mut named = event.clone();
-    if l.entries.is_empty() {
-        named["flow"] = json!("agile");
-    }
     if l.bp.gate_key() == "gates" && log::is_step(event, "build")
         && event["stop"].is_null()
         && let Some(mut c) = brief::actual_color(&Ctx { root: l.project.root.clone(), ..Ctx::default() }, l)?
