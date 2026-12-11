@@ -82,8 +82,8 @@ LAUNCHED = ["gdd-checks", "gdd-build", "gdd-review"]
 ADAPTERS = SKILLS / "adapters" / "claude-code" / "agents"
 READS = {"Read", "Grep", "Glob"}
 WORKS = READS | {"Edit", "Write", "Bash"}
-ONLY_READ = {"gdd-scout"}  # the orchestrator's search writes nothing and runs nothing
-JUDGES = {"gdd-review"}  # they start without the project's instruction files: the layer's prompt carries the constitution
+ONLY_READ = {"gdd-read", "gdd-scout"}  # the reading of a brief and the orchestrator's search write nothing and run nothing
+JUDGES = {"gdd-review", "gdd-read"}  # they start without the project's instruction files: the layer's prompt carries the constitution
 NO_SKILL = {"gdd-scout"}  # the orchestrator's search is no role: its file says all it does
 SHARED = [
     ("gdd-checks/references/scripts.md", "gdd-review/references/scripts.md"),

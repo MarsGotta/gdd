@@ -9,9 +9,9 @@ metadata:
 
 # Adjusting
 
-When Project Next or Waiting says a sitting is due, tell the person why and propose a sitting. They choose when to sit. Run `gdd sitting` with them. Read the runs, median seconds and failure causes, the review and hidden-example results and the paths machine gates missed. Review debt by piece and the recorded history of trust and protection. Open the evidence when a number changes a decision. Leave gaps in measurements visible.
+When Project Next or Waiting says a sitting is due, tell the person why and propose a sitting. They choose when to sit. Run `gdd sitting` with them. Read the runs, median seconds and failure causes, the review and hidden-example results and the paths machine gates missed. Review debt by piece and the recorded history of trust and protection. Open the evidence when a number changes a decision.
 
-Bring the oldest goals to the person first, with `gdd-close` for the evidence and verdict. Once the first version is in use, include its release goal from the constitution when it awaits a verdict. For the plan, show the facts and one change you propose. The person decides any zone lowering or gate retirement. Show them the exact plan edit and wait for their yes in the conversation. Record it with `gdd approve blueprint --of blueprint --who "<person>" --where conversation <files>` as in Prepare.
+Bring the oldest goals to the person first, with `gdd-close` for the evidence and verdict. Once the first version is in use, include its release goal from the constitution when it awaits a verdict. For the plan, show the facts and one change you propose. The person decides any zone lowering or gate retirement. Show them the exact plan edit and wait for their yes in the conversation. That one yes takes effect at once: work under way outside red reads the plan on main when it is judged. Record it with `gdd approve blueprint --of blueprint --who "<person>" --where conversation <files>` as in Prepare.
 
 ## When something slips
 
@@ -19,7 +19,7 @@ Ask someone who knows that part of the product to confirm the slip and where it 
 
 Record the fix as a normal change with `gdd brief <id> --nature fix --fixes <shipped-id>`. The layer automatically sends the affected trust rules back to provisional. To restore trust, the person approves a new reason and a later date in `gdd/trust.feature`.
 
-Propose the scenario or check that would have caught the failure and keep the evidence. Improve the lowest rung that could have caught it. Climb when that rung could not see what slipped through, and name what the next capable rung would observe. When an escape exposes a weakness in checks that claimed to cover it, consider mutation to judge how well those checks reject changes to the product. Name the misses it would expose. Use the [area recipe](../gdd-recipes/README.md) to choose how to do it.
+Propose the scenario or check that would have caught the failure. Improve the lowest rung that could have caught it, and climb only when that rung could not see what slipped through. When an escape exposes a weakness in checks that claimed to cover it, consider mutation and name the misses it would expose. Use the [area recipe](../gdd-recipes/README.md) to choose how.
 
 If the failure got past a reviewer, add it to `gdd/exam.md` with the main-branch commits before and after the failure. Put a rule for later changes in `gdd/gates/<zone>.feature` using [the contract](../CONTRACT.md#the-rules-of-a-zone). To add a gate for the current fix, use [Brief's gate route](../gdd-brief/references/new-risk.md). Take other plan changes through Prepare. When a product question repeats, ask the person and turn their answer into a scenario and check through an ordinary change. Never a paragraph in the constitution or `AGENTS.md` in place of a check.
 
