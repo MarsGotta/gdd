@@ -47,7 +47,16 @@ pub fn verify_cmd(ctx: &Ctx, ids: &[String], all: bool, no_git: bool) -> Out {
             let entries = project.read_log(id);
             let journal = crate::journal::read(&project.journal_path(id));
             let layer = crate::journal::lines_written(&journal, &entries);
-            found.extend(verify::check_log(id, bp.as_ref(), &entries, &layer));
+            // A log is read under the plan it started from, as a live change is: a plan the
+            // person approves later asks nothing of a change already under way (decision 415).
+            // Only a start the layer wrote, at a plan the person approved, counts; any other
+            // log is read under today's plan (decision 418).
+            let started = entries.iter()
+                .find(|entry| entry.event().is_some_and(|v| v["color"]["base"].is_string()))
+                .filter(|entry| use_git && layer.contains(&entry.line))
+                .and_then(|entry| entry.event()?["color"]["base"].as_str().map(str::to_owned))
+                .and_then(|base| project.approved_blueprint_at(&base));
+            found.extend(verify::check_log(id, started.as_ref().or(bp.as_ref()), &entries, &layer));
             found.extend(verify::check_seat_launches(id, &entries, &journal));
             for entry in &entries {
                 let Some(event) = entry.event().filter(|event| crate::limits::is_cap_waiver(event)) else { continue };

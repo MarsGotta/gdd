@@ -863,6 +863,13 @@ impl Blueprint {
         self.front["colors"][color]["reviewer"] == "when-needed"
     }
 
+    /// Whether the person confirms a change's protected scenarios before its checks where its
+    /// color lists no `brief-approval`: as before, unless red says `confirm_scenarios: false`
+    /// (decision 415). A gdd/1 blueprint keeps its rules.
+    pub fn confirms_protected_scenarios(&self) -> bool {
+        self.gate_key() == "checks" || self.front["colors"]["red"]["confirm_scenarios"] != false
+    }
+
     /// A check a color asks for that is no machine gate, when it asks for one: there a reviewer
     /// or a person always judges, whatever its `reviewer` says.
     pub fn judged_by_someone(&self, color: &str) -> Option<String> {

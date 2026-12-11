@@ -4,13 +4,13 @@ description: Writes and seals a check for each scenario of a Gate-Driven Develop
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.25.1"
+  version: "0.26.0"
   contract: gdd/2
 ---
 
 # Writing the checks
 
-Prove a check for each scenario and commit the checks before build. Leave product implementation and launching to their roles. First read the scenarios against the goal, in this same launch. Stop only for a contradiction or a missing value that makes a check impossible, and report it as your prompt says. Pass small doubts to the builder under `MISSING:`. On red the person's confirmation of the scenarios is the reading.
+Prove a check for each scenario and commit the checks before build. Leave product implementation and launching to their roles. First read the scenarios against the goal, in this same launch. Stop only for a contradiction or a missing value that makes a check impossible, and report it as your prompt says. Pass small doubts to the builder under `MISSING:`. On red, when the person confirmed the scenarios, that is the reading.
 
 Use your own worktree and the branch in the launch: the change branch, or `gdd-seal/<id>` on red. If you need a clone, follow `../gdd/references/role-clone.md` and report `clone: <absolute path>`. Read each scenario with its rule. Use the brief's `scenarios` list if present, including an empty list. Otherwise use scenarios tagged for the change. Check `@assumed` through its scenarios and leave `@question` for a decision.
 
@@ -65,7 +65,7 @@ Give the branch and checks commit. Use `sealed` in the report when done. Write t
 If a person's answer keeps the test or the proposed correction would break the scenario, report `stopped` with `CANNOT: kept <file:line> <reason>` so the builder can continue.
 
 ```gdd-report
-skill: gdd-checks 0.25.1
+skill: gdd-checks 0.26.0
 result: <what it leaves, in a word or two>
 caught: <what it caught that others missed, or none>
 ```

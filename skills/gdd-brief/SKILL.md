@@ -3,7 +3,7 @@ name: gdd-brief
 description: Records the goal and nature of a Gate-Driven Development (GDD) change and writes the scenarios that must hold. Loaded by the GDD orchestrator before work starts or when a change needs a revised brief.
 license: MIT
 metadata:
-  version: "0.25.1"
+  version: "0.26.0"
   contract: gdd/2
 ---
 
@@ -76,7 +76,7 @@ For each scenario, propose the lowest rung that can see its outcome. Reuse the g
 
 When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<id>.md`. Keep the scenario ids, links and choices the person needs to read. Fill the required Closing it fields from the recorded goal and write the way back in the form the layer asks for.
 
-Record the brief and scenario files with `gdd brief <id> <files>`, including its nature and goal. The checks role gets the change's branch and commits its checks there, and a brief or scenario edit after that blocks the gates. On red the layer seals the files on `gdd-seal/<id>` instead and the person confirms the scenarios before checks. Mention the oldest goals awaiting a verdict and keep the new work moving. The layer judges a clash only when two open changes share a scenario, a feature file or a rule. Bring a contradiction to whoever decides before building.
+Record the brief and scenario files with `gdd brief <id> <files>`, including its nature and goal. The checks role gets the change's branch and commits its checks there, and a brief or scenario edit after that blocks the gates. On red the layer seals the files on `gdd-seal/<id>` instead. Where the plan places the person, they approve or confirm the scenarios before checks. Mention the oldest goals awaiting a verdict and keep the new work moving. The layer judges a clash only when two open changes share a scenario, a feature file or a rule. Bring a contradiction to whoever decides before building.
 
 For observed behavior, start with `gdd brief <id> --nature debt` without feature files. Give each observed scenario an `@id` and `@observed` in the project copy that holds the change log. Have the person run `gdd confirm <id> <scenario> --who <person>`.
 

@@ -1,6 +1,6 @@
 # El método de Gate-Driven Development
 
-Marcela Gotta. 1.0.2 · borrador para revisión. 6 de diciembre de 2026.
+Marcela Gotta. 1.0.3 · borrador para revisión. 11 de diciembre de 2026.
 
 Aplicar GDD es repartir bien los papeles y recorrer cinco momentos. Qué puertas pones y con qué las construyes lo decides tú.
 
@@ -8,7 +8,7 @@ Aplicar GDD es repartir bien los papeles y recorrer cinco momentos. Qué puertas
 
 | Papel | Qué hace | Qué no puede hacer |
 |---|---|---|
-| Tú, o tu equipo | Dices para qué es cada cambio. Diseñas las puertas: decides cuáles hacen falta, las construyes con ayuda de tus agentes, miras cómo funcionan y las ajustas. Entras donde el color lo pide, dices si lo hecho sirvió y respondes del resultado | Delegar esa responsabilidad |
+| Tú, o tu equipo | Dices para qué es cada cambio. Diseñas las puertas: decides cuáles hacen falta, las construyes con ayuda de tus agentes, miras cómo funcionan y las ajustas. Entras donde tu plano dice que quieres estar, dices si lo hecho sirvió y respondes del resultado | Delegar esa responsabilidad |
 | El asistente | Te guía y decide por ti lo que le delegues. Es opcional | Construir, o aprobar en tu nombre |
 | El orquestador | Coordina: lleva el orden, reparte el trabajo, propone las partes de lo que pides, redacta sus escenarios y contesta lo que cabe dentro del objetivo. Puede ser un programa, un agente o las dos cosas | Construir, saltarse una puerta, cambiar el plano, bajar un color o subirse sus propios límites |
 | Quien escribe las comprobaciones | Otro agente, o una persona. Ata cada escenario del cambio a lo que una puerta va a mirar | Construir ese cambio |
@@ -54,9 +54,9 @@ Una zona es protegida por lo que es, no por no tener puertas todavía. Lo que a�
 
 ### Qué pide cada color
 
-El color no decide qué puertas cruza un cambio. Eso lo decide lo que toca. El color decide quién mira además de las puertas.
+El color no decide qué puertas cruza un cambio. Eso lo decide lo que toca. El color decide quién mira además de las puertas, y sirve para que mires menos: donde el daño es pequeño, te apartas.
 
-No hay una lista fija. De serie, para quien trabaja sin equipo: en verde no mira nadie más, en amarillo mira un vigilante, y en rojo el vigilante y tú. Un equipo puede decir ninguna persona, una y dos. Lo decides tú, y lo único que no cambia es que a más riesgo, más miradas.
+No hay una lista fija. De serie: en verde no mira nadie más; en amarillo apruebas tú lo que tiene que ser cierto y revisa un vigilante; en rojo, además, revisas tú el cambio al final. Al preparar se te pregunta cuánto quieres estar, y puedes cambiarlo cuando quieras: hay quien aprueba todos los escenarios, sea cual sea el color, y quien solo quiere ver lo rojo. Un equipo puede no pedir a nadie, o pedir una persona o dos. Lo decides tú, y lo único que no cambia es que a menos riesgo, menos miradas.
 
 Si sientas a un agente en tu sitio para lo rojo, tiene que ser uno que no haya participado en ese cambio: que no lo haya coordinado, ni construido, ni le haya puesto comprobaciones. Queda apuntado como lo que es, un agente en tu sitio, y no como una aprobación tuya. Lo que no se puede deshacer lo confirmas tú.
 
@@ -145,7 +145,7 @@ La idea llega como quieras: una especificación, un diseño, una conversación. 
 2. **Las reglas** de lo que el cambio toca: qué se cumple siempre y qué no debe poder pasar. Las que ya estaban escritas se leen, y solo se escriben las que faltan o cambian.
 3. **Unos pocos escenarios:** una situación concreta y lo que tiene que pasar en ella, con sus valores. Los de una misma cosa que alguien hace con el producto forman un caso de uso.
 
-No tienes que redactarlo tú. Dices lo que quieres con tus palabras y el orquestador propone las partes y escribe los escenarios. En zona protegida los confirmas tú antes de que nadie construya. En lo demás los lee otro agente, con el contexto limpio, contra tu objetivo.
+No tienes que redactarlo tú. Dices lo que quieres con tus palabras y el orquestador propone las partes y escribe los escenarios. Los confirmas tú donde tu plano diga, antes de que nadie construya; de serie, en amarillo y en rojo. Además, otro agente los lee con el contexto limpio contra tu objetivo, salvo en rojo cuando ya los has confirmado tú.
 
 Cada regla dice qué la comprueba. La que no tiene nada que la compruebe se queda como pregunta.
 
@@ -189,7 +189,7 @@ El agente trabaja y cruza las puertas que le tocan.
 
 - **Preguntarle a una puerta es barato.** Mientras trabaja, el agente puede pasar una sola puerta cuantas veces quiera, y eso no gasta ningún límite. Juzgar el cambio es pasar todas las que le tocan, una vez.
 - **El orden se calcula cada vez.** Primero la puerta que está en duda: la que falló la última vez, o la que mira justo lo que el cambio persigue. Después, de la más barata a la más cara. Las baratas corren todas y cuentan sus fallos juntos, para que se arreglen en una sola vuelta. Las caras, solo si las baratas han pasado. Lo único fijo es lo que depende de verdad: la que mira que nadie haya tocado lo que juzga va primero.
-- **Quien construye toca lo que haga falta.** El encargo no trae una lista de lo que puede tocar. En cada vuelta se mira lo tocado: de ahí salen las puertas que corren y el color. Si el color sube, entra quien diga ese color. Un agente solo puede subirlo.
+- **Quien construye toca lo que haga falta.** El encargo no trae una lista de lo que puede tocar. En cada vuelta se mira lo tocado: de ahí salen las puertas que corren y el color. Si el color sube, entra quien diga ese color. Un agente puede subirlo, o proponer bajarlo; bajarlo lo decides tú.
 - **Si un escenario está mal o calla, se pregunta.** Quien lo encuentra lo dice en una línea, con su prueba, y sigue con lo demás. Contesta el orquestador si la respuesta cabe dentro del objetivo, y tú si lo cambia o toca una zona protegida. Se corrige ese escenario, no el encargo entero.
 - **Una comprobación que mira donde no es se puede corregir.** Lo mismo vale para una comprobación vieja que el cambio deja mal. Quien construye la corrige y sigue. Queda a la vista que la ha tocado, el cambio sube como mínimo a amarillo y el vigilante la acepta o no con una pregunta: ¿sigue exigiendo lo mismo que el escenario? En zona protegida, propone la corrección y no la aplica.
 - **Varios cambios pueden ir a la vez,** aunque toquen lo mismo. Antes de entrar, cada uno se pone encima de lo que ya entró y vuelve a cruzar sus puertas. Si no encajan, lo resuelve quien construyó el que llega después.

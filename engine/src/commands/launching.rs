@@ -478,7 +478,7 @@ fn change_prompt(s: &mut Vec<String>, x: &PromptFor) {
         s.push(format!("What stops being true: \"{what}\""));
     }
     if role == "checks" {
-        if p.reads_in_checks() {
+        if p.reads_in_checks(&l.bp) {
             s.push("Read the brief against the goal before writing checks. Continue in this launch. Stop for a contradiction or a missing value only if it makes a check impossible. To ask for an answer within the goal, report result: question, question-scope: brief, one question: line and a proof: line citing the brief. If the scenario needs changing, report result: stopped with CANNOT: brief and name the gap under MISSING:. On a completed report, put small doubts under MISSING: for the builder.".into());
         }
         if !p.scenario_checks.is_empty() {
@@ -1110,7 +1110,7 @@ fn prompt_for(
     if role == "checks" {
         s.push(CHECKS_CANNOT.into());
     }
-    if role == "review" || role == "checks" && p.reads_in_checks() {
+    if role == "review" || role == "checks" && p.reads_in_checks(&l.bp) {
         judges_context(&mut s, l, setup);
     }
     if fresh {
@@ -1298,7 +1298,7 @@ fn prompt_for(
         }
         _ => {}
     }
-    let decision = if role == "checks" && p.reads_in_checks() { "For decisions other than the brief reading" } else { "If you need a decision" };
+    let decision = if role == "checks" && p.reads_in_checks(&l.bp) { "For decisions other than the brief reading" } else { "If you need a decision" };
     s.push(format!("{decision}, continue the work that can proceed. In the gdd-report block give one question: line and a proof: line in this form: {}. Add question-scope: goal if it changes the goal or question-scope: protected if it concerns a protected zone.", super::measuring::PROOF));
     s.push("End your last message with its gdd-report block, filled in.".into());
     Ok((s.join("\n"), reviewed))

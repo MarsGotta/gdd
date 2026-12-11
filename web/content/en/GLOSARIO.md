@@ -35,6 +35,10 @@ Translate from Spanish to American English. The reader is a developer or product
 | reforzar (verb only; the noun "refuerzo" is retired, say comprobación) | reinforce (verb only; never the noun "reinforcement", say check) |
 | vigilante | reviewer (the "robot vigilante" of the escape room: robot reviewer) |
 | riesgo | risk |
+| de serie (what the blueprint's template brings, before the person adjusts it) | by default |
+| cuánto quieres estar (asked in Prepare, written per color in the blueprint) | how much you want to be involved |
+| a menos riesgo, menos miradas (since 1.0.3; before, "a más riesgo, más miradas") | lower risk means fewer eyes on it |
+| te apartas donde el daño es pequeño | you step back where the harm is small |
 | semáforo | traffic light |
 | Verde, Amarillo, Rojo | Green, Yellow, Red |
 | (bajo), (medio), (alto) | (low), (medium), (high) |

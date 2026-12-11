@@ -1577,8 +1577,9 @@ pub(super) fn waiver_action<'a>(
     }
 }
 
-/// A person lowers the color of one change. An agent only raises it, so who and why are theirs,
-/// a line each, and it never goes under what the zones give: the floor its brief logged, and what
+/// A person lowers the color of one change. An agent raises it, and may propose lowering it once
+/// with its reason (decision 416), but only the person lowers it, so who and why are theirs, a
+/// line each, and it never goes under what the zones give: the floor its brief logged, and what
 /// it touched so far. Its own color and what its last review found come down to it, and nothing
 /// already done is undone.
 pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
@@ -1590,7 +1591,7 @@ pub fn lower(ctx: &Ctx, id: &str, to: &str, who: &str, why: &str) -> Out {
             )));
         }
         let again = format!("gdd lower {id} --to {to} --who <person> --why \"<their words>\"");
-        // Lowering is the person's to ask for, never the agent's to propose.
+        // Only the person lowers: an agent may propose it once, with its reason (decision 416).
         let theirs = |flag: &str, value: &str| theirs(flag, value, "lowering a color", &again);
         let (who, why) = (theirs("--who", who)?, theirs("--why", why)?);
         let l = load(ctx, id)?;

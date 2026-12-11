@@ -408,6 +408,21 @@ impl Project {
         self.plan_identity(&self.plan_files_at(at)?).ok()
     }
 
+    /// The plan at a commit, only when it is exactly one the person approved: an approval the
+    /// layer wrote and nobody voided (decision 418).
+    pub(crate) fn approved_blueprint_at(&self, at: &str) -> Option<Blueprint> {
+        let identity = self.config_blob_at(at)?;
+        let entries = self.read_log("blueprint");
+        let journal = crate::journal::read(&self.journal_path("blueprint"));
+        let written = crate::journal::lines_written(&journal, &entries);
+        let voided = log::voided(&entries);
+        entries.iter()
+            .filter(|entry| is_blueprint_approval(entry) && written.contains(&entry.line) && !voided.contains(&entry.line))
+            .any(|entry| self.approved_identity(entry).as_deref() == Some(identity.as_str()))
+            .then(|| self.blueprint_at(at))
+            .flatten()
+    }
+
     /// The landed plan must differ from the last approved plan only in the file
     /// that the person saw with the brief.
     pub(crate) fn shipped_gate_plan(

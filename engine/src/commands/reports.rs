@@ -378,7 +378,7 @@ pub(super) fn write_report(
     if let Some(session) = a.session.as_ref().filter(|s| launch::valid_session(s)) {
         m["report"]["session"] = json!(session);
     }
-    if st == "checks" && stopped && p.reads_in_checks()
+    if st == "checks" && stopped && p.reads_in_checks(&l.bp)
         && r.cannot.as_ref().is_some_and(|(reason, _)| reason == "brief") && !r.missing.is_empty()
     {
         m.insert("stop".into(), json!({"reason": "brief", "needs": r.missing.join("; "), "brief": true}));

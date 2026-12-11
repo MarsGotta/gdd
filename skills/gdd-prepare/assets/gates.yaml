@@ -64,13 +64,16 @@ gates:
 # Optional dependency map. Print one dependent path per line.
 # affected: "<map command taking <touched> or <since>>"
 
+# Where the person is, by color: Prepare asks how much they want to be involved.
+# brief-approval: the person approves what must be true before anyone builds.
+# person-review: the person reviews the change at the end.
 colors:
   green:
     gates: []
   yellow:
-    gates: [review]
+    gates: [brief-approval, review]
   red:
-    gates: [review, person-review]
+    gates: [brief-approval, review, person-review]
 
 # Where platform or engine protection keeps the examples away from the builder:
 # hidden: <Git repository of private examples on the judge's machine>

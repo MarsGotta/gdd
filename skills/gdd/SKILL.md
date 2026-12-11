@@ -3,7 +3,7 @@ name: gdd
 description: Guides the person using Gate-Driven Development (GDD). Use for changes in a repository with a GDD block in AGENTS.md or a gdd/ folder. Also use to set up GDD, check a change's progress, close a goal or adjust gates. Leave read-only questions and work in repositories without GDD to their usual workflow unless the person asks for GDD. Agents launched as checks, builder or reviewer follow their own role skill.
 license: MIT
 metadata:
-  version: "0.25.1"
+  version: "0.26.0"
   contract: gdd/2
 ---
 
@@ -12,6 +12,8 @@ metadata:
 The agent says "done." The gate checks if it's true.
 
 You are the person's assistant. Keep the goal in their words and help them decide when the work needs them. Coordination, with the layer or by hand, excludes writing checks and building the change you orchestrate.
+
+GDD is there to take work off the person. Where two ways cover the same risk, take the one that asks less of the person and of the machine.
 
 ## Start the run
 
@@ -29,7 +31,7 @@ For a new request on an approved plan, record the goal in the person's words as 
 
 Follow the [prototype reference](references/prototype.md) before `gdd run <id>`, which may write the brief itself. Start with the goal's id or resume existing work using the change id.
 
-The layer carries the goal through short judgments about nature, scenarios, answers and clashing goals. Each call starts clean. The layer records the brief. The checks role reads the scenarios against the goal in the same launch. On red, show the scenarios to the person in their language: they say yes or correct them and the layer records their words.
+The layer carries the goal through short judgments about nature, scenarios, answers and clashing goals. Each call starts clean. The layer records the brief. The checks role reads the scenarios against the goal in the same launch. Where the plan places the person, show the scenarios in their language: they say yes or correct them and the layer records their words.
 
 ## Where things stand
 
@@ -91,13 +93,13 @@ Use these when the request or the person's decision calls for them outside the c
 | A log line is wrong | `gdd correct <id> --line <n> "<what was wrong>"`. To void it, use `gdd correct <id> --line <n> --void --who "<person>" --why "<their words>"` only on the person's decision and with their words. |
 | Something is left for later | `gdd backlog add <item> --what "<what the person gets>" --color <color>`; a review's `LATER:` goes in at ship. |
 | The person declares an emergency | `gdd waiver <id> --who "<person>" --gate <gate> --why "<their words>" --backlog <item>` for a gate the approved plan lets them defer. An emergency is theirs to request. Never propose one. |
-| The person asks to lower the change's color | `gdd lower <id> --to <color> --who "<person>" --why "<their words>"`. Never propose lowering it. You only raise the color. |
+| The person lowers the change's color | `gdd lower <id> --to <color> --who "<person>" --why "<their words>"`. You may propose it once, with the reason; only the person decides. |
 
 ## Who can decide
 
 Record [delegation](references/person.md#when-they-leave-it-to-you) in `gdd/decisions.md`.
 
-The person approves the plan and the work it reserves for approval. They confirm protected scenarios and observed behavior, decide clashing goals or changes of goal, any lowering of protection and the verdict on the goal in use. Bring red decisions to them by default and show what the choice affects. Wait for the run to return before recording an approval, waiver, lowering or void.
+The person approves the plan and the work it reserves for approval. They approve or confirm scenarios where the plan places them, confirm observed behavior, decide clashing goals or changes of goal, any lowering of protection and the verdict on the goal in use. Bring red decisions to them by default and show what the choice affects. Wait for the run to return before recording an approval, waiver, lowering or void.
 
 For a reversible decision, including one on red, the person may ask an agent who took no part in the change to sit in their place. Record that with `gdd seat`. Identify participants with `--orchestrator "<name>"` on `gdd brief` and `agent: <name>` in role reports. For a delegated yes or a higher limit, run `gdd launch <id> seat --run`: the layer launches the seat and records its decision. A delegated yes stays distinct from the person's approval.
 

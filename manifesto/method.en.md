@@ -1,6 +1,6 @@
 # The method of Gate-Driven Development
 
-Marcela Gotta. 1.0.2 · draft for review. December 6, 2026.
+Marcela Gotta. 1.0.3 · draft for review. December 11, 2026.
 
 Using GDD means giving each role the right work and going through five moments. You decide which gates you need and what to build them with.
 
@@ -8,7 +8,7 @@ Using GDD means giving each role the right work and going through five moments. 
 
 | Role | What they do | What they can't do |
 |---|---|---|
-| You or your team | State what each change is for. Design the gates: you decide which ones you need, build them with your agents' help, watch how they perform and adjust them. You step in where the color calls for it, say whether the work helped and answer for the outcome | Delegate that responsibility |
+| You or your team | State what each change is for. Design the gates: you decide which ones you need, build them with your agents' help, watch how they perform and adjust them. You step in where your blueprint says you want to be, say whether the work helped and answer for the outcome | Delegate that responsibility |
 | The assistant | Guides you and decides for you whatever you delegate to it. It's optional | Build, or approve in your name |
 | The orchestrator | Coordinates: keeps the order, assigns the work, proposes the parts of what you ask for, drafts their scenarios and answers whatever fits within the goal. It can be a program, an agent or both | Build, skip a gate, change the blueprint, lower a color or raise its own limits |
 | Whoever writes the checks | Another agent or a person. Ties each of the change's scenarios to what a gate will look at | Build that change |
@@ -54,9 +54,9 @@ A zone is protected because of what it is, not because it doesn't have gates yet
 
 ### What each color requires
 
-The color doesn't decide which gates a change goes through. What the change touches decides that. The color decides who looks at it besides the gates.
+The color doesn't decide which gates a change goes through. What the change touches decides that. The color decides who looks at it besides the gates, and it's there so you look at less: where the harm is small, you step back.
 
-The requirements are yours to set. By default, for someone working without a team: on green nobody else looks, on yellow a reviewer does, and on red the reviewer and you. A team might say no one, one person and two. The one constant is that higher risk means more eyes on it.
+The requirements are yours to set. By default: on green nobody else looks; on yellow you approve what must be true and a reviewer checks the change; on red you also review the change at the end. Prepare asks how much you want to be involved, and you can change it whenever you like: some people approve every scenario, whatever the color, and some only want to see red. A team might ask for no one, or for one person or two. The one constant is that lower risk means fewer eyes on it.
 
 If you seat an agent in your place for red work, it has to be one that took no part in that change: it didn't coordinate it, build it or write its checks. It goes in the log as what it is, an agent in your place, and not as your approval. You confirm what can't be undone yourself.
 
@@ -145,7 +145,7 @@ The idea can come in any form, including a specification, a design or a conversa
 2. **The rules** for the things the change touches. What must always hold, and what must never be possible? Read the existing rules and write only those that are missing or changing.
 3. **A few scenarios.** Each describes a specific situation and the outcome it requires, with concrete values. The scenarios for one thing someone does with the product make up a use case.
 
-You don't have to draft any of it yourself. You put what you want in your own words, and the orchestrator proposes the parts and writes the scenarios. In a protected zone, you confirm them before anyone builds. Everywhere else, another agent with clean context reads them against your goal.
+You don't have to draft any of it yourself. You put what you want in your own words, and the orchestrator proposes the parts and writes the scenarios. You confirm them wherever your blueprint says, before anyone builds; by default, on yellow and red. Another agent with clean context also reads them against your goal, except on red once you've confirmed them.
 
 Every rule says what checks it. A rule with nothing to check it remains an open question.
 
@@ -189,7 +189,7 @@ The agent does the work and goes through the gates that apply to it.
 
 - **Asking a gate is cheap.** While it works, the agent can run a single gate as many times as it likes, and that doesn't use up any limit. Judging the change means going through all the gates that apply to it, once.
 - **The order is worked out every time.** First the gate that's in doubt: the one that failed last time, or the one that looks at exactly what the change is after. Then from cheapest to most expensive. The cheap ones all run and report their failures together, so they get fixed in a single round. The expensive ones run only if the cheap ones have passed. The only fixed order is where there's a real dependency: the gate that checks nobody has touched what judges the change goes first.
-- **The builder touches whatever it needs to.** The brief doesn't come with a list of what it may touch. On each round, what was touched gets looked at, and that decides which gates run and the color. If the color rises, whoever that color calls for steps in. An agent can only raise it.
+- **The builder touches whatever it needs to.** The brief doesn't come with a list of what it may touch. On each round, what was touched gets looked at, and that decides which gates run and the color. If the color rises, whoever that color calls for steps in. An agent can raise it, or propose lowering it; only you lower it.
 - **If a scenario is wrong or silent, ask.** Whoever finds it says so in one line, with the evidence, and carries on with the rest. The orchestrator answers if the answer fits within the goal, and you answer if it changes the goal or touches a protected zone. That scenario gets corrected, not the whole brief.
 - **A check that looks in the wrong place can be corrected.** The same goes for an old check the change breaks. The builder corrects it and carries on. It stays visible that the builder touched it, the change goes up to at least yellow, and the reviewer accepts the correction or not with one question: does it still require the same as the scenario? In a protected zone, the builder proposes the correction and doesn't apply it.
 - **Several changes can run at the same time,** even if they touch the same thing. Before going in, each one is placed on top of what has already gone in and goes through its gates again. If they don't fit, whoever built the later one sorts it out.

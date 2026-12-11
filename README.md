@@ -33,7 +33,7 @@ flowchart LR
 
 Agents write fast and almost right. If you review everything, you become the slowest step. If you review nothing, the errors reach production. Whoever builds the change needs someone or something else to judge it.
 
-- **What has to pass is written before anyone builds.** Your agent writes the new rules in plain words and gives each a few scenarios. An independent reader checks them against the goal, and you confirm scenarios in protected areas.
+- **What has to pass is written before anyone builds.** Your agent writes the new rules in plain words and gives each a few scenarios. By default you approve them on yellow and red. An independent reader also checks them against the goal, except on red once you've confirmed them.
 - **Whoever builds doesn't judge.** Another agent writes the scenario checks. The builder can correct where a test looks, with a run and the scenario that justifies it. A reviewer decides whether the test still demands what the scenario says.
 - **You're asked where the risk is.** You mark what needs protection. Other paths start provisional, and trust is earned with evidence. What a change touches selects the machine gates. Its color decides who else looks.
 - **The bookkeeping isn't in any agent's memory.** A small command, the layer, keeps the order of every change, counts its limits, writes its log and refuses what comes out of order. Your CI, once you set it up, checks every log where no agent writes.
@@ -111,15 +111,15 @@ If you'd rather keep the skills inside your project, [copy them by hand](skills/
 
 ## What a change looks like
 
-A change that touches the catalog runs the gates that look at the catalog. Each machine gate has its own trigger. It can run when a change touches its paths, on a schedule or after shipping. Color tells you who looks at the change alongside the machine gates. Git shows the layer what each round actually touched. If the builder ends up in a protected part of the project, the layer adds the review and approvals it needs. It also records the paths the machine gates missed so someone can look at them.
+A change that touches the catalog runs the gates that look at the catalog. Each machine gate has its own trigger. It can run when a change touches its paths, on a schedule or after shipping. Color tells you who looks at the change alongside the machine gates, and it's there so you look at less: where the harm is small, you step back. Git shows the layer what each round actually touched. If the builder ends up in a protected part of the project, the layer adds the review and approvals it needs. It also records the paths the machine gates missed so someone can look at them.
 
-| The change touches | For example | Who looks |
+| The change touches | For example | Who looks, by default |
 |---|---|---|
 | A trusted zone (green) | Copy with a record of reliable gates | The machine gates, with a reviewer if something still needs a look |
-| A provisional zone (yellow) | A new filter in the catalog | A reviewer with fresh context |
-| A protected zone (red) | Anything that moves money | A reviewer and the person who owns that part |
+| A provisional zone (yellow) | A new filter in the catalog | You, approving what has to pass, and a reviewer with fresh context |
+| A protected zone (red) | Anything that moves money | The person who owns that part, before anything is built and at the end, and a reviewer |
 
-**What you approve.** You confirm scenarios for protected work before anyone builds, and can configure the plan to ask for your approval on other briefs. The assistant shows you the rules and assumptions, where to read the scenarios and how you'll know the goal helped. A question asking for approval fits in 200 words, or 250 on red. A yes covers the version you saw. If you asked to approve the catalog filter, you might hear this.
+**What you approve.** By default you approve what has to pass on yellow and red before anyone builds, and green asks you nothing. When you set GDD up, your agent asks how much you want to be involved: every color, only red, or what you choose. The assistant shows you the rules and assumptions, where to read the scenarios and how you'll know the goal helped. A question asking for approval fits in 200 words, or 250 on red. A yes covers the version you saw. If you asked to approve the catalog filter, you might hear this.
 
 > You'll see only the products that come in the size you pick.
 >
@@ -184,7 +184,7 @@ Brief and Execute belong to each change. Close starts when a goal is in use. Pre
 | Moment | What it's for | What holds it up |
 |---|---|---|
 | **1. Prepare.** When you start using GDD | Mark what needs protection and who owns it. Agree on the caps and, in an existing project, see which gates already run and where there is debt. | `gdd-prepare` writes the plan in `gdd/gates.yaml`, `gdd/protected` and `gdd/trust.feature`, and puts the rules that hold everywhere in `gdd/constitution.md`. Your approval of those files opens work. The initial protection list needs no measurement. |
-| **2. Brief.** Before building | Record what the change is for and what has to be true. An independent reviewer reads unprotected scenarios at the deep level in a read-only launch. You confirm protected scenarios. Your scenarios go back to you if they need correction. | `gdd-brief` records the nature and scenarios the work needs. `gdd-checks` gives each scenario of new work or a fix a rejecting proof. You approve new gates with the brief, and that yes covers the resulting plan when it ships. |
+| **2. Brief.** Before building | Record what the change is for and what has to be true. By default you approve the scenarios on yellow and red. The checks role reads them against the goal in its own launch, except on red once you've confirmed them. Your scenarios go back to you if they need correction. | `gdd-brief` records the nature and scenarios the work needs. `gdd-checks` gives each scenario of new work or a fix a rejecting proof. You approve new gates with the brief, and that yes covers the resulting plan when it ships. |
 | **3. Execute.** On every change | The builder makes the change. Without a path estimate, yellow is a guess. After build, the layer reads the touched paths for the color and the gates. The cheap gates run after the seal and report their failures together. The expensive ones wait until the cheap ones pass. A reviewer looks where required, including at paths no machine gate saw, and judges whether the paths fit the nature in the brief. | `gdd-build` builds, the layer keeps the limits and log, and `gdd-review` starts with fresh context. Your CI can rerun the gates and check the log out of the builder's reach. When two changes touch the same path, the one that ships second takes in the first and runs its gates again. |
 | **4. Close.** Once the goal is in use | Look at whether it helped and which gate was missing. One verdict covers the shipped changes that served the goal. | `gdd-close` gathers evidence where the goal said to look. You give the verdict and the layer records it. |
 | **5. Adjust.** When something slips through or repeats, and when a gate stops adding anything | What slipped through becomes one more check. What no longer adds anything gets relaxed or retired. Both change the blueprint, so you approve them, or your team does. | `gdd-adjust` finds which gate should have caught it and proposes the check, or reads the logs for what a gate caught and what it cost. `gdd-checks` builds the check. |
@@ -197,8 +197,8 @@ How far that holds depends on where your gates run. With the skills alone, the a
 
 ## Status
 
-- **Method 1.0.2, draft for review.** The [manifesto](manifesto/manifesto.en.md) defines the principles and [the method](manifesto/method.en.md) explains how to apply them. Their version is separate from the plugin release.
-- **Plugin version 0.25.1, with contract `gdd/2`.** The [contract](skills/CONTRACT.md) describes the files the skills leave in your repository. The layer still reads earlier blueprints and logs.
+- **Method 1.0.3, draft for review.** The [manifesto](manifesto/manifesto.en.md) defines the principles and [the method](manifesto/method.en.md) explains how to apply them. Their version is separate from the plugin release.
+- **Plugin version 0.26.0, with contract `gdd/2`.** The [contract](skills/CONTRACT.md) describes the files the skills leave in your repository. The layer still reads earlier blueprints and logs.
 - **Each of the five moments has a skill.** Close keeps goals in use visible until you give a verdict.
 - **The engine that enforces the method,** [T-minus](https://github.com/MarsGotta/t-minus), has its own repository and is still in development.
 
@@ -218,11 +218,11 @@ How far that holds depends on where your gates run. With the skills alone, the a
 | Go through every step of the skills, and what happens inside | [The guide to the skills](skills/README.md) |
 | Look up the files the skills leave, and their templates | [CONTRACT.md](skills/CONTRACT.md) |
 | Know why the skills are the way they are | [DESIGN.md](skills/DESIGN.md) |
-| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0.2 draft for review |
+| Read the principles and apply them to a project | [The Manifesto](https://gate-driven.dev/en/manifesto/) and [The method](https://gate-driven.dev/en/method/), 1.0.3 draft for review |
 
 ## What's in this repository
 
-- [`manifesto/`](manifesto/) has the 1.0.2 draft of the Manifesto and The method, in English and Spanish, and the earlier editions. The Manifesto takes precedence when another document contradicts it. The [implementation notes](manifesto/seguimiento-implementacion.md) track the work toward it.
+- [`manifesto/`](manifesto/) has the 1.0.3 draft of the Manifesto and The method, in English and Spanish, and the earlier editions. The Manifesto takes precedence when another document contradicts it. The [implementation notes](manifesto/seguimiento-implementacion.md) track the work toward it.
 - [`web/`](web/): the source of [gate-driven.dev](https://gate-driven.dev), where the whole method is explained in both languages.
 - [`skills/`](skills/): skills for your coding agent, so you can apply GDD in your own project without an engine. They install as a plugin on Claude Code, Codex and Antigravity.
 - [`engine/`](engine/) carries the layer, `gdd`. It keeps the order, the accounting and the evidence of every change, and the agents keep the judgment. Your CI can enforce its gates outside the agent's reach.

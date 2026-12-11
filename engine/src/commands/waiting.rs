@@ -136,7 +136,7 @@ pub(super) fn question_fields(
     let real = |text: &str| {
         !text.trim().is_empty() && !text.starts_with('<') && !text.eq_ignore_ascii_case("none")
     };
-    let reading = role == "checks" && standalone && l.state.progress.reads_in_checks()
+    let reading = role == "checks" && standalone && l.state.progress.reads_in_checks(&l.bp)
         && r.question_scope.as_deref() == Some("brief");
     let again = if reading {
         format!("have the checks role send one `question:` and cite the brief in `proof:`: gdd report {id} checks <file>")

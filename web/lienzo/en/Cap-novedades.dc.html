@@ -93,7 +93,17 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <p class="g-p">The skills and the layer have their own version. The <a class="g-src" href="Manifiesto.dc.html">1.0.2 draft manifesto</a> and <a class="g-src" href="Metodo.dc.html">The method</a> share a separate one.</p>
+      <p class="g-p">The skills and the layer have their own version. The <a class="g-src" href="Manifiesto.dc.html">1.0.3 draft manifesto</a> and <a class="g-src" href="Metodo.dc.html">The method</a> share a separate one.</p>
+      <h2 class="d-h2">0.26, December 11, 2026</h2>
+      <ul>
+        <li>GDD is there to take work off your plate, not to add it. Color is there so you look at less: you step back where the harm is small and stay where it matters. The one constant is that lower risk means fewer eyes on it.</li>
+        <li>In Prepare, your agent asks how much you want to be involved, in the same question that asks for your yes to the blueprint. It's written per color in <code>gdd/gates.yaml</code>, and you can change it whenever you like: every color, only red, or whatever you choose.</li>
+        <li>By default, you approve what must be true before anyone builds on yellow and red, and on red you also review the change at the end. On green you don't approve the scenarios, and the reviewer stays on yellow and red. If you already use GDD, your blueprint stays as you approved it.</li>
+        <li>An agent can propose lowering a change's color, once and with its reason. Only you lower it.</li>
+        <li>On red, confirming the scenarios is the blueprint's too: by default you confirm them, and it stops asking only if your blueprint says <code>confirm_scenarios: false</code>, a blueprint change you approve.</li>
+        <li>The Manifesto and The method move to 1.0.3 with this change of focus.</li>
+      </ul>
+
       <h2 class="d-h2">0.25, December 11, 2026</h2>
       <ul>
         <li>GDD has one mode, and it's fast. On a real project with 0.24, only one of ten changes reached main in a day, and the layer refused 82 times, mostly over the shape of a report. With the same gates and no layer, fifteen shipped. This release removes what slowed it down, and rigor only rises with color.</li>

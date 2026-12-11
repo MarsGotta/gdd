@@ -68,6 +68,130 @@ fn red_confirms_the_scenarios_and_has_no_reading() {
     assert!(!launch.has("Read the brief against the goal"));
 }
 
+const RED_ASKS: &str = "gates: [brief-approval, seal, tests, review, person-review]";
+const RED: &str = "gates: [seal, tests, review, person-review]";
+const YELLOW: &str = "yellow:\n    gates: [seal, tests, slow, review]";
+const NO_CONFIRMATION: &str = "\n    confirm_scenarios: false";
+
+/// The plan says where the person approves a change's scenarios before its checks (decision 415):
+/// `brief-approval` asks on any color, and red without it still confirms its protected scenarios
+/// unless red says `confirm_scenarios: false`. Where the person's yes on red is missing, the checks
+/// launch reads the scenarios against the goal.
+#[test]
+fn the_plan_says_where_the_person_confirms_the_scenarios() {
+    assert!(blueprint().contains(RED_ASKS) && blueprint().contains(YELLOW));
+    let with_key = |gates: &str| format!("{gates}{NO_CONFIRMATION}");
+    for (path, plan, asks) in [
+        ("src/pay/pay.txt", blueprint(), true),
+        ("src/pay/pay.txt", blueprint().replace(RED_ASKS, &with_key(RED_ASKS)), true),
+        ("src/pay/pay.txt", blueprint().replace(RED_ASKS, RED), true),
+        ("src/pay/pay.txt", blueprint().replace(RED_ASKS, RED).replace(YELLOW, &with_key(YELLOW)), true),
+        ("src/pay/pay.txt", blueprint().replace(RED_ASKS, &with_key(RED)), false),
+        ("src/core/app.txt", blueprint().replace(YELLOW, "yellow:\n    gates: [brief-approval, seal, tests, slow, review]"), true),
+        ("src/core/app.txt", blueprint(), false),
+    ] {
+        let r = Repo::with(&plan);
+        yellow_brief(&r, "change", path);
+        let said = format!("{path} with\n{plan}");
+        let mut launch = r.gdd(&["launch", "change", "checks"]);
+        if asks {
+            assert_eq!(next(&r, "change").facts["state"]["next"]["step"], "ask", "{said}");
+            assert_eq!(launch.facts["refused"], "needs-approval", "{said}\n{}", launch.out);
+            ok(r.gdd(&["approve", "change", "--of", "brief", "--who", "Owner", "--where", "conversation",
+                "gdd/briefs/change.md", "features/change.feature"]));
+            launch = r.gdd(&["launch", "change", "checks"]);
+        }
+        assert_eq!(launch.code, 0, "{said}\n{}", launch.out);
+        let red = path == "src/pay/pay.txt";
+        assert_eq!(launch.has("Read the brief against the goal"), !(red && asks), "{said}");
+    }
+}
+
+/// The key loosens the plan, so it holds only once the person approves the plan that has it, and
+/// a change already briefed keeps the plan it started under.
+#[test]
+fn confirm_scenarios_false_waits_for_the_persons_plan_approval() {
+    let plan = blueprint().replace(RED_ASKS, RED);
+    let r = Repo::with(&plan);
+    yellow_brief(&r, "protected", "src/pay/pay.txt");
+    r.write("gdd/blueprint.md", &plan.replace(RED, &format!("{RED}{NO_CONFIRMATION}")));
+    r.commit("Red reads its scenarios in the checks launch");
+    let refused = r.gdd(&["launch", "protected", "checks"]);
+    assert_eq!(refused.facts["refused"], "needs-approval", "{}", refused.out);
+    assert!(refused.has("the blueprint changed after its last approval"), "{}", refused.out);
+    r.approve_fixture_plan();
+    assert_eq!(next(&r, "protected").facts["state"]["next"]["step"], "ask");
+    ok(r.gdd(&["brief", "protected", "--stop", "Briefed again under the new plan"]));
+    yellow_brief(&r, "later", "src/pay/pay.txt");
+    assert_eq!(next(&r, "later").facts["state"]["next"]["step"], "checks");
+    assert!(ok(r.gdd(&["launch", "later", "checks"])).has("Read the brief against the goal"));
+}
+
+/// A change with no way back is red with no protected path: a scenario draft of it waits for the
+/// person's yes where red confirms its scenarios, and not under `confirm_scenarios: false`.
+#[test]
+fn a_red_scenario_draft_waits_for_the_person_only_where_red_confirms_scenarios() {
+    for (gates, waits) in [(RED.to_string(), true), (format!("{RED}{NO_CONFIRMATION}"), false)] {
+        let plan = blueprint().replace(RED_ASKS, &gates);
+        let r = Repo::with(&plan);
+        let judge = r.path(".gdd/judge");
+        let launch = format!("sh '{0}' <model> <prompt file>\n    read_only: sh '{0}' <model> <prompt file>", judge.display());
+        r.write("gdd/blueprint.md", &plan.replace("the Agent tool, with its model field", &launch));
+        r.commit("Configure a fake judge");
+        let files = ["gdd/briefs/send.md", "features/send.feature"];
+        r.write(files[0], "# Send\n\n## Undoing it\n\nNo way back: the message reaches people at once.\n");
+        r.write(files[1], &ok_feature("send"));
+        ok(r.gdd(&["seal", "send", files[0], files[1]]));
+        ok(r.gdd(&["brief", "send", files[0], files[1], "--paths", "src/ui/page.txt"]));
+        let brief = r.log_lines("send").into_iter().rfind(|e| e["step"] == "brief").unwrap();
+        assert_eq!(brief["color"]["color"], "red", "{brief}");
+        let revised = ok_feature("send").replace("it says ok", "it says sent");
+        let draft = serde_json::json!({"decision": "draft", "text": "Say sent.", "features": {files[1]: revised}});
+        r.write_as_it_is(".gdd/judge", &format!("cat <<'JUDGMENT'\n{draft}\nJUDGMENT\n"));
+        let judged = ok(r.gdd(&["judge", "send", "scenarios"]));
+        assert_eq!(judged.facts["waiting"].is_object(), waits, "{gates}\n{}", judged.out);
+    }
+}
+
+/// Each log is checked against the plan it started under: once the person puts `brief-approval`
+/// on yellow, a yellow change shipped before without it still verifies.
+#[test]
+fn verify_reads_a_shipped_change_under_the_plan_it_started_with() {
+    let r = Repo::with(&blueprint());
+    ok(r.gdd(&["brief", "page", "--nature", "text", "--paths", PAGE]));
+    build(&r, 1);
+    ok(r.report("page", "review", &r.review_pass("page", "yellow", ""), &[]));
+    ok(r.gdd(&["ship", "page", "--merge"]));
+    ok(r.gdd(&["verify", "--all"]));
+    r.write("gdd/blueprint.md", &blueprint().replace(YELLOW, "yellow:\n    gates: [brief-approval, seal, tests, slow, review]"));
+    r.commit("Yellow asks for the person's yes");
+    r.approve_fixture_plan();
+    ok(r.gdd(&["verify", "--all"]));
+}
+
+/// A start the layer can't vouch for gives no older plan: a brief line edited by hand reads
+/// under today's plan, which asks the person's yes on yellow.
+#[test]
+fn verify_reads_an_edited_start_under_todays_plan() {
+    let r = Repo::with(&blueprint());
+    ok(r.gdd(&["brief", "page", "--nature", "text", "--paths", PAGE]));
+    build(&r, 1);
+    ok(r.report("page", "review", &r.review_pass("page", "yellow", ""), &[]));
+    ok(r.gdd(&["ship", "page", "--merge"]));
+    r.write("gdd/blueprint.md", &blueprint().replace(YELLOW, "yellow:\n    gates: [brief-approval, seal, tests, slow, review]"));
+    r.commit("Yellow asks for the person's yes");
+    r.approve_fixture_plan();
+    let edited: Vec<String> = r.read("gdd/log/page.jsonl").lines().map(|line| {
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if v["step"] == "brief" { v["color"]["why"] = "edited by hand".into(); }
+        v.to_string()
+    }).collect();
+    r.write("gdd/log/page.jsonl", &(edited.join("\n") + "\n"));
+    r.commit("Edit the start by hand");
+    let run = r.gdd(&["verify", "--all"]);
+    assert!(run.out.contains("needs-approval"), "{}", run.out);
+}
+
 #[test]
 fn clashes_require_a_shared_id_feature_or_rule() {
     for shared in ["nothing", "id", "feature", "rule"] {

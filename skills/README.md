@@ -71,7 +71,7 @@ The three files hold the plan.
 
 A brief without an estimate starts provisional (yellow). After build, the touched paths determine the color, with protection and explicit raises still holding. Trust (green) is earned. If you have a Markdown plan, `gdd upgrade-blueprint` updates its contract, and `gdd upgrade-blueprint --split` moves it to the three files for your approval.
 
-Approve the plan before starting a change. The first new change needs the floor: a form gate that checks the work and its boundaries and a start gate that starts the product and shows real data. A plan change takes effect with your yes, and the work under way outside red reads it when it is judged. On red work, a new gate is approved with the brief and has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
+Approve the plan before starting a change. In the same question your agent asks how much you want to be involved: by default you approve what has to pass on yellow and red, and you can choose every color or only red. The first new change needs the floor: a form gate that checks the work and its boundaries and a start gate that starts the product and shows real data. A plan change takes effect with your yes, and the work under way outside red reads it when it is judged. On red work, a new gate is approved with the brief and has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
 
 ## 3. Ask for a change
 

@@ -1,10 +1,10 @@
 # Manifesto of Gate-Driven Development
 
-Marcela Gotta. 1.0.2 · draft for review. December 6, 2026.
+Marcela Gotta. 1.0.3 · draft for review. December 11, 2026.
 
 **Your agent says "done." The gate checks if it's true.**
 
-Gate-Driven Development (GDD) is a way to develop products with AI agents without supervising them step by step. You trust what they prove, not what they say: before the agent starts, what must be true is written down, and gates it can't touch check whether it is. The more that can go wrong, the more you step in.
+Gate-Driven Development (GDD) is a way to develop products with AI agents without supervising them step by step. You trust what they prove, not what they say: before the agent starts, what must be true is written down, and gates it can't touch check whether it is. You step in where things can really go wrong. Everywhere else, the gates are enough.
 
 That rule, six principles and five moments make up GDD.
 
@@ -24,7 +24,7 @@ That is the basis of GDD. The idea for the product is still ours, even when we n
 - **Gate.** A system that checks whether the scenarios hold. An automated test is a gate, a comparison against an original is another, and so are another agent's review and your approval. That's why there are machine gates, reviewer gates and person gates. Gates are asynchronous: they don't form a line that everything has to go through. Each one has its own trigger, depending on the nature of the change and what it touches, and some run every so often or after shipping. A change goes through only the ones that apply to it.
 - **Check.** Each specific thing a gate looks at in a change: that these figures add up to what they should, that this text says the same as its original. A gate has many, and several can fail at once in the same gate.
 - **Context.** What you give the agent to help it get through the gate, including what you want, your specification and your design. The agent starts with clean context, carrying only what it needs.
-- **Risk.** What could go wrong. What can't be undone, like deleting or publishing, weighs more, and so does anything many other things depend on. The more risk there is, the more you step in.
+- **Risk.** What could go wrong. What can't be undone, like deleting or publishing, weighs more, and so does anything many other things depend on. Where there's little, you don't need to step in.
 - **Blueprint.** Where you write down which gates there are, what each one looks at and when it's triggered, which parts of the project are never touched without their owner and which have already earned trust. It starts small and grows with the project. You approve it, or your team does. The builder can't change it.
 
 Your approval covers what you saw. If it changes afterward, your approval expires and the change comes back to you. You can seat another agent in your place, one that took no part in the change, but what it says doesn't count as your approval. And what can't be undone can't be delegated.
@@ -33,7 +33,7 @@ Your approval covers what you saw. If it changes afterward, your approval expire
 
 1. **Whoever decides doesn't build.** You state what the change is for and what must be true, and someone else builds it. If whoever decides also has their hands on the work, their first idea reaches the product without anyone putting it to the test.
 
-2. **First you write down what must be true. Then you build.** If you decide it with the result in front of you, you end up accepting whatever the agent did. You don't have to write it yourself: an agent can draft the scenarios from what you ask for, and for delicate work you confirm them before anyone builds.
+2. **First you write down what must be true. Then you build.** If you decide it with the result in front of you, you end up accepting whatever the agent did. You don't have to write it yourself: an agent can draft the scenarios from what you ask for, and you confirm them wherever your blueprint says, before anyone builds.
 
 3. **Whoever builds doesn't set their own gate or touch it.** A student doesn't grade their own exam. What the agent never touches is what's required of it, which lives in the scenarios. If a check is looking in the wrong place, the agent can correct it, but the correction doesn't count until someone else accepts it.
 
@@ -47,21 +47,21 @@ Each change has an author, the person responsible for it. You remain accountable
 
 ## Risk
 
-Risk is the harm a change could do. I read it like a traffic light. What a change touches decides which gates it goes through. The color decides something else: who looks at it besides the gates.
+Risk is the harm a change could do, and it's there to take work off your plate. Without it, the only option is to treat every change as the most dangerous one and look at everything. With it, you step back where the harm is small and stay where it matters. I read it like a traffic light. What a change touches decides which gates it goes through. The color decides something else: who looks at it besides the gates.
 
-| Color | Zone | Who looks, besides the gates |
+| Color | Zone | By default, who looks besides the gates |
 |---|---|---|
 | Green | Trusted: what has already earned the right to go without extra eyes | Nobody |
-| Yellow | Provisional: anything new, while it's still unclear which of the other two it will end up in | A reviewer: another agent, which reviews it adversarially |
-| Red | Protected: what can't be undone and what judges everything else | The reviewer and a person |
+| Yellow | Provisional: anything new, while it's still unclear which of the other two it will end up in | You, approving what must be true, and a reviewer: another agent, which reviews it adversarially |
+| Red | Protected: what can't be undone and what judges everything else | You, before anything is built and at the end, and the reviewer |
 
-This ladder is for someone working alone. A team might say no one, one person and two. You or your team decide what each color requires and write it in the blueprint. Higher risk always means more eyes on it.
+This ladder is only a starting point. How much you want to be involved is up to you or your team, and it goes in the blueprint: some people approve every scenario, whatever the color, and some only want to see red. A team might ask for no one, or for one person or two. What always holds is that lower risk means fewer eyes on it.
 
 Anything new is provisional without anyone having to decide it. A zone is protected because of what it is: if it's lost or badly undone, the harm is great, or it's what judges the others. It has an owner, and nobody touches it without them.
 
-Trust is earned and lost with evidence. A zone becomes trusted when its gates have been catching what they were meant to catch for a while and the reviewer no longer finds anything they hadn't seen. You're the one who lowers it, with that evidence in front of you. And it goes back to provisional on its own the day something slips through there.
+Trust is earned and lost with evidence. A zone becomes trusted when its gates have been catching what they were meant to catch for a while and the reviewer no longer finds anything they hadn't seen. You're the one who lowers it, with that evidence in front of you. What you already know well you can also lower to trusted yourself without waiting for that evidence, with your reason. And it goes back to provisional on its own the day something slips through there.
 
-An agent reading the change can raise its color, saying why. Only a person can lower it, and only as far as the blueprint allows. Lowering that minimum means returning to Prepare and approving a change to the blueprint.
+An agent reading the change can raise its color, saying why, and propose lowering it. Only a person can lower it, and only as far as the blueprint allows. Lowering that minimum means returning to Prepare and approving a change to the blueprint.
 
 What can't be undone is never green. A red change needs a proven way to undo it before it ships. If there is none, a person decides whether to proceed knowing there's no way back.
 
@@ -124,7 +124,7 @@ Being a gate doesn't make it a good one. For that, there are four more questions
 - GDD tells you what makes a gate valid. You decide which gates you need and what to build them with.
 - Gates don't form a line of stages. They don't run one after another, and they don't all run on every change.
 - You read the things that need your judgment.
-- If almost everything comes out red, review the harm each zone could cause and keep the red rating where it's needed. If a gate stops pulling its weight, retire it. If you start dreading every change, something in the process needs to go.
+- GDD isn't ceremony: it's there to take work off your plate, not to add it. If almost everything comes out red, review the harm each zone could cause and keep the red rating where it's needed. If a gate stops pulling its weight, retire it. If you start dreading every change, something in the process needs to go.
 - Even if a change passes all its gates, it can still be wrong or unhelpful. That's why you harden gates, keep a way back, and never close a goal without someone looking.
 - GDD started in software, where it has been used so far. Its principles can apply elsewhere.
 

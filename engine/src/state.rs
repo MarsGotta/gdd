@@ -395,7 +395,7 @@ impl Progress {
         if legacy {
             return self.drafted && self.color_now() == Some("red") || self.brief_approval_applies() && explicit;
         }
-        explicit || self.protected_scenarios() && !self.scenarios_confirmed
+        explicit || self.protected_scenarios() && !self.scenarios_confirmed && bp.confirms_protected_scenarios()
     }
 
     pub(crate) fn protected_scenarios(&self) -> bool {
@@ -409,8 +409,11 @@ impl Progress {
         self.kind == Some(LogKind::Change) && !self.sealed_any && self.planned.as_deref().is_some_and(|c| c != "red")
     }
 
-    pub(crate) fn reads_in_checks(&self) -> bool {
-        self.has_scenarios() && !self.protected_scenarios() && !self.checks_done
+    /// Whether the checks launch reads the scenarios against the goal: unless the person's yes to
+    /// protected scenarios serves as the reading.
+    pub(crate) fn reads_in_checks(&self, bp: &Blueprint) -> bool {
+        let person_reads = bp.confirms_protected_scenarios() || self.scenarios_confirmed || self.asks_brief_approval(bp);
+        self.has_scenarios() && !(self.protected_scenarios() && person_reads) && !self.checks_done
     }
 
     /// A change's review blocks only what breaks a scenario, loses data or exposes credentials.

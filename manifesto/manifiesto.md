@@ -1,10 +1,10 @@
 # Manifiesto de Gate-Driven Development
 
-Marcela Gotta. 1.0.2 · borrador para revisión. 6 de diciembre de 2026.
+Marcela Gotta. 1.0.3 · borrador para revisión. 11 de diciembre de 2026.
 
 **Tu agente dice "hecho". La puerta comprueba si es verdad.**
 
-Gate-Driven Development (GDD) es una forma de desarrollar productos con agentes de IA sin supervisarlos paso a paso. No te fías de lo que dicen, sino de lo que demuestran: antes de que el agente empiece queda escrito qué tiene que ser cierto, y unas puertas que él no puede tocar comprueban si lo es. Cuanto más puede salir mal, más entras tú.
+Gate-Driven Development (GDD) es una forma de desarrollar productos con agentes de IA sin supervisarlos paso a paso. No te fías de lo que dicen, sino de lo que demuestran: antes de que el agente empiece queda escrito qué tiene que ser cierto, y unas puertas que él no puede tocar comprueban si lo es. Tú entras donde de verdad puede salir mal. En lo demás, te bastan las puertas.
 
 Todo GDD cabe en esa regla, seis principios y cinco momentos.
 
@@ -24,7 +24,7 @@ Esa es la base de GDD: la idea del producto sigue siendo nuestra, pero ya no lo 
 - **Puerta.** Un sistema que comprueba si los escenarios se cumplen. Una prueba automática es una puerta, la comparación con un original es otra, y también lo son la revisión de otro agente y tu aprobación. Por eso las hay de máquina, de vigilante y de persona. Las puertas son asíncronas: no forman una fila por la que tenga que pasar todo. Cada una se activa por lo suyo, según la naturaleza del cambio y lo que toca, y alguna lo hace cada cierto tiempo o después de entregar. Un cambio cruza solo las que le tocan.
 - **Comprobación.** Cada cosa concreta que una puerta mira en un cambio: que estas cifras suman lo que tienen que sumar, que este texto dice lo mismo que su original. Una puerta tiene muchas, y en una misma pueden fallar varias a la vez.
 - **Contexto.** Lo que le das al agente para que pueda cruzar la puerta: lo que quieres, tu especificación, tu diseño. El agente arranca siempre con el contexto limpio, solo con lo que necesita.
-- **Riesgo.** Lo que puede salir mal. Pesa más lo que no se puede deshacer, como borrar o publicar, y aquello de lo que cuelgan muchas cosas. Cuanto más hay, más entras tú.
+- **Riesgo.** Lo que puede salir mal. Pesa más lo que no se puede deshacer, como borrar o publicar, y aquello de lo que cuelgan muchas cosas. Donde hay poco, no hace falta que entres.
 - **Plano.** Donde queda escrito qué puertas hay, qué mira cada una y cuándo se activa, qué partes del proyecto no se tocan nunca sin su dueño y cuáles se han ganado ya la confianza. Empieza pequeño y crece con el proyecto. Lo apruebas tú, o tu equipo si trabajas con uno, y quien construye no puede cambiarlo.
 
 Lo que apruebas es lo que has visto: si después cambia, tu aprobación deja de valer y se te vuelve a pedir. Puedes sentar en tu sitio a otro agente, uno que no haya participado en el cambio, pero lo que diga no cuenta como aprobación tuya. Y lo que no se puede deshacer no se delega.
@@ -33,7 +33,7 @@ Lo que apruebas es lo que has visto: si después cambia, tu aprobación deja de 
 
 1. **Quien decide no construye.** Tú dices para qué es el cambio y qué tiene que ser cierto, y lo construye otro. Si quien decide tiene además las manos, su primera idea llega al producto sin que nadie la haya puesto a prueba.
 
-2. **Primero se escribe qué tiene que ser cierto. Después se construye.** Si lo decides con el resultado delante, acabas dando por bueno lo que el agente hizo. No tienes que escribirlo tú: un agente puede redactar los escenarios a partir de lo que pides, y en lo delicado los confirmas antes de que nadie construya.
+2. **Primero se escribe qué tiene que ser cierto. Después se construye.** Si lo decides con el resultado delante, acabas dando por bueno lo que el agente hizo. No tienes que escribirlo tú: un agente puede redactar los escenarios a partir de lo que pides, y los confirmas donde tu plano diga, antes de que nadie construya.
 
 3. **Quien construye no pone su puerta ni la toca.** Un alumno no corrige su propio examen. Lo que el agente no toca nunca es qué se le exige, que vive en los escenarios. Si una comprobación mira al sitio equivocado puede corregirla, pero la corrección no cuenta hasta que otro la acepta.
 
@@ -47,21 +47,21 @@ De cada cambio responde su autor, la persona que lo tiene a su cargo: la IA nunc
 
 ## El riesgo
 
-El riesgo es cuánto daño puede hacer un cambio. Yo lo leo como un semáforo. Las puertas que cruza un cambio las decide lo que toca. El color decide otra cosa: quién mira además de las puertas.
+El riesgo es cuánto daño puede hacer un cambio, y sirve para quitarte trabajo. Sin él, solo cabe tratar cada cambio como el más peligroso y mirarlo todo. Con él, te apartas donde el daño es pequeño y te quedas donde importa. Yo lo leo como un semáforo. Las puertas que cruza un cambio las decide lo que toca. El color decide otra cosa: quién mira además de las puertas.
 
-| Color | Zona | Quién mira, además de las puertas |
+| Color | Zona | De serie, quién mira además de las puertas |
 |---|---|---|
 | Verde | De confianza: lo que ya se ha ganado que nadie más lo mire | Nadie |
-| Amarillo | Provisional: lo que nace, y todavía no se sabe a cuál de las otras dos irá | Un vigilante: otro agente, que revisa a la contra |
-| Rojo | Protegida: lo que no se puede deshacer y lo que juzga a lo demás | El vigilante y una persona |
+| Amarillo | Provisional: lo que nace, y todavía no se sabe a cuál de las otras dos irá | Tú, al aprobar lo que tiene que ser cierto, y un vigilante: otro agente, que revisa a la contra |
+| Rojo | Protegida: lo que no se puede deshacer y lo que juzga a lo demás | Tú, antes de que se construya y al final, y el vigilante |
 
-Esta escalera es la de quien trabaja sola. Un equipo puede decir ninguna persona, una y dos. Qué pide cada color lo decides tú, o tu equipo, y queda escrito en el plano. Lo que se mantiene siempre es que a más riesgo, más miradas.
+Esta escalera es solo el punto de partida. Cuánto quieres estar lo decides tú, o tu equipo, y queda escrito en el plano: hay quien aprueba todos los escenarios, sea cual sea el color, y quien solo quiere ver lo rojo. Un equipo puede no pedir a nadie, o pedir una persona o dos. Lo que se mantiene siempre es que a menos riesgo, menos miradas.
 
 Lo que nace es provisional sin que nadie tenga que decidirlo. Una zona es protegida por lo que es: si se pierde o se deshace mal, el daño es grande, o es lo que juzga a las demás. Tiene dueño, y no se toca sin él.
 
-La confianza se gana y se pierde con hechos. Una zona pasa a ser de confianza cuando sus puertas llevan tiempo cazando lo que tenían que cazar y el vigilante ya no encuentra nada que ellas no hubieran visto. La bajas tú, con ese dato delante. Y vuelve sola a provisional el día que algo se cuela ahí.
+La confianza se gana y se pierde con hechos. Una zona pasa a ser de confianza cuando sus puertas llevan tiempo cazando lo que tenían que cazar y el vigilante ya no encuentra nada que ellas no hubieran visto. La bajas tú, con ese dato delante. Lo que ya conoces bien también puedes bajarlo tú a confianza sin esperar a ese dato, con tu motivo. Y vuelve sola a provisional el día que algo se cuela ahí.
 
-Un agente que lee el cambio puede subirle el color, diciendo por qué. Bajarlo es decisión de una persona, hasta el mínimo que marque el plano. Para bajar ese mínimo hay que volver a Preparar y aprobar el cambio del plano.
+Un agente que lee el cambio puede subirle el color, diciendo por qué, y proponer bajarlo. Bajarlo es decisión de una persona, hasta el mínimo que marque el plano. Para bajar ese mínimo hay que volver a Preparar y aprobar el cambio del plano.
 
 Lo que no se puede deshacer nunca es verde. Y en rojo, nada sale sin una forma comprobada de deshacerlo. Si no la hay, lo decide una persona, sabiendo que no hay marcha atrás.
 
@@ -124,7 +124,7 @@ Que sea una puerta no la hace buena. Para eso hay otras cuatro preguntas:
 - No es una herramienta. Dice qué hace válida una puerta, no cuáles necesitas ni con qué se construyen.
 - No es una fila de etapas. Las puertas no van una detrás de otra ni pasan todas en cada cambio.
 - No es leerlo todo. Tampoco es no mirar nada: miras donde importa.
-- No es ceremonia. Si casi todo sale rojo, revisa qué daño puede causar cada zona y conserva el rojo donde haga falta. Si una puerta ya no aporta, se retira. Si cada cambio te da pereza, algo sobra.
+- No es ceremonia. GDD está para quitarte trabajo, no para ponértelo. Si casi todo sale rojo, revisa qué daño puede causar cada zona y conserva el rojo donde haga falta. Si una puerta ya no aporta, se retira. Si cada cambio te da pereza, algo sobra.
 - No es una garantía. Abrir todas las puertas no significa que esté bien, ni que sirva. Por eso las puertas se blindan, existe la marcha atrás y ningún objetivo se cierra sin que alguien mire.
 - No es solo para software, aunque nació ahí y es donde se ha usado hasta ahora.
 

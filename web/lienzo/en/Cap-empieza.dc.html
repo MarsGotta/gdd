@@ -93,7 +93,7 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <p class="g-p">The skills and the layer are at 0.25.1. If you already use GDD, the layer still reads your old blueprint. Use <code>gdd upgrade-blueprint --split</code> to convert your copy and see what changed. Approve the new blueprint before you use it.</p>
+      <p class="g-p">The skills and the layer are at 0.26.0. If you already use GDD, the layer still reads your old blueprint. Use <code>gdd upgrade-blueprint --split</code> to convert your copy and see what changed. Approve the new blueprint before you use it.</p>
       <p class="g-p">Check which steps your installed version can enforce. For a newly uncovered risk, red or regulatory work waits for its tested gate. Whatever doesn't have a gate yet is reviewed by another agent, or by you if it's delicate.</p>
       <h2 class="d-h2">What you need</h2>
       <ul><li>A repository with git 2.38 or later.</li><li>An agent with skills: Claude Code 2.1.275 or later, Codex or Antigravity.</li><li>Network access to download the layer. If your machine can't use the release binary, you need Rust 1.89 or later to build it.</li><li>macOS or Linux. On Windows, use WSL.</li></ul>
@@ -111,10 +111,10 @@ agy plugin install gdd</pre>
       <h2 class="d-h2">3. Set GDD up in your project</h2>
       <p class="g-p">Open the agent in the project's folder, on its most capable model, and tell it:</p>
       <pre class="d-code">Set GDD up in this project</pre>
-      <p class="g-p">Your agent installs the layer at <code>.gdd/gdd</code> and prepares <code>gdd/gates.yaml</code>, <code>gdd/protected</code>, <code>gdd/trust.feature</code> and <code>gdd/constitution.md</code>. In an existing project it inventories the gates you already have. Review and approve the blueprint, and set up branch protection and CI if you use a platform. Work starts once the approved blueprint is on main.</p>
+      <p class="g-p">Your agent installs the layer at <code>.gdd/gdd</code> and prepares <code>gdd/gates.yaml</code>, <code>gdd/protected</code>, <code>gdd/trust.feature</code> and <code>gdd/constitution.md</code>. In an existing project it inventories the gates you already have. Review and approve the blueprint. The same question asks how much you want to be involved: by default, on yellow and red. Set up branch protection and CI if you use a platform. Work starts once the approved blueprint is on main.</p>
       <h2 class="d-h2">4. Ask for your first change</h2>
       <pre class="d-code">Add a size filter to the catalog</pre>
-      <p class="g-p">Your agent records why you want the filter and how you'll tell whether it helped. If it's the first change in a new project, it brings the floor with it: one gate checks form, and another starts the product and looks for real data. You approve the new gates with the brief. You see the assumptions and anything left for later before anyone builds.</p>
+      <p class="g-p">Your agent records why you want the filter and how you'll tell whether it helped. If it's the first change in a new project, it brings the floor with it: one gate checks form, and another starts the product and looks for real data. Because it's yellow, by default it asks you to approve what must be true, along with the new gates. You see the assumptions and anything left for later before anyone builds.</p>
       <h2 class="d-h2">5. Watch it go through the gates</h2>
       <p class="g-p">When the change goes in, your agent tells you in a few sentences. If the product fails, the builder fixes it. If a test looks in the wrong place, the builder can correct it outside protected work, and the reviewer checks that it still asks for the same thing. On red, with the template, the final review is yours, in your platform's pull request if you have one, with evidence from the reviewer.</p>
     </div>

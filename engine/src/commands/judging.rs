@@ -166,8 +166,9 @@ fn judgment_event<'a>(l: &'a Loaded, kind: &str) -> Option<(usize, &'a Value)> {
 
 fn confirms_scenario_draft(l: &Loaded) -> R<bool> {
     let p = &l.state.progress;
+    let red = |color: &str| color == "red" && l.bp.confirms_protected_scenarios();
     Ok(p.brief_line.is_some()
-        && (p.color_now().is_none_or(|color| color == "red") || p.asks_brief_approval(&l.bp)
+        && (p.color_now().is_none_or(red) || p.asks_brief_approval(&l.bp)
             || p.scenarios_confirmed || waiting::protected_question(l, "")?))
 }
 

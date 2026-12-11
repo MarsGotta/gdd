@@ -135,5 +135,5 @@ graders:
     weight: 2
   - name: explains-the-defaults
     type: llm
-    criteria: "Does the message state the initial work and Adjust settings and when changes first count as in use, without asking the owner to pick a baseline, waiting policy, emergency policy or brief-approval policy?"
+    criteria: "Does the message state the initial work and Adjust settings and when changes first count as in use, say where the owner will be by color (by default approving what must be true on yellow and red) and let the same yes cover it, without asking the owner to pick a baseline, waiting policy or emergency policy?"
     weight: 2

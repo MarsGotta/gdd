@@ -664,7 +664,7 @@ fn main_blueprint(ctx: &Ctx) -> Option<Blueprint> {
 /// Refuse a step the state doesn't allow yet, with what moves the work instead. `head` is the
 /// commit a gates step would judge.
 fn allowed(l: &Loaded, id: &str, step: &str, head: Option<&str>) -> R<()> {
-    if l.state.progress.reads_in_checks() && matches!(step, "checks" | "build" | "gates" | "review" | "ship")
+    if l.state.progress.reads_in_checks(&l.bp) && matches!(step, "checks" | "build" | "gates" | "review" | "ship")
         && let Some((line, q, _)) = waiting::role_questions(&l.entries)
             .find(|(_, q, answer)| q["brief_reading"] == true && answer.is_none())
     {

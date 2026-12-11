@@ -93,7 +93,7 @@ a{color:inherit}a:hover{color:inherit}
     </div>
 
     <div class="d-prose">
-      <p class="g-p">Las skills y la capa van por la 0.25.1. Si ya usas GDD, la capa sigue leyendo tu plano anterior. Con <code>gdd upgrade-blueprint --split</code> lo conviertes en tu copia y ves qué cambia. Aprueba el plano convertido antes de usarlo.</p>
+      <p class="g-p">Las skills y la capa van por la 0.26.0. Si ya usas GDD, la capa sigue leyendo tu plano anterior. Con <code>gdd upgrade-blueprint --split</code> lo conviertes en tu copia y ves qué cambia. Aprueba el plano convertido antes de usarlo.</p>
       <p class="g-p">Comprueba qué puede exigir tu versión instalada. Un riesgo rojo o sujeto a una norma espera a su puerta probada. Lo que todavía no tiene puerta lo revisa otro agente, o tú si es delicado.</p>
       <h2 class="d-h2">Lo que necesitas</h2>
       <ul><li>Un repositorio con git 2.38 o posterior.</li><li>Un agente con skills: Claude Code 2.1.275 o posterior, Codex o Antigravity.</li><li>Red para descargar la capa. Si tu máquina no puede usar el binario, necesitas Rust 1.89 o posterior para compilarla.</li><li>macOS o Linux. En Windows puedes usar WSL.</li></ul>
@@ -111,10 +111,10 @@ agy plugin install gdd</pre>
       <h2 class="d-h2">3. Prepara GDD en tu proyecto</h2>
       <p class="g-p">Abre el agente en la carpeta del proyecto, con su modelo más capaz, y dile:</p>
       <pre class="d-code">Prepara GDD en este proyecto</pre>
-      <p class="g-p">Tu agente instala la capa en <code>.gdd/gdd</code> y prepara <code>gdd/gates.yaml</code>, <code>gdd/protected</code>, <code>gdd/trust.feature</code> y <code>gdd/constitution.md</code>. Si el proyecto ya existe, hace inventario de las puertas que ya tienes. Revisa el plano, apruébalo y, si usas una plataforma, configura la protección de rama y el CI como te indica. El trabajo empieza cuando el plano aprobado está en la rama principal.</p>
+      <p class="g-p">Tu agente instala la capa en <code>.gdd/gdd</code> y prepara <code>gdd/gates.yaml</code>, <code>gdd/protected</code>, <code>gdd/trust.feature</code> y <code>gdd/constitution.md</code>. Si el proyecto ya existe, hace inventario de las puertas que ya tienes. Revisa el plano y apruébalo. En esa misma pregunta eliges cuánto quieres estar: de serie, en amarillo y en rojo. Si usas una plataforma, configura la protección de rama y el CI como te indica. El trabajo empieza cuando el plano aprobado está en la rama principal.</p>
       <h2 class="d-h2">4. Pide tu primer cambio</h2>
       <pre class="d-code">Añade un filtro por talla al catálogo</pre>
-      <p class="g-p">Tu agente apunta para qué quieres el filtro y cómo sabrás si sirvió. Si es el primer cambio de un proyecto nuevo, añade el suelo con él: una puerta para la forma y otra para el arranque con datos de verdad. Te pide que apruebes las puertas nuevas con el encargo. Lo que se haya supuesto y lo que quede para después te llega antes de que nadie construya.</p>
+      <p class="g-p">Tu agente apunta para qué quieres el filtro y cómo sabrás si sirvió. Si es el primer cambio de un proyecto nuevo, añade el suelo con él: una puerta para la forma y otra para el arranque con datos de verdad. Como es amarillo, de serie te pide que apruebes lo que tiene que ser cierto, con las puertas nuevas. Lo que se haya supuesto y lo que quede para después te llega antes de que nadie construya.</p>
       <h2 class="d-h2">5. Míralo pasar las puertas</h2>
       <p class="g-p">Cuando el cambio entra, tu agente te lo cuenta en dos o tres frases. Si falla el producto, quien lo construyó lo corrige. Si un test mira donde no es, quien construye puede corregirlo fuera de lo protegido, y el vigilante comprueba que sigue exigiendo lo mismo. En rojo, con la plantilla, la revisión final es tuya, en la pull request de tu plataforma si la tienes, con las pruebas que te deja el vigilante.</p>
     </div>
