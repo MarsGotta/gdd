@@ -497,6 +497,15 @@ fn an_old_waiver_with_tied_approvals_needs_corroboration() {
         waiver.as_object_mut().unwrap().remove("blueprint_approval");
         approved_since(&r, &flag, "loosened", &[("GDD_NOW", waiver["ts"].as_str().unwrap())]);
         r.write("gdd/log/g1.jsonl", &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+        // An old waiver came with an old journal, whose receipts kept no fingerprint (decision 414).
+        let journal: String = r.read("gdd/log/g1.engine.jsonl").lines().map(|line| {
+            let mut call: Value = serde_json::from_str(line).unwrap();
+            if let Some(wrote) = call.get_mut("wrote").and_then(Value::as_object_mut) {
+                wrote.remove("sum");
+            }
+            format!("{call}\n")
+        }).collect();
+        r.write("gdd/log/g1.engine.jsonl", &journal);
         if !keep_judged {
             branch_gone(&r, "g1");
         }

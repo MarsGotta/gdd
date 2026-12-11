@@ -169,7 +169,7 @@ pub fn record(root: &Path, id: Option<&str>, command: &str, args: &[String], ms:
         if let Some(ev) = written {
             m.insert(
                 "wrote".into(),
-                json!({"line": n, "ts": ev["ts"], "event": ev["event"], "step": ev.get("step")}),
+                json!({"line": n, "ts": ev["ts"], "event": ev["event"], "step": ev.get("step"), "sum": fingerprint(&ev)}),
             );
             if command == "approve" && ev["of"] == "brief" {
                 m.insert("brief_approval".into(), ev.clone());
@@ -378,13 +378,24 @@ pub(crate) fn repeated_refusal(path: &Path) -> Option<(Value, String)> {
         .then(|| (attempt.clone(), reason.to_owned()))
 }
 
-/// Does this invocation still match the log line it wrote?
+/// Does this invocation still match the log line it wrote? Its content too, where the journal
+/// kept its fingerprint: a line edited in place, a gate's result or an approval's `seat`, no
+/// longer passes as the one the layer wrote (decision 414).
 pub(crate) fn wrote(j: &Value, line: usize, ev: &Value) -> bool {
     let w = &j["wrote"];
     w["line"].as_u64() == Some(line as u64)
         && ev["ts"] == w["ts"]
         && ev["event"] == w["event"]
         && ev.get("step") == w.get("step").filter(|s| !s.is_null())
+        && w["sum"].as_str().is_none_or(|sum| sum == fingerprint(ev))
+}
+
+/// A fingerprint of an event's content, the same on every machine and in every version: FNV-1a
+/// over its JSON as the layer writes it.
+pub(crate) fn fingerprint(ev: &Value) -> String {
+    let text = serde_json::to_string(ev).unwrap_or_default();
+    let sum = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    format!("{sum:016x}")
 }
 
 /// Before the journal kept the entire waiver, only its recorded arguments can confirm the cap.
@@ -463,6 +474,18 @@ pub fn reviewer_launched(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// An edit in place of a logged line keeps its time, kind and step, but not its content.
+    #[test]
+    fn a_line_edited_in_place_is_no_longer_the_one_written() {
+        let ev = serde_json::json!({"ts": "t", "event": "step", "step": "gates", "passed": false});
+        let receipt = serde_json::json!({"wrote": {"line": 3, "ts": "t", "event": "step", "step": "gates", "sum": super::fingerprint(&ev)}});
+        assert!(super::wrote(&receipt, 3, &ev));
+        let forged = serde_json::json!({"ts": "t", "event": "step", "step": "gates", "passed": true});
+        assert!(!super::wrote(&receipt, 3, &forged));
+        let old = serde_json::json!({"wrote": {"line": 3, "ts": "t", "event": "step", "step": "gates"}});
+        assert!(super::wrote(&old, 3, &forged), "an older journal keeps its former check");
+    }
+
     use super::*;
 
     #[test]
