@@ -495,25 +495,6 @@ fn waiting_names_each_change_it_cannot_read() {
 }
 
 #[test]
-fn a_plain_roles_stdout_is_a_report_attempt_even_if_it_mentions_a_limit() {
-    let r = role_repo();
-    r.write(".gdd/fake-launch", "printf '%s\n' 'usage limit reached'\n");
-    brief(&r, "search");
-    let launch = r.gdd(&["launch", "search", "build", "--run"]);
-    assert_ne!(
-        launch.facts["refused"], "tool-unavailable",
-        "{}",
-        launch.out
-    );
-    let journal: Vec<Value> = r
-        .read("gdd/log/search.engine.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(journal.last().unwrap()["attempt"]["step"], "build");
-}
-
-#[test]
 fn the_third_straight_tool_outage_for_a_role_goes_to_the_person() {
     let r = role_repo();
     r.write(

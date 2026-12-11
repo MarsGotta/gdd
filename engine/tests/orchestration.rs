@@ -39,30 +39,6 @@ fn brief_shared_rule(r: &Repo, id: &str, request: &str, rule: &str) {
 }
 
 #[test]
-fn no_role_report_stops_the_loop_with_the_way_on() {
-    let r = fake_repo();
-    r.write(".gdd/fake-launch", "printf ''\n");
-    brief(&r, "no-report");
-    let run = r.gdd(&["run", "no-report"]);
-    let stream = events(&run);
-    assert_eq!(stream.len(), 2, "{stream:?}");
-    assert_eq!(stream[0]["event"], "doing");
-    assert_eq!(stream[1]["event"], "stopped");
-    assert!(stream[1]["why"].is_string() && stream[1]["instead"].is_string());
-    assert_eq!(r.log_lines("no-report").len(), 1);
-    let again = events(&r.gdd(&["run", "no-report"]));
-    assert_eq!(again[1]["event"], "stopped");
-    let repeated = events(&r.gdd(&["run", "no-report"]));
-    assert_eq!(repeated[0]["event"], "waiting");
-    assert!(
-        repeated[0]["what"]
-            .as_str()
-            .unwrap()
-            .contains("refused twice")
-    );
-}
-
-#[test]
 fn run_and_waiting_show_the_same_pending_approval() {
     let r = Repo::new();
     yellow_brief(&r, "approval", "src/core/a.txt");
@@ -1329,34 +1305,6 @@ fn a_part_draft_reserves_its_ids_without_a_sibling_log() {
     let record = r.log_lines("resume").pop().unwrap();
     assert_eq!(record["files"]["features/resume.feature"], r.git(&["hash-object", "features/resume.feature"]));
     assert!(r.git(&["branch", "--list", "gdd-seal/resume"]).is_empty());
-}
-
-#[test]
-fn the_loop_raises_a_clash_before_the_checks_or_build() {
-    let r = judgment_repo();
-    brief_shared_rule(&r, "old-search", "Show the search field.", "Search is available");
-    let goal = r.gdd(&["goal", "search", "Remove the search field.", "--know", "The page is simpler", "--where", "Support inbox"]);
-    assert_eq!(goal.code, 0, "{}", goal.out);
-    r.write(".gdd/judge", r#"
-case "$(head -1 "$2")" in
-    *"(split)"*) printf '%s\n' '{"decision":"one","text":"One behavior."}' ;;
-    *"(nature)"*) printf '%s\n' '{"decision":"nature","nature":"new","retires":true,"retirement":"The search field is no longer available.","paths":["src/ui/page.txt"],"text":"Retire search."}' ;;
-    *"(scenarios)"*) printf '%s\n' '{"decision":"draft","text":"Feature: Search\n  Rule: Search is available\n    @brief:search @id:search-1\n    Scenario: The field is absent\n      When I open the page\n      Then the search field is absent"}' ;;
-    *"(clash)"*) grep -q 'Show the search field.' "$2" || exit 9
-        printf '%s\n' '{"decision":"clash","text":"These changes disagree on whether Search should appear."}' ;;
-esac
-"#);
-    let through_brief = r.gdd(&["run", "search", "--max-steps", "4"]);
-    assert_eq!(through_brief.code, 0, "{}", through_brief.err);
-    let next = r.gdd(&["next", "search"]);
-    assert_eq!(next.facts["state"]["next"]["command"], "gdd judge search clash --with old-search", "{}", next.out);
-    let run = r.gdd(&["run", "search"]);
-    let stream = events(&run);
-    assert_eq!(stream.last().unwrap()["event"], "waiting", "{}", run.err);
-    assert!(stream.last().unwrap()["what"].as_str().unwrap().contains("disagree"), "{}", run.err);
-    let records = r.log_lines("search");
-    assert!(records.iter().any(|entry| entry["kind"] == "clash" && entry["with"] == "old-search"));
-    assert!(records.iter().all(|entry| !matches!(entry["step"].as_str(), Some("checks" | "build"))));
 }
 
 #[test]

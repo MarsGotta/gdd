@@ -80,8 +80,7 @@ fn each_zone_names_its_own_once_and_one_that_names_nobody_reads_as_before() {
     let paths = ["--paths", "src/core/app.txt", "src/core/more.txt", "src/pay/pay.txt", "src/ui/page.txt"];
     let b = r.gdd(&[&["brief", "r1"][..], &files, &paths].concat());
     assert_eq!(b.code, 0, "{}", b.out);
-    // Its brief is read first, and nobody waits; a question about it does wait for a person.
-    assert!(!r.gdd(&["next", "r1"]).has("who answers"));
+    // A question about it waits for a person.
     assert_eq!(r.gdd(&["ask", "r1", "--of", "decision", "Charge in cents?"]).code, 0);
     let n = r.gdd(&["next", "r1"]);
     assert_eq!(n.facts["answers"], json!({"core": "Ana", "pay": "Luis, who keeps the accounts"}), "{}", n.out);

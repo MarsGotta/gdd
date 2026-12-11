@@ -183,7 +183,7 @@ fn what_a_review_found_holds_through_a_new_brief() {
     assert_eq!(reviewed(&r, "c1", &[PAGE], "yellow").facts["next"], "brief");
     // A brief that names no color doesn't bring it back at green: yellow needs its scenarios.
     let plain = r.gdd(&["brief", "c1", "--paths", PAGE.0]);
-    refused("a plain brief", &plain, "no-brief", "gdd seal c1");
+    refused("a plain brief", &plain, "no-brief", "gdd brief c1");
     assert!(plain.has("c1 is yellow"), "{}", plain.out);
     assert_eq!(state(&r, "c1")["next"]["step"], "brief");
     for args in [vec!["color", "c1"], vec!["color", "c1", "--paths", PAGE.0]] {

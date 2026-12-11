@@ -953,12 +953,10 @@ fn what_the_reviewer_sent_back_is_not_judged_again_or_voided() {
     assert_eq!(r.gdd(&["answer", "y7", "yes"]).code, 0);
     assert_eq!(r.report("y7", "build", &built, &[]).code, 0);
     assert_eq!(r.gdd(&["gates", "y7"]).code, 0);
-    let pass = r.report("y7", "review", &r.review_pass("y7", "yellow", ""), &[]);
+    let pass = r.report("y7", "review", &r.review_pass("y7", "yellow", ""), &["--closed", "f1=fixed"]);
     assert_eq!(pass.code, 0, "{}", pass.out);
-    assert_eq!(
-        r.gdd(&["next", "y7"]).facts["state"]["next"]["step"],
-        "ship"
-    );
+    let n = r.gdd(&["next", "y7"]);
+    assert_eq!(n.facts["state"]["next"]["step"], "ship", "{}\n{}", pass.out, n.out);
     let v = r.gdd(&["verify", "y7"]);
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }

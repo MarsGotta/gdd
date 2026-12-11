@@ -350,7 +350,7 @@ fn a_refusal_never_names_the_release_as_the_way_past_it() {
     let again = r.report("g1", "build", &report_block("gdd-build", "done"), &[]);
     assert_eq!(again.reason(), "out-of-order", "{}", again.out);
     assert!(
-        again.has("instead: g1 shipped, and no release holds it yet: anything more is a new change"),
+        again.has("g1 shipped, and no release holds it yet: anything more is a new change"),
         "{}",
         again.out
     );

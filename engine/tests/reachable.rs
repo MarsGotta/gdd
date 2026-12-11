@@ -175,7 +175,11 @@ impl Roles {
                 launch.with_reviewed(&review_text(
                     verdict,
                     state["color"].as_str().unwrap(),
-                    "f1 example:1 The result is missing | @id:example-1 | ran: sh tests/example.sh\n```json\n[{\"command\":\"sh tests/example.sh\",\"exit\":1,\"tail\":\"missing\"}]\n```",
+                    if verdict == "pass" {
+                        "```json\n[{\"command\":\"sh tests/example.sh\",\"exit\":0,\"tail\":\"ok\"}]\n```"
+                    } else {
+                        "f1 example:1 The result is missing | @id:example-1 | ran: sh tests/example.sh\n```json\n[{\"command\":\"sh tests/example.sh\",\"exit\":1,\"tail\":\"missing\"}]\n```"
+                    },
                 ))
             }
             _ => unreachable!(),
@@ -232,7 +236,7 @@ fn walk_change(path: &str, choices: &mut Choices, visited: &mut BTreeSet<String>
             "ask" | "stopped" => {
                 assert!(next["blocked"].is_string(), "{}", n.out);
                 if next["blocked"] == "cap-spent" {
-                    offered(&n.out, "gdd brief example --stop");
+                    offered(&n.out, "gdd waiver example");
                 }
                 ask(&r, next, command);
             }

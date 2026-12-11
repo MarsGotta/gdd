@@ -918,9 +918,8 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     let merged = r.gdd(&["seal", ID, "--merge-main"]);
     assert_eq!(merged.code, 0, "{}", merged.out);
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
-    // Past the gate check: what it still lacks is its proofs, which warn, not a gate it may add.
-    assert_eq!(checks.code, 0, "{}", checks.out);
-    assert!(checks.has("rejects run"), "{}", checks.out);
+    // Past the gate check: what it still lacks is its proofs, not a gate it may add.
+    assert_eq!(checks.facts["refused"], "missing-proofs", "{}", checks.out);
     // Taken back out, it is no change either.
     let r2 = project("");
     r2.write(PLAN, &format!("{CONFIG}gates:\n{review}"));

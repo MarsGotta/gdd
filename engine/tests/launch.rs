@@ -188,7 +188,7 @@ fn a_run_with_no_reviewed_line_checks_only_a_pass_against_its_launch() {
         let text = review_text(
             verdict,
             "green",
-            "f1 page is blank | request: show the page",
+            if verdict == "pass" { "" } else { "f1 page is blank | data-loss" },
         );
         let result = run_review(
             &r,

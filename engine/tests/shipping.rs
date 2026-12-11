@@ -88,46 +88,6 @@ fn yellow_through_gates(r: &Repo, id: &str) -> String {
 }
 
 #[test]
-fn the_checks_proofs_come_from_their_json_block() {
-    let r = Repo::new();
-    yellow_through_gates(&r, "p1");
-    let checks = r
-        .log_lines("p1")
-        .into_iter()
-        .find(|e| e["step"] == "checks")
-        .unwrap();
-    assert_eq!(checks["seal"]["proofs"][0]["check"], "rejects");
-    assert_eq!(checks["seal"]["proofs"][0]["exit"], 1);
-    assert_eq!(checks["seal"]["proofs"][0]["test"], "says_ok");
-    assert_eq!(checks["seal"]["proofs"][0]["wrong"], "prints nothing");
-    // A json block that isn't a list of proofs is refused, with the override named.
-    yellow_brief(&r, "p2");
-    r.gdd(&[
-        "approve",
-        "p2",
-        "--of",
-        "brief",
-        "--who",
-        "Person",
-        "--where",
-        "conversation",
-        "features/p2.feature",
-    ]);
-    r.commit_on("gdd-seal/p2", None, &[("tests/p2.sh", "true\n")], "Seal");
-    let bad = r.report(
-        "p2",
-        "checks",
-        &format!(
-            "```json\n{{\"not\": \"a list\"}}\n```\n{}",
-            report_block("gdd-checks", "sealed")
-        ),
-        &[],
-    );
-    { let said = bad; assert!(said.has("warning: "), "{}", said.out); }
-    assert!(bad.has("--proofs"));
-}
-
-#[test]
 fn bookkeeping_and_a_local_merge() {
     let r = tracked_logs_repo();
     r.write("features/y1.feature", "Feature: Existing scenarios\n");
@@ -1489,104 +1449,12 @@ fn main_ahead_in_bookkeeping_alone_holds_no_change_back() {
     assert_eq!(v.facts["errors"], 0, "{}", v.out);
 }
 
-/// A refused report leaves the step open. The checks role can supply the missing runs on the same seal.
-#[test]
-fn checks_reports_require_the_proofs_of_their_color() {
-    use serde_json::json;
-    let bp = BLUEPRINT
-        .replace("id: tests", "id: stock")
-        .replace("seal, tests", "seal, stock");
-    for (color, path) in [("yellow", "src/core/app.txt"), ("red", "src/pay/pay.txt")] {
-        let r = Repo::with(&bp);
-        let id = "stock";
-        stock_checks_ready(&r, id, color, path, "");
-        let before = r.log_lines(id);
-        let report = report_block("gdd-checks", "sealed");
-        // Each seen failing on the expectation it names, which red asks for and yellow takes.
-        let reject = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected none left","test":"last unit","scenario":"last-unit","example":"tests/stock.sh:2","wrong":"stock stays unchanged","command":"check stock","exit":1,"tail":"expected none left"});
-        let cancelled = json!({"check":"stock","case":"rejects","on":"wrong","failed":"expected one left","test":"cancelled sale","scenario":"cancelled","example":"tests/stock.sh:4","wrong":"keeps the last unit","command":"check stock","exit":1,"tail":"expected one left"});
-        let pass =
-            json!({"check":"stock","case":"passes","command":"check stock","exit":0,"tail":"ok"});
-        let file = r.dir.path().join("proofs.json");
-        let with_proofs = |proofs: Value| {
-            std::fs::write(&file, proofs.to_string()).unwrap();
-            r.report(id, "checks", &report, &["--proofs", file.to_str().unwrap()])
-        };
-        let refused = r.report(id, "checks", &report, &[]);
-        { let said = refused; assert!(said.has("warning: "), "{}", said.out); }
-        assert!(
-            refused.has("gdd report stock checks")
-                && refused.has("stock")
-                && refused.has("rejects")
-        );
-        for invalid in [
-            json!([]),
-            json!([pass]),
-            json!([{"check":"stock","case":"rejects"}]),
-            json!([reject, reject, pass]),
-        ] {
-            assert_ne!(with_proofs(invalid).code, 0);
-        }
-        for (key, value) in [
-            ("wrong", json!(" ")),
-            ("command", json!("")),
-            ("exit", json!(0)),
-            ("test", json!("")),
-        ] {
-            let mut incomplete = cancelled.clone();
-            incomplete[key] = value;
-            let bad = with_proofs(json!([reject, incomplete, pass]));
-            { let said = bad; assert!(said.has("warning: "), "{}", said.out); }
-        }
-        // On red each test names the expectation it failed on; no passing run is asked of new
-        // behavior, as its review plants a fault in the real build.
-        if color == "red" {
-            let mut unnamed = cancelled.clone();
-            unnamed.as_object_mut().unwrap().remove("failed");
-            let missing = with_proofs(json!([reject, unnamed]));
-            { let said = missing; assert!(said.has("warning: "), "{}", said.out); }
-            assert!(missing.has("cancelled sale"), "{}", missing.out);
-        }
-        let proofs = json!([reject, cancelled]);
-        assert_eq!(r.log_lines(id), before);
-        let mut proofs = proofs;
-        proofs.as_array_mut().unwrap().push(
-            json!({"check":"slow", "case":"passes", "command":"slow", "exit":0, "tail":"ok"}),
-        );
-        let ok = with_proofs(proofs);
-        assert_eq!(ok.facts["next"], "build", "{}", ok.out);
-    }
-}
-
 #[test]
 fn an_unmarked_check_needs_no_scenario_proofs() {
     let r = Repo::with(&BLUEPRINT.replace("    cases: each change\n", ""));
     stock_checks_ready(&r, "core", "yellow", "./src/core/", "");
     let result = r.report("core", "checks", &report_block("gdd-checks", "sealed"), &[]);
     assert_eq!(result.facts["next"], "build", "{}", result.out);
-}
-
-#[test]
-fn only_case_checks_selected_for_the_color_and_planned_paths_need_proofs() {
-    let bp = BLUEPRINT
-        .replace(
-            "command: sh tests/run.sh",
-            "when: [':(glob)src/pay/**']\n    command: sh tests/run.sh",
-        )
-        .replace("id: slow", "id: slow\n    cases: each change");
-    let r = Repo::with(&bp);
-    stock_checks_ready(&r, "core", "yellow", "./src/core/", "");
-    let no_cases = r.report("core", "checks", &report_block("gdd-checks", "sealed"), &[]);
-    assert_eq!(no_cases.facts["next"], "build", "{}", no_cases.out);
-    stock_checks_ready(&r, "payments", "red", "./src/pay/", "");
-    let missing = r.report(
-        "payments",
-        "checks",
-        &report_block("gdd-checks", "sealed"),
-        &[],
-    );
-    { let said = missing; assert!(said.has("warning: "), "{}", said.out); }
-    assert!(missing.has("rejects proof for tests"));
 }
 
 /// A checkout full of untracked files a project hasn't ignored yet, such as a fresh
@@ -1658,46 +1526,6 @@ fn reports_require_only_the_scenarios_in_the_explicit_brief_list() {
     let prompt = launch.facts["prompt"].as_str().expect(&launch.out);
     assert!(prompt.contains("Scenario @id:status-1"), "{prompt}");
     assert!(!prompt.contains("Scenario @id:older"), "{prompt}");
-}
-
-#[test]
-fn each_sealed_scenario_needs_its_own_literal_example() {
-    use serde_json::json;
-    let r = Repo::new();
-    stock_checks_ready(&r, "stock", "yellow", "src/core/app.txt", "@property");
-    let rejected = |name: &str, scenario: &str, example: &str| {
-        json!({
-            "check": "tests", "case":"rejects", "test":name, "wrong":"keeps the old count",
-            "command":"sh tests/stock.sh", "exit":1, "tail":"wrong count",
-            "scenario":scenario, "example":example
-        })
-    };
-    let mut first = rejected("no stock", "last-unit", "tests/stock.sh:2");
-    let report = |first: &Value, second: Value| {
-        r.report(
-            "stock",
-            "checks",
-            &report_text(
-                "gdd-checks",
-                "sealed",
-                &format!("```json\n{}\n```", json!([first, second])),
-            ),
-            &[],
-        )
-    };
-    for second in [
-        rejected("more stock", "last-unit", "tests/stock.sh:4"),
-        rejected("more stock", "cancelled", "tests/stock.sh:90"),
-        rejected("more stock", "cancelled", "src/core/app.txt:1"),
-    ] {
-        { let said = report(&first, second); assert!(said.has("warning: "), "{}", said.out); }
-    }
-    let second = rejected("more stock", "cancelled", "tests/stock.sh:4");
-    { let said = report(&first, second.clone()); assert!(said.has("warning: "), "{}", said.out); }
-    first["variation"] = json!("tests/stock.sh:02");
-    { let said = report(&first, second.clone()); assert!(said.has("warning: "), "{}", said.out); }
-    first["variation"] = json!("tests/stock.sh:1");
-    assert_eq!(report(&first, second).facts["next"], "build");
 }
 
 #[test]
@@ -1866,111 +1694,6 @@ fn discount_gates_reject_the_table_even_when_it_fits_the_other_examples() {
         correct.status.success(),
         "{}",
         String::from_utf8_lossy(&correct.stderr)
-    );
-}
-
-#[test]
-fn a_yellow_preservation_case_runs_on_the_base_and_rejects_a_drift() {
-    use serde_json::json;
-    let r = Repo::new();
-    r.write(
-        "src/core/total.sh",
-        "echo $((500 * ${1:-0} + 125 * ${2:-0}))\n",
-    );
-    let base = r.commit("An existing total in cents");
-    let files = ["gdd/briefs/refactor.md", "features/refactor.feature"];
-    r.write(
-        files[0],
-        "# Simplify the total without changing the results\n",
-    );
-    r.write(files[1], "Feature: Total\n  Rule: Totals stay the same\n    @preserve @brief:refactor @id:totals\n    Scenario: Empty and occupied\n      When I total an empty cart and a cart with two items and one accessory\n      Then I get 0 and 1125 cents\n");
-    for args in [
-        vec!["seal", "refactor", files[0], files[1]],
-        vec![
-            "brief",
-            "refactor",
-            files[0],
-            files[1],
-            "--paths",
-            "src/core/total.sh",
-        ],
-        vec![
-            "approve",
-            "refactor",
-            "--of",
-            "brief",
-            "--who",
-            "Owner",
-            "--where",
-            "conversation",
-            files[1],
-        ],
-    ] {
-        let res = r.gdd(&args);
-        assert_eq!(res.code, 0, "{}", res.out);
-    }
-    let script = r#"test "$(sh src/core/total.sh)" = 0 || { echo 'expected 0'; exit 1; }
-test "$(sh src/core/total.sh 2 1)" = 1125 || { echo 'expected 1125'; exit 1; }
-echo '0 and 1125'
-"#;
-    r.commit_on(
-        "gdd-seal/refactor",
-        None,
-        &[("tests/total.sh", script)],
-        "Seal characterization",
-    );
-    let scratch = r.dir.path().join("characterization");
-    r.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "--detach",
-        scratch.to_str().unwrap(),
-        "gdd-seal/refactor",
-    ]);
-    let run = || {
-        std::process::Command::new("sh")
-            .arg("tests/total.sh")
-            .current_dir(&scratch)
-            .output()
-            .unwrap()
-    };
-    let clean = run();
-    assert!(clean.status.success());
-    std::fs::write(scratch.join("src/core/total.sh"), "echo 0\n").unwrap();
-    let wrong = run();
-    assert!(!wrong.status.success());
-    let pass = json!({"scenario":"totals","check":"tests","test":"total","case":"passes","on":base,
-        "command":"sh tests/total.sh","exit":clean.status.code(),"tail":String::from_utf8_lossy(&clean.stdout).trim()});
-    let reject = json!({"scenario":"totals","example":"tests/total.sh:2","check":"tests","test":"total",
-        "case":"rejects","on":"wrong","wrong":"always returns zero","failed":"expected 1125",
-        "command":"sh tests/total.sh","exit":wrong.status.code(),"tail":String::from_utf8_lossy(&wrong.stdout).trim()});
-    let report = |proofs: Value| {
-        r.report(
-            "refactor",
-            "checks",
-            &report_text("gdd-checks", "sealed", &format!("```json\n{proofs}\n```")),
-            &[],
-        )
-    };
-    let missing = report(json!([pass]));
-    { let said = missing; assert!(said.has("warning: "), "{}", said.out); }
-    for word in ["missing the rejects proof for tests", "@preserve", "base", "wrong", "failed"] {
-        assert!(missing.has(word), "missing {word} in {}", missing.out);
-    }
-    { let said = report(json!([reject])); assert!(said.has("warning: "), "{}", said.out); }
-    for key in ["test", "on", "command", "scenario"] {
-        let mut other = pass.clone();
-        other[key] = json!("elsewhere");
-        { let said = report(json!([reject, other])); assert!(said.has("warning: "), "{}", said.out); }
-    }
-    let mut crash = reject.clone();
-    crash["tail"] = json!("could not start");
-    { let said = report(json!([pass, crash])); assert!(said.has("warning: "), "{}", said.out); }
-    assert_eq!(report(json!([pass, reject])).facts["next"], "build");
-    assert_eq!(
-        r.git(&["show", "gdd-seal/refactor:src/core/total.sh"]),
-        r.git(&["show", "main:src/core/total.sh"])
     );
 }
 

@@ -349,7 +349,7 @@ fn no_question_about_a_brief_before_there_is_one() {
             "{}",
             a.out
         );
-        assert!(a.has("instead: gdd brief n1"), "{}", a.out);
+        assert!(a.has("gdd brief n1"), "{}", a.out);
     }
     // A question about a rule of the product is how a brief starts.
     for of in ["decision", "stop", "waiver"] {

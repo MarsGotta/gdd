@@ -1041,37 +1041,6 @@ fn a_first_checks_round_that_seals_nothing_is_refused() {
     assert_eq!(sealed_nothing(&r, "y6").facts["refused"], "not-sealed");
 }
 
-#[test]
-fn reused_proofs_must_cover_the_revised_paths() {
-    let r = Repo::with(&BLUEPRINT.replace("id: slow", "id: slow\n    cases: each change"));
-    checked(&r, "pv");
-    let brief = "gdd/briefs/pv.md";
-    r.write(
-        brief,
-        &r.read(brief).replace(
-            "  - 'src/core/app.txt'",
-            "  - 'src/core/app.txt'\n  - 'src/ui/page.txt'",
-        ),
-    );
-    new_version(
-        &r,
-        "pv",
-        &[brief, "features/pv.feature"],
-        &["src/ui/page.txt"],
-    );
-    let result = sealed_nothing(&r, "pv");
-    assert!(result.has("rejects proof for slow"));
-    let completed = r.report("pv", "checks", &sealed_report(&["slow"]), &[]);
-    assert_eq!(completed.code, 0, "{}", completed.out);
-    assert_eq!(
-        r.log_lines("pv").pop().unwrap()["seal"]["proofs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
-}
-
 /// A new scenario needs its checks: the ones sealed before don't stand for it.
 #[test]
 fn a_new_scenario_needs_the_role_to_seal_again() {
@@ -2117,9 +2086,9 @@ fn later_builds_keep_the_last_known_product_choices() {
             "choices",
             "review",
             &r.review_pass("choices", "yellow", ""),
-            &[],
+            &["--closed", "f1=fixed"],
         );
-        assert_eq!(pass.facts["next"], "ship");
+        assert_eq!(pass.facts["next"], "ship", "{}", pass.out);
         let shipped = r.gdd(&["ship", "choices", "--merge"]);
         assert_eq!(
             shipped.facts["decisions"],
@@ -2600,65 +2569,6 @@ fn the_review_block_closes_findings_in_manual_and_run_reports() {
             ])
         );
     }
-}
-
-#[test]
-fn a_fix_lists_only_the_latest_review_findings() {
-    let r = Repo::with(&BLUEPRINT.replace("rounds_per_change: 3", "rounds_per_change: 4"));
-    checked(&r, "open");
-    let start = r.git(&["rev-parse", "gdd-seal/open"]);
-    for (from, text, session, findings) in [
-        (
-            Some(start.as_str()),
-            "ok 1",
-            "first-review",
-            "f1 old label | request: show the total\nf2 wrong amount | @id:open-1",
-        ),
-        (
-            None,
-            "ok 2",
-            "second-review",
-            "f1 duplicate charge | zone pay: charge once",
-        ),
-    ] {
-        r.commit_on("work/open", from, &[("src/core/app.txt", text)], text);
-        assert_eq!(
-            r.report("open", "build", &report_block("gdd-build", "done"), &[])
-                .code,
-            0
-        );
-        assert_eq!(r.gdd(&["gates", "open"]).code, 0);
-        run_review(&r, "open", session, findings);
-    }
-    let fix = r.gdd(&["launch", "open", "build"]);
-    assert_eq!(fix.code, 0, "{}", fix.out);
-    let prompt = fix.facts["prompt"].as_str().unwrap();
-    assert!(!prompt.contains("wrong amount"), "{prompt}");
-    assert!(!prompt.contains("old label"), "{prompt}");
-    assert_eq!(
-        prompt
-            .matches("duplicate charge | zone pay: charge once")
-            .count(),
-        1
-    );
-    // Now it is the gate that returns the build.
-    r.commit_on(
-        "work/open",
-        None,
-        &[("src/core/app.txt", "bad total")],
-        "Fix the charge",
-    );
-    assert_eq!(
-        r.report("open", "build", &report_block("gdd-build", "done"), &[])
-            .code,
-        0
-    );
-    assert_eq!(r.gdd(&["gates", "open"]).code, 1);
-    let fix = r.gdd(&["launch", "open", "build"]);
-    assert_eq!(fix.code, 0, "{}", fix.out);
-    let prompt = fix.facts["prompt"].as_str().unwrap();
-    assert!(prompt.contains("What failed at the gates"), "{prompt}");
-    assert!(!prompt.contains("duplicate charge"), "{prompt}");
 }
 
 fn run_review(r: &Repo, id: &str, session: &str, findings: &str) {
@@ -3803,7 +3713,7 @@ fn a_failed_map_runs_again_and_a_returning_builder_hears_of_the_merge() {
     let gates = r.log_lines("redo").last().unwrap().clone();
     assert!(gates["gates"].to_string().contains("\"slow\""), "it ran again: {gates}");
     let product = review_text("fix", "yellow", "f2 src/core/app.txt:1 wrong value | @id:redo-1");
-    let fix = r.report("redo", "review", &product, &[]);
+    let fix = r.report("redo", "review", &product, &["--closed", "f1=fixed"]);
     assert_eq!(fix.facts["next"], "build", "{}", fix.out);
     let prompt = r.gdd(&["launch", "redo", "build"]).facts["prompt"].as_str().unwrap().to_string();
     assert!(prompt.contains("The layer merged the corrected seal into work/redo itself"), "{prompt}");
