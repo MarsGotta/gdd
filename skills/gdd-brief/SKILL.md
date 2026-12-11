@@ -11,9 +11,9 @@ metadata:
 
 ## One request, one change
 
-Brief one goal and one nature. Keep the person's request in their words. If it mixes goals or natures, or they ask for parts, use `references/proposing-parts.md`. Keep the request whole until they agree to a split. For a ticket, open `references/from-a-ticket.md`.
+Brief one goal and one nature. Keep the person's request in their words. If it mixes goals or natures, or a usable first piece could come before the rest, propose parts as `references/proposing-parts.md` says. Keep the request whole until they agree to a split. For a ticket, open `references/from-a-ticket.md`.
 
-For a first manual `new` or `debt` brief above green, the layer requires a recorded answer about parts, an agreed part named with `--part-of`, or `gdd brief <id> --one-thing "<why it is one thing>"`. Give a reason of at least three words, such as what the parts need from each other to be usable. The layer exempts retirements and fixes linked to shipped changes. Keep a change to four to eight scenarios. On red before the project ships its first `new` change, or past the plan's `scenarios_per_change`, only the person's answer can say a `new` request is one thing: ask with how many scenarios it holds and propose parts.
+Keep a change to four to eight scenarios. Past the plan's `scenarios_per_change` only the person can say the request is one thing: ask with how many scenarios it holds and propose parts.
 
 Ask one question at a time. State the decision and your proposed answer in words the person can answer with a yes. Record the question when you send it and keep their answer. Resolve detail within the agreed goal yourself when it is yours to decide. Ask the person when it would change the goal, an agreed rule or a protected decision.
 
@@ -27,7 +27,7 @@ gdd goal <goal-id> "<what for>" --know "<how they will know>" --where "<where th
 
 A `new` change needs a recorded goal. Link it with `gdd brief <id> <files> --goal <goal-id> --nature new`. Several changes can serve that goal. The other natures start from the scenarios the project already has, and need no new goal. Keep a link to an existing goal when the work serves it.
 
-Choose the nature by what the request changes. The Conventional Commits names below help classify it. Pass the nature to `gdd brief` and follow `gdd next <id>` for the route. An older plan keeps its contract's workflow.
+Choose the nature by what the request changes. The Conventional Commits names below help classify it. Pass the nature to `gdd brief` and follow `gdd next <id>` for the route.
 
 | Nature | Conventional Commit | Work to arrange |
 |---|---|---|
@@ -66,7 +66,7 @@ Before writing scenarios, answer these questions from the request, constitution,
 
 Keep the answers in the rules, scenarios and decisions they affect. On yellow and red, if you need a reference before briefing, use `gdd ask <id> --of context` and take any design or prototype they give you through Prepare. An earlier context answer still counts, even when they had nothing to add. If you only need the reference for a new gate, include it in the question before checks when Next asks for it.
 
-A brief without a path estimate starts provisional. Treat that yellow as a guess. An optional estimate goes in `gdd brief <id> --paths <path>...`. After each build the layer reads the touched paths for the color and the gates. It keeps protection and explicit raises, and warns about overlap with open work. Judge risk Git cannot see, such as an effect on protected data. Mark irreversible effects with `No way back: <why>`. They make the change red and only the person can confirm shipping it. You may raise the color with `gdd brief <id> --color <color> --why "<reason>"`.
+A brief without a path estimate starts provisional. Treat that yellow as a guess. An optional estimate goes in `gdd brief <id> --paths <path>...`. After each build the layer reads the touched paths for the color and the gates, and warns about overlap with open work. Judge risk Git cannot see, such as an effect on protected data. Mark irreversible effects with `No way back: <why>`. They make the change red and only the person can confirm shipping it. You may raise the color with `gdd brief <id> --color <color> --why "<reason>"`.
 
 ## Choose what to check
 
@@ -74,26 +74,22 @@ For each scenario, propose the lowest rung that can see its outcome. Reuse the g
 
 ## Record and hand off
 
-When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<id>.md`. Leave out path, zone and color estimates unless one helps explain a decision. Keep the scenario ids, links and choices the person needs to read. Fill the required Closing it fields from the recorded goal and write the way back in the form the layer asks for. Keep goal evidence in the goal record when revising a brief.
+When the route needs a brief file, start from `assets/brief.md` in `gdd/briefs/<id>.md`. Keep the scenario ids, links and choices the person needs to read. Fill the required Closing it fields from the recorded goal and write the way back in the form the layer asks for.
 
-Record the brief and scenario files with `gdd brief <id> <files>`, including its nature and goal as applicable. A new red brief gets a seal. If the change already has a seal, put revisions there with `gdd seal <id> <files>` before recording them. Mention the oldest goals awaiting a verdict and keep the new work moving. Compare overlapping scenarios and goals for disagreements to take to the person before building. Overlapping files can wait until merge.
+Record the brief and scenario files with `gdd brief <id> <files>`, including its nature and goal. The checks role gets the change's branch and commits its checks there, and a brief or scenario edit after that blocks the gates. On red the layer seals the files on `gdd-seal/<id>` instead and the person confirms the scenarios before checks. Mention the oldest goals awaiting a verdict and keep the new work moving. The layer judges a clash only when two open changes share a scenario, a feature file or a rule. Bring a contradiction to whoever decides before building.
 
-For observed behavior, start with `gdd brief <id> --nature debt` without feature files. Give each observed scenario an `@id` and `@observed` in the project copy that holds the change log. Have the person run `gdd confirm <id> <scenario> --who <person>` before sealing the confirmed scenario.
+For observed behavior, start with `gdd brief <id> --nature debt` without feature files. Give each observed scenario an `@id` and `@observed` in the project copy that holds the change log. Have the person run `gdd confirm <id> <scenario> --who <person>`.
 
-### Reading the brief
+### Before checks
 
-Follow `gdd next <id>`. For a new `gdd/2` brief, checks reads the scenarios against the goal in the same launch. Answer a question the goal settles. Revise the brief when a contradiction or missing value blocks a check. Small doubts go to the builder. Bring red scenarios to the person for confirmation. The plan can ask for brief approval on any color. A new gate also needs brief approval.
-
-`gdd judge <id> scenarios` gets the sealed brief and feature files. Its draft changes the affected scenarios. If a gap calls for a prose edit, make that edit in the current brief, then seal and log the revision.
-
-Earlier briefs and `gdd/1` plans keep their separate reading. If Next calls for it, follow [the reading instructions](../gdd-review/references/brief.md).
+Follow `gdd next <id>`. The checks role reads the scenarios against the goal in its own launch. If a contradiction or missing value blocks a check, it stops and you settle it against the goal or revise the brief; small doubts go to the builder. `gdd judge <id> scenarios` drafts scenario changes from the sealed brief. If a gap calls for a prose edit, make it in the current brief and record it with `gdd brief`. The plan can ask for brief approval on any color, and a new gate always does.
 
 ### Asking for approval
 
 If the color calls for no brief approval, tell the person in one sentence what the change will do, including any assumption they might correct, and go on.
 
-When approval is due, explain what the change will do in the person's language. Start with the rules they'll notice, theirs in their words and then yours marked as yours. Include each added or changed rule, each assumption and each scenario without a rule once. Include how they will know the goal helped and where they will look. For work without a goal verdict, include its close condition. Give them any decision still open and end with one question a yes answers.
+When approval is due, explain what the change will do in the person's language. Start with the rules they'll notice, theirs in their words and then yours marked as yours. Include each added or changed rule, each assumption and each scenario without a rule once. Include how they will know the goal helped and where they will look. Give them any decision still open and end with one question a yes answers.
 
-Name the files with their scenarios. Show the files beside the message when you group rules, and on red always show them as sealed. For a sealed brief, recommend approval on a pull request from `gdd-seal/<id>`. Leave that request unmerged so the approved files ship with the change. Send the message you recorded with `gdd ask <id> --of brief "<question>" --message .gdd/approval.txt` as written.
+Name the files with their scenarios and show them beside the message. On red, recommend approval on a pull request from `gdd-seal/<id>` and leave it unmerged so the approved files ship with the change. Send the message you recorded with `gdd ask <id> --of brief "<question>" --message .gdd/approval.txt` as written.
 
-If the person edits the brief, a role stops or the color rises, open `references/brief-versions.md` before revising it.
+If the person edits the brief or the color rises, open `references/brief-versions.md` before revising it.

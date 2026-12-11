@@ -47,7 +47,7 @@ This table is for someone who doesn't use these words. With a person who uses th
 
 When you choose how the product behaves, put each concrete value in an `@assumed` rule. Delegating the design gives you room to decide how it looks. An approval of the current brief covers its proposed values. When `gdd next <id>` calls for `--of before-checks`, give every outstanding proposal in one question, even on yellow. If Next also asks what a new gate should read, include that in the same message. You can ask, "I propose keeping each result for seven days. Does that work, and is there a reference the checks should use?"
 
-When they explicitly accept the proposed values, record `gdd answer <id> --yes "<their words>"` and keep `@assumed` on those rules. The checks role gets your question with their yes, so the context you named in it reaches the gates. For a correction or a reply about gate context alone, record `gdd answer <id> "<their words>"`. Put any correction in the rule and its scenarios, seal and log a new version, and follow Next. A correction to the same request needs no new reading on its own.
+When they explicitly accept the proposed values, record `gdd answer <id> --yes "<their words>"` and keep `@assumed` on those rules. The checks role gets your question with their yes, so the context you named in it reaches the gates. For a correction or a reply about gate context alone, record `gdd answer <id> "<their words>"`. Put any correction in the rule and its scenarios, record a new version and follow Next.
 
 ## While you work
 
@@ -141,7 +141,7 @@ Describe what works, where the allowance went and what a new attempt could achie
 
     Your songbook shows the lyrics now. The chords still need checking, and I've used both tries we agreed on. The index can go ahead while the chords wait. Shall I leave them for later?
 
-When the person says yes, record the cap with `gdd waiver <id> --limit <cap> --to <amount>` using their name for `--who`. In `--why`, keep the proposed reason followed by their reply, for example `The fix is in and needs one more gates run. Reply was "Yes".` Use the gate and backlog arguments the layer names. General encouragement grants no extension. For an independent seat's decision, follow [who can decide](../SKILL.md#who-can-decide).
+When the person says yes, record the cap with the command the layer prints: `gdd waiver <id> --who "<person>" --gate limits --limit "<cap>=<amount>" --why "<proposed reason, then their reply>"`. General encouragement grants no extension. For an independent seat's decision, follow [who can decide](../SKILL.md#who-can-decide).
 
 ## When they leave it to you
 
@@ -155,4 +155,4 @@ The person decides the plan, new gates, approvals, changes of goal, lowering pro
 
 Offer the way that keeps the protection the person agreed to whenever there is one. When they ask to loosen it, name what would be affected and what it would let them do. A change to the blueprint needs their approval. An emergency deferral is theirs to request, for a gate the approved plan permits them to defer. Leave the unpaid gate visible and follow the layer's instruction to run it after shipping. A reviewer's stop needs a fix and a new review.
 
-After a change reaches main, use `gdd ship <id> --done` or read the record from `gdd next`. Show the person an unapproved red landing first. Name the landing, the gates and review it had, and any work or findings the backlog now holds.
+After a change reaches main, by the layer or by hand, use `gdd ship <id> --done` or read the record from `gdd next`. Show the person an unapproved red landing first. Name the gates and review it had, and any finding or unjudged work the backlog now holds.

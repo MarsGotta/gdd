@@ -18,7 +18,7 @@ A **gate** judges whether scenarios hold. It can be a machine, a reviewer or a p
 - **An agent that loads skills.** Claude Code, Codex or Antigravity.
 - **macOS or Linux.** Nobody has tried it on Windows yet.
 - **You, or your team.** GDD works on your own or with a team. With a team, agree who owns the protected paths and who can approve the plan or loosen a gate. On your own, those decisions are yours.
-- **Models for each kind of work.** The plan names each environment's models. The layer uses light for mechanical work, standard for building and writing checks and deep for reviews, cold readings and judgments. Cold readings and judgments run read-only. Protected work and a fresh attempt after a repetition can raise the level.
+- **Models for each kind of work.** The plan names each environment's models. The layer uses light for mechanical work, standard for building and writing checks and deep for reviews and judgments. Judgments run read-only. Protected work and a fresh attempt after a repetition can raise the level.
 - **Protected branches, if your platform has them.** The skills work without them, but then nothing stops the agent from touching what judges it ([what they don't guarantee](#what-they-dont-guarantee)).
 
 ## 1. Install the skills
@@ -71,15 +71,15 @@ The three files hold the plan.
 
 A brief without an estimate starts provisional (yellow). After build, the touched paths determine the color, with protection and explicit raises still holding. Trust (green) is earned. If you have a Markdown plan, `gdd upgrade-blueprint` updates its contract, and `gdd upgrade-blueprint --split` moves it to the three files for your approval.
 
-Approve the plan before starting a change. A new plan can start with just the seal. The first new change brings the floor and the gate that checks its scenario. The floor is a form gate that checks the work and its boundaries and a start gate that starts the product and shows real data. You approve new gates with the brief, and shipping records that yes for the resulting plan. For protected work, a new gate has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
+Approve the plan before starting a change. The first new change needs the floor: a form gate that checks the work and its boundaries and a start gate that starts the product and shows real data. A plan change takes effect with your yes, and the work under way outside red reads it when it is judged. On red work, a new gate is approved with the brief and has to reject a planted fault and pass. A reviewer looks at paths the machine gates missed. Red product work waits for its gate. Where the work touches CI, the plan or the gates’ tools or configuration, you review it yourself.
 
 ## 3. Ask for a change
 
-Give your assistant the request in your words. A change has one goal and one nature. If a judgment suggests splitting the work, your assistant brings you the proposal. Several changes can share a goal. Tell your assistant how you'll know it helped and where you'll look, so it can record that with `gdd goal`.
+Give your assistant the request in your words. A change has one goal and one nature. If the work could be split, your assistant brings you the proposal. Several changes can share a goal. Tell your assistant how you'll know it helped and where you'll look, so it can record that with `gdd goal`.
 
 New behavior needs a goal and scenarios. New work and fixes need a rejecting proof for each scenario. A fix also needs a regression check that fails on the base. Tidying, text and surrounding work use the existing behavior. Changes to checks and work on known debt go to the checks role. An undo takes its revert to the gates. Mark the retirement when a change takes away behavior somebody relied on.
 
-Your assistant starts `gdd run <id>` and follows its JSON lines. The layer launches the work it can and records each result. A fresh call to `gdd judge <id> <kind>` handles one judgment, such as drafting scenarios or comparing two goals. When the run reports `waiting`, the assistant puts the decision in your words, records your reply with the command the event gives and resumes the run.
+Your assistant starts `gdd run <id>` and follows its JSON lines. The layer launches the work it can and records each result. A fresh call to `gdd judge <id> <kind>` handles one judgment, such as drafting scenarios. When the run reports `waiting`, the assistant puts the decision in your words, records your reply with the command the event gives and resumes the run.
 
 <a id="4-close-a-change-in-use"></a>
 
@@ -106,9 +106,9 @@ A `stopped` event gives the reason and the way forward. Your assistant brings yo
 | `gdd` | Assistant | Follows the layer's run, explains decisions and records your replies. |
 | `gdd-prepare` | Assistant with you | Protection, inventory and plan approval. |
 | `gdd-brief` | Assistant at Brief | Goal, nature and scenarios for a change. |
-| `gdd-checks` | Checks agent | Sealed checks and gate setup. |
+| `gdd-checks` | Checks agent | The checks, written before the build, and gate setup. |
 | `gdd-build` | Builder | The change and its evidence. |
-| `gdd-review` | Reviewer with a clean context | Reads the brief or judges the change. |
+| `gdd-review` | Reviewer with a clean context | Judges the change, in two rounds at most. |
 | `gdd-close` | Assistant with you | Evidence and verdict for a goal in use. |
 | `gdd-adjust` | Assistant with you | Gate evidence and proposals about the plan. |
 
@@ -118,7 +118,7 @@ Area-specific guidance lives in [the recipes](gdd-recipes/). File formats and te
 
 ### What the platform enforces
 
-With the `rule` guarantee, the agents follow the skills and the seal detects changed files. With the `platform` guarantee, protected branches, required checks and a person's approval can enforce the rules outside the builder's reach. The plan records which guarantee you have.
+With the `rule` guarantee, the agents follow the skills and the gates detect changed files. With the `platform` guarantee, protected branches, required checks and a person's approval can enforce the rules outside the builder's reach. The plan records which guarantee you have.
 
 ## Keeping them in line
 
