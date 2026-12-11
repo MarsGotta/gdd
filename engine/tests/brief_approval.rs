@@ -502,8 +502,7 @@ fn asking_again_carries_the_lines_of_the_approval_message() {
     assert!(say.contains("write the approval message to a file"), "{say}");
 }
 
-/// The message that asks for a brief's yes is counted before it goes, by the limit of its color:
-/// 200 words on yellow, 250 on red.
+/// The approval message warns at 200 words on yellow and 250 on red.
 #[test]
 fn the_message_that_asks_for_a_briefs_approval_is_counted_by_its_color() {
     let r = Repo::new();
@@ -515,12 +514,14 @@ fn the_message_that_asks_for_a_briefs_approval_is_counted_by_its_color() {
     };
     let ask = |id: &str, extra: &[&str]| r.gdd_as_is(&[&["ask", id, "--of", "brief", "Approve it?"][..], extra].concat());
     let unsent = ask("y1", &[]);
-    assert_eq!(unsent.facts["refused"], "message-uncounted", "{}", unsent.out);
+    assert_eq!(unsent.code, 0, "{}", unsent.out);
+    assert_eq!(unsent.facts["message_warning"], "message-uncounted", "{}", unsent.out);
     for said in ["the lines the layer printed for the approval", "in the person's words", "what is in the files stays there", "--message .gdd/approval.txt", "rule: The app reports its status"] {
         assert!(unsent.has(said), "{said}: {}", unsent.out);
     }
     let long = ask("y1", &["--message", &message(201)]);
-    assert_eq!(long.facts["refused"], "too-long", "{}", long.out);
+    assert_eq!(long.code, 0, "{}", long.out);
+    assert_eq!(long.facts["message_warning"], "too-long", "{}", long.out);
     assert!(long.has("has 201 words") && long.has("200 at most"), "{}", long.out);
     let file = message(200);
     let asked = ask("y1", &["--message", &file]);
@@ -536,7 +537,7 @@ fn the_message_that_asks_for_a_briefs_approval_is_counted_by_its_color() {
     red(&r);
     let n = ok(&r, &["next", "lines"]);
     assert!(n.facts["state"]["next"]["command"].as_str().unwrap().contains("--message "), "{}", n.out);
-    assert_eq!(ask("lines", &["--message", &message(251)]).facts["refused"], "too-long");
+    assert_eq!(ask("lines", &["--message", &message(251)]).facts["message_warning"], "too-long");
     assert_eq!(ask("lines", &["--message", &message(250)]).code, 0);
 }
 

@@ -221,6 +221,7 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
         *n = (*n).max(used);
     }
     let mut waivers = Vec::new();
+    let mut amounts = Vec::new();
     for (key, used) in grants {
         let to = match key {
             "rounds_per_change" | "runs_before_review" => (used + 1).to_string(),
@@ -228,12 +229,28 @@ pub fn cap_spent(id: &str, lim: &Limits) -> Next {
             _ => "<agreed amount>".into(),
         };
         waivers.push(format!("gdd waiver {id} --who <person> --gate {key} --why \"<their words>\" --backlog <item> --limit {key} --to {to}"));
+        let amount = if key == "fix_rounds_per_gate" { (used + 1).to_string() } else { to };
+        amounts.push(format!("{key}={amount}"));
     }
     let rounds = lim.line("rounds_per_change", "rounds").map_or(0, |line| line.used as i64);
     let version = if lim.brief_versions == 1 { "version" } else { "versions" };
     let mut work = format!("{} brief {version}, {rounds} rounds", lim.brief_versions);
     if !lim.repetitions.is_empty() {
         work.push_str(&format!(". Repeated obstacles include {}", lim.repetitions.join(", ")));
+    }
+    if lim.agile {
+        let ask = format!("gdd ask {id} --of waiver \"<what is blocked and what would help>\"");
+        let split = if log_kind(id) == LogKind::Change {
+            format!("\nSplit: gdd ask {id} --of parts \"<proposed parts and what each delivers>\"")
+        } else {
+            String::new()
+        };
+        let grants = amounts.join(",");
+        let keep = continue_at_limit(id, &grants);
+        return blocked("stopped", "cap-spent",
+            format!("No new round. {}. {work}.{split}\nAsk: {ask}\nContinue: {keep}", spent.join(", ")),
+            ask,
+        );
     }
     let options = format!(
         "Ask whoever decides with gdd ask {id} --of waiver \"<what is blocked and what would help>\". To continue, the person or their seated agent records the reason with {}",
@@ -336,10 +353,16 @@ pub fn ask_again_with(lines: &[String]) -> String {
 }
 
 /// The person's reply records either the extra attempt offered or the choice to wait.
-pub(crate) fn limit_reply(id: &str) -> String {
-    let grant = format!(
-        "gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>"
-    );
+pub(crate) fn continue_at_limit(id: &str, amounts: &str) -> String {
+    format!("gdd waiver {id} --who \"<person or seated agent>\" --gate limits --limit \"{amounts}\" --why \"<their words>\"")
+}
+
+pub(crate) fn limit_reply(id: &str, agile: bool) -> String {
+    let grant = if agile {
+        continue_at_limit(id, "<cap>=<agreed amount>[,<cap>=<agreed amount>]")
+    } else {
+        format!("gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>")
+    };
     let defer = format!("gdd answer {id} \"<their words>\", then keep the item in the backlog");
     if id == "standing-checks" {
         format!("If they agree to the extra attempt: {grant}. If they choose to wait: {defer}")
@@ -420,7 +443,7 @@ pub(crate) fn next_step(
             _ => String::new(),
         };
         let then = if a.spent_limit {
-            limit_reply(id)
+            limit_reply(id, lim.agile)
         } else if a.of == "brief" {
             // Asking again is a question too: the command that records it comes first.
             format!(
@@ -497,7 +520,7 @@ pub(crate) fn next_step(
         };
         return blocked("stopped", "cap-spent", say, command);
     }
-    if kind == LogKind::Change && p.parts_answer().is_none() {
+    if !lim.agile && kind == LogKind::Change && p.parts_answer().is_none() {
         next.say.push_str(&format!(". Propose parts for the person with gdd ask {id} --of parts \"<proposed parts and what each delivers>\""));
     }
     next

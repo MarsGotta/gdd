@@ -331,7 +331,7 @@ fn order_and_caps(
                         .iter()
                         .any(|w| words.contains(w));
                 match limit {
-                    None if !is_check && about_a_limit => f.push(
+                    None if !is_check && about_a_limit && limits::cap_grants(v).next().is_none() => f.push(
                         line,
                         "warning",
                         "waiver-unseen",

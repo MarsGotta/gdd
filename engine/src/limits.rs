@@ -8,7 +8,18 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn is_cap_waiver(event: &Value) -> bool {
-    crate::log::decision_kind(event) == "waiver" && event["limit"].is_string()
+    crate::log::decision_kind(event) == "waiver"
+        && (event["limit"].is_string() || event["caps"].is_object())
+}
+
+pub(crate) fn cap_grants(event: &Value) -> impl Iterator<Item = (&str, i64)> {
+    let legacy = event["limit"].as_str()
+        .filter(|cap| !cap.is_empty() && cap.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        .zip(number_like(&event["to"]));
+    let bundled = event["caps"].as_object().into_iter().flatten()
+        .filter(|(cap, _)| crate::blueprint::CAP_KEYS.contains(&cap.as_str()))
+        .filter_map(|(cap, to)| Some((cap.as_str(), to.as_i64()?)));
+    legacy.into_iter().chain(bundled)
 }
 
 pub(crate) fn uses_measured_minutes<'a>(bp: &Blueprint, id: &str, events: impl IntoIterator<Item = &'a Value>) -> bool {
@@ -52,6 +63,7 @@ pub struct Limits {
     pub spent: bool,
     pub minutes: i64,
     pub(crate) measured_minutes: bool,
+    pub(crate) agile: bool,
     /// Seconds recorded waiting for a person or a tool's usage limit.
     pub waited: i64,
     pub step_minutes: BTreeMap<String, f64>,
@@ -267,13 +279,8 @@ impl Tally {
             self.asked = t;
             self.waiting = true;
         }
-        if crate::log::decision_kind(v) == "waiver"
-            && let Some(cap) = v.get("limit").and_then(Value::as_str)
-            && !cap.is_empty()
-            && cap.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-            && let Some(to) = v.get("to").and_then(number_like)
-        {
-            self.raised.insert(cap.to_string(), to);
+        if is_cap_waiver(v) {
+            self.raised.extend(cap_grants(v).map(|(cap, to)| (cap.to_owned(), to)));
         }
         let st = counted_step(v);
         if self.shipped.is_none() {
@@ -305,7 +312,7 @@ impl Tally {
         }
         // A person left for afterwards a check those gates failed on: the same build is judged again.
         if crate::log::decision_kind(v) == "waiver"
-            && v.get("limit").is_none()
+            && !is_cap_waiver(v)
             && self.again.iter().any(|c| c == str_of(v, "gate"))
         {
             self.next_up = "gates".into();
@@ -464,7 +471,7 @@ pub fn count(bp: &Blueprint, events: &[&Value], now: i64) -> Limits {
 pub(crate) fn launches_without_step(journal: &[Value]) -> impl Iterator<Item = (&Value, &str, f64)> {
     journal.iter().filter_map(|call| {
         let launch = &call["launch"];
-        if call["command"] != "launch" || call["exit"].as_i64() == Some(0)
+        if call["command"] != "launch" || (call["exit"].as_i64() == Some(0) && !call["report_pending"].is_object())
             || launch["ran"] != true || call["wrote"]["step"].is_string()
         {
             return None;
@@ -481,6 +488,7 @@ pub fn count_entries(bp: &Blueprint, id: &str, entries: &[crate::log::Entry], jo
     let void = crate::log::voided_events(entries);
     let void: Vec<&Value> = void.iter().map(|(_, v)| *v).collect();
     let mut limits = count_with_journal(bp, id, &values, &void, journal, now);
+    limits.agile = bp.gate_key() == "gates" && crate::log::agile(entries);
     limits.repetitions = crate::report::repeated_obstacles(id, entries, bp);
     limits.repetition_notice = crate::report::repeats(id, entries, None, bp);
     limits

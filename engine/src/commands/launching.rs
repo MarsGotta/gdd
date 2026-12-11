@@ -1541,6 +1541,61 @@ fn say_if_quiet(out: &mut Out, seen: &launch::Seen, wait: Duration, output: &Pat
     }
 }
 
+fn restore_git_settings(settings: &super::judging::GitSettings, root: &Path) -> Result<Vec<PathBuf>, String> {
+    use super::judging::LocalFile;
+    use std::{fs, io::Write};
+
+    let (before, after) = settings.repair_snapshot(root)?;
+    let restore = || -> std::io::Result<Vec<PathBuf>> {
+        let changes: std::collections::BTreeSet<_> = before.keys().chain(after.keys())
+            .filter(|path| before.get(*path) != after.get(*path)).cloned().collect();
+        // Remove extra files first, then empty directories. Never remove a tree recursively.
+        for path in changes.iter().rev() {
+            if let Some((_, current, _)) = after.get(path)
+                && before.get(path).is_none_or(|(_, original, _)| {
+                    std::mem::discriminant(original) != std::mem::discriminant(current)
+                        || matches!(current, LocalFile::Link(_)) && original != current
+                })
+            {
+                match current {
+                    LocalFile::Directory => fs::remove_dir(path)?,
+                    _ => fs::remove_file(path)?,
+                }
+            }
+        }
+        for path in &changes {
+            let Some((mode, kind, bytes)) = before.get(path) else { continue };
+            match kind {
+                LocalFile::Directory => {
+                    if !path.is_dir() {
+                        fs::create_dir(path)?;
+                    }
+                    fs::set_permissions(path, mode.clone())?;
+                }
+                LocalFile::Regular => {
+                    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))?;
+                    file.write_all(bytes.as_deref().unwrap_or_default())?;
+                    file.as_file().set_permissions(mode.clone())?;
+                    file.persist(path)?;
+                }
+                LocalFile::Link(target) if !path.is_symlink() => {
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink(target, path)?;
+                    #[cfg(windows)]
+                    if path.parent().unwrap_or(root).join(target).is_dir() {
+                        std::os::windows::fs::symlink_dir(target, path)?;
+                    } else {
+                        std::os::windows::fs::symlink_file(target, path)?;
+                    }
+                }
+                LocalFile::Link(_) => {}
+            }
+        }
+        Ok(changes.into_iter().collect())
+    };
+    restore().map_err(|error| error.to_string())
+}
+
 /// Run the role's command, journal what was seen of it and write its step from its last message.
 fn run_role(
     ctx: &Ctx,
@@ -1571,10 +1626,18 @@ fn run_role(
         .filter(|s| *s > 0);
     // What is left of the change's minutes is the role's time: past it, the cap ran out, not the
     // environment (decision 369).
-    let capped = a.timeout.is_none() && left.is_some();
+    let agile = l.state.limits.agile;
+    let capped = !agile && a.timeout.is_none() && left.is_some();
+    let allowed_seconds = if agile {
+        l.state.limits.line("minutes_per_change", "minutes")
+            .and_then(|line| line.cap)
+            .map(|cap| cap.saturating_mul(60).max(15 * 60))
+    } else {
+        left
+    };
     let timeout = a
         .timeout
-        .unwrap_or(Duration::from_secs(left.unwrap_or(15 * 60) as u64));
+        .unwrap_or(Duration::from_secs(allowed_seconds.unwrap_or(15 * 60) as u64));
     let output = runs.join("output.txt");
     let errors = runs.join("errors.txt");
     out.say(format!("running, standard input closed, output to {} and errors to {}; timeout {} s", output.display(), errors.display(), timeout.as_secs()));
@@ -1590,15 +1653,29 @@ fn run_role(
     let settings = (!reading).then(|| super::judging::GitSettings::read(&ctx.root, id, role)).transpose()?;
     let guard = if reading { "judge" } else { "role" };
     let launched = launch::run_in(argv, &ctx.root, &output, &errors, stdin, timeout, (Some(guard), &l.bp.env()));
-    let unchanged = match (before, settings) {
-        (Some(before), _) => before.check(&ctx.root, id, role),
-        (_, Some(settings)) => settings.check(&ctx.root, id, role),
-        _ => unreachable!("a role always checks its Git settings"),
+    let check_settings = |out: &mut Out| {
+        if let Some(before) = &before {
+            return before.check(&ctx.root, id, role);
+        }
+        let settings = settings.as_ref().expect("a role always checks its Git settings");
+        if matches!(role, "build" | "checks") && log::agile(&l.entries) {
+            let restored = restore_git_settings(settings, &ctx.root).map_err(|error| Fail::refuse(
+                "role-changed-git-settings", format!("could not restore Git settings after {role}: {error}"),
+                format!("have the person inspect and restore the settings, then report the existing {role} for {id}"),
+            ))?;
+            if !restored.is_empty() {
+                let paths: Vec<_> = restored.iter().map(|path| path.strip_prefix(&ctx.root).unwrap_or(path)).collect();
+                let names: Vec<_> = paths.iter().map(|path| path.display().to_string()).collect();
+                out.say(format!("warning: restored Git settings after {role} ({})", names.join(", ")));
+                out.journal.get_or_insert_with(|| json!({}))["git_settings_restored"] = json!(names);
+            }
+        }
+        settings.check(&ctx.root, id, role)
     };
     let seen = match launched {
         Ok(seen) => seen,
         Err(error) => {
-            unchanged?;
+            check_settings(out)?;
             return Err(not_started(out, format!("the tool is unavailable. {error}")));
         }
     };
@@ -1625,7 +1702,10 @@ fn run_role(
         "started": seen.started, "first_output": seen.first_output, "seconds": seen.seconds, "timed_out": seen.timed_out,
         "exit": seen.exit, "tokens": tokens, "usage": if said.usage.is_empty() { Value::Null } else { said.usage_json() },
     });
-    unchanged?;
+    if let Err(fail) = check_settings(out) {
+        let _ = crate::runs::write_new(&runs.join(LAST_MESSAGE), said.text.as_bytes());
+        return Err(fail);
+    }
     say_if_quiet(out, &seen, a.start_wait, &output);
     out.fact("started", seen.started);
     out.fact("seconds", seen.seconds);
@@ -1777,6 +1857,10 @@ fn run_role(
         out.fact("session_id", session.as_str());
     }
     let (line, _) = written?;
+    if line.is_none() && out.journal.as_ref().is_some_and(|entry| entry["report_pending"].is_object()) {
+        crate::runs::write_new(&message, said.text.as_bytes()).map_err(|e| crate::out::io(&message, e))?;
+        out.say(format!("kept the role's message in {}", message.display()));
+    }
     out.fact("line", line);
     Ok(())
 }
@@ -1900,7 +1984,8 @@ fn resume_launch(
 }
 
 pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
-    run_change(ctx, id, "launch", |out| {
+    let mut agile = false;
+    let mut out = run_change(ctx, id, "launch", |out| {
         if role == "seat" {
             return launch_seat(ctx, id, a, out);
         }
@@ -1912,7 +1997,16 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             return Err(Fail::usage("--fresh needs a reason in --why"));
         }
         let l = load_attempt(ctx, id, role, out)?;
-        may_launch(ctx, &l, id, role)?;
+        agile = l.state.limits.agile;
+        if let Err(fail) = may_launch(ctx, &l, id, role) {
+            if l.state.limits.agile && role != "review"
+                && matches!(fail.reason.as_str(), "out-of-order" | "reading-complete" | "reading-due" | "cap-spent")
+            {
+                point_to_next(&l, fail, out);
+                return Ok(());
+            }
+            return Err(fail);
+        }
         let adding_gate = role == "checks" && super::reports::needs_gate_at_launch(ctx, &l)?;
         if role == "checks" {
             super::events::require_before_checks(&l, id, adding_gate)?;
@@ -1976,13 +2070,16 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             let checks_retry = role == "checks" && l.state.progress.checks_retry_level.is_some()
                 && (resuming || !a.run && fresh.is_none());
             let (mut prompt, reviewed) = if resuming && !cut.is_empty() {
-                let why = if cut[0]["refused"] == "timeout" { "your time ran out" } else { "the tool's usage limit stopped you" };
+                let why = if crate::journal::launch_failure(&cut[0]) == "timeout" { "your time ran out" } else { "the tool's usage limit stopped you" };
                 (format!("You were stopped before you finished ({why}). What you did is in your copy and in this session. Carry on from where you stopped and end with your whole report."), None)
             } else if checks_retry {
                 (format!("The checks are still unfinished. Continue writing and sealing them now. {CHECKS_CANNOT}"), None)
             } else {
                 prompt_for(&l, id, role, part, &level, sent_back.as_ref(), fresh.is_some())?
             };
+            if log::agile(&l.entries) && l.state.progress.color_now() != Some("red") {
+                prompt = prompt.replace(super::measuring::PROOF, "one line describing what you measured and what it showed");
+            }
             if role == "build" && log_kind(id) == LogKind::Change {
                 let mut paths = l.state.progress.paths.clone();
                 if let Some((touched, _)) = super::brief::touched_color(ctx, &l)? {
@@ -2050,7 +2147,19 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
             Err(why) => why,
         };
         start(template, Some(&why), false, out)
-    })
+    });
+    if agile && out.refused.as_deref().is_some_and(|reason| matches!(reason,
+        "no-environment" | "no-model" | "not-a-command" | "not-started" | "tool-unavailable" | "resume-failed" | "timeout"
+    )) {
+        let failure = out.refused.take().expect("a failed launch");
+        out.journal.get_or_insert_with(|| json!({}))["launch_failure"] = json!(failure);
+        for line in &mut out.lines {
+            if let Some(why) = line.strip_prefix("refused: ") {
+                *line = format!("launch stopped: {why}");
+            }
+        }
+    }
+    out
 }
 
 fn launch_once(

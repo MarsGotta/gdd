@@ -27,6 +27,10 @@ impl Entry {
     }
 }
 
+pub(crate) fn agile(entries: &[Entry]) -> bool {
+    entries.first().is_none_or(|entry| entry.event().is_some_and(|event| event["flow"] == "agile"))
+}
+
 pub fn parse(text: &str) -> Vec<Entry> {
     text.lines()
         .enumerate()
@@ -450,6 +454,7 @@ fn fields_of(event: &str, step: &str) -> Vec<Field> {
             ("ask", Int, May),
             ("limit", Str, May),
             ("to", NumberLike, May),
+            ("caps", Obj, May),
             // Of the emergency gate: the blob of the approved blueprint it was opened on.
             ("blueprint", Str, May),
             ("blueprint_approval", Int, May),
@@ -740,6 +745,7 @@ pub fn shape(v: &Value, writing: bool) -> (Vec<String>, Vec<String>) {
     for (key, t, need) in fields_of(decision, step) {
         // A role that stopped with CANNOT: leaves no seal and no verdict.
         let need = if stopped && matches!(key, "seal" | "verdict" | "claims" | "findings" | "color")
+            || key == "backlog" && crate::limits::is_cap_waiver(v)
         {
             Need::May
         } else {

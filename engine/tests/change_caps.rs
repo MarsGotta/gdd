@@ -53,7 +53,7 @@ fn waiting_between_steps_spends_none_of_the_changes_minutes() {
     assert_eq!(r.gdd(&["limits", "page"]).facts["minutes"], 0);
 
     let stop = report_text("gdd-build", "stopped", "CANNOT: src/ui/page.txt:1 needs a fixture.");
-    let reported = r.report("page", "build", &stop, &["--seconds", "75"]);
+    let reported = r.report("page", "build", &stop, &["--seconds", "75", "--tokens", "100"]);
     assert_eq!(reported.code, 0, "{}", reported.out);
     // The cap counts what the layer measured, never seconds a report states: here the launch that
     // wrote the step measured 75.
@@ -74,9 +74,51 @@ fn waiting_between_steps_spends_none_of_the_changes_minutes() {
     r.write_as_it_is(journal, &format!("{}{receipt}\n", r.read(journal)));
     let limits = r.gdd(&["limits", "page"]);
     assert_eq!(limits.facts["minutes"], 3, "{}", limits.out);
-    assert_eq!(limits.facts["stop"], serde_json::json!(["minutes"]), "{}", limits.out);
+    assert_eq!(limits.facts["stop"], serde_json::json!(["minutes", "tokens"]), "{}", limits.out);
+    assert_eq!(limits.code, 0, "{}", limits.out);
     let next = r.gdd(&["next", "page"]);
+    assert_eq!(next.code, 0, "{}", next.out);
     assert_eq!(next.facts["state"]["next"]["blocked"], "cap-spent", "{}", next.out);
+    for command in ["gdd ask page --of parts", "gdd ask page --of waiver", "gdd waiver page --who"] {
+        assert!(next.has(command) && limits.has(command), "{command}: {}\n{}", next.out, limits.out);
+    }
+    let launch = r.gdd(&["launch", "page", "build"]);
+    assert_eq!(launch.facts["blocked"], "cap-spent", "{}", launch.out);
+    assert!(launch.facts["prompt"].is_null(), "{}", launch.out);
+    let continuation = r.gdd(&["waiver", "page", "--gate", "limits", "--limit", "minutes_per_change=5,tokens_per_change=200",
+        "--who", "Person", "--why", "Finish the fixture"]);
+    assert_eq!(continuation.code, 0, "{}", continuation.out);
+    let limits = r.gdd(&["limits", "page"]);
+    assert_eq!(limits.facts["caps"]["minutes"]["cap"], 5, "{}", limits.out);
+    assert_eq!(limits.facts["caps"]["tokens"]["cap"], 200, "{}", limits.out);
+    assert_eq!(limits.facts["stop"], serde_json::json!([]), "{}", limits.out);
+    assert_eq!(r.gdd(&["launch", "page", "build"]).code, 0);
+}
+
+#[test]
+fn a_launch_that_cannot_start_keeps_the_diagnostic_as_a_tool_failure() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let run = r.gdd(&["launch", "page", "build", "--run", "--command", "./absent <model> <prompt>"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert_eq!(run.facts["reason"], "not-started", "{}", run.out);
+    assert!(run.facts["refused"].is_null(), "{}", run.out);
+    assert!(r.read("gdd/log/page.engine.jsonl").contains("\"launch_failure\":\"not-started\""));
+}
+
+#[test]
+fn a_build_message_without_a_result_keeps_its_commit_for_judgment() {
+    let r = project(PLAN);
+    brief(&r, "page", "src/ui/page.txt");
+    let head = r.commit_on("work/page", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
+    let report = r.report("page", "build", "```gdd-report\nskill: gdd-build\ncaught: none\n```", &[]);
+    assert_eq!(report.code, 0, "{}", report.out);
+    let entries = r.log_lines("page");
+    let build = entries.last().unwrap();
+    assert_eq!(build["head"], head);
+    assert_eq!(build["report"]["result"], "reported");
+    assert_eq!(build["warnings"][0], "its gdd-report block has no result line");
+    assert_eq!(r.gdd(&["gates", "page"]).code, 0);
 }
 
 #[test]

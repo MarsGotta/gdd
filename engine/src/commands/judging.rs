@@ -1034,8 +1034,8 @@ fn person_reason(l: &Loaded, kind: &str, result: &Value, q: Option<&Value>) -> R
     })
 }
 
-#[derive(PartialEq)]
-enum LocalFile {
+#[derive(Clone, PartialEq)]
+pub(super) enum LocalFile {
     Directory,
     Link(PathBuf),
     Regular,
@@ -1064,10 +1064,11 @@ pub(super) struct GitSettings {
     before: Settings,
     hooks_path: Option<PathBuf>,
     hooks_before: Settings,
+    parent_links: std::collections::BTreeMap<PathBuf, PathBuf>,
 }
 
 /// Each settings file with its permissions, its kind and, when it holds text Git reads, its bytes.
-type Settings = std::collections::BTreeMap<PathBuf, SettingsEntry>;
+pub(super) type Settings = std::collections::BTreeMap<PathBuf, SettingsEntry>;
 type SettingsEntry = (std::fs::Permissions, LocalFile, Option<Vec<u8>>);
 
 /// The first path whose entry differs between two readings.
@@ -1089,7 +1090,11 @@ impl GitSettings {
         let before = Self::shared_settings(root, &git_dir, &common_dir)?;
         let hooks_path = Self::hooks_path(root)?;
         let hooks_before = Self::read_paths(hooks_path.iter().map(|path| (path.clone(), true)), None)?;
-        Ok(Self { git_dir, common_dir, before, hooks_path, hooks_before })
+        let parent_links = before.keys().chain(hooks_before.keys()).chain(hooks_path.iter())
+            .flat_map(|path| path.ancestors().skip(1))
+            .filter_map(|path| Some((path.to_owned(), std::fs::read_link(path).ok()?)))
+            .collect();
+        Ok(Self { git_dir, common_dir, before, hooks_path, hooks_before, parent_links })
     }
 
     fn hooks_path(root: &Path) -> Result<Option<PathBuf>, String> {
@@ -1138,15 +1143,57 @@ impl GitSettings {
             format!("tell the person, have them inspect and restore the Git settings, then relaunch {role} for {id}")))
     }
 
+    pub(super) fn repair_snapshot(&self, root: &Path) -> Result<(Settings, Settings), String> {
+        let mut before = self.before.clone();
+        before.extend(self.hooks_before.clone());
+        let dot_git = root.join(".git");
+        if before.get(&dot_git).is_some_and(|(_, kind, _)| *kind == LocalFile::Directory)
+            && !std::fs::symlink_metadata(&dot_git).is_ok_and(|meta| meta.is_dir())
+        {
+            return Err(format!("{} is no longer a Git directory", dot_git.display()));
+        }
+        let paths = [
+            (root.join(".git"), false),
+            (self.git_dir.join("commondir"), false),
+            (self.git_dir.join("config.worktree"), false),
+            (self.common_dir.join("config"), false),
+            (self.common_dir.join("hooks"), true),
+            (self.common_dir.join("info"), true),
+        ].into_iter().chain(self.hooks_path.iter().map(|path| (path.clone(), true)));
+        let mut after = Settings::new();
+        for (path, recurse) in paths {
+            for parent in path.ancestors().skip(1) {
+                if std::fs::read_link(parent).ok().as_ref() != self.parent_links.get(parent) {
+                    return Err(format!("symbolic link changed at {}", parent.display()));
+                }
+            }
+            after.extend(Self::read_settings([(path, recurse)], None, Some(&before))?);
+        }
+        after.remove(&self.common_dir.join("info").join("refs"));
+        Ok((before, after))
+    }
+
     fn read_paths(paths: impl IntoIterator<Item = (PathBuf, bool)>, skip: Option<&Path>) -> Result<Settings, String> {
+        Self::read_settings(paths, skip, None)
+    }
+
+    fn read_settings(paths: impl IntoIterator<Item = (PathBuf, bool)>, skip: Option<&Path>, before: Option<&Settings>) -> Result<Settings, String> {
+        let same_link = |path: &Path, kind: &LocalFile| before.is_none_or(|old| {
+            old.get(path).is_some_and(|(_, original, _)| kind == original)
+        });
         let mut files = LocalFiles::new();
         for (path, recurse) in paths {
             match std::fs::symlink_metadata(&path) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 _ => Checkout::read_local(&path, recurse, &mut files)?,
             }
-            if recurse && path.is_symlink() && path.is_dir() {
+            if recurse && files.get(&path).is_some_and(|(_, kind)| {
+                matches!(kind, LocalFile::Link(_)) && same_link(&path, kind)
+            }) && path.is_dir() {
                 let target = path.canonicalize().map_err(|error| error.to_string())?;
+                if before.is_some_and(|settings| !settings.contains_key(&target)) {
+                    return Err(format!("{} now resolves to a different directory", path.display()));
+                }
                 Checkout::read_local(&target, true, &mut files)?;
             }
         }
@@ -1154,7 +1201,8 @@ impl GitSettings {
             files.remove(skip);
         }
         files.into_iter().map(|(path, (permissions, kind))| {
-            let text = kind == LocalFile::Regular || matches!(kind, LocalFile::Link(_)) && path.is_file();
+            let text = kind == LocalFile::Regular
+                || matches!(kind, LocalFile::Link(_)) && same_link(&path, &kind) && path.is_file();
             let bytes = text.then(|| std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display())))
                 .transpose()?;
             Ok((path, (permissions, kind, bytes)))

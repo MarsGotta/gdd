@@ -107,9 +107,11 @@ pub(super) fn pending(l: &Loaded, id: &str) -> R<Option<Value>> {
         "waiver"
             if n.blocked.as_deref() == Some("cap-spent") || ask.is_some_and(|a| a.spent_limit) =>
         {
-            format!(
-                "gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>"
-            )
+            if l.state.limits.agile {
+                crate::next::continue_at_limit(id, "<cap>=<agreed amount>[,<cap>=<agreed amount>]")
+            } else {
+                format!("gdd waiver {id} --who <person> --gate <cap> --why \"<their words>\" --backlog <item> --limit <cap> --to <agreed amount>")
+            }
         }
         "waiver" => format!(
             "gdd waiver {id} --who <person> --gate <gate> --why \"<their words>\" --backlog <item>"

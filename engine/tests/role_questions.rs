@@ -67,7 +67,7 @@ fn a_role_can_ask_without_spending_a_stop_and_gets_the_answer_in_its_next_prompt
     assert!(!next.has("Which label should"), "{}", next.out);
     let build = r.gdd(&["launch", "label", "build"]);
     assert_eq!(build.code, 0, "{}", build.out);
-    assert!(build.has("proof: line in this form") && build.has("<commit hash>") && build.has("<path>"), "{}", build.out);
+    assert!(build.has("one line describing what you measured and what it showed"), "{}", build.out);
     assert!(
         build.has("Use Search as the accessible name."),
         "{}",
@@ -78,9 +78,42 @@ fn a_role_can_ask_without_spending_a_stop_and_gets_the_answer_in_its_next_prompt
 }
 
 #[test]
+fn a_new_question_keeps_a_plain_measurement_and_warns_when_it_is_missing() {
+    let r = Repo::new();
+    for (id, proof, warning) in [
+        ("plain-proof", "proof: The accessibility tree shows two labels.", false),
+        ("omitted-proof", "", true),
+    ] {
+        brief(&r, id);
+        let run = r.report(id, "build", &question(proof), &[]);
+        assert_eq!(run.code, 0, "{}", run.out);
+        let entries = r.log_lines(id);
+        let asked = entries.last().unwrap();
+        assert_eq!(asked["event"], "question");
+        assert_eq!(asked["proof"].as_str(), Some(proof.trim_start_matches("proof: ")));
+        assert_eq!(asked["proof_warning"].is_string(), warning);
+    }
+}
+
+#[test]
+fn a_red_question_keeps_a_partial_json_measurement() {
+    let r = Repo::new();
+    let id = "red-proof";
+    stock_checks_ready(&r, id, "red", "src/pay/pay.txt", "");
+    let text = question(r#"proof: {"what":"Accessibility tree","result":"two labels"}"#).replace("gdd-build", "gdd-checks");
+    let asked = r.report(id, "checks", &text, &[]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let entries = r.log_lines(id);
+    let recorded = entries.last().unwrap();
+    assert_eq!(recorded["measurement"]["result"], "two labels");
+    assert_eq!(recorded["proof_warning"], "red measurement is missing commit, command, output");
+}
+
+#[test]
 fn a_role_question_without_proof_is_refused() {
     let r = Repo::new();
     brief(&r, "proof");
+    r.legacy_flow("proof");
     let report = r.report("proof", "build", &question(""), &[]);
     assert_eq!(
         report.facts["refused"], "question-without-proof",
@@ -130,6 +163,7 @@ fn the_orchestrator_cannot_answer_for_a_protected_zone() {
 fn a_question_needs_every_measurement_field() {
     let r = Repo::new();
     brief(&r, "measurement");
+    r.legacy_flow("measurement");
     for proof in ["proof: I think so".to_owned(), proof(&r).replace("output", "file")] {
         let run = r.report("measurement", "build", &question(&proof), &[]);
         assert_eq!(run.facts["refused"], "measurement", "{}", run.out);
@@ -150,7 +184,7 @@ fn the_build_report_keeps_its_round_when_it_also_asks() {
     let build = entries.last().unwrap();
     assert_eq!(build["step"], "build");
     assert_eq!(build["report"]["round"], 1);
-    assert_eq!(build["role_question"]["measurement"]["output"], serde_json::json!(r.measurement_output()));
+    assert_eq!(build["role_question"]["measurement"], proof.trim_start_matches("proof: "));
     let next = r.gdd(&["next", "label"]);
     assert_eq!(next.facts["state"]["next"]["step"], "gates", "{}", next.out);
     assert_eq!(next.facts["questions"][0]["role"], "build");
@@ -176,6 +210,7 @@ fn a_measurement_needs_a_commit_and_output_that_exist() {
     let r = Repo::new();
     let brief = r.gdd(&["brief", "evidence", "--paths", "src/ui/page.txt"]);
     assert_eq!(brief.code, 0, "{}", brief.out);
+    r.legacy_flow("evidence");
     let real = r.git(&["rev-parse", "HEAD"]);
     let blob = r.git(&["rev-parse", "HEAD:tests/run.sh"]);
     for (commit, output, reason) in [

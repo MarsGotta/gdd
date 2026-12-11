@@ -1437,16 +1437,20 @@ fn a_judgment_reads_one_json_block_surrounded_by_prose() {
 }
 
 #[test]
-fn a_role_cannot_leave_changes_to_shared_git_settings() {
+fn a_role_keeps_its_build_when_git_settings_can_be_restored() {
     for (edit, changed) in [
         ("printf '%s\\n' '#!/bin/sh' > .git/hooks/post-commit", ".git/hooks/post-commit"),
         ("git config core.hooksPath .gdd/other-hooks", ".git/config"),
         ("git config alias.example status", ".git/config"),
+        ("printf '%s\\n' invalid-config > .git/config", ".git/config"),
+        ("printf '%s\\n' ignored-by-role >> .git/info/exclude", ".git/info/exclude"),
         ("printf '%s\\n' '#!/bin/sh' > .gdd/hooks/post-commit", ".gdd/hooks/post-commit"),
     ] {
         let r = fake_repo();
         r.git(&["config", "core.hooksPath", ".gdd/hooks"]);
         r.write(".gdd/hooks/.keep", "");
+        let config = r.read(".git/config");
+        let exclude = r.read(".git/info/exclude");
         brief(&r, "search");
         r.commit_on("work/search", Some("main"), &[("src/ui/page.txt", "built\n")], "Build the page");
         r.write(".gdd/fake-launch", &format!(r#"
@@ -1456,10 +1460,16 @@ cat <<'REPORT'
 REPORT
 "#, report_block("gdd-build", "done")));
         let run = r.gdd(&["launch", "search", "build", "--run"]);
-        assert_eq!(run.facts["refused"], "role-changed-git-settings", "{edit}: {}", run.out);
-        assert!(run.has("tell the person"), "{}", run.out);
+        assert_eq!(run.code, 0, "{edit}: {}", run.out);
+        assert!(run.has("restored Git settings"), "{}", run.out);
         assert!(run.has(changed), "{edit}: {}", run.out);
-        assert!(!r.log_lines("search").iter().any(|entry| entry["step"] == "build"));
+        assert_eq!(r.read(".git/config"), config);
+        assert_eq!(r.read(".git/info/exclude"), exclude);
+        assert!(!r.path(".git/hooks/post-commit").exists());
+        assert!(!r.path(".gdd/hooks/post-commit").exists());
+        assert!(r.log_lines("search").iter().any(|entry| entry["step"] == "build"));
+        assert!(r.read("gdd/log/search.engine.jsonl").contains("git_settings_restored"));
+        assert_eq!(r.gdd(&["gates", "search"]).code, 0);
     }
 }
 

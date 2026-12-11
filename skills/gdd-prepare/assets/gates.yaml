@@ -14,7 +14,7 @@ levels: {}
 #       deep: "<reviewer model>"
 
 limits:
-  minutes_per_change: 45
+  minutes_per_change: 180
   rounds_per_change: 3
   # tokens_per_change: <cap where the environment reports tokens>
   lines_per_change: 400  # size notice for the reviewer

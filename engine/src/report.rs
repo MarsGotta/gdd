@@ -569,9 +569,12 @@ pub(crate) fn parse_with_blueprint(
     text: &str,
     blueprint: Option<&Blueprint>,
 ) -> Result<RoleReport, String> {
-    let Some(fields) = block(text) else {
-        return Err("it has no gdd-report block: the step didn't happen".into());
-    };
+    parse_role(text, blueprint, None)
+}
+
+pub(crate) fn parse_role(text: &str, blueprint: Option<&Blueprint>, expected_skill: Option<&str>) -> Result<RoleReport, String> {
+    let fields = block(text).or_else(|| expected_skill.map(|_| Vec::new()))
+        .ok_or("it has no gdd-report block: the step didn't happen")?;
     let get = |k: &str| {
         fields
             .iter()
@@ -579,19 +582,22 @@ pub(crate) fn parse_with_blueprint(
             .find(|(x, _)| x == k)
             .map(|(_, v)| v.clone())
     };
-    let skill_line = get("skill").ok_or("its gdd-report block has no skill line")?;
+    let skill_line = get("skill").or_else(|| expected_skill.map(str::to_owned))
+        .ok_or("its gdd-report block has no skill line")?;
     let mut words = skill_line.split_whitespace();
     let skill = words.next().unwrap_or("").to_string();
     let version = words.next().map(str::to_string);
-    if fields.iter().filter(|(key, _)| key == "question").count() > 1 {
+    let many_questions = fields.iter().filter(|(key, _)| key == "question").count() > 1;
+    if many_questions && expected_skill.is_none() {
         return Err("give one question per report".into());
     }
-    let question = get("question");
+    let question = (!many_questions).then(|| get("question")).flatten();
     let mut r = RoleReport {
         skill,
         agent: get("agent").filter(|name| !name.trim().is_empty()),
         version,
         result: get("result").or_else(|| question.as_ref().map(|_| "question".into()))
+            .or_else(|| expected_skill.map(|_| "reported".into()))
             .ok_or("its gdd-report block has no result line")?,
         caught: get("caught").unwrap_or_else(|| "none".into()),
         question,

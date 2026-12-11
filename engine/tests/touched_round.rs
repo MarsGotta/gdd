@@ -56,7 +56,10 @@ fn a_new_brief_without_paths_is_provisional_and_needs_its_checks() {
     ]);
     assert_eq!(brief.facts["color"], "yellow", "{}", brief.out);
     step(&r, "page", "checks");
-    assert_ne!(r.gdd(&["launch", "page", "build"]).code, 0);
+    let launch = r.gdd(&["launch", "page", "build"]);
+    assert_eq!(launch.facts["blocked"], "out-of-order", "{}", launch.out);
+    assert_eq!(launch.facts["instead"], "gdd launch page checks", "{}", launch.out);
+    assert!(launch.facts["prompt"].is_null(), "{}", launch.out);
 }
 
 #[test]

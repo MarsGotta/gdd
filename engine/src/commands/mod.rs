@@ -733,6 +733,9 @@ fn write(l: &Loaded, id: &str, event: &Value) -> R<usize> {
         ));
     }
     let mut named = event.clone();
+    if l.entries.is_empty() {
+        named["flow"] = json!("agile");
+    }
     if l.bp.gate_key() == "gates" && log::is_step(event, "build")
         && event["stop"].is_null()
         && let Some(mut c) = brief::actual_color(&Ctx { root: l.project.root.clone(), ..Ctx::default() }, l)?
@@ -787,6 +790,14 @@ fn way_on(l: &Loaded, id: &str) -> String {
         );
     }
     format!("gdd next {id}")
+}
+
+fn point_to_next(l: &Loaded, fail: Fail, out: &mut Out) {
+    let instead = fail.instead.as_deref().unwrap_or(&l.state.next.command);
+    out.say(format!("{}. {instead}", fail.why));
+    out.fact("blocked", fail.reason);
+    out.fact("why", fail.why.as_ref());
+    out.fact("instead", instead);
 }
 
 /// What to do when a cap is spent, as `next` says it: who gives more room, and the command.

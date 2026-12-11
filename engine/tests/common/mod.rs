@@ -288,6 +288,15 @@ impl Repo {
         path
     }
 
+    pub fn legacy_flow(&self, id: &str) {
+        let path = format!("gdd/log/{id}.jsonl");
+        let log = self.read(&path);
+        let (first, rest) = log.split_once('\n').unwrap();
+        let mut event = serde_json::from_str::<Value>(first).unwrap();
+        event.as_object_mut().unwrap().remove("flow");
+        self.write_as_it_is(&path, &format!("{event}\n{rest}"));
+    }
+
     pub fn path(&self, rel: &str) -> PathBuf {
         self.root.join(rel)
     }

@@ -986,7 +986,7 @@ impl Progress {
                     head: v["head"].as_str().map(str::to_string),
                 });
             }
-            "waiver" if v["limit"].is_string() => self.limit_deferred = false,
+            "waiver" if crate::limits::is_cap_waiver(v) => self.limit_deferred = false,
             // A person opened the emergency gate for a check. Gates that failed on it are judged
             // again, and leave it where the blueprint lets an urgent change leave it; a seal
             // that broke still goes to the person.
@@ -1613,8 +1613,7 @@ impl Progress {
             return Err(("seat-out-of-order", "a seat is for an open, briefed product change".into()));
         }
         if v["action"] == "waiver" && (
-            !crate::blueprint::CAP_KEYS.contains(&str_of(v, "limit"))
-            || log::number_like(&v["to"]).is_none()
+            !crate::limits::cap_grants(v).any(|(cap, _)| crate::blueprint::CAP_KEYS.contains(&cap))
             || v["blueprint"].is_string()
         ) {
             return Err(("seat-scope", "a seated waiver can only raise a cap".into()));

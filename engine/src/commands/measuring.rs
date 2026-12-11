@@ -5,26 +5,60 @@ use super::*;
 pub(super) const PROOF: &str =
     r#"{"what":"<measurement>","commit":"<commit hash>","result":"<result>","command":"<command>","output":"<path>"}"#;
 
+const FIELDS: [&str; 5] = ["what", "commit", "result", "command", "output"];
+
+pub(super) fn measurement(l: &Loaded, text: Option<&str>, red: bool, instead: &str) -> R<(Value, Option<String>)> {
+    if !log::agile(&l.entries) {
+        return proof(&l.project.root, text, instead).map(|value| (value, None));
+    }
+    let Some(text) = text.filter(|text| !text.trim().is_empty() && *text != "none") else {
+        return Ok((Value::Null, Some("no measurement supplied".into())));
+    };
+    if !red {
+        return Ok((json!(text), None));
+    }
+    let value = serde_json::from_str::<Value>(text).ok().filter(Value::is_object);
+    let Some(value) = value else {
+        return Ok((json!({"raw": text}), Some("red measurement expected a JSON object".into())));
+    };
+    let missing: Vec<_> = FIELDS.into_iter().filter(|key| field(&value, key).is_none()).collect();
+    check_references(&l.project.root, &value)
+        .map_err(|why| Fail::refuse("measurement", why, instead))?;
+    let warning = (!missing.is_empty()).then(|| format!("red measurement is missing {}", missing.join(", ")));
+    Ok((value, warning))
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value[key].as_str().filter(|s| !s.trim().is_empty() && !s.trim().starts_with('<'))
+}
+
 pub(super) fn proof(root: &Path, text: Option<&str>, instead: &str) -> R<Value> {
     let value = text.and_then(|text| serde_json::from_str::<Value>(text).ok()).unwrap_or_default();
     let fail = |why: String| Fail::refuse("measurement", why, format!("{instead}. Use {PROOF}"));
-    for key in ["what", "commit", "result", "command", "output"] {
-        let Some(field) = value[key].as_str().filter(|s| !s.trim().is_empty() && !s.trim().starts_with('<')) else {
+    for key in FIELDS {
+        if field(&value, key).is_none() {
             return Err(fail(format!("the proof must supply {key}")));
-        };
-        if key == "commit" && !log::is_hash(field) {
-            return Err(fail("the proof's commit must be a full Git commit hash".into()));
         }
     }
-    let commit = str_of(&value, "commit");
-    if git::commit_of(root, commit).as_deref().is_none_or(|resolved| !resolved.eq_ignore_ascii_case(commit)) {
-        return Err(fail(format!("the proof's commit {commit} does not name a commit in this repository")));
-    }
-    let output = root.join(str_of(&value, "output"));
-    if !output.exists() {
-        return Err(fail(format!("the proof's output path {} does not exist", output.display())));
-    }
+    check_references(root, &value).map_err(fail)?;
     Ok(value)
+}
+
+fn check_references(root: &Path, value: &Value) -> Result<(), String> {
+    if let Some(commit) = field(value, "commit") {
+        if !log::is_hash(commit) {
+            return Err("the proof's commit must be a full Git commit hash".into());
+        }
+        if git::commit_of(root, commit).as_deref().is_none_or(|resolved| !resolved.eq_ignore_ascii_case(commit)) {
+            return Err(format!("the proof's commit {commit} does not name a commit in this repository"));
+        }
+    }
+    if let Some(output) = field(value, "output")
+        && !root.join(output).exists()
+    {
+        return Err(format!("the proof's output path {output} does not exist"));
+    }
+    Ok(())
 }
 
 pub struct MetricsArgs<'a> {

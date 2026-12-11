@@ -199,7 +199,15 @@ pub(super) fn write_report(
         "review" | "reading" => "gdd-review",
         _ => return Err(Fail::usage("the step is checks, build, review or reading")),
     };
-    let r = report::parse_with_blueprint(text, Some(&l.bp)).map_err(|e| {
+    let agile_role = l.state.limits.agile && matches!(st, "checks" | "build");
+    let mut form_warning = None;
+    let r = report::parse_with_blueprint(text, Some(&l.bp)).or_else(|why| {
+        if agile_role && !text.trim().is_empty() {
+            form_warning = Some(why);
+            return report::parse_role(text, Some(&l.bp), Some(skill));
+        }
+        Err(why)
+    }).map_err(|e| {
         Fail::refuse(
             "no-report",
             format!("the role's last message: {e}"),
@@ -217,10 +225,30 @@ pub(super) fn write_report(
         super::thresholds::leave_seated_out_of_work(l, id, agent)?;
     }
     // What the state allows comes before anything git says about the step.
-    allowed(l, id, st, None)?;
+    if let Err(fail) = allowed(l, id, st, None) {
+        if agile_role && matches!(fail.reason.as_str(), "out-of-order" | "reading-due") {
+            pending_report(l, a, fail, out);
+            return Ok((None, r));
+        }
+        return Err(fail);
+    }
     let question_only = r.result == "question";
     let question = (r.question.is_some() || question_only)
-        .then(|| waiting::question_fields(l, id, st, &r, a, question_only)).transpose()?;
+        .then(|| waiting::question_fields(l, id, st, &r, a, question_only)).transpose();
+    let question = match question {
+        Err(fail) if agile_role && fail.reason == "empty-question" && question_only => {
+            pending_report(l, a, fail, out);
+            return Ok((None, r));
+        }
+        Err(fail) if agile_role && fail.reason == "empty-question" => {
+            form_warning = Some(fail.why.to_string());
+            None
+        }
+        result => result?,
+    };
+    if let Some(warning) = question.as_ref().and_then(|q| q["proof_warning"].as_str()) {
+        out.say(format!("warning: {warning}"));
+    }
     if question_only && let Some(question) = question {
         if a.check {
             return Ok((checked(st, out), r));
@@ -246,7 +274,7 @@ pub(super) fn write_report(
     // A round `gdd launch` would not have started isn't written either: a role run without it, with
     // a cap already spent. The elapsed clock of an older plan is read at the last log line, so a
     // round that ran past its time can still be written and judged.
-    if (st == "checks" || st == "build")
+    if (st == "checks" || st == "build") && (!a.launched || !l.state.limits.agile)
         && let Some(then) = l.state.progress.last_ts
     {
         let legacy;
@@ -258,14 +286,19 @@ pub(super) fn write_report(
         };
         let full = lim.no_room_for(st == "checks" && p.correcting_tests() || seal_only);
         if !full.is_empty() {
-            return Err(Fail::refuse(
+            let fail = Fail::refuse(
                 "cap-spent",
                 format!(
                     "no new round: {} had no room left when this one began",
                     full.join(", ")
                 ),
                 cap_way_on(l),
-            ));
+            );
+            if agile_role {
+                pending_report(l, a, fail, out);
+                return Ok((None, r));
+            }
+            return Err(fail);
         }
     }
     let protected = a.level.is_none() && protected_work(ctx, &l.bp, &l.state)?;
@@ -328,6 +361,9 @@ pub(super) fn write_report(
             ),
         ),
     ]);
+    if let Some(warning) = form_warning {
+        report_warning(out, &mut m, warning);
+    }
     if seal_only {
         m.insert("seal_only".into(), json!(true));
     }
@@ -357,9 +393,25 @@ pub(super) fn write_report(
         m.insert("stop".into(), json!({"reason": reason, "needs": needs}));
     }
     match st {
-        "checks" if !stopped => report_checks(ctx, l, id, a, &r, out, &mut m).inspect_err(|f| keep_refusal(out, f, a, &r))?,
+        "checks" if !stopped => {
+            if let Err(fail) = report_checks(ctx, l, id, a, &r, out, &mut m) {
+                if agile_role && fail.reason == "gate-addition-form" {
+                    pending_report(l, a, fail, out);
+                    return Ok((None, r));
+                }
+                keep_refusal(out, &fail, a, &r);
+                return Err(fail);
+            }
+        }
         "build" => {
-            report_build(ctx, l, id, a, &r, proposal, &mut m).inspect_err(|f| keep_refusal(out, f, a, &r))?;
+            if let Err(fail) = report_build(ctx, l, id, a, &r, proposal, (out, &mut m)) {
+                if agile_role && fail.reason == "nothing-built" {
+                    pending_report(l, a, fail, out);
+                    return Ok((None, r));
+                }
+                keep_refusal(out, &fail, a, &r);
+                return Err(fail);
+            }
             if l.state.git.around_judges {
                 m.insert("around_judges".into(), json!(true));
             }
@@ -484,6 +536,20 @@ fn keep_refusal(out: &mut Out, f: &Fail, a: &ReportArgs, r: &RoleReport) {
 /// Whether a role stopped: it said `CANNOT:`, or its report's result says so.
 fn stopped(r: &RoleReport) -> bool {
     r.cannot.is_some() || r.result == "stopped"
+}
+
+fn report_warning(out: &mut Out, m: &mut Map<String, Value>, warning: String) {
+    out.say(format!("warning: {warning}"));
+    let warnings = m.entry("warnings").or_insert_with(|| json!([]));
+    warnings.as_array_mut().expect("report warnings are a list").push(json!(warning));
+}
+
+fn pending_report(l: &Loaded, a: &ReportArgs, fail: Fail, out: &mut Out) {
+    if !a.check {
+        out.journal.get_or_insert_with(|| json!({}))["report_pending"] =
+            json!({"file": a.report_file, "reason": fail.reason, "why": fail.why.as_ref()});
+    }
+    point_to_next(l, fail, out);
 }
 
 /// What a checks step adds: the seal as it stands, the checks it sealed with their hashes, its
@@ -711,7 +777,16 @@ fn report_checks(
         m.insert("checks_removed".into(), json!(removed));
     }
     let reused = standing.is_some();
-    let mut proofs = reported_proofs(id, a, r)?;
+    let strict_proofs = !l.state.limits.agile || p.color_now() == Some("red")
+        || p.kind == Some(LogKind::Setup) || !new_gates.is_empty() || p.nature() == "fix";
+    let mut proofs = match reported_proofs(id, a, r) {
+        Ok(proofs) => proofs,
+        Err(fail) if !strict_proofs => {
+            report_warning(out, m, fail.why.to_string());
+            r.list.as_ref().and_then(Value::as_array).cloned().unwrap_or_default()
+        }
+        Err(fail) => return Err(fail),
+    };
     if let Some((previous_checks, mut previous_proofs)) = standing {
         checks = previous_checks;
         for proof in proofs {
@@ -720,6 +795,19 @@ fn report_checks(
             }
         }
         proofs = previous_proofs;
+    }
+    if l.state.limits.agile
+        && let Some(conflict) = proofs.iter().find(|proof| {
+            let exit = proof["exit"].as_i64();
+            matches!((str_of(proof, "check"), exit), ("passes", Some(n)) if n != 0)
+                || matches!((str_of(proof, "check"), exit), ("rejects", Some(0)))
+        })
+    {
+        return Err(Fail::refuse(
+            "false-proof",
+            format!("{} claims a result that disagrees with its exit code", entry(conflict)),
+            format!("record the command's actual result and run gdd report {id} checks <file>"),
+        ));
     }
     let paths = super::brief::gate_paths(ctx, &l.bp, &l.state)?;
     let protected = !new_gates.is_empty() && (p.color_now() == Some("red")
@@ -752,7 +840,7 @@ fn report_checks(
             let watching = check_watching(&l.project.root, plan, &candidates)?;
             if watching.is_empty() {
                 // A proof under a gate the plan lacks may be the gate the role meant to add.
-                problems.refusal(id)?;
+                problems.finish(id, strict_proofs, out, m)?;
                 return Err(Fail::refuse(
                     "gate-coverage",
                     "no touch gate looks at the sealed checks or the paths they test",
@@ -796,7 +884,7 @@ fn report_checks(
             ),
         }
     }
-    problems.refusal(id)?;
+    problems.finish(id, strict_proofs, out, m)?;
     if reused {
         out.say(
             "nothing new on the seal: the checks sealed before stand for this version of the brief",
@@ -917,7 +1005,13 @@ fn gate_additions(l: &Loaded, id: &str, tip: &str, changed: &[String]) -> R<BTre
         }
         return Err(refuse(format!("no machine gate was added in {file}")));
     }
-    super::gating::check_gate_reasons(l, &candidate, Some(&l.bp), Some(tip), &remedy)?;
+    super::gating::check_gate_reasons(l, &candidate, Some(&l.bp), Some(tip), &remedy)
+        .map_err(|mut fail| {
+            if l.state.limits.agile && fail.reason == "invalid-gate-addition" {
+                fail.reason = "gate-addition-form".into();
+            }
+            fail
+        })?;
     Ok(added)
 }
 
@@ -1138,7 +1232,7 @@ struct Problems {
 }
 
 impl Problems {
-    fn refusal(self, id: &str) -> R<()> {
+    fn finish(self, id: &str, strict: bool, out: &mut Out, m: &mut Map<String, Value>) -> R<()> {
         let reason = if self.bad.is_empty() { "missing-proofs" } else { "bad-proofs" };
         let all: Vec<String> = self.bad.into_iter().chain(self.missing).collect();
         let why = match all.as_slice() {
@@ -1146,6 +1240,10 @@ impl Problems {
             [one] => one.clone(),
             many => format!("{} problems with the proofs:\n- {}", many.len(), many.join("\n- ")),
         };
+        if !strict {
+            report_warning(out, m, why);
+            return Ok(());
+        }
         Err(Fail::refuse(
             reason,
             why,
@@ -1436,11 +1534,18 @@ fn report_build(
     a: &ReportArgs,
     r: &RoleReport,
     proposal: bool,
-    m: &mut Map<String, Value>,
+    (out, m): (&mut Out, &mut Map<String, Value>),
 ) -> R<()> {
     let p = &l.state.progress;
     let stopped = stopped(r) && !proposal;
     if !stopped && !proposal && l.state.git.available && l.state.git.head.is_none() {
+        if l.state.limits.agile {
+            return Err(Fail::refuse(
+                "nothing-built",
+                format!("no build branch for {id}"),
+                format!("commit the existing work on work/{id} and run gdd report {id} build <file>"),
+            ));
+        }
         return Err(Fail::missing(
             format!("the branch of {id}"),
             format!(
@@ -1479,8 +1584,20 @@ fn report_build(
     }
     // What it says each check gave: --claims, or the json block of its last message.
     let mut claims = if let Some(path) = &a.claims {
-        json_file(path)?
+        match json_file(path) {
+            Ok(claims) => claims,
+            Err(fail) if log::agile(&l.entries) => {
+                report_warning(out, m, fail.why.to_string());
+                commands_ran(r)
+            }
+            Err(fail) => return Err(fail),
+        }
     } else {
+        if log::agile(&l.entries) && r.list.is_none()
+            && let Some(error) = &r.proofs_error
+        {
+            report_warning(out, m, error.clone());
+        }
         commands_ran(r)
     };
     for claim in &mut claims {
@@ -1541,18 +1658,30 @@ fn report_build(
                 ));
             }
             m.insert("proposes".into(), json!(diff));
-            if r.question.is_none() && r.proof.is_some() {
-                let instead = format!("give the patch's measurement in `proof:` and report it again: gdd report {id} build <file>");
-                m.insert("proof".into(), super::measuring::proof(&ctx.root, r.proof.as_deref(), &instead)?);
+            if r.question.is_none() && (r.proof.is_some() || log::agile(&l.entries)) {
+                correction_measurement(l, id, r, protected || p.color_now() == Some("red"), out, m)?;
             }
         }
     }
     if l.bp.gate_key() == "gates" && !edits.is_empty() && !stopped {
-        let (scenarios, proof) = super::sealing::test_corrections(ctx, l, &edits, r)?;
+        let (scenarios, warnings) = super::sealing::test_corrections(ctx, l, &edits, r)?;
         m.insert("test_scenarios".into(), json!(scenarios));
-        m.insert("proof".into(), proof);
+        for warning in warnings {
+            report_warning(out, m, warning);
+        }
+        correction_measurement(l, id, r, p.color_now() == Some("red"), out, m)?;
     }
     m.insert("test_edits".into(), json!(edits));
+    Ok(())
+}
+
+fn correction_measurement(l: &Loaded, id: &str, r: &RoleReport, red: bool, out: &mut Out, m: &mut Map<String, Value>) -> R<()> {
+    let instead = format!("record the correction's measurement in `proof:` with gdd report {id} build <file>");
+    let (proof, warning) = super::measuring::measurement(l, r.proof.as_deref(), red, &instead)?;
+    if let Some(warning) = warning {
+        report_warning(out, m, warning);
+    }
+    m.insert("proof".into(), proof);
     Ok(())
 }
 

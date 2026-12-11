@@ -148,7 +148,7 @@ pub(super) fn use_seat(ctx: &Ctx, l: &Loaded, id: &str, event: &mut Value, actio
     }
     let gate = str_of(event, "gate");
     if action == "waiver" && (
-        !event["limit"].is_string()
+        !limits::is_cap_waiver(event)
         || matches!(gate, super::shipping::UNDOING | crate::ship::UNJUDGED)
         || l.bp.check(gate).is_some()
     ) {

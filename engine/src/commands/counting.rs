@@ -119,9 +119,14 @@ pub fn limits_cmd(ctx: &Ctx, id: &str) -> Out {
                 json!({"used": used, "cap": cap, "past": past, "start": p.start, "head": gv.head}),
             );
         }
-        out.code = if lim.stop.is_empty() { 0 } else { 1 };
-        if out.code == 1 {
-            out.refused = Some("cap-spent".into());
+        if !lim.stop.is_empty() {
+            let next = crate::next::cap_spent(id, &lim);
+            if lim.agile {
+                out.next = Some(next);
+            } else {
+                out.code = 1;
+                out.refused = Some("cap-spent".into());
+            }
         }
         Ok(())
     })

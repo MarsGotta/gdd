@@ -379,7 +379,7 @@ pub fn next(ctx: &Ctx, id: Option<&str>) -> Out {
         if s.next
             .blocked
             .as_deref()
-            .is_some_and(|b| b != "needs-person")
+            .is_some_and(|b| b != "needs-person" && !(b == "cap-spent" && s.limits.agile))
         {
             out.code = 1;
             out.refused = s.next.blocked.clone();

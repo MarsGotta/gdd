@@ -51,7 +51,7 @@ fn a_cold_reading_uses_the_deep_model_on_the_work_based_ladder() {
 }
 
 #[test]
-fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
+fn a_followup_reads_only_the_first_gaps_and_a_third_launch_points_to_the_next_step() {
     let r = Repo::with(&modern_blueprint());
     let id = "cart";
     let path = "src/core/cart.txt";
@@ -63,7 +63,9 @@ fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
     ), &[]);
     assert_eq!(read.code, 0, "{}", read.out);
     assert_eq!(next_step(&r, id).0, "brief");
-    assert_ne!(r.gdd(&["launch", id, "reading"]).code, 0);
+    let launch = r.gdd(&["launch", id, "reading"]);
+    assert_eq!(launch.facts["blocked"], "reading-complete", "{}", launch.out);
+    assert!(launch.facts["prompt"].is_null(), "{}", launch.out);
 
     a_new_version(&r, id, path);
     assert_eq!(next_step(&r, id).0, "reading");
@@ -84,12 +86,15 @@ fn a_followup_reads_only_the_first_gaps_and_a_third_reading_is_refused() {
     let early = r.gdd(&["ask", id, "--of", "before-checks", "Is the proposed quantity fine?"]);
     assert_eq!(early.facts["refused"], "out-of-order", "{}", early.out);
     let checks = r.gdd(&["launch", id, "checks"]);
-    assert_eq!(checks.facts["refused"], "out-of-order", "{}", checks.out);
+    assert_eq!(checks.facts["blocked"], "out-of-order", "{}", checks.out);
+    assert!(checks.facts["prompt"].is_null(), "{}", checks.out);
     assert!(checks.has(still_missing), "{}", checks.out);
 
     a_new_version(&r, id, path);
     assert_ne!(next_step(&r, id).0, "reading");
-    assert_ne!(r.gdd(&["launch", id, "reading"]).code, 0);
+    let launch = r.gdd(&["launch", id, "reading"]);
+    assert_eq!(launch.facts["blocked"], "reading-complete", "{}", launch.out);
+    assert!(launch.facts["prompt"].is_null(), "{}", launch.out);
     assert_ne!(r.report(id, "reading", &reading(None, ""), &[]).code, 0);
     assert_eq!(r.log_lines(id).iter().filter(|v| v["step"] == "reading").count(), 2);
 }

@@ -307,7 +307,7 @@ pub(crate) fn tool_outages(path: &Path, role: &str) -> usize {
     let Ok(journal) = std::fs::read_to_string(path) else { return 0 };
     attempts(&journal)
         .take_while(|j| j["command"] == "launch" && j["launch"]["role"] == role
-            && j["refused"] == "tool-unavailable")
+            && launch_failure(j) == "tool-unavailable")
         .take(3)
         .count()
 }
@@ -358,8 +358,12 @@ pub(crate) fn cut_launch(path: &Path, role: &str) -> Option<Value> {
     let last = attempts(&journal)
         .take_while(|j| j["wrote"]["event"] != "step")
         .find(|j| j["command"] == "launch" && j["launch"]["role"] == role)?;
-    (matches!(last["refused"].as_str(), Some("timeout" | "tool-unavailable")) && last["launch"]["session"].is_string())
+    (matches!(launch_failure(&last), "timeout" | "tool-unavailable") && last["launch"]["session"].is_string())
         .then_some(last)
+}
+
+pub(crate) fn launch_failure(call: &Value) -> &str {
+    call["launch_failure"].as_str().or_else(|| call["refused"].as_str()).unwrap_or_default()
 }
 
 /// The same refusal twice in a row, at the same refs: the attempt and its reason.

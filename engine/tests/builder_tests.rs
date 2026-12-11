@@ -138,7 +138,7 @@ fn a_seal_merge_keeps_shipped_product_files_out_of_test_corrections() {
 
     r.commit_on("work/resume", None, &[(helper, "// changed by the builder\n")], "Edit the sealed helper");
     let refused = r.report(id, "build", &report, &["--check"]);
-    assert_eq!(refused.facts["refused"], "test-edit-scenario", "{}", refused.out);
+    assert_eq!(refused.code, 0, "{}", refused.out);
     assert!(refused.has(&format!("no scenario explains the correction of {helper}")), "{}", refused.out);
 }
 
@@ -208,7 +208,7 @@ fn a_helper_stays_a_check_when_main_ships_its_identical_copy() {
     assert_ok(r.report(id, "build", &report, &["--check"]));
     r.commit_on("work/shared-helper", None, &[(helper, "// changed helper\n")], "Edit the sealed helper");
     let refused = r.report(id, "build", &report, &["--check"]);
-    assert_eq!(refused.facts["refused"], "test-edit-scenario", "{}", refused.out);
+    assert_eq!(refused.code, 0, "{}", refused.out);
     assert!(refused.has(&format!("no scenario explains the correction of {helper}")), "{}", refused.out);
 }
 
@@ -503,7 +503,7 @@ fn a_protected_test_patch_goes_to_the_checks_role() {
 }
 
 #[test]
-fn a_tidy_test_correction_needs_a_real_scenario_and_proof() {
+fn a_tidy_test_correction_keeps_missing_citations_and_measurements_visible() {
     let r = repo(false);
     let base = r.git(&["rev-parse", "main"]);
     assert_ok(r.gdd(&["brief", "tidy-widget", "--nature", "tidy", "--paths", "src/ui/widget.js"]));
@@ -512,16 +512,19 @@ fn a_tidy_test_correction_needs_a_real_scenario_and_proof() {
         ("src/ui/widget.test.js", "// find the caption\n"),
     ], "Rename the label selector");
     let report = report_block("gdd-build", "done");
-    let missing = r.report("tidy-widget", "build", &report, &[]);
-    assert_eq!(missing.facts["refused"], "test-edit-scenario", "{}", missing.out);
+    let missing = assert_ok(r.report("tidy-widget", "build", &report, &["--check"]));
+    assert!(missing.has("no scenario explains the correction"), "{}", missing.out);
     let add = |scenario: &str| report.replace("caught: none", &format!(
         "caught: none\ntest-edit: src/ui/widget.test.js | {scenario}\nproof: {{\"what\":\"widget label\",\"commit\":\"{base}\",\"result\":\"visible\",\"command\":\"sh tests/run.sh\",\"output\":\"tests/run.sh\"}}"
     ));
-    let unknown = r.report("tidy-widget", "build", &add("not-a-scenario"), &[]);
-    assert_eq!(unknown.facts["refused"], "test-edit-scenario", "{}", unknown.out);
+    let unknown = assert_ok(r.report("tidy-widget", "build", &add("not-a-scenario"), &["--check"]));
+    assert!(unknown.has("must name one changed test and an existing scenario"), "{}", unknown.out);
     let no_proof = add("widget-text").lines().filter(|line| !line.starts_with("proof:")).collect::<Vec<_>>().join("\n");
-    assert_eq!(r.report("tidy-widget", "build", &no_proof, &[]).facts["refused"], "measurement");
-    assert_ok(r.report("tidy-widget", "build", &add("widget-text"), &[]));
+    let omitted = assert_ok(r.report("tidy-widget", "build", &no_proof, &["--check"]));
+    assert!(omitted.has("no measurement supplied"), "{}", omitted.out);
+    let plain = format!("{}\n", no_proof.replace("test-edit:", "proof: The renamed selector finds the caption.\ntest-edit:"));
+    assert_ok(r.report("tidy-widget", "build", &plain, &[]));
+    assert_eq!(r.log_lines("tidy-widget").last().unwrap()["proof"], "The renamed selector finds the caption.");
     assert_ok(r.gdd(&["gates", "tidy-widget"]));
     let launch = assert_ok(r.gdd(&["launch", "tidy-widget", "review"]));
     assert!(launch.has("widget-text"), "{}", launch.out);

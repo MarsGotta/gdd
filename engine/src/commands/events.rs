@@ -471,7 +471,7 @@ fn check_kind(l: &Loaded, id: &str, of: &str, kind: LogKind) -> R<()> {
         "decision" | "waiver" if p.open_ask().is_some_and(|a| a.spent_limit) => Err(Fail::refuse(
             "needs-person",
             "one question about the spent limit is already waiting",
-            crate::next::limit_reply(id),
+            crate::next::limit_reply(id, l.state.limits.agile),
         )),
         "close" => match &l.state.standing {
             Some(crate::closing::Standing::Closed(how)) => Err(Fail::refuse(
@@ -632,9 +632,14 @@ fn counted_for(l: &Loaded, id: &str, of: &str, first_approval: bool) -> Option<C
 
 /// The message a question goes in, read from its file, and how many words it has, held to what
 /// counts it, when something does.
-fn counted_message(path: Option<&str>, counted: Option<&Counted>) -> R<Option<usize>> {
+fn counted_message(path: Option<&str>, counted: Option<&Counted>, warn: bool, out: &mut Out) -> R<Option<usize>> {
     let Some(path) = path else {
         return match counted.filter(|c| c.needed) {
+            Some(c) if warn => {
+                out.act(format!("Show the person what their approval covers. {}", c.way));
+                out.fact("message_warning", "message-uncounted");
+                Ok(None)
+            }
             Some(c) => Err(Fail::refuse(
                 "message-uncounted",
                 format!("{} is counted before it is sent, and none was given", c.what),
@@ -651,9 +656,15 @@ fn counted_message(path: Option<&str>, counted: Option<&Counted>) -> R<Option<us
         })?;
     let words = text.split_whitespace().count();
     if let Some(c) = counted.filter(|c| words > c.most) {
+        let why = format!("{path} has {words} words, and {} has {} at most", c.what, c.most);
+        if warn {
+            out.say(format!("warning: {why}. {}", c.cut));
+            out.fact("message_warning", "too-long");
+            return Ok(Some(words));
+        }
         return Err(Fail::refuse(
             "too-long",
-            format!("{path} has {words} words, and {} has {} at most: one that long is approved without being read", c.what, c.most),
+            format!("{why}: one that long is approved without being read"),
             c.cut.clone(),
         ));
     }
@@ -672,7 +683,15 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             return Err(Fail::usage("what is one line"));
         }
         let l = load(ctx, id)?;
-        check_question(&l, id, of)?;
+        if let Err(fail) = check_question(&l, id, of) {
+            if l.state.limits.agile && matches!(of, "brief" | "before-checks" | "parts")
+                && fail.reason == "out-of-order"
+            {
+                point_to_next(&l, fail, out);
+                return Ok(());
+            }
+            return Err(fail);
+        }
         super::judging::show_asked_draft(&l, id, of, what.trim())?;
         let gate_context = (of == "before-checks").then(|| ask_before_checks(ctx, &l, id)).transpose()?;
         // The first approval of the blueprint, which nothing approved before: its message is
@@ -681,7 +700,8 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             .iter()
             .any(|(_, v)| log::kind(v) == "approval" && str_of(v, "of") == "blueprint");
         let first_approval = of == "blueprint" && log_kind(id) == LogKind::Blueprint && never_approved;
-        let words = counted_message(message, counted_for(&l, id, of, first_approval).as_ref())?;
+        let warn = log_kind(id) == LogKind::Change && log::agile(&l.entries);
+        let words = counted_message(message, counted_for(&l, id, of, first_approval).as_ref(), warn, out)?;
         let elsewhere = waiting_elsewhere(ctx, id);
         let mut ev = new_event(
             id,
@@ -710,6 +730,9 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
         if let Some(words) = words {
             ev["words"] = json!(words);
         }
+        if let Some(warning) = out.facts.get("message_warning") {
+            ev["message_warning"] = warning.clone();
+        }
         let line = write(&l, id, &ev)?;
         if let (Some(path), Some(words)) = (message, words) {
             out.act(format!(
@@ -720,7 +743,7 @@ pub fn ask(ctx: &Ctx, id: &str, of: &str, what: &str, message: Option<&str>) -> 
             "wrote the ask, line {line}: send the message now, and the wait counts from here"
         ));
         let then = if ev["limits"].is_array() {
-            crate::next::limit_reply(id)
+            crate::next::limit_reply(id, l.state.limits.agile)
         } else if of == "before-checks" {
             before_checks_reply(id)
         } else {
@@ -1289,7 +1312,11 @@ pub(super) fn waiver_action<'a>(
     ctx: &'a Ctx, id: &'a str, w: &'a Waiver<'a>, launched: Option<&'a Loaded>,
 ) -> impl FnOnce(&mut Out) -> R<()> + 'a {
     move |out| {
-        if w.limit.is_some() != w.to.is_some() {
+        let bundle = w.limit.filter(|limit| limit.contains('='));
+        if bundle.is_some() && (w.to.is_some() || w.check != "limits") {
+            return Err(Fail::usage("use --gate limits --limit <cap>=<amount>,<cap>=<amount> without --to"));
+        }
+        if bundle.is_none() && w.limit.is_some() != w.to.is_some() {
             return Err(Fail::usage(
                 "a waiver of a limit takes both --limit and --to",
             ));
@@ -1299,7 +1326,7 @@ pub(super) fn waiver_action<'a>(
                 "lines_per_change only tells the reviewer the size. Continue without a waiver.",
             ));
         }
-        if let Some(lim) = w.limit
+        if let Some(lim) = w.limit.filter(|_| bundle.is_none())
             && !crate::blueprint::CAP_KEYS.contains(&lim)
         {
             return Err(Fail::usage(format!(
@@ -1323,29 +1350,46 @@ pub(super) fn waiver_action<'a>(
             None => None,
         };
         let followup = format!("{id}-unjudged");
-        let backlog = match w.backlog {
-            Some(item) => item,
-            None if keeps => &followup,
-            None => return Err(Fail::usage("a waiver needs --backlog <item>")),
-        };
-        check_id(backlog)?;
-        if !state::product_id(backlog) {
-            return Err(Fail::usage(format!("--backlog needs a product item id. {backlog} is reserved for the project")));
+        let loaded;
+        let l = if let Some(l) = launched { l } else { loaded = load(ctx, id)?; &loaded };
+        let simple_cap = w.limit.is_some() && w.backlog.is_none() && log::agile(&l.entries);
+        let backlog = w.backlog.or(keeps.then_some(followup.as_str()));
+        if let Some(backlog) = backlog {
+            check_id(backlog)?;
+            if !state::product_id(backlog) {
+                return Err(Fail::usage(format!("--backlog needs a product item id. {backlog} is reserved for the project")));
+            }
+        } else if !simple_cap {
+            return Err(Fail::usage("a waiver needs --backlog <item>"));
         }
         // A waiver is the person's to give, never the agent's: who they are and their words.
         let limit = match (w.limit, w.to, &at) {
             (Some(cap), Some(to), _) => format!(" --limit {cap} --to {to}"),
+            (Some(bundle), _, _) => format!(" --limit {bundle}"),
             (_, _, Some(at)) => format!(" --at {at}"),
             _ => String::new(),
         };
-        let again = format!(
-            "gdd waiver {id} --who <person> --gate {} --why \"<their words>\" --backlog {backlog}{limit}",
-            w.check
-        );
+        let followup_flag = backlog.map(|item| format!(" --backlog {item}")).unwrap_or_default();
+        let again = format!("gdd waiver {id} --who <person> --gate {} --why \"<their words>\"{followup_flag}{limit}", w.check);
         let theirs = |flag: &str, value: &str| theirs(flag, value, "a waiver", &again);
         let (who, why) = (theirs("--who", w.who)?, theirs("--why", w.why)?);
-        let loaded;
-        let l = if let Some(l) = launched { l } else { loaded = load(ctx, id)?; &loaded };
+        let mut grants = Map::new();
+        if let Some(bundle) = bundle {
+            let bad = || Fail::usage("name each spent cap once as <cap>=<amount> and give it room for more work");
+            for entry in bundle.split(',') {
+                let (cap, amount) = entry.split_once('=').ok_or_else(bad)?;
+                let amount: i64 = amount.parse().map_err(|_| bad())?;
+                let spent = l.state.limits.lines.iter().filter(|line| line.key == cap && line.full && !line.tier);
+                if spent.clone().count() == 0 || spent.into_iter().any(|line| (amount as f64) <= line.used)
+                    || grants.insert(cap.into(), json!(amount)).is_some()
+                {
+                    return Err(bad());
+                }
+            }
+            if l.state.limits.lines.iter().any(|line| line.full && !line.tier && !grants.contains_key(line.key)) {
+                return Err(bad());
+            }
+        }
         if l.bp.counts_judged_rounds()
             && matches!(w.limit, Some("fix_rounds_per_gate" | "runs_before_review"))
         {
@@ -1368,20 +1412,26 @@ pub(super) fn waiver_action<'a>(
             ("who", json!(who)),
             ("gate", json!(w.check)),
             ("why", json!(why)),
-            ("backlog", json!(backlog)),
         ]);
+        if let Some(backlog) = backlog {
+            m.insert("backlog".into(), json!(backlog));
+        }
         if let Some(place) = w.place {
             m.insert("where".into(), json!(place));
         }
         if let Some(at) = &at {
             m.insert("at".into(), json!(at));
         }
-        if let (Some(lim), Some(to)) = (w.limit, w.to) {
+        if w.limit.is_some() {
             if let Some(a) = l.state.progress.open_ask().filter(|a| a.of == "waiver") {
                 m.insert("ask".into(), json!(a.line));
             }
-            m.insert("limit".into(), json!(lim));
-            m.insert("to".into(), json!(to));
+            if let (Some(lim), Some(to)) = (w.limit, w.to) {
+                m.insert("limit".into(), json!(lim));
+                m.insert("to".into(), json!(to));
+            } else {
+                m.insert("caps".into(), Value::Object(grants));
+            }
         }
         let mut ev = new_event(id, "waiver", &time::now_string(), m);
         let seated = super::thresholds::use_seat(ctx, l, id, &mut ev, "waiver")?;
@@ -1471,13 +1521,13 @@ pub(super) fn waiver_action<'a>(
         // The log carries the decision even when the board lives elsewhere. Hold the row lock
         // through the append so another waiver cannot take credit for this follow-up.
         let root = &l.project.root;
-        let mut board = if l.project.path("gdd/backlog.md").is_file() {
+        let mut board = if backlog.is_some() && l.project.path("gdd/backlog.md").is_file() {
             locked_backlog(root).ok()
         } else {
             None
         };
         let mut opened = false;
-        if let Some((file, text)) = &mut board {
+        if let (Some((file, text)), Some(backlog)) = (&mut board, backlog) {
             let item = backlog::Item {
                 id: backlog.into(),
                 what: super::items::waiver_what(id, &ev),
@@ -1520,7 +1570,7 @@ pub(super) fn waiver_action<'a>(
                 w.check
             ));
         }
-        if opened {
+        if opened && let Some(backlog) = backlog {
             if undoing {
                 out.say(format!("added {backlog} to the backlog, which keeps their decision in sight"));
             } else {
