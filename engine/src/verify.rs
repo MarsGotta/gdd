@@ -216,9 +216,12 @@ fn order_and_caps(
         if !st.is_empty() {
             prev_step = Some((line, st.to_string(), t));
         }
-        if let Err((code, why)) = p.allows(bp, v) {
+        // An older log holds the separate reading the layer no longer runs: it is read, never
+        // judged as out of order (decision 410).
+        if let Err((code, why)) = p.allows(bp, v).or_else(|e| if e.0 == "reading-complete" { Ok(()) } else { Err(e) }) {
             // Older runs could start this round before the pending reading.
-            let level = if code == "reading-due" { "warning" } else { "error" };
+            // So could a log from before the review limit hold more rounds (decision 402).
+            let level = if matches!(code, "reading-due" | "review-limit") { "warning" } else { "error" };
             f.push(
                 line,
                 level,
