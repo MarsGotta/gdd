@@ -4,7 +4,7 @@ description: Reviews a Gate-Driven Development (GDD) change and its checks from 
 license: MIT
 user-invocable: false
 metadata:
-  version: "0.24.1"
+  version: "0.25.0"
   contract: gdd/2
 ---
 
@@ -50,7 +50,7 @@ Write a separate finding for each role when a defect calls for a change to both 
 If a decision is missing, [ask with proof](../gdd-build/references/evidence.md) and finish the review you can do. Copy `reviewed:` from your prompt. Outside red, one line of proof is enough. For a red change, record each run, break, attack and attempt at the way back in a JSON list just above the report block, with `command`, `exit` and `tail`. A red `fix` needs its run and a red `pass` its runs and planted faults.
 
 ```gdd-report
-skill: gdd-review 0.24.1
+skill: gdd-review 0.25.0
 result: <what it leaves, in a word or two>
 caught: <what it caught that others missed, or none>
 closed:

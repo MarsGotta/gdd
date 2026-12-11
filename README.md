@@ -198,7 +198,7 @@ How far that holds depends on where your gates run. With the skills alone, the a
 ## Status
 
 - **Method 1.0.2, draft for review.** The [manifesto](manifesto/manifesto.en.md) defines the principles and [the method](manifesto/method.en.md) explains how to apply them. Their version is separate from the plugin release.
-- **Plugin version 0.24.1, with contract `gdd/2`.** The [contract](skills/CONTRACT.md) describes the files the skills leave in your repository. The layer still reads earlier blueprints and logs.
+- **Plugin version 0.25.0, with contract `gdd/2`.** The [contract](skills/CONTRACT.md) describes the files the skills leave in your repository. The layer still reads earlier blueprints and logs.
 - **Each of the five moments has a skill.** Close keeps goals in use visible until you give a verdict.
 - **The engine that enforces the method,** [T-minus](https://github.com/MarsGotta/t-minus), has its own repository and is still in development.
 

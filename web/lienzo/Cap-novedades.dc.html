@@ -94,6 +94,16 @@ a{color:inherit}a:hover{color:inherit}
 
     <div class="d-prose">
       <p class="g-p">Las skills y la capa llevan su propia versión. El <a class="g-src" href="Manifiesto.dc.html">borrador 1.0.2 del manifiesto</a> y <a class="g-src" href="Metodo.dc.html">El método</a> comparten otra.</p>
+      <h2 class="d-h2">0.25, 11 de diciembre de 2026</h2>
+      <ul>
+        <li>GDD tiene un solo modo, y es rápido. En un proyecto real, con la 0.24, de diez cambios solo uno llegó a la rama principal en un día, y la capa se negó 82 veces, casi siempre por la forma de un informe. Con las mismas puertas y sin la capa salieron quince. Esta versión quita lo que frenaba, y el rigor solo sube con el color.</li>
+        <li>Fuera del rojo no hay rama de sello. Las pruebas van en la rama del cambio, y la capa comprueba que quien construye no ha tocado el encargo, los escenarios ni lo que juzga el cambio. Si toca un test, el vigilante lo ve con su diff. En rojo sigue todo como estaba: el sello, tu confirmación de los escenarios y las pruebas en JSON.</li>
+        <li>El encargo ya no tiene una lectura aparte. Lo lee quien escribe las pruebas, en la misma tirada, y solo para el cambio si encuentra una contradicción o le falta un valor. Los juicios de choque corren solo si dos cambios comparten un escenario.</li>
+        <li>La revisión tiene dos rondas. Bloquea lo que rompe un escenario, pierde o cambia tus datos, o expone credenciales, y lo demás va al backlog. Si tras la última ronda queda algo grave, te pregunta a ti con tres salidas: entregar con ello en el backlog, partirlo en otro cambio u otra ronda con su motivo.</li>
+        <li>La capa solo se niega por seguridad. Lo que es de forma lo avisa y sigue, y fuera del rojo una pregunta se prueba con una línea. Si un papel toca la configuración de git, la capa la deja como estaba y juzga el build en vez de tirarlo. Un cambio del plano vale con tu sí, y lo que llega a la rama principal a mano queda registrado, sin dispensas.</li>
+        <li>Los topes avisan a la tercera repetición y, al llegar al límite, paran una sola vez con tres salidas. Cada ronda tiene el tiempo que le queda al cambio, con un mínimo de quince minutos.</li>
+      </ul>
+
       <h2 class="d-h2">0.24, 9 de diciembre de 2026</h2>
       <ul>
         <li>Tu agente puede arrancar un cambio desde su objetivo con <code>gdd run</code>. La capa lleva los pasos, lanza cada papel y se para cuando hace falta una decisión. <code>gdd waiting</code> reúne las que siguen abiertas.</li>

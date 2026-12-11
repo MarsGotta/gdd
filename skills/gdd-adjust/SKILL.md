@@ -3,7 +3,7 @@ name: gdd-adjust
 description: Brings gate evidence, trust decisions and goals awaiting verdict to a Gate-Driven Development (GDD) sitting. Loaded by the orchestrator when the person reviews the plan, when a failure slips through or when a gate needs reconsidering.
 license: MIT
 metadata:
-  version: "0.24.1"
+  version: "0.25.0"
   contract: gdd/2
 ---
 

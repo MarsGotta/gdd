@@ -6,7 +6,7 @@ They run with `claude plugin eval`, which needs Claude Code 2.1.269 or later. Th
 
 ## Running them
 
-The skills need the layer, `gdd`, from 0.24.0 on. From the root of the repository, build it first where the fixture looks for it, which also fetches its crates, and then run the cases:
+The skills need the layer, `gdd`, from 0.25.0 on. From the root of the repository, build it first where the fixture looks for it, which also fetches its crates, and then run the cases:
 
 ```
 sh engine/build.sh

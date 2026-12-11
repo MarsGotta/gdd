@@ -14,7 +14,7 @@ permissions:
 
 env:
   # Pin the GDD skill version used to prepare the plan. Update it with the plan.
-  GDD_VERSION: '0.24.1'
+  GDD_VERSION: '0.25.0'
   GDD_MAIN: refs/remotes/origin/main
 
 jobs:
