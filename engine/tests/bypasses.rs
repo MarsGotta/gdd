@@ -661,6 +661,22 @@ fn a_squash_that_brings_more_than_was_judged_is_recorded() {
 }
 
 #[test]
+fn a_ship_line_nobody_wrote_through_the_layer_does_not_verify() {
+    let r = Repo::new();
+    green_ready(&r, "q9");
+    r.write("src/ui/page.txt", "a better page\n");
+    r.commit("Squash q9");
+    assert_eq!(r.gdd(&["ship", "q9", "--done", "main"]).code, 0);
+    assert_eq!(r.gdd(&["verify", "q9"]).facts["errors"], 0);
+    // The same line with another time is a line the layer's journal never saw written.
+    let ts = shipped(&r, "q9")[0]["ts"].as_str().unwrap().to_string();
+    let log = "gdd/log/q9.jsonl";
+    r.write_as_it_is(log, &r.read(log).replace(&ts, "2026-01-01T00:00:00Z"));
+    let v = r.gdd(&["verify", "q9"]);
+    assert!(v.facts["errors"].as_u64().unwrap() > 0, "{}", v.out);
+}
+
+#[test]
 fn a_squash_among_other_peoples_commits_still_ships() {
     let r = Repo::new();
     let judged = green_ready(&r, "q2");

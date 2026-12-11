@@ -1833,10 +1833,14 @@ fn a_forged_line_in_a_journal_has_no_receipt() {
     );
     r.commit_on("work/g1", None, &[(journal, &forged)], "A line for the journal");
     let squash = platform_squash(&r, "work/g1", &[]);
+    // The journal on disk is the one the landing brought: it vouches for nothing.
+    r.write_as_it_is(journal, &format!("{}\n", r.git(&["show", &format!("{squash}:{journal}")])));
     // The landing is recorded with the copied journal called out.
     let s = r.gdd(&["ship", "g1", "--done", "main"]);
     assert_eq!(s.code, 0, "{}", s.out);
     assert!(s.has("without a bookkeeping receipt") && s.has(journal), "{}", s.out);
+    assert!(s.facts["judgment"]["gates"].is_null() && s.facts["judgment"]["review"].is_null(), "{}", s.out);
+    assert!(s.has("without passing gates on record"), "{}", s.out);
     r.git(&["branch", "-D", "work/g1"]);
     let s = r.gdd(&["ship", "g1", "--done", "main"]);
     assert!(s.has("already has a ship record"), "{}", s.out);

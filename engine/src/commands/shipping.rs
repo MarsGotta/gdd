@@ -1056,6 +1056,14 @@ fn landing_head(ctx: &Ctx, entries: &[Entry], p: &state::Progress, git: &GitView
     head.map(str::to_owned).or_else(|| recorded.into_iter().next().map(str::to_owned))
 }
 
+/// Whether a commit the layer's bookkeeping made (by its message) in the landing's history holds
+/// the journal as it is: the journal that travels with the change, not one written by hand.
+fn layer_bookkeeping_holds(root: &Path, id: &str, at: &str, journal: &str, blob: &str) -> bool {
+    let grep = format!("--grep=Bookkeeping of {id}: the logs");
+    git::out(root, &["log", "--format=%H", "--fixed-strings", "--no-merges", &grep, at]).unwrap_or_default().lines()
+        .any(|commit| git::blob_at(root, commit, journal).as_deref() == Some(blob))
+}
+
 fn landing_judgment(l: &Loaded, landing: &Landing) -> Value {
     let p = &l.state.progress;
     let root = &l.project.root;
@@ -1064,8 +1072,15 @@ fn landing_judgment(l: &Loaded, landing: &Landing) -> Value {
     let copied_evidence = landing.copied_logs.iter().any(|file| {
         *file == Project::log_rel(id) || *file == Project::journal_rel(id)
     });
+    // A journal the landing itself brought, now the one on disk, and no commit of the layer's
+    // bookkeeping holds, could say anything about itself: none of its events counts.
+    let journal_rel = Project::journal_rel(id);
+    let brought = copied_evidence && git::blob_at(root, &landing.at, &journal_rel).is_some_and(|blob| {
+        git::hash_object(root, &journal_rel).is_ok_and(|disk| disk == blob)
+            && !layer_bookkeeping_holds(root, id, &landing.at, &journal_rel, &blob)
+    });
     let receipts = copied_evidence.then(|| crate::journal::read(&l.project.journal_path(id)));
-    let recorded = |line, event: &Value| receipts.as_ref().is_none_or(|calls| {
+    let recorded = |line, event: &Value| !brought && receipts.as_ref().is_none_or(|calls| {
         calls.iter().any(|call| crate::journal::wrote(call, line, event))
     });
     let gates = events.iter().rev().find(|(line, event)| {

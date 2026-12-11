@@ -723,6 +723,16 @@ impl GitCheck<'_> {
         use crate::git;
         let (root, id, main) = (self.root, self.id, self.main);
         if v["judgment"].is_object() {
+            // A line says nothing about itself: the layer's own journal must hold its receipt.
+            let journal = crate::journal::read(&crate::project::Project::open(root).journal_path(id));
+            if !journal.iter().any(|j| j["brief"] == id && j["command"] == "ship" && crate::journal::wrote(j, line, v)) {
+                // With no journal at all nothing can be confirmed or denied; with one, the line is forged.
+                let level = if journal.is_empty() { "warning" } else { "error" };
+                self.found.push(line, level, "not-merged", format!("the recorded landing of {} has no receipt from the layer's journal: it was not written by gdd ship", str_of(v, "head")));
+                if level == "error" {
+                    return;
+                }
+            }
             let at = str_of(v, "in");
             let head = str_of(v, "head");
             let on_main = main_tip.is_some_and(|tip| crate::ship::on_main_line(root, at, tip));

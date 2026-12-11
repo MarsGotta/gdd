@@ -1546,9 +1546,11 @@ fn run_role(
         ..
     } = who;
     let adapter = adapter_of(a.adapter.as_deref(), launch::program(argv))?;
-    let allowed_seconds = l.state.limits.line("minutes_per_change", "minutes")
-        .and_then(|line| line.cap)
-        .map(|cap| cap.saturating_mul(60).max(15 * 60));
+    // The round gets the minutes left in the change's cap, with a floor of 15 minutes, never the
+    // whole cap again (decision 411).
+    let left = l.state.limits.line("minutes_per_change", "minutes")
+        .and_then(|line| line.cap.map(|cap| (cap - line.used as i64) * 60));
+    let allowed_seconds = left.map(round_seconds);
     let timeout = a
         .timeout
         .unwrap_or(Duration::from_secs(allowed_seconds.unwrap_or(15 * 60) as u64));
@@ -1617,6 +1619,9 @@ fn run_role(
     out.fact("started", seen.started);
     out.fact("seconds", seen.seconds);
     out.fact("timed_out", seen.timed_out);
+    if let Some(left) = left.filter(|left| seen.seconds > *left as f64) {
+        out.say(format!("warning: the {role} worked {} s, past the {left} s left in the change's minutes cap: the cap counts them when the report lands", seen.seconds as u64));
+    }
     out.fact("tokens", json!(tokens));
     let diagnostics = if adapter == Adapter::Plain { "" } else { &stdout };
     if let Some(line) = launch::limit_line(diagnostics, &stderr)
@@ -2050,6 +2055,11 @@ pub fn launch_cmd(ctx: &Ctx, id: &str, role: &str, a: &LaunchArgs) -> Out {
     out
 }
 
+/// What a launched role may work: the minutes left in the cap, at least 15.
+fn round_seconds(left: i64) -> i64 {
+    left.max(15 * 60)
+}
+
 fn launch_once(
     ctx: &Ctx,
     l: &Loaded,
@@ -2444,4 +2454,14 @@ fn launch_seat(ctx: &Ctx, id: &str, args: &LaunchArgs, out: &mut Out) -> R<()> {
         to: Some(to), place: Some("layer launch"), at: None,
     };
     super::events::waiver_action(ctx, id, &waiver, Some(&l))(out)
+}
+
+#[cfg(test)]
+mod round_tests {
+    #[test]
+    fn a_round_gets_the_minutes_left_not_the_whole_cap() {
+        assert_eq!(super::round_seconds(40 * 60), 40 * 60);
+        assert_eq!(super::round_seconds(5 * 60), 15 * 60);
+        assert_eq!(super::round_seconds(-60), 15 * 60);
+    }
 }
