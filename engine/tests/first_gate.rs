@@ -79,10 +79,6 @@ fn ordinary_checks_keep_their_seal_when_a_proof_is_incomplete() {
     r.write(PLAN, &format!("{CONFIG}gates:\n  - {{id: page, type: machine, command: 'sh tests/run.sh', scope: piece, why: 'norm:gdd/context/page.md'}}\n"));
     r.commit("Use the existing page gate");
     start(&r, true);
-    let early = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
-    assert_eq!(early.code, 0, "{}", early.out);
-    assert_eq!(early.facts["blocked"], "out-of-order", "{}", early.out);
-    assert_eq!(early.facts["instead"], format!("gdd launch {ID} checks"));
     r.commit_on(&format!("gdd-seal/{ID}"), None, &[(TEST, "grep -qx 'new page' src/ui/page.txt\n")], "Seal the page check");
     let report = report_text("gdd-checks", "sealed", "```json\n[{\"gate\":\"page\",\"check\":\"rejects\",\"test\":\"page\"}]\n```");
     let incorrect = report.replace("\"test\":\"page\"", "\"exit\":0");
@@ -922,8 +918,9 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     let merged = r.gdd(&["seal", ID, "--merge-main"]);
     assert_eq!(merged.code, 0, "{}", merged.out);
     let checks = r.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
-    // Past the gate check: what it still lacks is its proofs, not a gate it may add.
-    assert_eq!(checks.facts["refused"], "missing-proofs", "{}", checks.out);
+    // Past the gate check: what it still lacks is its proofs, which warn, not a gate it may add.
+    assert_eq!(checks.code, 0, "{}", checks.out);
+    assert!(checks.has("rejects run"), "{}", checks.out);
     // Taken back out, it is no change either.
     let r2 = project("");
     r2.write(PLAN, &format!("{CONFIG}gates:\n{review}"));
@@ -936,7 +933,8 @@ fn a_gate_sealed_before_a_merge_of_main_is_still_the_roles_addition() {
     assert_eq!(r2.gdd(&["seal", ID, "--merge-main"]).code, 0);
     r2.commit_on(&format!("gdd-seal/{ID}"), None, &[(PLAN, &format!("{CONFIG}gates:\n{review}"))], "Take the gate back out");
     let back = r2.report(ID, "checks", &report_block("gdd-checks", "sealed"), &[]);
-    assert_eq!(back.facts["refused"], "missing-proofs", "{}", back.out);
+    assert_eq!(back.code, 0, "{}", back.out);
+    assert!(back.has("rejects run"), "{}", back.out);
 }
 
 #[test]

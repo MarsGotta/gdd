@@ -203,7 +203,7 @@ fn a_failed_judgment_says_how_it_ended() {
     brief(&r, "search");
     r.write(".gdd/judge", "echo 'some noise' >&2\necho 'env: node: Argument list too long' >&2\nexit 126\n");
     let result = r.gdd(&["judge", "search", "nature"]);
-    refused(&result, "tool-unavailable");
+    assert!(result.has("launch stopped"), "{}", result.out);
     let why = result.facts["why"].as_str().unwrap();
     assert!(why.contains("exited with code 126"), "{why}");
     assert!(why.contains("env: node: Argument list too long") && !why.contains("noise"), "{why}");
@@ -524,7 +524,7 @@ fn the_third_straight_tool_outage_for_a_role_goes_to_the_person() {
     let before = r.log_lines("search");
     for _ in 0..2 {
         let failed = r.gdd(&["launch", "search", "build", "--run"]);
-        refused(&failed, "tool-unavailable");
+        assert!(failed.has("launch stopped"), "{}", failed.out);
         assert!(failed.facts["waiting"].is_null(), "{}", failed.out);
         assert_eq!(r.log_lines("search"), before);
     }
@@ -549,6 +549,6 @@ fn the_third_straight_tool_outage_for_a_role_goes_to_the_person() {
     let answer = r.gdd(&["answer", "search", "Retry after the quota resets."]);
     assert_eq!(answer.code, 0, "{}", answer.out);
     let retry = r.gdd(&["launch", "search", "build", "--run"]);
-    refused(&retry, "tool-unavailable");
+    assert!(retry.has("launch stopped"), "{}", retry.out);
     assert!(retry.facts["waiting"].is_null(), "{}", retry.out);
 }

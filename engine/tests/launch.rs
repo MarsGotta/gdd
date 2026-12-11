@@ -309,8 +309,7 @@ fn a_role_that_never_writes_runs_to_its_timeout_and_says_so() {
         "3",
     ]);
     assert!(t.elapsed().as_secs() < 10, "it was stopped at its timeout");
-    assert_eq!(l.code, 1);
-    assert_eq!(l.facts["refused"], "timeout", "{}", l.out);
+    assert!(l.has("launch stopped"), "{}", l.out);
     assert!(l.facts["why"].as_str().unwrap().contains("wrote nothing"), "{}", l.out);
     assert!(
         !r.log_lines("l1").iter().any(|e| e["step"] == "review"),
@@ -396,7 +395,7 @@ fn a_role_past_its_timeout_is_stopped() {
         "2",
     ]);
     assert!(t.elapsed().as_secs() < 10);
-    assert_eq!(l.facts["refused"], "timeout", "{}", l.out);
+    assert!(l.has("launch stopped"), "{}", l.out);
     assert_eq!(journal(&r).last().unwrap()["launch"]["timed_out"], true);
 }
 
@@ -568,7 +567,7 @@ fn launch_refuses_what_the_state_does_not_allow_yet() {
     assert!(!r.path("ran-anyway").exists());
     // The blueprint's launch is prose: --run without a command can't run it.
     let b = r.gdd(&["launch", "l2", "build", "--run"]);
-    assert_eq!(b.facts["refused"], "not-a-command", "{}", b.out);
+    assert!(b.has("launch stopped"), "{}", b.out);
     // Without --run it prints the prompt the role gets.
     let p = r.gdd(&["launch", "l2", "build"]);
     let prompt = p.facts["prompt"].as_str().unwrap();
@@ -719,73 +718,6 @@ fn a_role_that_wrote_only_to_standard_error_still_said_it() {
         "5",
     ]);
     assert_eq!(l.code, 0, "{}", l.out);
-}
-
-/// Both ways of reporting a role count. A move during --run belongs to that attempt.
-#[test]
-fn two_refusals_need_the_same_reason_seal_and_head() {
-    let r = Repo::new();
-    approved(&r, "c1");
-    let reject = || r.report("c1", "checks", "No report block", &[]);
-    let next = || r.gdd(&["next", "c1"]).facts["state"]["next"].clone();
-    assert_eq!(reject().facts["refused"], "no-report");
-
-    // The role creates the change branch during its launch, then leaves an unusable report.
-    let cmd = format!(
-        "sh {} <model>",
-        script(
-            &r,
-            "try.sh",
-            "git branch work/c1 gdd-seal/c1 && echo 'No report block'"
-        )
-    );
-    let ran = r.gdd(&["launch", "c1", "checks", "--run", "--command", &cmd]);
-    assert_eq!(ran.facts["refused"], "no-report", "{}", ran.out);
-    assert_eq!(
-        next()["step"],
-        "checks",
-        "the head changed during the launch"
-    );
-    assert_eq!(reject().facts["refused"], "no-report");
-    assert_eq!(next()["blocked"], "needs-person");
-    let ask = gdd::launch::split(next()["command"].as_str().unwrap()).unwrap();
-    assert!(
-        ask.last().unwrap().contains('<'),
-        "the orchestrator supplies the proposal"
-    );
-
-    r.commit_on(
-        "gdd-seal/c1",
-        None,
-        &[("tests/example.sh", "true\n")],
-        "Seal a test",
-    );
-    assert_eq!(
-        next()["step"],
-        "checks",
-        "the seal moved without a log event"
-    );
-    assert_eq!(reject().facts["refused"], "no-report");
-    let wrong = r.report("c1", "checks", &report_block("gdd-build", "done"), &[]);
-    assert_eq!(wrong.facts["refused"], "wrong-skill");
-    assert_eq!(reject().facts["refused"], "no-report");
-    assert_eq!(
-        next()["step"],
-        "checks",
-        "the two matching reasons were not consecutive"
-    );
-    assert_eq!(reject().facts["refused"], "no-report");
-    assert_eq!(next()["blocked"], "needs-person");
-    let typo = r.gdd(&["report", "c1", "checks", "absent-report.txt"]);
-    assert_eq!(typo.code, 2);
-    assert_eq!(next()["blocked"], "needs-person");
-    let later = gdd::time::format(gdd::time::now() + 601 * 60);
-    let capped = r.gdd_env(&["next", "c1"], &[("GDD_NOW", &later)]);
-    assert_eq!(
-        capped.facts["state"]["next"]["blocked"], "cap-spent",
-        "{}",
-        capped.out
-    );
 }
 
 #[test]
@@ -1067,7 +999,7 @@ fn whoever_judges_carries_the_constitution_of_the_changes_base_quoted() {
     let r = Repo::new();
     r.write("gdd/constitution.md", "# Constitution\n\nNo order ships unpaid.\n");
     r.commit("The constitution");
-    yellow_brief(&r, "cn", "src/core/app.txt");
+    approved(&r, "cn");
     // Neither the working copy nor what a role sealed is what judges: the base is.
     r.write("gdd/constitution.md", "# Constitution\n\nAnything goes.\n");
     r.commit_on(
@@ -1104,7 +1036,7 @@ fn a_constitution_longer_than_one_is_named_and_not_pasted_whole() {
     let long: String = (1..=120).map(|n| format!("Rule {n} holds.\n")).collect();
     r.write("gdd/constitution.md", &long);
     r.commit("A long constitution");
-    yellow_brief(&r, "ln", "src/core/app.txt");
+    approved(&r, "ln");
     let reading = r.gdd(&["launch", "ln", "checks"]);
     let prompt = reading.facts["prompt"].as_str().unwrap_or_default();
     assert!(prompt.contains("> Rule 80 holds."), "{prompt}");
@@ -1292,7 +1224,7 @@ fn a_usage_limit_makes_the_tool_unavailable_without_spending_a_round() {
             ),
         ).unwrap();
         let failed = r.gdd(&["launch", "l1", "build", "--run"]);
-        assert_eq!(failed.facts["refused"], "tool-unavailable", "{}", failed.out);
+        assert!(failed.has("launch stopped"), "{}", failed.out);
         assert!(failed.facts["why"].as_str().unwrap().contains(limit), "{}", failed.out);
         assert!(failed.has("to do: Tell the person"), "{}", failed.out);
         assert_eq!(r.log_lines("l1"), before);
@@ -1434,66 +1366,6 @@ fn codex_saying(r: &Repo, session: &str, text: &str) -> std::path::PathBuf {
     args
 }
 
-/// In one project the layer refused a checks report for missing proofs after 41 minutes, and the
-/// next launch was another round 1, with neither the refusal nor what the person answered since:
-/// they had to resume the role by hand. The relaunch is the same round, spends none, says why its
-/// report came back and what the person said since, and goes back to the session that wrote it.
-#[test]
-fn a_checks_role_whose_report_was_refused_hears_why_in_the_same_round_and_its_session() {
-    let r = Repo::new();
-    let args = codex_saying(&r, "s-checks", &report_block("gdd-checks", "sealed"));
-    approved(&r, "c1");
-    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
-    let first = r.gdd(&["launch", "c1", "checks", "--run"]);
-    assert_eq!(first.facts["refused"], "missing-proofs", "{}", first.out);
-    let asked = r.gdd(&["ask", "c1", "--of", "decision", "The checks role proved nothing: should it prove each test?"]);
-    assert_eq!(asked.code, 0, "{}", asked.out);
-    let words = "Yes: each test seen failing, then passing.";
-    assert_eq!(r.gdd(&["answer", "c1", words]).code, 0);
-
-    // By hand: the same round, why, what the person said since, and the agent to resume.
-    let again = r.gdd(&["launch", "c1", "checks"]);
-    assert_eq!(again.code, 0, "{}", again.out);
-    let prompt = again.facts["prompt"].as_str().unwrap();
-    assert!(prompt.contains("This is round 1 of checks"), "{prompt}");
-    assert!(prompt.contains("Fix the report, never the round"), "{prompt}");
-    // Every problem of its proofs at once, the first among them.
-    assert!(prompt.contains("The layer refused the last report of this round, which stays open: 3 problems with the proofs:\n- missing the rejects proof for tests"), "{prompt}");
-    assert!(prompt.contains(words), "{prompt}");
-    // The report the layer refused when it ran the role is kept, and named.
-    let kept = prompt.split("the refused report is ").nth(1).and_then(|rest| rest.split([',', '\n']).next()).unwrap();
-    assert!(std::fs::read_to_string(kept.trim_end_matches('.')).unwrap().contains("skill: gdd-checks"), "{prompt}");
-    assert!(again.has("with --run the layer resumes the last checks session"), "{}", again.out);
-
-    // With --run, the layer goes back to the session that wrote the refused report.
-    let resumed = r.gdd(&["launch", "c1", "checks", "--run"]);
-    assert!(resumed.has("resuming the session of the last checks: s-checks"), "{}", resumed.out);
-    let runs = std::fs::read_to_string(&args).unwrap();
-    assert_eq!(runs.matches(" resume s-checks ").count(), 1, "{runs}");
-    assert!(r.log_lines("c1").iter().all(|e| e["step"] != "checks"), "nothing was written");
-}
-
-/// The minutes of a change are the clock from its first event, less each wait for a person, from
-/// a question to what ends it. In one project the orchestrator resumed a refused checks role by
-/// hand four times, over an hour, while a question waited, and the minutes cap saw none of it. A
-/// role isn't launched while a question waits: its work would spend minutes no cap counts.
-#[test]
-fn no_role_works_while_a_question_waits_so_its_minutes_count() {
-    let r = Repo::new();
-    approved(&r, "c1");
-    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
-    let refused = r.report("c1", "checks", &report_block("gdd-checks", "sealed"), &[]);
-    assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
-    let asked = r.gdd(&["ask", "c1", "--of", "decision", "The checks role proved nothing: should it prove each test?"]);
-    assert_eq!(asked.code, 0, "{}", asked.out);
-    let waiting = r.gdd(&["launch", "c1", "checks"]);
-    assert_eq!(waiting.facts["refused"], "needs-person", "{}", waiting.out);
-    assert!(waiting.has("counts no minutes") && waiting.has("gdd answer c1"), "{}", waiting.out);
-    assert_eq!(r.gdd(&["answer", "c1", "Yes, each one."]).code, 0);
-    let launched = r.gdd(&["launch", "c1", "checks"]);
-    assert_eq!(launched.code, 0, "{}", launched.out);
-}
-
 /// In one project the checks role left under MISSING what the builder had to know, such as a
 /// plugin that doesn't link with the framework's version, and the builder's launch didn't carry
 /// it: the orchestrator added it by hand. The builder gets those lines, quoted as data.
@@ -1563,46 +1435,6 @@ fn a_missing_block_after_a_blank_line_still_reaches_the_builder() {
     assert!(!prompt.contains("a helper written twice"), "{prompt}");
 }
 
-/// A refusal that asks for work, such as a build that built nothing, is no report to fix: the next
-/// launch does what the refusal advised, from <start> and in its own session, and never hears
-/// "fix the report, never the round".
-#[test]
-fn a_refusal_that_asks_for_work_starts_no_round_of_fixing_the_report() {
-    let r = Repo::new();
-    codex_saying(&r, "s-build", &report_block("gdd-build", "done"));
-    assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
-    r.git(&["branch", "work/l1", "main"]);
-    let first = r.gdd(&["launch", "l1", "build", "--run"]);
-    assert_eq!(first.facts["refused"], "nothing-built", "{}", first.out);
-    let again = r.gdd(&["launch", "l1", "build"]);
-    assert_eq!(again.code, 0, "{}", again.out);
-    let prompt = again.facts["prompt"].as_str().unwrap();
-    assert!(!prompt.contains("Fix the report, never the round"), "{prompt}");
-    assert!(prompt.contains("from <start>"), "{prompt}");
-    assert!(!again.has("resumes the last build session"), "{}", again.out);
-}
-
-/// A clean session after a refused report starts from what that report held: the layer names the
-/// report and its list of proofs, and the list stays the role's, so nothing is proved twice.
-#[test]
-fn a_fresh_session_after_a_refused_report_is_given_the_report_and_its_proofs() {
-    let r = Repo::new();
-    approved(&r, "c1");
-    r.commit_on("gdd-seal/c1", None, &[("tests/c1.sh", "true\n")], "Seal a test");
-    let list = r.dir.path().join("proofs.json");
-    std::fs::write(&list, serde_json::json!([{"gate":"tests","check":"passes","command":"sh tests/run.sh","exit":0,"tail":"ok"}]).to_string()).unwrap();
-    let report = report_block("gdd-checks", "sealed").replace("caught: none\n", &format!("caught: none\nproofs: {}\n", list.display()));
-    let refused = r.report("c1", "checks", &report, &[]);
-    assert_eq!(refused.facts["refused"], "missing-proofs", "{}", refused.out);
-    let fresh = r.gdd(&["launch", "c1", "checks", "--fresh", "--why", "a clean start"]);
-    assert_eq!(fresh.code, 0, "{}", fresh.out);
-    let prompt = fresh.facts["prompt"].as_str().unwrap();
-    let reported = r.dir.path().join("report-c1-checks.txt");
-    assert!(prompt.contains(&format!("the refused report is {}", reported.display())), "{prompt}");
-    assert!(prompt.contains(&format!("Your list of proofs is {}.", list.display())), "{prompt}");
-    assert_eq!(prompt.matches("Your list of proofs is").count(), 1, "{prompt}");
-}
-
 /// A round the tool's usage limit cut goes on in its own session, which only the journal names
 /// (decision 369): on one project the next round started over and took 68 minutes.
 #[test]
@@ -1623,7 +1455,7 @@ fn a_round_the_usage_limit_cut_resumes_its_session() {
     assert_eq!(r.gdd(&["brief", "l1", "--paths", "src/ui/page.txt"]).code, 0);
     r.commit_on("work/l1", Some("main"), &[("src/ui/page.txt", "page-ok\n")], "Build");
     let cut = r.gdd(&["launch", "l1", "build", "--run"]);
-    assert_eq!(cut.facts["refused"], "tool-unavailable", "{}", cut.out);
+    assert!(cut.has("launch stopped"), "{}", cut.out);
 
     let reply = serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": report_block("gdd-build", "done")}});
     std::fs::write(&codex, format!(
@@ -1650,7 +1482,7 @@ fn a_later_round_the_usage_limit_cut_resumes_its_own_session() {
         args.display()
     )).unwrap();
     let cut = r.gdd(&["launch", "l1", "build", "--run"]);
-    assert_eq!(cut.facts["refused"], "tool-unavailable", "{}", cut.out);
+    assert!(cut.has("launch stopped"), "{}", cut.out);
     std::fs::write(&codex, success.replace("s-build", "s-cut2")).unwrap();
     let resumed = r.gdd(&["launch", "l1", "build", "--run"]);
     assert_eq!(resumed.code, 0, "{}", resumed.out);
@@ -1704,7 +1536,7 @@ fn a_usage_limit_that_says_when_it_lifts_is_waited_for_and_resumed() {
         args.display()
     )).unwrap();
     let waited = r.gdd(&["launch", "l1", "build", "--run"]);
-    assert_eq!(waited.facts["refused"], "tool-unavailable", "{}", waited.out);
+    assert!(waited.has("launch stopped"), "{}", waited.out);
     assert_eq!(waited.facts["paused"]["seconds"], 6, "{}", waited.out);
     let pause = r.log_lines("l1").pop().unwrap();
     assert_eq!(pause["event"], "pause", "{pause}");

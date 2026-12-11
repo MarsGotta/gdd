@@ -1919,7 +1919,7 @@ fn report_review(
                 false
             }
         });
-        if !stopped && r.findings.is_empty() {
+        if !stopped && verdict != "stop" && r.findings.is_empty() {
             verdict = "pass".into();
         } else if verdict == "pass" && !r.findings.is_empty() {
             verdict = "fix".into();

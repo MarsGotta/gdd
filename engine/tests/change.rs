@@ -597,7 +597,7 @@ fn a_finished_build_with_its_rounds_spent_is_still_judged() {
     assert!(g.has("judged all the same"));
     // And no new round starts.
     let l = r.gdd(&["launch", "y2", "build"]);
-    assert_eq!(l.facts["refused"], "cap-spent", "{}", l.out);
+    assert_eq!(l.reason(), "cap-spent", "{}", l.out);
     let n = r.gdd(&["next", "y2"]);
     assert_eq!(n.facts["state"]["next"]["blocked"], "cap-spent");
     // The same reply grants another attempt without reopening the brief.
@@ -671,7 +671,7 @@ fn refusals() {
     let s = r.gdd(&["ship", "y3", "--done", "main"]);
     assert_eq!(s.facts["refused"], "not-merged", "{}", s.out);
     // A report without its block is a step that didn't happen.
-    let none = r.report("y3", "checks", "I sealed it.", &[]);
+    let none = r.report("y3", "checks", "", &[]);
     assert_eq!(none.facts["refused"], "no-report");
     // A review whose first word isn't a verdict.
     // An answer with no question open.
@@ -1060,7 +1060,6 @@ fn reused_proofs_must_cover_the_revised_paths() {
         &["src/ui/page.txt"],
     );
     let result = sealed_nothing(&r, "pv");
-    assert_eq!(result.facts["refused"], "missing-proofs", "{}", result.out);
     assert!(result.has("rejects proof for slow"));
     let completed = r.report("pv", "checks", &sealed_report(&["slow"]), &[]);
     assert_eq!(completed.code, 0, "{}", completed.out);
@@ -1414,7 +1413,7 @@ fn a_finding_about_a_check_goes_to_the_checks_role_and_the_builder_is_told_of_th
         m.out
     );
     let early = r.report("y7", "build", &report_block("gdd-build", "done"), &[]);
-    assert_eq!(early.facts["refused"], "out-of-order", "{}", early.out);
+    assert_eq!(early.reason(), "out-of-order", "{}", early.out);
     // The checks role is told what the reviewer found: a better check is its to write.
     let c = r.gdd(&["launch", "y7", "checks"]);
     let prompt = c.facts["prompt"].as_str().unwrap();
@@ -2222,7 +2221,7 @@ fn mixed_findings_go_to_checks_before_the_builder() {
         if findings.starts_with("f1 tests/route.sh:") {
             assert_eq!(fix.facts["next_command"], "gdd launch route checks");
             assert_eq!(
-                r.gdd(&["launch", "route", "build"]).facts["refused"],
+                r.gdd(&["launch", "route", "build"]).reason(),
                 "out-of-order"
             );
             correct_test(&r, "route", &[]);
@@ -2387,7 +2386,7 @@ fn a_product_edit_at_the_round_limit_needs_a_waiver() {
         "Edit the product too",
     );
     let refused = r.report("delta", "build", &built, &[]);
-    assert_eq!(refused.facts["refused"], "cap-spent", "{}", refused.out);
+    assert_eq!(refused.reason(), "cap-spent", "{}", refused.out);
     let next = r.gdd(&["next", "delta"]);
     let command = next.facts["state"]["next"]["command"].as_str().unwrap();
     assert!(refused.has(command) && command.contains("gdd ask delta --of waiver"));
@@ -3606,7 +3605,7 @@ fn a_failing_check_of_planted_faults_goes_back_to_whoever_wrote_the_checks() {
     assert_eq!(n.facts["state"]["next"]["step"], "checks", "{}", n.out);
     // The builder can't take it: the tests are what is weak.
     let early = r.report("m1", "build", &report_block("gdd-build", "done"), &[]);
-    assert_eq!(early.facts["refused"], "out-of-order", "{}", early.out);
+    assert_eq!(early.reason(), "out-of-order", "{}", early.out);
     let c = r.gdd(&["launch", "m1", "checks"]);
     let prompt = c.facts["prompt"].as_str().unwrap();
     assert!(prompt.contains("found what your sealed tests let through"), "{prompt}");

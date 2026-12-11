@@ -106,7 +106,7 @@ fn ask(r: &Repo, next: &Value, command: &str) {
     if matches!(args[4].as_str(), "brief" | "stop") {
         for _ in 0..2 {
             assert_eq!(
-                r.report("example", "build", "no role output", &[]).facts["refused"],
+                r.report("example", "build", "", &[]).facts["refused"],
                 "no-report"
             );
         }
@@ -141,7 +141,7 @@ impl Roles {
     ) {
         if self.bad_reports > 0 && (self.consecutive_refusals > 0 || choices.pick(2) == 0) {
             self.bad_reports -= 1;
-            let refused = r.report("example", step, "no role output", &[]);
+            let refused = r.report("example", step, "", &[]);
             assert_eq!(refused.facts["refused"], "no-report", "{}", refused.out);
             self.consecutive_refusals += 1;
             return;

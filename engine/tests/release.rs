@@ -348,7 +348,7 @@ fn a_refusal_never_names_the_release_as_the_way_past_it() {
     green_shipped(&r, "g1");
     // Its log is closed, as that of any change that shipped: the release is no way to reopen it.
     let again = r.report("g1", "build", &report_block("gdd-build", "done"), &[]);
-    assert_eq!(again.code, 1, "{}", again.out);
+    assert_eq!(again.reason(), "out-of-order", "{}", again.out);
     assert!(
         again.has("instead: g1 shipped, and no release holds it yet: anything more is a new change"),
         "{}",

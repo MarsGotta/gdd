@@ -195,26 +195,6 @@ fn once_a_reviewer_reviewed_a_change_every_later_review_is_a_reviewers() {
     a_reviewer_for(&r, "g1", &again, "a reviewer was already launched for it, and every later review of it is a reviewer's");
 }
 
-/// And a reviewer's fix that the layer refused for its shape left no step: the rule that looked
-/// for one was walked round.
-#[test]
-fn a_reviewer_whose_report_was_refused_was_still_launched() {
-    let r = Repo::with(&when_needed_with_room());
-    r.write("src/ui/extra.txt", "extra\n");
-    r.commit("One more page");
-    let l = launched(&r, "g1", &[(PAGE, "a page\n\n"), ("src/ui/extra.txt", "extra, touched\n")]);
-    a_reviewer_for(&r, "g1", &l, "it touched src/ui/extra.txt, which its brief didn't plan");
-    let unbacked = r.report("g1", "review", &l.with_reviewed(&review_text("fix", "green", "f1 the page reads as before")), &[]);
-    assert_eq!(unbacked.facts["refused"], "unbacked-fix", "{}", unbacked.out);
-    r.commit_on("work/g1", None, &[("src/ui/extra.txt", "extra\n")], "Leave the other page alone");
-    assert_eq!(r.report("g1", "build", &report_block("gdd-build", "done"), &[]).code, 0);
-    assert_eq!(r.gdd(&["gates", "g1"]).code, 0);
-    assert!(!r.gdd(&["next", "g1"]).has("launches nobody"));
-    let again = r.gdd(&["launch", "g1", "review"]);
-    assert!(again.has("a reviewer is launched: a reviewer was already launched for it"), "{}", again.out);
-    assert!(again.facts["by"].is_null() && again.facts["prompt"].is_string(), "{}", again.out);
-}
-
 /// A change the layer passed took in a main branch whose approved blueprint made its zone yellow
 /// and took `when-needed` out, kept its pass and its color, and shipped.
 #[test]

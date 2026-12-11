@@ -75,7 +75,7 @@ fn a_question_of_parts_goes_in_a_change_and_is_asked_once_before_its_first_brief
     let r = Repo::new();
     for id in ["blueprint", "standing-checks"] {
         let refused = r.gdd(&["ask", id, "--of", "parts", "Two parts?"]);
-        assert_eq!(refused.facts["refused"], "out-of-order", "{id}: {}", refused.out);
+        assert_eq!(refused.reason(), "out-of-order", "{id}: {}", refused.out);
     }
     parts_answered(&r, "y1", "Yes, those two");
     let again = r.gdd(&["ask", "y1", "--of", "parts", "Three parts, then?"]);

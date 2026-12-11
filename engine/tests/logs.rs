@@ -330,6 +330,21 @@ fn metrics_give_a_change_the_caps_it_obeyed() {
     }
 }
 
+/// A log the old flow wrote keeps reading: its `reading` step is valid input that asks for
+/// nothing, and the change goes on with the checks launch, which reads the brief.
+#[test]
+fn an_old_log_with_a_reading_step_still_reads_and_goes_on_to_checks() {
+    let r = Repo::new();
+    yellow_brief(&r, "old", "src/core/app.txt");
+    let reading = json!({"contract": "gdd/1", "ts": "2026-12-01T10:00:00Z", "brief": "old", "event": "step",
+        "step": "reading", "report": {"skill": "gdd-review", "result": "pass", "round": 1},
+        "findings": [], "understood": "it says ok"});
+    r.write_as_it_is("gdd/log/old.jsonl", &format!("{}{reading}\n", r.read("gdd/log/old.jsonl")));
+    let next = r.gdd(&["next", "old"]);
+    assert_eq!(next.code, 0, "{}", next.out);
+    assert_eq!(next.facts["state"]["next"]["step"], "checks", "{}", next.out);
+}
+
 #[test]
 fn metrics_count_the_same_scenarios_with_and_without_rules() {
     let r = Repo::new();

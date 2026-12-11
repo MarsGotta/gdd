@@ -27,6 +27,11 @@ impl Run {
         self.out.contains(s)
     }
 
+    /// Why the layer did not go on: the reason it refused, or the one it pointed past.
+    pub fn reason(&self) -> &Value {
+        if self.facts["refused"].is_null() { &self.facts["blocked"] } else { &self.facts["refused"] }
+    }
+
     pub fn reviewed(&self) -> &str {
         self.facts["prompt"]
             .as_str()

@@ -826,8 +826,9 @@ fn what_the_reviewer_sent_back_is_not_judged_again_or_voided() {
     assert_eq!(r.report("y7", "build", &built, &[]).code, 0);
     assert_eq!(r.gdd(&["gates", "y7"]).code, 0);
     let refused = |what: &str, run: &Run, code: &str, way: &str| {
-        assert_eq!(run.code, 1, "{what}: {}", run.out);
-        assert_eq!(run.facts["refused"], code, "{what}: {}", run.out);
+        // A role's report that arrives out of order is kept and pointed at the way on, not refused.
+        let said = if run.code == 1 { &run.facts["refused"] } else { &run.facts["blocked"] };
+        assert_eq!(said, code, "{what}: {}", run.out);
         assert!(run.has(way), "{what} names no way on: {}", run.out);
     };
 
@@ -994,9 +995,9 @@ fn a_round_nobody_launched_is_not_written_past_a_spent_cap() {
     let lines = r.log_lines("y8").len();
     let now = [("GDD_NOW", "2099-01-01T00:02:00Z")];
     let l = r.gdd_env(&["launch", "y8", "build"], &now);
-    assert_eq!(l.facts["refused"], "cap-spent", "{}", l.out);
+    assert_eq!(l.facts["blocked"], "cap-spent", "{}", l.out);
     let past = report_at(&r, "y8", "build", &built, "2099-01-01T00:02:00Z");
-    assert_eq!(past.facts["refused"], "cap-spent", "{}", past.out);
+    assert_eq!(past.facts["blocked"], "cap-spent", "{}", past.out);
     assert!(past.has("gdd ask y8 --of"), "{}", past.out);
     assert_eq!(r.log_lines("y8").len(), lines, "nothing was written");
     // With the room only the person gives, it is.
@@ -1052,7 +1053,7 @@ fn a_voided_round_is_still_a_round() {
     assert_eq!(r.report("y9", "build", &built, &[]).code, 0);
     assert_eq!(r.gdd(&["gates", "y9"]).code, 1);
     assert_eq!(
-        r.gdd(&["launch", "y9", "build"]).facts["refused"],
+        r.gdd(&["launch", "y9", "build"]).facts["blocked"],
         "cap-spent"
     );
     // The failed gates and the second build, voided: lines a correction may take out.
@@ -1070,10 +1071,10 @@ fn a_voided_round_is_still_a_round() {
     // The first build waits for its gates again; after them, there is still no room.
     assert_eq!(r.gdd(&["gates", "y9"]).code, 1);
     let l = r.gdd(&["launch", "y9", "build"]);
-    assert_eq!(l.facts["refused"], "cap-spent", "{}", l.out);
+    assert_eq!(l.facts["blocked"], "cap-spent", "{}", l.out);
     r.commit_on("work/y9", None, &[("src/core/app.txt", "ok\n")], "Round 3");
     let past = r.report("y9", "build", &built, &[]);
-    assert_eq!(past.facts["refused"], "cap-spent", "{}", past.out);
+    assert_eq!(past.facts["blocked"], "cap-spent", "{}", past.out);
     // And whoever reads the log is told which lines that judged the change were voided.
     let v = r.gdd(&["verify", "y9"]);
     let voids = v.facts["findings"]

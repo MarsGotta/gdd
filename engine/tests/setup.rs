@@ -218,7 +218,7 @@ fn a_zones_own_gate_with_the_persons_review_by_pull_request() {
     let n = r.gdd(&["next", id]);
     assert_eq!(n.facts["state"]["next"]["step"], "ask", "{}", n.out);
     let b = r.gdd(&["ask", id, "--of", "brief", "Approve its brief?"]);
-    assert_eq!(b.facts["refused"], "out-of-order", "{}", b.out);
+    assert_eq!(b.reason(), "out-of-order", "{}", b.out);
     assert_eq!(
         r.gdd(&[
             "ask",
@@ -343,8 +343,7 @@ fn no_question_about_a_brief_before_there_is_one() {
     let r = Repo::new();
     for of in ["brief", "change"] {
         let a = r.gdd(&["ask", "n1", "--of", of, "Approve it?"]);
-        assert_eq!(a.code, 1, "{}", a.out);
-        assert_eq!(a.facts["refused"], "out-of-order");
+        assert_eq!(a.reason(), "out-of-order", "{}", a.out);
         assert!(
             a.has("no brief is logged for n1: run gdd brief first"),
             "{}",
@@ -376,10 +375,8 @@ fn a_refusal_names_what_is_missing() {
     let base = r.git(&["rev-parse", "main"]);
     // A build reported with no branch to judge.
     let b = r.report("g1", "build", &report_block("gdd-build", "done"), &[]);
-    assert_eq!(b.code, 2, "{}", b.out);
-    assert_eq!(b.facts["reason"], "missing", "{}", b.out);
-    assert_eq!(b.facts["what"], "the branch of g1", "{}", b.out);
-    assert!(b.has("no branch for g1"), "{}", b.out);
+    assert_eq!(b.reason(), "nothing-built", "{}", b.out);
+    assert!(b.has("no build branch for g1"), "{}", b.out);
     // Gates with a build logged and its branch gone.
     r.commit_on(
         "work/g1",

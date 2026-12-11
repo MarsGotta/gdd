@@ -3,6 +3,7 @@ use common::*;
 
 fn blueprint() -> String {
     BLUEPRINT.replace("contract: gdd/1", "contract: gdd/2")
+        .replace("  review_rounds: 9\n", "")
         .replace("checks:", "gates:")
         .replace("    cases: each change\n", "")
         .replace("    level: light\n", "")

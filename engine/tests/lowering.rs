@@ -42,7 +42,7 @@ fn judged(r: &Repo, id: &str, files: &[(&str, &str)], verdict: &str, color: &str
     let found = if verdict == "pass" {
         ""
     } else {
-        "f1 src/ui/page.txt:1 the page says too little | request: page\n"
+        "f1 src/ui/page.txt:1 the page says too little | data-loss\n"
     };
     let launch = r.gdd(&["launch", id, "review"]);
     let text = launch.with_reviewed(&review_text(verdict, color, found));

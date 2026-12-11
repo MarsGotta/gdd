@@ -41,7 +41,7 @@ fn brief_shared_rule(r: &Repo, id: &str, request: &str, rule: &str) {
 #[test]
 fn no_role_report_stops_the_loop_with_the_way_on() {
     let r = fake_repo();
-    r.write(".gdd/fake-launch", "printf 'no report today\\n'\n");
+    r.write(".gdd/fake-launch", "printf ''\n");
     brief(&r, "no-report");
     let run = r.gdd(&["run", "no-report"]);
     let stream = events(&run);

@@ -169,7 +169,7 @@ fn reviewed_at_a_higher_color(r: &Repo, verdict: &str) {
     let found = if verdict == "pass" {
         ""
     } else {
-        "f1 src/core/app.txt:1 the app changed and nothing covers it | request: page\n"
+        "f1 src/core/app.txt:1 the app changed and nothing covers it | data-loss\n"
     };
     let text = launch.with_reviewed(&review_text(verdict, "green", found));
     let rv = r.report("c1", "review", &text, &[]);

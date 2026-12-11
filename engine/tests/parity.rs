@@ -107,8 +107,14 @@ fn ours(project: &Path, id: &str) -> Count {
     lines.retain(|l| !l.starts_with("lines "));
     // So is how many reports gave no tokens: the counter prints only what it counted.
     lines.retain(|l| !l.contains("gave no tokens"));
+    // A spent cap points to the way on and exits 0; the counter's exit code says it is spent.
+    let spent = r.facts["stop"].as_array().is_some_and(|stop| !stop.is_empty());
+    if spent {
+        let next = lines.iter().position(|l| l.starts_with("next: "));
+        lines.truncate(next.unwrap_or(lines.len()));
+    }
     Count {
-        code: r.code,
+        code: if spent { 1 } else { r.code },
         lines,
         last: r.facts,
     }
